@@ -1,8 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
-  Award,
   BookOpen,
-  Calendar,
   Camera,
   Check,
   CheckCircle2,
@@ -18,7 +16,6 @@ import {
   Paperclip,
   Plus,
   RotateCcw,
-  ScrollText,
   Sparkles,
   Upload,
   X,
@@ -31,9 +28,7 @@ import type {
 import {
   TreeCardThemeDefinition,
   TreePrestigeBadgeId,
-  formatCardSingleCalendarVitalDates,
   getPrestigeBadgeOptionsForGender,
-  resolvePrestigeBadgeMeta,
 } from '../utils/treeStudioConfig';
 
 export type MaleHonorificTitle =
@@ -417,75 +412,6 @@ export const TreePersonStudioModal: React.FC<TreePersonStudioModalProps> = ({
       linkedMediaForPerson.length > 0
   );
 
-  // Live 3-Zone Luxury Plaque preview data (matches InteractiveFamilyTreeBuilder 1:1)
-  const previewPrestigeMeta = showPrestigeBadges
-    ? resolvePrestigeBadgeMeta(formPrestigeBadge, formGender)
-    : null;
-  const previewCrownLabel = [
-    isRecordKeeperTarget ? 'أمين السجل' : '',
-    previewPrestigeMeta?.label || '',
-  ]
-    .filter(Boolean)
-    .join(' · ');
-  const previewHonorific =
-    showHonorific && formHonorific && formHonorific !== 'بدون'
-      ? formHonorific
-      : '';
-  const previewSecondaryItems: Array<{
-    text: string;
-    kind: 'epithet' | 'kunya' | 'alliance' | 'mercy';
-  }> = [];
-  if (showEpithet && formEpithet.trim()) {
-    previewSecondaryItems.push({ text: formEpithet.trim(), kind: 'epithet' });
-  }
-  if (showKunya && formKunya.trim()) {
-    previewSecondaryItems.push({ text: formKunya.trim(), kind: 'kunya' });
-  }
-  const previewAlliance = (
-    formMaidenFamilyLine ||
-    formMarriageAllianceNote ||
-    ''
-  ).trim();
-  if (previewAlliance) {
-    previewSecondaryItems.push({ text: previewAlliance, kind: 'alliance' });
-  }
-  if (formVitalStatus === 'deceased' && showDeceasedDignityFrame) {
-    previewSecondaryItems.push({
-      text: isFemale ? 'رحمها الله' : 'رحمه الله',
-      kind: 'mercy',
-    });
-  }
-  const previewPersonalLine = previewSecondaryItems
-    .map((item) => item.text)
-    .join(' · ');
-  const previewHasCombinedEpithetAndMore =
-    Boolean(showEpithet && formEpithet.trim()) &&
-    previewSecondaryItems.length > 1;
-  const previewPedestalDate = showDates
-    ? formatCardSingleCalendarVitalDates(
-        formBirthDate,
-        formDeathDate,
-        formBirthCalendar,
-        calendarDisplayMode,
-        formBirthPrecision
-      )
-    : null;
-  const previewPedestalPlace = formBirthPlace.trim();
-  const previewHasBio = Boolean(formBiography.trim());
-  const previewMediaCount = linkedMediaForPerson.length;
-  const previewHasPedestal = Boolean(
-    previewPedestalDate ||
-      previewPedestalPlace ||
-      previewMediaCount > 0 ||
-      previewHasBio
-  );
-  const showLivePlaquePreview =
-    mode === 'edit' ||
-    activeDetailPanel !== null ||
-    hasIdentityDetails ||
-    hasLifeDetails ||
-    hasLegacyDetails;
-
   const handleTogglePanel = (panel: StudioDetailPanelId) => {
     setActiveDetailPanel((prev) => (prev === panel ? null : panel));
   };
@@ -826,181 +752,6 @@ export const TreePersonStudioModal: React.FC<TreePersonStudioModalProps> = ({
                     />
                   </button>
                 </div>
-
-                {/* Live 3-Zone Luxury Plaque Preview (Appears smoothly in Edit mode or when details are expanded) */}
-                {showLivePlaquePreview && (
-                  <div
-                    data-testid="studio-live-plaque-preview"
-                    className="rounded-2xl bg-[#F5F1E8]/70 border border-[#D8C7B2]/25 px-4 py-3 flex flex-col items-center gap-2 animate-[studioPanelReveal_180ms_ease-out_both]"
-                  >
-                    <span className="text-[10px] font-display font-bold text-[#D97757]">
-                      معاينة البطاقة في الشجرة
-                    </span>
-                    <div
-                      className={`relative overflow-visible min-w-[184px] ${
-                        previewHasCombinedEpithetAndMore
-                          ? 'max-w-[248px]'
-                          : 'max-w-[232px]'
-                      } w-full rounded-2xl border-[1.5px] flex flex-col text-right shadow-xs ${
-                        previewCrownLabel ? 'mt-2' : ''
-                      } ${
-                        activeTreeTheme.isDarkSurface
-                          ? 'bg-[#1F1F1C] border-[#D8C7B2]/75'
-                          : 'bg-gradient-to-l from-[#F5F1E8] via-[#F5F1E8] to-[#F5F1E8] border-[#D97757]/80'
-                      }`}
-                    >
-                      {previewCrownLabel && (
-                        <div
-                          className={`absolute -top-2.5 left-1/2 -translate-x-1/2 z-20 inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border text-[9.5px] font-display font-bold leading-none whitespace-nowrap max-w-[184px] shadow-2xs ${
-                            activeTreeTheme.isDarkSurface
-                              ? 'bg-[#1F1F1C] border-[#D8C7B2]/75 text-[#D97757]'
-                              : 'bg-gradient-to-b from-[#F5F1E8] to-[#E8DED2] border-[#D97757]/65 text-[#D97757]'
-                          }`}
-                        >
-                          {previewPrestigeMeta && (
-                            <Award className="w-2.5 h-2.5 shrink-0 text-[#D97757]" />
-                          )}
-                          <span className="truncate">{previewCrownLabel}</span>
-                        </div>
-                      )}
-
-                      <div className="w-full flex items-center gap-3 px-3.5 py-2.5">
-                        <div
-                          className="w-11 h-11 rounded-full shrink-0 overflow-hidden flex items-center justify-center"
-                          style={{
-                            boxShadow: `0 0 0 1.5px ${activeTreeTheme.primaryHex}99`,
-                          }}
-                        >
-                          <HeritageNodeAvatar
-                            personRole={
-                              isRecordKeeperTarget
-                                ? 'client'
-                                : isDaughterRole
-                                ? 'daughter'
-                                : 'child'
-                            }
-                            gender={formGender}
-                            avatarStyle={avatarStyle}
-                            nodeOrigin="client_entered"
-                            customImageUrl={formPhotoUrl || undefined}
-                            preferRealPhoto={
-                              preferRealPhotos || Boolean(formPhotoUrl)
-                            }
-                            displayName={
-                              cleanPreviewFirst || (isFemale ? 'ك' : 'ف')
-                            }
-                            frameAccentHex={activeTreeTheme.primaryHex}
-                            size="md"
-                            className="!w-full !h-full !border-0"
-                          />
-                        </div>
-
-                        <div className="min-w-0 flex-1 flex flex-col justify-center gap-0.5">
-                          <div className="min-w-0 leading-tight truncate whitespace-nowrap">
-                            {previewHonorific && (
-                              <span
-                                className={`text-[12px] font-display font-medium opacity-85 ml-1 ${
-                                  activeTreeTheme.isDarkSurface
-                                    ? 'text-[#D97757]'
-                                    : 'text-[#D97757]'
-                                }`}
-                              >
-                                {previewHonorific}
-                              </span>
-                            )}
-                            <span
-                              className={`text-[16px] font-display font-bold leading-tight ${activeTreeTheme.nameText}`}
-                            >
-                              {cleanPreviewFirst || 'الاسم'}
-                            </span>
-                          </div>
-                          {previewSecondaryItems.length > 0 && (
-                            <div
-                              title={previewPersonalLine}
-                              className={`text-[11px] font-medium leading-tight truncate whitespace-nowrap ${activeTreeTheme.metaText}`}
-                            >
-                              {previewSecondaryItems.map((item, idx) => (
-                                <React.Fragment key={`${item.kind}-${idx}`}>
-                                  {idx > 0 && (
-                                    <span
-                                      aria-hidden="true"
-                                      className="mx-1 text-[#D97757]/80 font-bold"
-                                    >
-                                      ·
-                                    </span>
-                                  )}
-                                  <span
-                                    className={
-                                      item.kind === 'epithet'
-                                        ? activeTreeTheme.isDarkSurface
-                                          ? 'font-semibold text-[#D97757]'
-                                          : 'font-semibold text-[#D97757]'
-                                        : undefined
-                                    }
-                                  >
-                                    {item.text}
-                                  </span>
-                                </React.Fragment>
-                              ))}
-                            </div>
-                          )}
-                        </div>
-                      </div>
-
-                      {previewHasPedestal && (
-                        <div
-                          className={`w-full px-3 py-1.5 rounded-b-[inherit] border-t flex items-center justify-between gap-2 text-[10.5px] leading-none whitespace-nowrap ${
-                            activeTreeTheme.isDarkSurface
-                              ? 'bg-[#1F1F1C]/80 border-[#D8C7B2]/25 text-[#D97757]'
-                              : 'bg-[#E8DED2]/65 border-[#D8C7B2]/20 text-[#D97757]'
-                          }`}
-                        >
-                          <div className="flex items-center gap-1.5 min-w-0">
-                            {previewPedestalDate && (
-                              <span
-                                title={previewPedestalDate.alternateTooltip}
-                                className="inline-flex items-center gap-1 font-medium tabular-nums shrink-0"
-                              >
-                                <Calendar className="w-2.5 h-2.5 opacity-75 shrink-0" />
-                                <span>{previewPedestalDate.primaryText}</span>
-                              </span>
-                            )}
-                            {previewPedestalDate && previewPedestalPlace && (
-                              <span className="text-[#D97757]/80 font-bold shrink-0">
-                                ·
-                              </span>
-                            )}
-                            {previewPedestalPlace && (
-                              <span
-                                title={previewPedestalPlace}
-                                className="inline-flex items-center gap-0.5 min-w-0 font-medium"
-                              >
-                                <MapPin className="w-2.5 h-2.5 opacity-75 shrink-0" />
-                                <span className="max-w-[78px] truncate">
-                                  {previewPedestalPlace}
-                                </span>
-                              </span>
-                            )}
-                          </div>
-                          {(previewMediaCount > 0 || previewHasBio) && (
-                            <div className="flex items-center gap-1 shrink-0">
-                              {previewMediaCount > 0 && (
-                                <span className="inline-flex items-center gap-0.5 px-1.5 py-[1px] rounded-md text-[9.5px] font-display font-bold bg-[#F5F1E8] border border-[#D8C7B2]/50 text-[#D97757] tabular-nums">
-                                  📎 {previewMediaCount}
-                                </span>
-                              )}
-                              {previewHasBio && (
-                                <span className="inline-flex items-center justify-center w-[19px] h-[17px] rounded-md border bg-[#F5F1E8] border-[#D8C7B2]/45 text-[#D97757]">
-                                  <ScrollText className="w-2.5 h-2.5" />
-                                </span>
-                              )}
-                            </div>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                )}
 
                 {/* --------------------------------------------------------- */}
                 {/* EXPANDABLE PANEL 1: ✦ المكانة والأم                        */}
