@@ -166,7 +166,6 @@ export type RelativeRelationKind =
   | 'mother'
   | 'vertical_ancestor'
   | 'bridge_above_family'
-  | 'horizontal_branch_above_family'
   | 'spouse'
   | 'brother'
   | 'sister'
@@ -779,6 +778,8 @@ export const InteractiveFamilyTreeBuilder: React.FC<
 
       const updatedRelationLabel = node.isRecordKeeper
         ? 'أمين السجل'
+        : node.isBridgeAboveFamily
+        ? 'فرع عمودي (حلقة مفقودة نحو الجذر)'
         : node.isDirectSpineLineage && node.generationLevel >= 2
         ? getNextVerticalGrandfatherLabel(node.generationLevel)
         : node.relationToTargetLabel;
@@ -810,6 +811,40 @@ export const InteractiveFamilyTreeBuilder: React.FC<
     });
   };
 
+  /**
+   * Normalizes all bridge nodes between the entered family and the linked root into a strict
+   * single-column vertical chain (unique ascending positive bridgeTier 1..N, zero horizontal siblings).
+   */
+  const normalizeVerticalBridgeNodes = (
+    nodes: InteractiveTreePerson[]
+  ): InteractiveTreePerson[] => {
+    const indexedBridge = nodes
+      .map((node, index) => ({ node, index }))
+      .filter((entry) => Boolean(entry.node.isBridgeAboveFamily));
+    if (indexedBridge.length === 0) return nodes;
+
+    indexedBridge.sort((a, b) => {
+      const tierDiff = (a.node.bridgeTier ?? 1) - (b.node.bridgeTier ?? 1);
+      return tierDiff !== 0 ? tierDiff : a.index - b.index;
+    });
+
+    const normalizedTierById = new Map<string, number>();
+    indexedBridge.forEach((entry, idx) => {
+      normalizedTierById.set(entry.node.id, idx + 1);
+    });
+
+    return nodes.map((node) => {
+      if (!node.isBridgeAboveFamily) return node;
+      const verticalTier = normalizedTierById.get(node.id) ?? 1;
+      return {
+        ...node,
+        bridgeTier: verticalTier,
+        generationLevel: FIFTH_GRANDFATHER_LEVEL + 1 + verticalTier,
+        relationToTargetLabel: 'فرع عمودي (حلقة مفقودة نحو الجذر)',
+      };
+    });
+  };
+
   const [people, setPeople] = useState<InteractiveTreePerson[]>(() => {
     if (publicMirrorMode) {
       return publicMirrorMode.members;
@@ -820,8 +855,10 @@ export const InteractiveFamilyTreeBuilder: React.FC<
       result.familyName
     );
     return cached && cached.length > 0
-      ? ensureRegistrationAncestorsOnNodes(sanitizeHydratedTreeNodes(cached))
-          .nodes
+      ? normalizeVerticalBridgeNodes(
+          ensureRegistrationAncestorsOnNodes(sanitizeHydratedTreeNodes(cached))
+            .nodes
+        )
       : buildInitialTree();
   });
 
@@ -939,13 +976,23 @@ export const InteractiveFamilyTreeBuilder: React.FC<
                 : node
           );
           const {
-            nodes: hydratedNodes,
+            nodes: hydratedWithAncestors,
             changed: backfilledRegistrationAncestors,
           } = ensureRegistrationAncestorsOnNodes(cleanedNodes);
+          const hydratedNodes = normalizeVerticalBridgeNodes(
+            hydratedWithAncestors
+          );
+          const normalizedAnyBridge = hydratedNodes.some(
+            (n, i) =>
+              n.isBridgeAboveFamily &&
+              (n.bridgeTier !== hydratedWithAncestors[i]?.bridgeTier ||
+                n.relationToTargetLabel !==
+                  hydratedWithAncestors[i]?.relationToTargetLabel)
+          );
           skipNextAutoSaveRef.current = true;
           setPeople(hydratedNodes);
           isTreeHydratedRef.current = true;
-          if (backfilledRegistrationAncestors) {
+          if (backfilledRegistrationAncestors || normalizedAnyBridge) {
             const wrote = await saveUserFamilyTreeToFirebase(
               userId || '',
               result.familyName,
@@ -2569,7 +2616,7 @@ export const InteractiveFamilyTreeBuilder: React.FC<
   };
 
   const openAddBridgeAboveFamilyModal = (
-    relationKind: 'bridge_above_family' | 'horizontal_branch_above_family',
+    relationKind: 'bridge_above_family',
     targetBridgeTier: number
   ) => {
     setRadialTargetNodeId(null);
@@ -2710,20 +2757,13 @@ export const InteractiveFamilyTreeBuilder: React.FC<
 
     if (
       modalConfig.mode === 'add' &&
-      (modalConfig.relationKind === 'bridge_above_family' ||
-        modalConfig.relationKind === 'horizontal_branch_above_family')
+      modalConfig.relationKind === 'bridge_above_family'
     ) {
       const cleanFam = cleanNaturalSpineName(result.familyName);
       return {
-        title:
-          modalConfig.relationKind === 'horizontal_branch_above_family'
-            ? `إضافة فرع أفقي فوق (${cleanFam}) وحتى الجذر`
-            : `إضافة عقدة فوق العائلة (${cleanFam}) نحو الجذر`,
-        bindingHeadline:
-          modalConfig.relationKind === 'horizontal_branch_above_family'
-            ? `إضافة فرع أفقي فوق (${cleanFam})`
-            : `إضافة حلقة ربط فوق (${cleanFam}) نحو الجذر`,
-        subtitle: `نطاق الوصل بين العائلة والجذر · شجرة عائلة ${result.familyName}`,
+        title: `إضافة فرع عمودي (حلقة مفقودة) بين (${cleanFam}) والجذر`,
+        bindingHeadline: `إضافة فرع عمودي كحلقة ربط بين (${cleanFam}) والجذر`,
+        subtitle: `نطاق الوصل العمودي بين العائلة والجذر · شجرة عائلة ${result.familyName}`,
         isSpouseRole: false,
         isAnySpouseRole: false,
         isDaughterRole: false,
@@ -2795,8 +2835,7 @@ export const InteractiveFamilyTreeBuilder: React.FC<
       father: `إضافة (${nextUpwardLabel}) لـ: ${target.firstName}`,
       mother: `إضافة الأم الكريمة لـ: ${target.firstName}`,
       vertical_ancestor: `إضافة حلقة عمودية نحو الجذر (${nextUpwardLabel})`,
-      bridge_above_family: `إضافة عقدة فوق العائلة نحو الجذر`,
-      horizontal_branch_above_family: `إضافة فرع أفقي فوق العائلة وحتى الجذر`,
+      bridge_above_family: `إضافة فرع عمودي (حلقة مفقودة) بين العائلة والجذر`,
       spouse:
         target.gender === 'male'
           ? `إضافة زوجة مقترنة بـ: ${target.firstName}`
@@ -3160,8 +3199,7 @@ export const InteractiveFamilyTreeBuilder: React.FC<
     const rel = modalConfig.relationKind;
     if (!rel) return;
 
-    const isAddingBridgeAboveFamily =
-      rel === 'bridge_above_family' || rel === 'horizontal_branch_above_family';
+    const isAddingBridgeAboveFamily = rel === 'bridge_above_family';
 
     const target = isAddingBridgeAboveFamily
       ? undefined
@@ -3254,13 +3292,16 @@ export const InteractiveFamilyTreeBuilder: React.FC<
     let inlineMotherFatherId: string | undefined;
 
     if (isAddingBridgeAboveFamily) {
-      const assignedTier = Math.max(0, modalConfig.bridgeTier ?? 1);
+      const existingBridgeCount = people.filter(
+        (p) => p.isBridgeAboveFamily
+      ).length;
+      const assignedTier = Math.max(
+        1,
+        modalConfig.bridgeTier ?? existingBridgeCount + 1
+      );
       nextGenLevel = FIFTH_GRANDFATHER_LEVEL + 1 + assignedTier;
       isDirectSpineLineage = false;
-      relationLabel =
-        rel === 'horizontal_branch_above_family'
-          ? 'فرع أفقي فوق العائلة نحو الجذر'
-          : 'حلقة ربط فوق العائلة نحو الجذر';
+      relationLabel = 'فرع عمودي (حلقة مفقودة نحو الجذر)';
       assignedMotherId = undefined;
       assignedSpouseIds = [];
     } else if (target && (rel === 'father' || rel === 'vertical_ancestor')) {
@@ -3386,7 +3427,7 @@ export const InteractiveFamilyTreeBuilder: React.FC<
       isDirectSpineLineage,
       isBridgeAboveFamily: isAddingBridgeAboveFamily || undefined,
       bridgeTier: isAddingBridgeAboveFamily
-        ? Math.max(0, modalConfig.bridgeTier ?? 1)
+        ? Math.max(1, modalConfig.bridgeTier ?? 1)
         : undefined,
       relationToTargetLabel: relationLabel,
       fatherId: assignedFatherId,
@@ -3605,6 +3646,16 @@ export const InteractiveFamilyTreeBuilder: React.FC<
         setFormMotherId(createdInlineMother.id);
       } else if (formMotherId === NEW_MOTHER_SENTINEL) {
         setFormMotherId('');
+      }
+      if (isAddingBridgeAboveFamily) {
+        setModalConfig((prev) =>
+          prev
+            ? {
+                ...prev,
+                bridgeTier: Math.max(1, prev.bridgeTier ?? 1) + 1,
+              }
+            : null
+        );
       }
       setQuickAddSuccessNotice(
         `تمت إضافة «${cleanFirst}» بنجاح ✓ — أدخل الاسم التالي مباشرة`
@@ -4065,78 +4116,20 @@ export const InteractiveFamilyTreeBuilder: React.FC<
                 data-testid="direct-family-plus-btn"
                 onClick={(e) => {
                   e.stopPropagation();
-                  setRadialTargetNodeId((cur) =>
-                    cur === DIRECT_FAMILY_VAULT_NODE_ID
-                      ? null
-                      : DIRECT_FAMILY_VAULT_NODE_ID
+                  openAddBridgeAboveFamilyModal(
+                    'bridge_above_family',
+                    nextBridgeTier
                   );
                 }}
-                title="إضافة جد أو فرع"
-                aria-label="إضافة جد أو فرع للعائلة"
-                className={`w-[22px] h-[22px] rounded-full flex items-center justify-center font-bold shadow-xs border-[1.5px] border-[#F5F1E8] transition-all cursor-pointer ${
-                  isDirectFamilyMenuOpen
-                    ? 'bg-[#D97757] text-[#F5F1E8] scale-110 ring-2 ring-[#D8C7B2]'
-                    : `${activeTreeTheme.plusBtn} hover:scale-110`
-                }`}
+                title="إضافة فرع عمودي كحلقة مفقودة بين العائلة والجذر"
+                aria-label="إضافة فرع عمودي كحلقة مفقودة بين العائلة والجذر"
+                className={`w-[22px] h-[22px] rounded-full flex items-center justify-center font-bold shadow-xs border-[1.5px] border-[#F5F1E8] transition-all cursor-pointer ${activeTreeTheme.plusBtn} hover:scale-110`}
               >
-                {isDirectFamilyMenuOpen ? (
-                  <X className="w-2.5 h-2.5" />
-                ) : (
-                  <Plus className="w-3 h-3" />
-                )}
+                <Plus className="w-3 h-3" />
               </button>
             </div>
           }
         />
-
-        {/* 2-Option Popover for Direct Family Node: إضافة جد | إضافة فرع (Warm Ivory Brand Palette) */}
-        {isDirectFamilyMenuOpen && (
-          <div
-            data-testid="direct-family-radial-menu"
-            className="mt-4 rounded-2xl bg-[#FAF7F2] text-[#1F1F1C] p-3.5 shadow-xl border border-[#D8C7B2] space-y-2.5 relative z-50 w-[240px]"
-          >
-            <div className="flex items-center justify-between border-b border-[#D8C7B2] pb-1.5">
-              <span className="text-xs font-display font-bold text-[#D97757]">
-                {cleanNaturalSpineName(result.familyName)}
-              </span>
-              <button
-                type="button"
-                onClick={() => setRadialTargetNodeId(null)}
-                className="px-1.5 py-0.5 rounded-md bg-[#E8DED2] hover:bg-[#D8C7B2] text-[10px] font-bold text-[#1F1F1C] cursor-pointer"
-              >
-                ✕
-              </button>
-            </div>
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                data-testid="direct-family-add-ancestor-option"
-                onClick={() =>
-                  openAddBridgeAboveFamilyModal(
-                    'bridge_above_family',
-                    nextBridgeTier
-                  )
-                }
-                className="py-2 px-2.5 rounded-xl bg-[#D8755B] hover:bg-[#c5644b] text-white text-xs font-display font-bold text-center cursor-pointer transition-colors"
-              >
-                + إضافة جد
-              </button>
-              <button
-                type="button"
-                data-testid="direct-family-add-branch-option"
-                onClick={() =>
-                  openAddBridgeAboveFamilyModal(
-                    'horizontal_branch_above_family',
-                    0
-                  )
-                }
-                className="py-2 px-2.5 rounded-xl bg-[#A97B2A] hover:bg-[#8E6520] text-[#FFFDF9] text-xs font-display font-bold text-center cursor-pointer transition-colors"
-              >
-                + إضافة فرع
-              </button>
-            </div>
-          </div>
-        )}
       </div>
     );
   };
@@ -4350,23 +4343,19 @@ export const InteractiveFamilyTreeBuilder: React.FC<
     const lowestRenderedUpperEntry =
       topToBottomEntries[topToBottomEntries.length - 1];
 
-    const bridgeNodesAboveFamily = people.filter((p) => p.isBridgeAboveFamily);
-    const horizontalBesideFamily = bridgeNodesAboveFamily.filter(
-      (p) => (p.bridgeTier ?? 1) === 0
-    );
-    const upperBridgeTiersMap = new Map<number, InteractiveTreePerson[]>();
-    let maxUpperBridgeTier = 0;
-    for (const bn of bridgeNodesAboveFamily) {
-      const t = bn.bridgeTier ?? 1;
-      if (t >= 1) {
-        if (t > maxUpperBridgeTier) maxUpperBridgeTier = t;
-        const arr = upperBridgeTiersMap.get(t) || [];
-        arr.push(bn);
-        upperBridgeTiersMap.set(t, arr);
-      }
-    }
-    const descendingBridgeTiers = Array.from(upperBridgeTiersMap.keys()).sort(
-      (a, b) => b - a
+    // Strictly single-column vertical chain of missing links between the entered family and the linked root
+    const verticalBridgeChainTopToBottom = people
+      .map((node, index) => ({ node, index }))
+      .filter((entry) => Boolean(entry.node.isBridgeAboveFamily))
+      .sort((a, b) => {
+        const tierDiff = (a.node.bridgeTier ?? 1) - (b.node.bridgeTier ?? 1);
+        return tierDiff !== 0 ? tierDiff : a.index - b.index;
+      })
+      .map((entry) => entry.node)
+      .reverse();
+    const maxUpperBridgeTier = verticalBridgeChainTopToBottom.reduce(
+      (max, bn) => Math.max(max, bn.bridgeTier ?? 1),
+      verticalBridgeChainTopToBottom.length
     );
 
     return (
@@ -4455,65 +4444,52 @@ export const InteractiveFamilyTreeBuilder: React.FC<
 
         {/* ================================================================ */}
         {/* ZONE ABOVE DIRECT FAMILY UP TO ROOT (`فوق العائلة المباشرة وحتى الجذر`) */}
-        {/* Supports horizontal sibling/branch addition & upward links        */}
+        {/* Strictly vertical chain of missing-link branches (Zero horizontal branching) */}
         {/* ================================================================ */}
-        {descendingBridgeTiers.map((tierNum) => {
-          const tierNodes = upperBridgeTiersMap.get(tierNum) || [];
-          return (
-            <React.Fragment key={`bridge-tier-${tierNum}`}>
-              <div className="w-full flex flex-col items-center my-1">
-                <div className="flex flex-wrap items-center justify-center gap-4">
-                  {tierNodes.map((bNode) => renderPersonCard(bNode))}
-                  <button
-                    type="button"
-                    onClick={() =>
-                      openAddBridgeAboveFamilyModal(
-                        'horizontal_branch_above_family',
-                        tierNum
-                      )
-                    }
-                    className="px-3.5 py-2.5 rounded-2xl bg-[#FFFDF9] hover:bg-white border-2 border-dashed border-[#C59B43]/65 hover:border-[#A97B2A] text-xs font-display font-extrabold text-[#8A5A1E] hover:text-[#6E4514] shadow-2xs transition-all cursor-pointer inline-flex items-center gap-1.5"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>إضافة فرع أفقي</span>
-                  </button>
-                </div>
-              </div>
-              {renderSemanticSpineConnectorBadge({
-                upperKind: 'person',
-                lowerKind: 'family',
-              })}
-            </React.Fragment>
-          );
-        })}
+        {canAddInCurrentMode && (
+          <>
+            <div
+              data-testid="above-direct-family-add-bar"
+              className="my-1.5 flex items-center justify-center relative z-20"
+            >
+              <button
+                type="button"
+                data-testid="add-above-family-upward-btn"
+                onClick={() =>
+                  openAddBridgeAboveFamilyModal(
+                    'bridge_above_family',
+                    maxUpperBridgeTier + 1
+                  )
+                }
+                title="إضافة فرع عمودي كحلقة مفقودة بين اسم العائلة والجذر الموثق"
+                className="px-4 py-2 rounded-2xl bg-[#FFFDF9] hover:bg-white border border-dashed border-[#C59B43]/80 text-xs font-display font-extrabold text-[#7A4E1A] hover:text-[#5E3A0F] shadow-2xs transition-all cursor-pointer inline-flex items-center gap-1.5"
+              >
+                <Plus className="w-3.5 h-3.5 text-[#C59B43]" />
+                <span>إضافة فرع عمودي</span>
+              </button>
+            </div>
+            <div className="w-[1.5px] h-3.5 bg-[#C59B43]/45 my-0.5" />
+          </>
+        )}
 
-        {/* Single Clean Add Ancestor Button Directly Above `بيت النسب المباشر` */}
-        <div
-          data-testid="above-direct-family-add-bar"
-          className="my-1.5 flex items-center justify-center relative z-20"
-        >
-          <button
-            type="button"
-            data-testid="add-above-family-upward-btn"
-            onClick={() =>
-              openAddBridgeAboveFamilyModal(
-                'bridge_above_family',
-                maxUpperBridgeTier + 1
-              )
-            }
-            className="px-4 py-2 rounded-2xl bg-[#FFFDF9] hover:bg-white border border-dashed border-[#C59B43]/80 text-xs font-display font-extrabold text-[#7A4E1A] hover:text-[#5E3A0F] shadow-2xs transition-all cursor-pointer inline-flex items-center gap-1.5"
-          >
-            <Plus className="w-3.5 h-3.5 text-[#C59B43]" />
-            <span>إضافة جد</span>
-          </button>
-        </div>
+        {verticalBridgeChainTopToBottom.map((bNode, bIdx) => (
+          <React.Fragment key={`vertical-bridge-${bNode.id}`}>
+            <div className="w-full flex flex-col items-center my-0.5">
+              {renderPersonCard(bNode)}
+            </div>
+            {renderSemanticSpineConnectorBadge({
+              upperKind: 'person',
+              lowerKind:
+                bIdx === verticalBridgeChainTopToBottom.length - 1
+                  ? 'family'
+                  : 'person',
+            })}
+          </React.Fragment>
+        ))}
 
-        <div className="w-[1.5px] h-3.5 bg-[#C59B43]/45 my-0.5" />
-
-        {/* Base of Natural Lineage Spine: Direct Family Station Node + Optional Horizontal Sibling Branches */}
-        <div className="w-full flex flex-wrap items-start justify-center gap-4">
+        {/* Base of Natural Lineage Spine: Direct Family Station Node (Strictly Single Vertical Anchor) */}
+        <div className="w-full flex items-center justify-center">
           {renderFamilyStationCard(maxUpperBridgeTier + 1)}
-          {horizontalBesideFamily.map((hNode) => renderPersonCard(hNode))}
         </div>
 
         {/* Semantic Connector from Direct Family Station Node down to Topmost Contemporary Ancestor */}
@@ -8271,10 +8247,9 @@ export const InteractiveFamilyTreeBuilder: React.FC<
           (editingPerson &&
             !editingPerson.isBridgeAboveFamily &&
             editingPerson.generationLevel > FIFTH_GRANDFATHER_LEVEL) ||
+            (editingPerson && editingPerson.isBridgeAboveFamily) ||
             (modalConfig.mode === 'add' &&
               (modalConfig.relationKind === 'bridge_above_family' ||
-                modalConfig.relationKind ===
-                  'horizontal_branch_above_family' ||
                 (modalConfig.relationKind === 'vertical_ancestor' &&
                   (targetForAdd?.generationLevel ?? 0) >=
                     FIFTH_GRANDFATHER_LEVEL)))
@@ -8302,10 +8277,6 @@ export const InteractiveFamilyTreeBuilder: React.FC<
             bindingHeadline={modalMeta.bindingHeadline}
             familyName={result.familyName}
             isVerticalOnlyModal={isVerticalOnlyModal}
-            isHorizontalBridgeAboveFamily={
-              modalConfig.mode === 'add' &&
-              modalConfig.relationKind === 'horizontal_branch_above_family'
-            }
             isSpouseRole={modalMeta.isSpouseRole}
             isAnySpouseRole={modalMeta.isAnySpouseRole}
             isDaughterRole={modalMeta.isDaughterRole}
@@ -8458,7 +8429,6 @@ export const InteractiveFamilyTreeBuilder: React.FC<
                     'sister',
                     'spouse',
                     'bridge_above_family',
-                    'horizontal_branch_above_family',
                   ].includes(modalConfig.relationKind)
               )
             }

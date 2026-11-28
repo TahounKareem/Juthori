@@ -67,6 +67,7 @@ import {
   CircleJoinRequestDoc,
   fetchUserReferralDashboard,
   subscribeToOwnerPendingJoinRequests,
+  upsertOwnMemberDiscoveryCard,
 } from '../services/priority4Service';
 import { SocialJoinRequestsList } from './CircleJoinRequestsPanel';
 import {
@@ -833,6 +834,54 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({
             accountType !== AccountLegalType.RecordKeeper
           ) {
             onUpgradeAccountToRecordKeeper();
+          }
+          const discoveryFullName = [
+            profile.firstName || result.clientName,
+            profile.fatherName && profile.fatherName !== '—'
+              ? profile.fatherName
+              : result.fatherName && result.fatherName !== '—'
+              ? result.fatherName
+              : '',
+            profile.familyName || result.familyName,
+          ]
+            .filter(Boolean)
+            .join(' ')
+            .trim();
+          const discoveryFamily = (
+            profile.familyName ||
+            result.familyName ||
+            ''
+          ).trim();
+          if (discoveryFullName && discoveryFamily) {
+            upsertOwnMemberDiscoveryCard({
+              userId: resolvedCustomerUid,
+              fullName: discoveryFullName,
+              firstName: profile.firstName || result.clientName,
+              fatherName:
+                profile.fatherName && profile.fatherName !== '—'
+                  ? profile.fatherName
+                  : result.fatherName && result.fatherName !== '—'
+                  ? result.fatherName
+                  : undefined,
+              grandfatherName:
+                profile.grandfatherName && profile.grandfatherName !== '—'
+                  ? profile.grandfatherName
+                  : result.grandfatherName && result.grandfatherName !== '—'
+                  ? result.grandfatherName
+                  : undefined,
+              familyName: discoveryFamily,
+              tribeName: profile.tribeName || result.rootTribeName,
+              familyBranch: profile.familyBranch || result.rootBranchName,
+              originCountry: profile.originCountry || result.originCountry,
+              originRegion: profile.originRegion || result.originRegion,
+              residenceCity:
+                profile.residenceCity ||
+                profile.originRegion ||
+                result.originRegion,
+              avatarUrl: profile.avatarUrl || undefined,
+              publishedSiteSlug: profile.publishedSiteSlug || undefined,
+              isVerifiedMember: isPaidAnnual || isPaidBasicRoot,
+            }).catch(() => {});
           }
 
           if (profile.freeLeadRadarSignal) {

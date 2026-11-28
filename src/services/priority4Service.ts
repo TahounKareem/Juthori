@@ -5516,171 +5516,9 @@ export async function upsertOwnMemberDiscoveryCard(params: {
   ).catch(() => {});
 }
 
-function buildFamilyTailoredDiscoveryDirectory(params: {
-  familyName: string;
-  tribeName?: string;
-  familyBranch?: string;
-  originCountry?: string;
-  originRegion?: string;
-  fatherName?: string;
-  grandfatherName?: string;
-}): PlatformDiscoveryMember[] {
-  const family = (params.familyName || 'العائلة').trim();
-  const cleanFamilyRoot = family.replace(/^عائلة\s+/u, '').trim() || 'الرشيد';
-  const tribe = (params.tribeName || '').trim() || 'قبيلة ' + cleanFamilyRoot;
-  const branch = (params.familyBranch || '').trim() || `فرع ${cleanFamilyRoot}`;
-  const country = (params.originCountry || '').trim() || 'المملكة العربية السعودية';
-  const region = (params.originRegion || '').trim() || 'نجد';
-  const father = (params.fatherName || '').trim();
-  const grandfather = (params.grandfatherName || '').trim();
-  const nowIso = new Date().toISOString();
-
-  const cityByCountry: Record<string, string[]> = {
-    'المملكة العربية السعودية': ['الرياض', 'جدة', 'الدمام', 'بريدة', 'أبها'],
-    السعودية: ['الرياض', 'جدة', 'الخبر', 'القصيم', 'مكة المكرمة'],
-    مصر: ['القاهرة', 'الإسكندرية', 'المنصورة', 'أسيوط', 'طنطا'],
-    الأردن: ['عمّان', 'إربد', 'السلط', 'الكرك', 'العقبة'],
-    العراق: ['بغداد', 'البصرة', 'الموصل', 'النجف', 'أربيل'],
-    الكويت: ['مدينة الكويت', 'حولي', 'السالمية', 'الجهراء', 'الأحمدي'],
-    الإمارات: ['أبوظبي', 'دبي', 'الشارقة', 'العين', 'رأس الخيمة'],
-    قطر: ['الدوحة', 'الوكرة', 'الخور', 'الريان', 'الشمال'],
-    البحرين: ['المنامة', 'المحرق', 'الرفاع', 'مدينة عيسى', 'عالي'],
-    عمان: ['مسقط', 'صلالة', 'نزوى', 'صحار', 'صور'],
-    سوريا: ['دمشق', 'حلب', 'حمص', 'حماة', 'اللاذقية'],
-    لبنان: ['بيروت', 'طرابلس', 'صيدا', 'زحلة', 'جبيل'],
-    فلسطين: ['القدس', 'نابلس', 'الخليل', 'رام الله', 'حيفا'],
-    المغرب: ['الرباط', 'الدار البيضاء', 'فاس', 'مراكش', 'طنجة'],
-    اليمن: ['صنعاء', 'عدن', 'تعز', 'المكلا', 'إب'],
-  };
-
-  const cities =
-    cityByCountry[country] ||
-    Object.entries(cityByCountry).find(([k]) => country.includes(k))?.[1] || [
-      region || 'الرياض',
-      'جدة',
-      'دبي',
-      'عمّان',
-      'القاهرة',
-    ];
-
-  const basePatronym = grandfather || father || 'عبدالله';
-
-  const curatedSeeds: Array<{
-    id: string;
-    firstName: string;
-    fatherName: string;
-    grandfatherName: string;
-    familyName: string;
-    tribeName: string;
-    familyBranch: string;
-    originCountry: string;
-    originRegion: string;
-    residenceCity: string;
-    publishedSiteSlug?: string;
-    isVerifiedMember: boolean;
-  }> = [
-    {
-      id: `disc_seed_${normalizeArabicDiscoveryText(cleanFamilyRoot).slice(0, 12)}_1`,
-      firstName: 'سلطان',
-      fatherName: 'فهد',
-      grandfatherName: basePatronym,
-      familyName: cleanFamilyRoot,
-      tribeName: tribe,
-      familyBranch: branch,
-      originCountry: country,
-      originRegion: region,
-      residenceCity: cities[0] || region,
-      publishedSiteSlug: undefined,
-      isVerifiedMember: true,
-    },
-    {
-      id: `disc_seed_${normalizeArabicDiscoveryText(cleanFamilyRoot).slice(0, 12)}_2`,
-      firstName: 'نورة',
-      fatherName: 'عبدالرحمن',
-      grandfatherName: basePatronym,
-      familyName: cleanFamilyRoot,
-      tribeName: tribe,
-      familyBranch: branch,
-      originCountry: country,
-      originRegion: region,
-      residenceCity: cities[1] || cities[0] || region,
-      isVerifiedMember: true,
-    },
-    {
-      id: `disc_seed_${normalizeArabicDiscoveryText(cleanFamilyRoot).slice(0, 12)}_3`,
-      firstName: 'فيصل',
-      fatherName: 'محمد',
-      grandfatherName: 'ناصر',
-      familyName: cleanFamilyRoot,
-      tribeName: tribe,
-      familyBranch: `ذرية ${basePatronym}`,
-      originCountry: country,
-      originRegion: region,
-      residenceCity: cities[2] || cities[0] || region,
-      isVerifiedMember: true,
-    },
-    {
-      id: `disc_seed_${normalizeArabicDiscoveryText(cleanFamilyRoot).slice(0, 12)}_4`,
-      firstName: 'سارة',
-      fatherName: 'خالد',
-      grandfatherName: 'إبراهيم',
-      familyName: cleanFamilyRoot,
-      tribeName: tribe,
-      familyBranch: branch,
-      originCountry: country,
-      originRegion: region,
-      residenceCity: cities[0] || region,
-      isVerifiedMember: true,
-    },
-    {
-      id: `disc_seed_${normalizeArabicDiscoveryText(cleanFamilyRoot).slice(0, 12)}_5`,
-      firstName: 'بندر',
-      fatherName: 'سعود',
-      grandfatherName: 'تركي',
-      familyName: cleanFamilyRoot,
-      tribeName: tribe,
-      familyBranch: `آل ${cleanFamilyRoot} — فرع ${region}`,
-      originCountry: country,
-      originRegion: region,
-      residenceCity: cities[3] || cities[1] || region,
-      isVerifiedMember: true,
-    },
-    {
-      id: `disc_seed_${normalizeArabicDiscoveryText(cleanFamilyRoot).slice(0, 12)}_6`,
-      firstName: 'طارق',
-      fatherName: 'سليمان',
-      grandfatherName: 'حمد',
-      familyName: cleanFamilyRoot,
-      tribeName: tribe,
-      familyBranch: branch,
-      originCountry: country,
-      originRegion: region,
-      residenceCity: cities[4] || cities[0] || region,
-      isVerifiedMember: true,
-    },
-  ];
-
-  return curatedSeeds.map((seed) => ({
-    userId: seed.id,
-    fullName: `${seed.firstName} بن ${seed.fatherName} ${seed.familyName}`.replace(
-      /^نورة بن /u,
-      'نورة بنت '
-    ).replace(/^سارة بن /u, 'سارة بنت '),
-    firstName: seed.firstName,
-    fatherName: seed.fatherName,
-    grandfatherName: seed.grandfatherName,
-    familyName: seed.familyName,
-    tribeName: seed.tribeName,
-    familyBranch: seed.familyBranch,
-    originCountry: seed.originCountry,
-    originRegion: seed.originRegion,
-    residenceCity: seed.residenceCity,
-    publishedSiteSlug: seed.publishedSiteSlug,
-    isDiscoverable: true,
-    isVerifiedMember: seed.isVerifiedMember,
-    updatedAt: nowIso,
-    isDirectorySeeded: true,
-  }));
+interface ScoredDiscoveryResult {
+  candidate: RecommendedRelativeCandidate;
+  hasGenuineKinshipSignal: boolean;
 }
 
 function scoreAndRankDiscoveryMember(
@@ -5694,26 +5532,29 @@ function scoreAndRankDiscoveryMember(
     fatherName?: string;
     grandfatherName?: string;
     contemporaryTreeNames?: string[];
-    existingCircleMembersCount: number;
+    existingCircleMembers: KinshipCircleMember[];
   }
-): RecommendedRelativeCandidate {
+): ScoredDiscoveryResult {
   let score = 0;
   const reasons: string[] = [];
   let suggestedKinshipAr = 'ابن عم';
 
   const familyMatch = tokensOverlapArabic(candidate.familyName, ctx.familyName);
-  const tribeMatch = tokensOverlapArabic(candidate.tribeName, ctx.tribeName);
-  const branchMatch = tokensOverlapArabic(
-    candidate.familyBranch,
-    ctx.familyBranch
-  );
-  const regionMatch = tokensOverlapArabic(
-    candidate.originRegion,
-    ctx.originRegion
-  );
-  const countryMatch = tokensOverlapArabic(
-    candidate.originCountry,
-    ctx.originCountry
+  const tribeMatch =
+    Boolean(ctx.tribeName?.trim()) &&
+    tokensOverlapArabic(candidate.tribeName, ctx.tribeName);
+  const branchMatch =
+    Boolean(ctx.familyBranch?.trim()) &&
+    tokensOverlapArabic(candidate.familyBranch, ctx.familyBranch);
+  const regionMatch =
+    Boolean(ctx.originRegion?.trim()) &&
+    tokensOverlapArabic(candidate.originRegion, ctx.originRegion);
+  const countryMatch =
+    Boolean(ctx.originCountry?.trim()) &&
+    tokensOverlapArabic(candidate.originCountry, ctx.originCountry);
+
+  const hasGenuineKinshipSignal = Boolean(
+    familyMatch || branchMatch || tribeMatch
   );
 
   const isFemaleCandidate = /^(نورة|سارة|مها|ريم|هند|العنود|لطيفة|منيرة|فاطمة|عائشة|مريم|زينب|دانة|لين|شهد)/u.test(
@@ -5722,8 +5563,10 @@ function scoreAndRankDiscoveryMember(
 
   if (familyMatch) {
     score += 50;
-    if (regionMatch) {
-      reasons.push(`يتقاطع معك في لقب عائلة ${ctx.familyName} وموطن ${ctx.originRegion}`);
+    if (regionMatch && ctx.originRegion) {
+      reasons.push(
+        `يتقاطع معك في لقب عائلة ${ctx.familyName} وموطن ${ctx.originRegion}`
+      );
     } else {
       reasons.push(`يتقاطع معك في لقب عائلة ${ctx.familyName}`);
     }
@@ -5735,12 +5578,12 @@ function scoreAndRankDiscoveryMember(
     score += 28;
     reasons.push(`مشترك في ${ctx.tribeName}`);
   }
-  if (regionMatch && !familyMatch && ctx.originRegion) {
-    score += 20;
+  if (regionMatch && hasGenuineKinshipSignal && !familyMatch && ctx.originRegion) {
+    score += 12;
     reasons.push(`من نفس الموطن التاريخي (${ctx.originRegion})`);
   }
-  if (countryMatch) {
-    score += 12;
+  if (countryMatch && hasGenuineKinshipSignal) {
+    score += 8;
   }
 
   const normalizedGrandfather = normalizeArabicDiscoveryText(ctx.grandfatherName);
@@ -5756,7 +5599,7 @@ function scoreAndRankDiscoveryMember(
     normalizedFather === candidateFather &&
     familyMatch
   ) {
-    score += 24;
+    score += 28;
     suggestedKinshipAr = isFemaleCandidate ? 'شقيقة' : 'شقيق';
     reasons.unshift('يتقاطع معك في اسم الأب ولقب العائلة');
   } else if (
@@ -5765,7 +5608,7 @@ function scoreAndRankDiscoveryMember(
     normalizedGrandfather === candidateGrandfather &&
     familyMatch
   ) {
-    score += 20;
+    score += 24;
     suggestedKinshipAr = isFemaleCandidate ? 'ابنة عم' : 'ابن عم';
     reasons.unshift(`يتقاطع معك في اسم الجد (${ctx.grandfatherName})`);
   } else if (isFemaleCandidate) {
@@ -5784,37 +5627,39 @@ function scoreAndRankDiscoveryMember(
     }
   }
 
-  if (candidate.publishedSiteSlug) {
+  if (candidate.publishedSiteSlug && hasGenuineKinshipSignal) {
     score += 10;
     reasons.push('يمتلك ديواناً عائلياً منشوراً على جذوري');
   }
 
-  const baseMutual = Math.max(
-    1,
-    Math.min(
-      9,
-      (ctx.existingCircleMembersCount > 0 ? 1 : 0) +
-        (familyMatch ? 2 : 0) +
-        (regionMatch ? 1 : 0) +
-        (candidate.userId.length % 3)
-    )
-  );
+  // Strictly real count: only count actual active members in the user's circle who share the same branch/family
+  const realMutualCount = (ctx.existingCircleMembers || []).filter((m) => {
+    if (m.status !== 'ACTIVE') return false;
+    if (m.claimedByUid && m.claimedByUid === candidate.userId) return false;
+    if (candidate.familyBranch && m.familyBranch) {
+      return tokensOverlapArabic(candidate.familyBranch, m.familyBranch);
+    }
+    return false;
+  }).length;
 
   if (reasons.length === 0) {
     reasons.push(
       candidate.originCountry
-        ? `عضو موثق في جذوري · ${candidate.originCountry}`
-        : 'عضو موثق على منصة جذوري'
+        ? `عضو مسجّل في جذوري · ${candidate.originCountry}`
+        : 'عضو مسجّل على منصة جذوري'
     );
   }
 
   return {
-    ...candidate,
-    matchScore: score,
-    matchReasonsAr: reasons,
-    primaryReasonAr: reasons[0],
-    suggestedKinshipAr,
-    mutualRelativesCount: baseMutual,
+    candidate: {
+      ...candidate,
+      matchScore: score,
+      matchReasonsAr: reasons,
+      primaryReasonAr: reasons[0],
+      suggestedKinshipAr,
+      mutualRelativesCount: realMutualCount,
+    },
+    hasGenuineKinshipSignal,
   };
 }
 
@@ -5847,7 +5692,7 @@ export async function fetchAndRankPlatformRelatives(params: {
 
   const liveMap = new Map<string, PlatformDiscoveryMember>();
 
-  // 1. Query real Zero-PII `/member_discovery_directory` from Firestore
+  // 1. Query real Zero-PII `/member_discovery_directory` from Firestore (ZERO synthetic/mock profiles)
   const isSignedIn = Boolean(auth.currentUser || mirrorAuth.currentUser);
   if (isSignedIn) {
     const targetDb = auth.currentUser ? db : mirrorDb;
@@ -5865,7 +5710,7 @@ export async function fetchAndRankPlatformRelatives(params: {
       snap.forEach((docSnap) => {
         const d = docSnap.data() as Partial<PlatformDiscoveryMember>;
         const uid = d.userId || docSnap.id;
-        if (!uid || !d.fullName) return;
+        if (!uid || !d.fullName || uid.startsWith('disc_seed_')) return;
         liveMap.set(uid, {
           userId: uid,
           fullName: d.fullName,
@@ -5887,10 +5732,10 @@ export async function fetchAndRankPlatformRelatives(params: {
         });
       });
     } catch {
-      // Graceful fallback when directory is still empty or offline
+      // Directory empty or temporarily unreachable — never fabricate fake profiles
     }
 
-    // 2. Enrich from published `public_sites` owners (publicly readable metadata)
+    // 2. Enrich from genuinely published `public_sites` owners (publicly readable metadata)
     try {
       const sitesSnap = await fastTimeout(
         getDocs(
@@ -5906,7 +5751,7 @@ export async function fetchAndRankPlatformRelatives(params: {
       sitesSnap.forEach((docSnap) => {
         const site = docSnap.data() as Partial<PublicMicrositeData>;
         const uid = site.ownerId || site.ownerUid;
-        if (!uid || !site.ownerDisplayName) return;
+        if (!uid || !site.ownerDisplayName || uid.startsWith('disc_seed_')) return;
         const prev = liveMap.get(uid);
         liveMap.set(uid, {
           userId: uid,
@@ -5933,38 +5778,14 @@ export async function fetchAndRankPlatformRelatives(params: {
     }
   }
 
-  // Supplement with family/region-tailored Juthori platform profiles when live directory has < 6 candidates
+  // Strictly real registered accounts only — zero mock/seeded fallback profiles
   const liveCandidates = Array.from(liveMap.values()).filter(
     (m) =>
       !excludedUids.has(m.userId) &&
       !excludedNames.has(normalizeArabicDiscoveryText(m.fullName))
   );
 
-  const combinedList: PlatformDiscoveryMember[] = [...liveCandidates];
-  if (combinedList.length < 6) {
-    const seeds = buildFamilyTailoredDiscoveryDirectory({
-      familyName: params.familyName,
-      tribeName: params.tribeName,
-      familyBranch: params.familyBranch,
-      originCountry: params.originCountry,
-      originRegion: params.originRegion,
-      fatherName: params.fatherName,
-      grandfatherName: params.grandfatherName,
-    });
-    for (const s of seeds) {
-      if (
-        excludedUids.has(s.userId) ||
-        excludedNames.has(normalizeArabicDiscoveryText(s.fullName))
-      ) {
-        continue;
-      }
-      if (!combinedList.some((x) => x.userId === s.userId)) {
-        combinedList.push(s);
-      }
-    }
-  }
-
-  const rankedAll = combinedList
+  const scoredAll = liveCandidates
     .map((candidate) =>
       scoreAndRankDiscoveryMember(candidate, {
         familyName: params.familyName,
@@ -5975,23 +5796,24 @@ export async function fetchAndRankPlatformRelatives(params: {
         fatherName: params.fatherName,
         grandfatherName: params.grandfatherName,
         contemporaryTreeNames: params.contemporaryTreeNames,
-        existingCircleMembersCount: (params.existingCircleMembers || []).length,
+        existingCircleMembers: params.existingCircleMembers || [],
       })
     )
-    .sort((a, b) => {
-      // Real cloud members first when scores are close
-      const realBonusA = a.isDirectorySeeded ? 0 : 15;
-      const realBonusB = b.isDirectorySeeded ? 0 : 15;
-      return b.matchScore + realBonusB - (a.matchScore + realBonusA);
-    });
+    .sort((a, b) => b.candidate.matchScore - a.candidate.matchScore);
 
-  const recommended = rankedAll
-    .filter((c) => !dismissedSet.has(c.userId))
+  // Only recommend real members who satisfy a genuine genealogical match (family, branch, or tribe overlap)
+  const recommended = scoredAll
+    .filter(
+      (entry) =>
+        entry.hasGenuineKinshipSignal &&
+        !dismissedSet.has(entry.candidate.userId)
+    )
+    .map((entry) => entry.candidate)
     .slice(0, 6);
 
   return {
     recommended,
-    searchablePool: rankedAll,
+    searchablePool: scoredAll.map((entry) => entry.candidate),
   };
 }
 

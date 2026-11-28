@@ -139,10 +139,6 @@ export const RelativesYouMayKnowSection: React.FC<
   >({});
   const [showAll, setShowAll] = useState(false);
 
-  if (!loading && candidates.length === 0) {
-    return null;
-  }
-
   const visibleCandidates = showAll ? candidates : candidates.slice(0, 3);
 
   return (
@@ -193,6 +189,26 @@ export const RelativesYouMayKnowSection: React.FC<
               <div className="h-9 w-full bg-[#E8DED2]/70 rounded-xl" />
             </div>
           ))}
+        </div>
+      ) : candidates.length === 0 ? (
+        <div
+          data-testid="empty-suggested-relatives-state"
+          className="rounded-2xl bg-[#FDFBF7] border border-dashed border-[#D8C7B2] px-5 py-6 flex flex-col sm:flex-row items-center gap-4 text-center sm:text-right"
+        >
+          <div className="w-12 h-12 rounded-full bg-[#F5F1E8] border border-[#D8C7B2] text-[#D97757] flex items-center justify-center shrink-0">
+            <Users className="w-5 h-5" />
+          </div>
+          <div className="space-y-1 min-w-0">
+            <h4 className="text-sm font-display font-extrabold text-[#1F1F1C]">
+              لا توجد اقتراحات لأقارب في الوقت الحالي
+            </h4>
+            <p className="text-xs text-[#1F1F1C]/70 leading-relaxed max-w-2xl">
+              تعتمد الاقتراحات على الأعضاء المسجّلين فعلياً في جذوري ممن
+              يتطابقون معك في اسم عائلة {familyName} أو الفرع أو القبيلة أو عمود
+              النسب. فور تسجيل أحد أقاربك ببيانات متطابقة سيظهر لك هنا تلقائياً،
+              ويمكنك الآن دعوتهم مباشرة عبر البحث أو الدعوة الخارجية أدناه.
+            </p>
+          </div>
         </div>
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -251,13 +267,15 @@ export const RelativesYouMayKnowSection: React.FC<
                       <p className="text-[11px] font-semibold text-[#1F1F1C]/85 leading-relaxed line-clamp-2">
                         {candidate.primaryReasonAr}
                       </p>
-                      <p className="text-[10.5px] text-[#D97757] font-display font-bold">
-                        {candidate.mutualRelativesCount === 1
-                          ? 'قريب مشترك واحد في نطاق العائلة'
-                          : candidate.mutualRelativesCount === 2
-                          ? 'قريبان مشتركان في نطاق العائلة'
-                          : `${candidate.mutualRelativesCount} أقارب مشتركين في نطاق العائلة`}
-                      </p>
+                      {candidate.mutualRelativesCount > 0 && (
+                        <p className="text-[10.5px] text-[#D97757] font-display font-bold">
+                          {candidate.mutualRelativesCount === 1
+                            ? 'قريب مشترك واحد في نطاق العائلة'
+                            : candidate.mutualRelativesCount === 2
+                            ? 'قريبان مشتركان في نطاق العائلة'
+                            : `${candidate.mutualRelativesCount} أقارب مشتركين في نطاق العائلة`}
+                        </p>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -793,8 +811,8 @@ export const SocialKinshipNetworkGrid: React.FC<
                 دائرة عائلة {familyName} جاهزة لاستقبال أول أفرادها
               </h4>
               <p className="text-xs text-[#1F1F1C]/65 leading-relaxed max-w-xl">
-                ضمّ أقاربك المقترحين أعلاه بنقرة واحدة، أو ابحث عنهم في دليل
-                جذوري، أو أرسل لهم دعوة خارجية عبر البريد أو واتساب.
+                ابحث عن أقاربك المسجلين في دليل جذوري أعلاه، أو أرسل لهم دعوة
+                مباشرة عبر البريد أو واتساب لضمّهم إلى دائرتك.
               </p>
             </div>
           </div>

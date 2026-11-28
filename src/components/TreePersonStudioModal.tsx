@@ -119,7 +119,6 @@ export interface TreePersonStudioModalProps {
   bindingHeadline: string;
   familyName: string;
   isVerticalOnlyModal: boolean;
-  isHorizontalBridgeAboveFamily?: boolean;
   isSpouseRole: boolean;
   isAnySpouseRole?: boolean;
   isDaughterRole: boolean;
@@ -253,7 +252,6 @@ export const TreePersonStudioModal: React.FC<TreePersonStudioModalProps> = ({
   mode,
   bindingHeadline,
   isVerticalOnlyModal,
-  isHorizontalBridgeAboveFamily = false,
   isSpouseRole,
   isAnySpouseRole = false,
   isDaughterRole,
@@ -1759,21 +1757,10 @@ export const TreePersonStudioModal: React.FC<TreePersonStudioModalProps> = ({
 
           {!isSelectingExistingMother && isVerticalOnlyModal && (
             <div className="rounded-xl bg-[#F5F1E8]/85 border border-[#D8C7B2]/30 px-3.5 py-2 text-[11.5px] text-[#D97757] leading-relaxed">
-              {isHorizontalBridgeAboveFamily ? (
-                <>
-                  <strong className="text-[#D97757]">
-                    فرع أفقي فوق العائلة وحتى الجذر:
-                  </strong>{' '}
-                  يُسجَّل هذا الفرع بشكل أفقي مجاور في نطاق الوصل الواقع بين العائلة ونقطة الجذر الموثقة.
-                </>
-              ) : (
-                <>
-                  <strong className="text-[#D97757]">
-                    حلقة ربط عمودية نحو الجذر:
-                  </strong>{' '}
-                  تُسجَّل كعقدة عمودية منفردة لربط عمود عائلتك بنقطة الجذر الموثقة.
-                </>
-              )}
+              <strong className="text-[#D97757]">
+                فرع عمودي (حلقة مفقودة نحو الجذر):
+              </strong>{' '}
+              تُسجَّل هذه العقدة كحلقة عمودية متسلسلة تصل بين اسم العائلة المدخل ونقطة الجذر الموثقة دون تفرع أفقي.
             </div>
           )}
 
