@@ -2037,251 +2037,6 @@ export const CommunityHubView: React.FC<CommunityHubViewProps> = ({
       ====================================================================== */}
       {!isLoading && activeTab === 'enrichment' && (
         <div className="space-y-6">
-          {/* Family Memory & Photo Quests Studio */}
-          <div className="rounded-2xl bg-[#F5F1E8] border border-[#D8C7B2] overflow-hidden">
-            <div className="px-6 py-4 bg-[#FAF7F2] border-b border-[#D8C7B2] flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-xl bg-[#E8DED2] border border-[#D8C7B2] text-[#D97757] flex items-center justify-center shrink-0">
-                  <Megaphone className="w-4.5 h-4.5" />
-                </div>
-                <div>
-                  <h3 className="text-sm font-display font-bold text-[#1F1F1C]">
-                    حملات استكتاب العائلة وجمع الذاكرة
-                  </h3>
-                  <p className="text-[11px] text-[#1F1F1C]/65">
-                    أطلق نداءً حقيقياً للعائلة لجمع الصور والمواليد وذكريات الأجداد، وشاركه في مجموعة واتساب العائلة
-                  </p>
-                </div>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => {
-                  if (!questComposerOpen && !isOwnRegistrarWorkspace) {
-                    requireCommunityPremiumAction('community_quest', () =>
-                      setQuestComposerOpen(true)
-                    );
-                    return;
-                  }
-                  setQuestComposerOpen((v) => !v);
-                }}
-                className="px-4 py-2 rounded-xl bg-[#D97757] hover:bg-[#C46546] text-[#F5F1E8] text-xs font-display font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
-              >
-                <Plus className="w-3.5 h-3.5 text-[#F5F1E8]" />
-                <span>
-                  {questComposerOpen ? 'إغلاق المحرر' : 'إطلاق حملة ذاكرة مخصصة'}
-                </span>
-              </button>
-            </div>
-
-            <div className="p-6 space-y-5">
-              {/* Ready Starter Templates to Launch Real Campaigns */}
-              <div className="space-y-2.5">
-                <div className="text-xs font-display font-bold text-[#1F1F1C]/80 flex items-center gap-1.5">
-                  <Sparkles className="w-3.5 h-3.5 text-[#D97757]" />
-                  <span>قوالب حملات جاهزة للإطلاق الفوري بنقرة واحدة:</span>
-                </div>
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                  {MEMORY_QUEST_TEMPLATES.map((tpl) => (
-                    <div
-                      key={tpl.category}
-                      className="rounded-xl bg-[#FAF7F2] border border-[#D8C7B2] p-4 flex flex-col justify-between gap-3"
-                    >
-                      <div className="space-y-1.5">
-                        <span className="inline-block text-[10px] font-bold text-[#D97757]">
-                          {tpl.badgeAr}
-                        </span>
-                        <h4 className="text-xs font-display font-bold text-[#1F1F1C] leading-snug">
-                          {tpl.title}
-                        </h4>
-                        <p className="text-[11px] text-[#1F1F1C]/70 leading-relaxed line-clamp-3">
-                          {tpl.promptText}
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        disabled={savingQuest}
-                        onClick={() =>
-                          handleLaunchMemoryQuest({
-                            title: tpl.title,
-                            promptText: tpl.promptText,
-                            category: tpl.category,
-                          })
-                        }
-                        className="w-full py-2 rounded-lg bg-[#E8DED2] hover:bg-[#D97757] hover:text-[#F5F1E8] border border-[#D8C7B2] text-xs font-display font-bold text-[#1F1F1C] transition-colors cursor-pointer disabled:opacity-50"
-                      >
-                        إطلاق هذه الحملة للعائلة
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              {/* Custom Quest Composer */}
-              {questComposerOpen && (
-                <div className="rounded-2xl bg-[#F5F1E8] border border-[#D97757]/40 p-5 space-y-3">
-                  <div className="text-xs font-display font-bold text-[#1F1F1C]">
-                    صياغة نداء توثيق خاص بعائلة {result.familyName}
-                  </div>
-                  <input
-                    type="text"
-                    value={questTitle}
-                    onChange={(e) => setQuestTitle(e.target.value)}
-                    placeholder="عنوان الحملة (مثال: توثيق صور رحلة المصيف العائلي عام 1415هـ)"
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-[#F5F1E8] border border-[#D97757]/40 text-xs text-[#1F1F1C] focus:outline-none focus:border-[#D97757]"
-                  />
-                  <textarea
-                    rows={3}
-                    value={questPrompt}
-                    onChange={(e) => setQuestPrompt(e.target.value)}
-                    placeholder="اكتب السؤال أو النداء الذي سيصل إلى أقاربك لتحفيزهم على رفع الصور أو القصص..."
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-[#F5F1E8] border border-[#D97757]/40 text-xs text-[#1F1F1C] focus:outline-none focus:border-[#D97757]"
-                  />
-                  <div className="flex items-center justify-end gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setQuestComposerOpen(false)}
-                      className="px-4 py-2 rounded-xl bg-[#F5F1E8] border border-[#D97757]/35 text-xs font-semibold text-[#1F1F1C] cursor-pointer"
-                    >
-                      إلغاء
-                    </button>
-                    <button
-                      type="button"
-                      disabled={savingQuest}
-                      onClick={() =>
-                        handleLaunchMemoryQuest({
-                          title: questTitle,
-                          promptText: questPrompt,
-                          category: questCategory,
-                        })
-                      }
-                      className="px-5 py-2 rounded-xl bg-[#D97757] hover:bg-[#D97757]/90 disabled:opacity-50 text-[#F5F1E8] text-xs font-display font-bold cursor-pointer transition-colors"
-                    >
-                      {savingQuest ? 'جارٍ الإطلاق...' : 'حفظ وإطلاق الحملة ✓'}
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {/* Active & Saved Real Memory Quests List */}
-              {memoryQuests.length > 0 ? (
-                <div className="space-y-3 pt-2 border-t border-[#D97757]/20">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="font-display font-bold text-[#1F1F1C]">
-                      حملات الذاكرة المحفوظة لعائلة {result.familyName}
-                    </span>
-                    <span className="text-[#1F1F1C]/60 tabular-nums">
-                      {activeMemoryQuests.length} نشطة ·{' '}
-                      {memoryQuests.length - activeMemoryQuests.length} مؤرشفة
-                    </span>
-                  </div>
-
-                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
-                    {memoryQuests.map((quest) => {
-                      const isQuestActive = quest.status === 'ACTIVE';
-                      const whatsappQuestText = `✦ نداء توثيق خاص بعائلة ${result.familyName} ✦\n«${quest.title}»\n\n${quest.promptText}\n\nلإرسال مشاركتك (صورة، مولود جديد، أو قصة) مباشرة عبر بوابة عائلتنا:\n${cleanPortalDisplayUrl}`;
-                      return (
-                        <div
-                          key={quest.id}
-                          className={`rounded-2xl border p-4.5 flex flex-col justify-between gap-3.5 ${
-                            isQuestActive
-                              ? 'bg-[#F5F1E8] border-[#D97757]/40 shadow-xs'
-                              : 'bg-[#F5F1E8]/70 border-[#D97757]/25 opacity-80'
-                          }`}
-                        >
-                          <div className="space-y-2">
-                            <div className="flex items-start justify-between gap-2">
-                              <h4 className="text-sm font-display font-bold text-[#1F1F1C] leading-snug">
-                                {quest.title}
-                              </h4>
-                              <span
-                                className={`shrink-0 px-2 py-0.5 rounded-md text-[10px] font-bold ${
-                                  isQuestActive
-                                    ? 'bg-[#1F1F1C]/12 text-[#1F1F1C]'
-                                    : 'bg-[#1F1F1C]/10 text-[#1F1F1C]/60'
-                                }`}
-                              >
-                                {isQuestActive ? 'حملة نشطة' : 'مؤرشفة'}
-                              </span>
-                            </div>
-                            <p className="text-xs text-[#1F1F1C]/70 leading-relaxed">
-                              {quest.promptText}
-                            </p>
-                          </div>
-
-                          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#D97757]/20">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <a
-                                href={`https://wa.me/?text=${encodeURIComponent(
-                                  whatsappQuestText
-                                )}`}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="px-3 py-1.5 rounded-lg bg-[#D97757] hover:bg-[#D97757]/90 text-[#F5F1E8] text-[11px] font-display font-bold inline-flex items-center gap-1.5 transition-colors"
-                              >
-                                <Share2 className="w-3 h-3" />
-                                <span>مشاركة عبر واتساب العائلة</span>
-                              </a>
-                              <button
-                                type="button"
-                                onClick={() => handleCopyQuestCallout(quest)}
-                                className="px-2.5 py-1.5 rounded-lg bg-[#F5F1E8] hover:bg-[#E8DED2] border border-[#D97757]/35 text-[11px] font-semibold text-[#1F1F1C] inline-flex items-center gap-1 cursor-pointer"
-                              >
-                                {copiedQuestId === quest.id ? (
-                                  <>
-                                    <Check className="w-3 h-3 text-[#D97757]" />
-                                    <span>نُسخ</span>
-                                  </>
-                                ) : (
-                                  <>
-                                    <Copy className="w-3 h-3" />
-                                    <span>نسخ النص</span>
-                                  </>
-                                )}
-                              </button>
-                            </div>
-
-                            {isOwnRegistrarWorkspace && (
-                              <div className="flex items-center gap-1">
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    handleQuestStatusAction(
-                                      quest,
-                                      isQuestActive ? 'ARCHIVED' : 'ACTIVE'
-                                    )
-                                  }
-                                  className="px-2 py-1 rounded-md text-[11px] text-[#1F1F1C]/65 hover:text-[#1F1F1C] hover:bg-[#1F1F1C]/5 inline-flex items-center gap-1 cursor-pointer"
-                                >
-                                  <Archive className="w-3 h-3" />
-                                  <span>{isQuestActive ? 'أرشفة' : 'تفعيل'}</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    handleQuestStatusAction(quest, 'DELETE')
-                                  }
-                                  title="حذف الحملة"
-                                  className="p-1.5 rounded-md text-[#1F1F1C]/45 hover:text-[#D97757] hover:bg-[#1F1F1C]/5 cursor-pointer"
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                </button>
-                              </div>
-                            )}
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              ) : (
-                <div className="rounded-xl bg-[#F5F1E8]/80 border border-dashed border-[#D97757]/40 px-5 py-4 text-xs text-[#1F1F1C]/65 text-center">
-                  لم تُطلق حملات جمع ذاكرة بعد. اختر أحد القوالب أعلاه أو صُغ سؤالك الخاص لتحفيز أفراد عائلتك على مشاركة صورهم وذكرياتهم.
-                </div>
-              )}
-            </div>
-          </div>
-
           {/* Categorized Family Enrichment Moderation Studio */}
           <div className="rounded-2xl bg-[#F5F1E8] border border-[#D97757]/35 overflow-hidden">
             <div className="px-6 py-4 border-b border-[#D97757]/25 flex flex-wrap items-center justify-between gap-3">
@@ -2612,7 +2367,7 @@ export const CommunityHubView: React.FC<CommunityHubViewProps> = ({
                             className="w-24 h-24 rounded-xl object-cover border border-[#D8C7B2] shrink-0"
                           />
                         ) : (
-                          <div className="w-24 h-24 rounded-xl bg-[#FAF7F2] border border-[#D8C7B2] flex items-center justify-center text-[#D97757] shrink-0">
+                          <div className="w-24 h-24 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] flex items-center justify-center text-[#D97757] shrink-0">
                             <Camera className="w-6 h-6" />
                           </div>
                         )}
@@ -2690,6 +2445,251 @@ export const CommunityHubView: React.FC<CommunityHubViewProps> = ({
                       </div>
                     ))}
                   </div>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Family Memory & Photo Quests Studio */}
+          <div className="rounded-2xl bg-[#F5F1E8] border border-[#D97757]/35 overflow-hidden">
+            <div className="px-6 py-4 bg-[#F5F1E8] border-b border-[#D97757]/25 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-[#E8DED2] border border-[#D8C7B2] text-[#D97757] flex items-center justify-center shrink-0">
+                  <Megaphone className="w-4.5 h-4.5" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-display font-bold text-[#1F1F1C]">
+                    حملات استكتاب العائلة وجمع الذاكرة
+                  </h3>
+                  <p className="text-[11px] text-[#1F1F1C]/65">
+                    أطلق نداءً حقيقياً للعائلة لجمع الصور والمواليد وذكريات الأجداد، وشاركه في مجموعة واتساب العائلة
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  if (!questComposerOpen && !isOwnRegistrarWorkspace) {
+                    requireCommunityPremiumAction('community_quest', () =>
+                      setQuestComposerOpen(true)
+                    );
+                    return;
+                  }
+                  setQuestComposerOpen((v) => !v);
+                }}
+                className="px-4 py-2 rounded-xl bg-[#D97757] hover:bg-[#C46546] text-[#F5F1E8] text-xs font-display font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+              >
+                <Plus className="w-3.5 h-3.5 text-[#F5F1E8]" />
+                <span>
+                  {questComposerOpen ? 'إغلاق المحرر' : 'إطلاق حملة ذاكرة مخصصة'}
+                </span>
+              </button>
+            </div>
+
+            <div className="p-6 space-y-5 bg-[#F5F1E8]">
+              {/* Ready Starter Templates to Launch Real Campaigns */}
+              <div className="space-y-2.5">
+                <div className="text-xs font-display font-bold text-[#1F1F1C]/80 flex items-center gap-1.5">
+                  <Sparkles className="w-3.5 h-3.5 text-[#D97757]" />
+                  <span>قوالب حملات جاهزة للإطلاق الفوري بنقرة واحدة:</span>
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                  {MEMORY_QUEST_TEMPLATES.map((tpl) => (
+                    <div
+                      key={tpl.category}
+                      className="rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] p-4 flex flex-col justify-between gap-3"
+                    >
+                      <div className="space-y-1.5">
+                        <span className="inline-block text-[10px] font-bold text-[#D97757]">
+                          {tpl.badgeAr}
+                        </span>
+                        <h4 className="text-xs font-display font-bold text-[#1F1F1C] leading-snug">
+                          {tpl.title}
+                        </h4>
+                        <p className="text-[11px] text-[#1F1F1C]/70 leading-relaxed line-clamp-3">
+                          {tpl.promptText}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={savingQuest}
+                        onClick={() =>
+                          handleLaunchMemoryQuest({
+                            title: tpl.title,
+                            promptText: tpl.promptText,
+                            category: tpl.category,
+                          })
+                        }
+                        className="w-full py-2 rounded-lg bg-[#E8DED2] hover:bg-[#D97757] hover:text-[#F5F1E8] border border-[#D8C7B2] text-xs font-display font-bold text-[#1F1F1C] transition-colors cursor-pointer disabled:opacity-50"
+                      >
+                        إطلاق هذه الحملة للعائلة
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* Custom Quest Composer */}
+              {questComposerOpen && (
+                <div className="rounded-2xl bg-[#F5F1E8] border border-[#D97757]/40 p-5 space-y-3">
+                  <div className="text-xs font-display font-bold text-[#1F1F1C]">
+                    صياغة نداء توثيق خاص بعائلة {result.familyName}
+                  </div>
+                  <input
+                    type="text"
+                    value={questTitle}
+                    onChange={(e) => setQuestTitle(e.target.value)}
+                    placeholder="عنوان الحملة (مثال: توثيق صور رحلة المصيف العائلي عام 1415هـ)"
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-[#F5F1E8] border border-[#D97757]/40 text-xs text-[#1F1F1C] focus:outline-none focus:border-[#D97757]"
+                  />
+                  <textarea
+                    rows={3}
+                    value={questPrompt}
+                    onChange={(e) => setQuestPrompt(e.target.value)}
+                    placeholder="اكتب السؤال أو النداء الذي سيصل إلى أقاربك لتحفيزهم على رفع الصور أو القصص..."
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-[#F5F1E8] border border-[#D97757]/40 text-xs text-[#1F1F1C] focus:outline-none focus:border-[#D97757]"
+                  />
+                  <div className="flex items-center justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setQuestComposerOpen(false)}
+                      className="px-4 py-2 rounded-xl bg-[#F5F1E8] border border-[#D97757]/35 text-xs font-semibold text-[#1F1F1C] cursor-pointer"
+                    >
+                      إلغاء
+                    </button>
+                    <button
+                      type="button"
+                      disabled={savingQuest}
+                      onClick={() =>
+                        handleLaunchMemoryQuest({
+                          title: questTitle,
+                          promptText: questPrompt,
+                          category: questCategory,
+                        })
+                      }
+                      className="px-5 py-2 rounded-xl bg-[#D97757] hover:bg-[#D97757]/90 disabled:opacity-50 text-[#F5F1E8] text-xs font-display font-bold cursor-pointer transition-colors"
+                    >
+                      {savingQuest ? 'جارٍ الإطلاق...' : 'حفظ وإطلاق الحملة ✓'}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Active & Saved Real Memory Quests List */}
+              {memoryQuests.length > 0 ? (
+                <div className="space-y-3 pt-2 border-t border-[#D97757]/20">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-display font-bold text-[#1F1F1C]">
+                      حملات الذاكرة المحفوظة لعائلة {result.familyName}
+                    </span>
+                    <span className="text-[#1F1F1C]/60 tabular-nums">
+                      {activeMemoryQuests.length} نشطة ·{' '}
+                      {memoryQuests.length - activeMemoryQuests.length} مؤرشفة
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
+                    {memoryQuests.map((quest) => {
+                      const isQuestActive = quest.status === 'ACTIVE';
+                      const whatsappQuestText = `✦ نداء توثيق خاص بعائلة ${result.familyName} ✦\n«${quest.title}»\n\n${quest.promptText}\n\nلإرسال مشاركتك (صورة، مولود جديد، أو قصة) مباشرة عبر بوابة عائلتنا:\n${cleanPortalDisplayUrl}`;
+                      return (
+                        <div
+                          key={quest.id}
+                          className={`rounded-2xl border p-4.5 flex flex-col justify-between gap-3.5 ${
+                            isQuestActive
+                              ? 'bg-[#F5F1E8] border-[#D97757]/40 shadow-xs'
+                              : 'bg-[#F5F1E8]/70 border-[#D97757]/25 opacity-80'
+                          }`}
+                        >
+                          <div className="space-y-2">
+                            <div className="flex items-start justify-between gap-2">
+                              <h4 className="text-sm font-display font-bold text-[#1F1F1C] leading-snug">
+                                {quest.title}
+                              </h4>
+                              <span
+                                className={`shrink-0 px-2 py-0.5 rounded-md text-[10px] font-bold ${
+                                  isQuestActive
+                                    ? 'bg-[#1F1F1C]/12 text-[#1F1F1C]'
+                                    : 'bg-[#1F1F1C]/10 text-[#1F1F1C]/60'
+                                }`}
+                              >
+                                {isQuestActive ? 'حملة نشطة' : 'مؤرشفة'}
+                              </span>
+                            </div>
+                            <p className="text-xs text-[#1F1F1C]/70 leading-relaxed">
+                              {quest.promptText}
+                            </p>
+                          </div>
+
+                          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#D97757]/20">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <a
+                                href={`https://wa.me/?text=${encodeURIComponent(
+                                  whatsappQuestText
+                                )}`}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="px-3 py-1.5 rounded-lg bg-[#D97757] hover:bg-[#D97757]/90 text-[#F5F1E8] text-[11px] font-display font-bold inline-flex items-center gap-1.5 transition-colors"
+                              >
+                                <Share2 className="w-3 h-3" />
+                                <span>مشاركة عبر واتساب العائلة</span>
+                              </a>
+                              <button
+                                type="button"
+                                onClick={() => handleCopyQuestCallout(quest)}
+                                className="px-2.5 py-1.5 rounded-lg bg-[#F5F1E8] hover:bg-[#E8DED2] border border-[#D97757]/35 text-[11px] font-semibold text-[#1F1F1C] inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                {copiedQuestId === quest.id ? (
+                                  <>
+                                    <Check className="w-3 h-3 text-[#D97757]" />
+                                    <span>نُسخ</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Copy className="w-3 h-3" />
+                                    <span>نسخ النص</span>
+                                  </>
+                                )}
+                              </button>
+                            </div>
+
+                            {isOwnRegistrarWorkspace && (
+                              <div className="flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleQuestStatusAction(
+                                      quest,
+                                      isQuestActive ? 'ARCHIVED' : 'ACTIVE'
+                                    )
+                                  }
+                                  className="px-2 py-1 rounded-md text-[11px] text-[#1F1F1C]/65 hover:text-[#1F1F1C] hover:bg-[#1F1F1C]/5 inline-flex items-center gap-1 cursor-pointer"
+                                >
+                                  <Archive className="w-3 h-3" />
+                                  <span>{isQuestActive ? 'أرشفة' : 'تفعيل'}</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleQuestStatusAction(quest, 'DELETE')
+                                  }
+                                  title="حذف الحملة"
+                                  className="p-1.5 rounded-md text-[#1F1F1C]/45 hover:text-[#D97757] hover:bg-[#1F1F1C]/5 cursor-pointer"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : (
+                <div className="rounded-xl bg-[#F5F1E8] border border-dashed border-[#D97757]/40 px-5 py-4 text-xs text-[#1F1F1C]/65 text-center">
+                  لم تُطلق حملات جمع ذاكرة بعد. اختر أحد القوالب أعلاه أو صُغ سؤالك الخاص لتحفيز أفراد عائلتك على مشاركة صورهم وذكرياتهم.
                 </div>
               )}
             </div>
