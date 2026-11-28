@@ -56,6 +56,132 @@
   display: none;
 }
 
+/* ==========================================================================
+   UNIFIED JUTHORI LUXURY SCROLLBAR SYSTEM (Warm Heritage Ivory Palette)
+   Eliminates primitive OS gray tracks & arrow buttons across the entire app
+   ========================================================================== */
+*::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+*::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+*::-webkit-scrollbar-track,
+*::-webkit-scrollbar-track-piece,
+*::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background-color: rgba(192, 170, 144, 0.58);
+  border-radius: 9999px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+  transition: background-color 180ms ease;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(217, 119, 87, 0.82);
+}
+
+*::-webkit-scrollbar-thumb:active {
+  background-color: #D97757;
+}
+
+/* Spatial Tree & Lineage Canvas Scrollbar:
+   Completely invisible at rest when centered; gracefully reveals sleek floating pill
+   ONLY when content overflows AND the user hovers or actively scrolls/pans. */
+.juthori-canvas-scroll {
+  scrollbar-gutter: auto;
+}
+
+.juthori-canvas-scroll::-webkit-scrollbar {
+  width: 9px;
+  height: 9px;
+}
+
+.juthori-canvas-scroll::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+.juthori-canvas-scroll::-webkit-scrollbar-track,
+.juthori-canvas-scroll::-webkit-scrollbar-track-piece,
+.juthori-canvas-scroll::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+.juthori-canvas-scroll::-webkit-scrollbar-thumb {
+  background-color: transparent;
+  border-radius: 9999px;
+  border: 2.5px solid transparent;
+  background-clip: content-box;
+  transition: background-color 200ms ease;
+}
+
+.juthori-canvas-scroll:hover::-webkit-scrollbar-thumb,
+.juthori-canvas-scroll:focus-within::-webkit-scrollbar-thumb,
+.juthori-canvas-scroll:active::-webkit-scrollbar-thumb {
+  background-color: rgba(188, 165, 138, 0.68);
+}
+
+.juthori-canvas-scroll::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(217, 119, 87, 0.85);
+}
+
+.juthori-canvas-scroll::-webkit-scrollbar-thumb:active {
+  background-color: #D97757;
+}
+
+/* Royal Kiswah dark museum microsite theme scrollbar harmony */
+[data-family-site-theme="royal_kiswah"] *::-webkit-scrollbar-thumb {
+  background-color: rgba(212, 175, 55, 0.45);
+}
+[data-family-site-theme="royal_kiswah"] *::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(212, 175, 55, 0.82);
+}
+[data-family-site-theme="royal_kiswah"] .juthori-canvas-scroll::-webkit-scrollbar-thumb {
+  background-color: transparent;
+}
+[data-family-site-theme="royal_kiswah"] .juthori-canvas-scroll:hover::-webkit-scrollbar-thumb {
+  background-color: rgba(212, 175, 55, 0.62);
+}
+[data-family-site-theme="royal_kiswah"] .juthori-canvas-scroll::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(212, 175, 55, 0.92);
+}
+
+/* Firefox fallback (keeps Chromium/Edge on custom arrow-free ::-webkit-scrollbar) */
+@supports (-moz-appearance: none) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(192, 170, 144, 0.62) transparent;
+  }
+  .juthori-canvas-scroll {
+    scrollbar-width: thin;
+    scrollbar-color: transparent transparent;
+  }
+  .juthori-canvas-scroll:hover,
+  .juthori-canvas-scroll:focus-within,
+  .juthori-canvas-scroll:active {
+    scrollbar-color: rgba(188, 165, 138, 0.68) transparent;
+  }
+  [data-family-site-theme="royal_kiswah"] * {
+    scrollbar-color: rgba(212, 175, 55, 0.45) transparent;
+  }
+  [data-family-site-theme="royal_kiswah"] .juthori-canvas-scroll {
+    scrollbar-color: transparent transparent;
+  }
+  [data-family-site-theme="royal_kiswah"] .juthori-canvas-scroll:hover {
+    scrollbar-color: rgba(212, 175, 55, 0.58) transparent;
+  }
+}
+
 /* Strictly Scoped Family Microsite Museum Themes (Unified with «شجرتي» 10 Museum Palettes) */
 [data-family-site-theme="heritage"],
 [data-family-site-theme="golden_parchment"] {

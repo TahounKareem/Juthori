@@ -1355,7 +1355,7 @@ export const MySiteStudioView: React.FC<MySiteStudioViewProps> = ({
           <div
             className={
               previewViewport === 'mobile'
-                ? 'max-w-[400px] mx-auto rounded-[2.2rem] border-[8px] border-[#1F1F1C] shadow-2xl overflow-hidden bg-[#F5F1E8] max-h-[82vh] overflow-y-auto'
+                ? 'max-w-[400px] mx-auto rounded-[2.2rem] border-[8px] border-[#1F1F1C] shadow-2xl overflow-hidden bg-[#F5F1E8] max-h-[82vh] overflow-y-auto juthori-canvas-scroll'
                 : 'rounded-3xl border border-[#D97757]/45 shadow-xl overflow-hidden bg-[#F5F1E8]'
             }
           >
@@ -2367,7 +2367,7 @@ export const MySiteStudioView: React.FC<MySiteStudioViewProps> = ({
               </div>
 
               {/* Live Synchronized Scrollable Mini-Portal */}
-              <div className="h-[calc(100vh-12.5rem)] min-h-[540px] max-h-[780px] overflow-y-auto bg-[#F5F1E8]">
+              <div className="h-[calc(100vh-12.5rem)] min-h-[540px] max-h-[780px] overflow-y-auto juthori-canvas-scroll bg-[#F5F1E8]">
                 <PublicFamilyMicrositePage
                   siteSlug={cleanSlugDisplay}
                   previewData={livePreviewPayload}

@@ -392,6 +392,8 @@ export const LineageSpineColumn: React.FC<LineageSpineColumnProps> = ({
   const panoramicScrollRef = useRef<HTMLDivElement | null>(null);
   const canvasTopRef = useRef<HTMLDivElement | null>(null);
   const lineageCanvasViewportRef = useRef<HTMLDivElement | null>(null);
+  const lineageCanvasContentRef = useRef<HTMLDivElement | null>(null);
+  const [unscaledCanvasHeight, setUnscaledCanvasHeight] = useState<number>(0);
   const lineageDragPanRef = useRef<{
     active: boolean;
     startX: number;
@@ -2928,7 +2930,7 @@ export const LineageSpineColumn: React.FC<LineageSpineColumnProps> = ({
 
           <div
             ref={panoramicScrollRef}
-            className="overflow-x-auto pb-4 pt-2 px-2 scroll-smooth"
+            className="overflow-x-auto juthori-canvas-scroll pb-4 pt-2 px-2 scroll-smooth"
           >
             <div className="relative inline-flex items-center gap-0 min-w-full py-4">
               {/* Glowing Horizontal Spine Rail */}
@@ -3240,6 +3242,22 @@ export const LineageSpineColumn: React.FC<LineageSpineColumnProps> = ({
     setPanOffset({ x: 0, y: 0 });
   }, [studioPrefs.viewMode]);
 
+  // Keep layout height strictly aligned with visual scaled height so zoom-out never triggers phantom scrollbars
+  useEffect(() => {
+    const el = lineageCanvasContentRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const measure = () => {
+      const nextHeight = Math.ceil(el.scrollHeight || el.offsetHeight || 0);
+      setUnscaledCanvasHeight((prev) =>
+        Math.abs(prev - nextHeight) > 2 ? nextHeight : prev
+      );
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [studioPrefs.viewMode, zoomScale]);
+
   // Mouse-wheel zoom directly on the Lineage Visualizer Canvas
   useEffect(() => {
     const vp = lineageCanvasViewportRef.current;
@@ -3539,27 +3557,40 @@ export const LineageSpineColumn: React.FC<LineageSpineColumnProps> = ({
           <div
             ref={lineageCanvasViewportRef}
             onMouseDown={handleLineageCanvasMouseDown}
-            className={`relative z-20 py-4 overflow-auto touch-pan-x touch-pan-y ${
-              isFullscreen ? 'flex-1 min-h-0' : 'min-h-[420px] max-h-[78vh]'
+            className={`relative z-20 py-4 overflow-auto juthori-canvas-scroll touch-pan-x touch-pan-y ${
+              isFullscreen ? 'flex-1 min-h-0' : 'min-h-[460px] max-h-[86vh]'
             } ${
               isCanvasDragging ? 'cursor-grabbing select-none' : 'cursor-grab'
             }`}
           >
             <div
-              className={`${
-                isCanvasDragging ? '' : 'transition-transform duration-150'
-              } origin-top`}
-              style={{
-                transform:
-                  panOffset.x !== 0 || panOffset.y !== 0 || zoomScale !== 1
-                    ? `translate3d(${panOffset.x}px, ${panOffset.y}px, 0) scale(${zoomScale})`
-                    : undefined,
-                width:
-                  zoomScale > 1 ? `${Math.round(100 / zoomScale)}%` : undefined,
-                marginInline: 'auto',
-              }}
+              className="w-full"
+              style={
+                unscaledCanvasHeight > 0 && zoomScale < 1
+                  ? {
+                      height: `${Math.ceil(unscaledCanvasHeight * zoomScale)}px`,
+                      overflow: 'visible',
+                    }
+                  : undefined
+              }
             >
-              {renderLineageVisualizerBody()}
+              <div
+                ref={lineageCanvasContentRef}
+                className={`${
+                  isCanvasDragging ? '' : 'transition-transform duration-150'
+                } origin-top`}
+                style={{
+                  transform:
+                    panOffset.x !== 0 || panOffset.y !== 0 || zoomScale !== 1
+                      ? `translate3d(${panOffset.x}px, ${panOffset.y}px, 0) scale(${zoomScale})`
+                      : undefined,
+                  width:
+                    zoomScale > 1 ? `${Math.round(100 / zoomScale)}%` : undefined,
+                  marginInline: 'auto',
+                }}
+              >
+                {renderLineageVisualizerBody()}
+              </div>
             </div>
           </div>
 

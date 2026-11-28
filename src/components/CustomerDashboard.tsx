@@ -745,7 +745,11 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({
           }
           if (
             onUpdateProfileDetails &&
-            (restoredPhone || restoredDefaultCountry || profile.avatarUrl)
+            (restoredPhone ||
+              restoredDefaultCountry ||
+              profile.avatarUrl ||
+              (profile.fatherName && profile.fatherName !== '—') ||
+              (profile.grandfatherName && profile.grandfatherName !== '—'))
           ) {
             onUpdateProfileDetails({
               firstName: profile.firstName || result.clientName || '',

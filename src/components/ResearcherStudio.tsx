@@ -13837,7 +13837,7 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                       data-testid="adam-top-down-hierarchical-tree"
                       dir="rtl"
                       onMouseDown={handleAdamTreeMouseDown}
-                      className={`w-full flex-1 overflow-auto touch-pan-x touch-pan-y px-4 sm:px-6 pt-6 pb-20 ${
+                      className={`w-full flex-1 overflow-auto juthori-canvas-scroll touch-pan-x touch-pan-y px-4 sm:px-6 pt-6 pb-20 ${
                         isAdamTreePanning
                           ? 'cursor-grabbing select-none'
                           : 'cursor-grab'

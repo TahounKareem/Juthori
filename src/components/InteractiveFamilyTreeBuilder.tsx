@@ -474,12 +474,209 @@ export const InteractiveFamilyTreeBuilder: React.FC<
   const isRecordKeeperCharterSigned =
     accountType === AccountLegalType.RecordKeeper;
 
-  // Build clean initial tree containing ONLY the newly upgraded user's own personal node (Zero Mock/Auto-Seeded Relatives)
+  // Build clean initial tree containing the user's own node plus ONLY the father & grandfather
+  // explicitly entered by the user during registration (Zero mock dates, honorifics, or fake relatives).
   const buildInitialTree = (): InteractiveTreePerson[] => {
-    return buildCleanSingleSelfTreeNode(
+    const baseNodes = buildCleanSingleSelfTreeNode(
       result,
       userAvatarUrl
     ) as InteractiveTreePerson[];
+    const selfNode = baseNodes[0];
+    if (!selfNode) return baseNodes;
+
+    const { fatherFirst, grandfatherFirst } = parseInitialRegistrationAncestors(
+      result.fatherName,
+      result.grandfatherName
+    );
+    if (!fatherFirst) {
+      return [selfNode];
+    }
+
+    const fatherNode: InteractiveTreePerson = {
+      id: 'node-auto-father',
+      firstName: fatherFirst,
+      familyName: '',
+      kunya: '',
+      honorificTitle: 'بدون',
+      gender: 'male',
+      generationLevel: 2,
+      isRecordKeeper: false,
+      isDirectSpineLineage: true,
+      relationToTargetLabel: 'الأب',
+      fatherId: grandfatherFirst ? 'node-auto-grandfather' : undefined,
+      spouseIds: [],
+      vitalStatus: 'unspecified',
+      birthPrecision: 'year_only',
+      birthCalendar: 'hijri',
+      birthDateValue: '',
+      birthPlace: '',
+      femalePrivacyMasked: false,
+    };
+
+    const linkedSelf: InteractiveTreePerson = {
+      ...selfNode,
+      fatherId: 'node-auto-father',
+    };
+
+    if (!grandfatherFirst) {
+      return [linkedSelf, fatherNode];
+    }
+
+    const grandfatherNode: InteractiveTreePerson = {
+      id: 'node-auto-grandfather',
+      firstName: grandfatherFirst,
+      familyName: '',
+      kunya: '',
+      honorificTitle: 'بدون',
+      gender: 'male',
+      generationLevel: 3,
+      isRecordKeeper: false,
+      isDirectSpineLineage: true,
+      relationToTargetLabel: 'الجد الأول',
+      fatherId: undefined,
+      spouseIds: [],
+      vitalStatus: 'unspecified',
+      birthPrecision: 'year_only',
+      birthCalendar: 'hijri',
+      birthDateValue: '',
+      birthPlace: '',
+      femalePrivacyMasked: false,
+    };
+
+    return [linkedSelf, fatherNode, grandfatherNode];
+  };
+
+  /**
+   * Ensures that if a user entered fatherName/grandfatherName during registration (or profile update)
+   * while their persisted tree still lacks those direct-spine ancestors (e.g. legacy 1-node seed),
+   * the missing registered father/grandfather nodes are cleanly attached without overwriting any edits.
+   */
+  const ensureRegistrationAncestorsOnNodes = (
+    nodes: InteractiveTreePerson[]
+  ): { nodes: InteractiveTreePerson[]; changed: boolean } => {
+    const { fatherFirst, grandfatherFirst } = parseInitialRegistrationAncestors(
+      result.fatherName,
+      result.grandfatherName
+    );
+    if (!fatherFirst) {
+      return { nodes, changed: false };
+    }
+
+    const rk = nodes.find((n) => n.isRecordKeeper);
+    if (!rk) {
+      return { nodes, changed: false };
+    }
+
+    const hasDirectAncestorAtOrAbove = (minLevel: number) =>
+      nodes.some(
+        (n) =>
+          n.id !== rk.id &&
+          Boolean(n.isDirectSpineLineage) &&
+          n.generationLevel >= minLevel
+      );
+
+    // Case 1: Record keeper has no father linked yet and no direct-spine ancestors exist
+    if (!rk.fatherId && !hasDirectAncestorAtOrAbove(2)) {
+      const fatherId = nodes.some((n) => n.id === 'node-auto-father')
+        ? `node-auto-father-${Date.now()}`
+        : 'node-auto-father';
+      const grandfatherId = nodes.some((n) => n.id === 'node-auto-grandfather')
+        ? `node-auto-grandfather-${Date.now()}`
+        : 'node-auto-grandfather';
+
+      const fatherNode: InteractiveTreePerson = {
+        id: fatherId,
+        firstName: fatherFirst,
+        familyName: '',
+        kunya: '',
+        honorificTitle: 'بدون',
+        gender: 'male',
+        generationLevel: 2,
+        isRecordKeeper: false,
+        isDirectSpineLineage: true,
+        relationToTargetLabel: 'الأب',
+        fatherId: grandfatherFirst ? grandfatherId : undefined,
+        spouseIds: [],
+        vitalStatus: 'unspecified',
+        birthPrecision: 'year_only',
+        birthCalendar: 'hijri',
+        birthDateValue: '',
+        birthPlace: '',
+        femalePrivacyMasked: false,
+      };
+
+      const nextNodes = nodes.map((n) =>
+        n.id === rk.id ? { ...n, fatherId } : n
+      );
+      nextNodes.push(fatherNode);
+
+      if (grandfatherFirst) {
+        nextNodes.push({
+          id: grandfatherId,
+          firstName: grandfatherFirst,
+          familyName: '',
+          kunya: '',
+          honorificTitle: 'بدون',
+          gender: 'male',
+          generationLevel: 3,
+          isRecordKeeper: false,
+          isDirectSpineLineage: true,
+          relationToTargetLabel: 'الجد الأول',
+          fatherId: undefined,
+          spouseIds: [],
+          vitalStatus: 'unspecified',
+          birthPrecision: 'year_only',
+          birthCalendar: 'hijri',
+          birthDateValue: '',
+          birthPlace: '',
+          femalePrivacyMasked: false,
+        });
+      }
+
+      return { nodes: nextNodes, changed: true };
+    }
+
+    // Case 2: Father node exists (auto-seeded) without a grandfather, and grandfatherFirst is provided
+    if (rk.fatherId && grandfatherFirst && !hasDirectAncestorAtOrAbove(3)) {
+      const fatherNode = nodes.find((n) => n.id === rk.fatherId);
+      if (
+        fatherNode &&
+        fatherNode.id === 'node-auto-father' &&
+        !fatherNode.fatherId
+      ) {
+        const grandfatherId = nodes.some(
+          (n) => n.id === 'node-auto-grandfather'
+        )
+          ? `node-auto-grandfather-${Date.now()}`
+          : 'node-auto-grandfather';
+        const nextNodes = nodes.map((n) =>
+          n.id === fatherNode.id ? { ...n, fatherId: grandfatherId } : n
+        );
+        nextNodes.push({
+          id: grandfatherId,
+          firstName: grandfatherFirst,
+          familyName: '',
+          kunya: '',
+          honorificTitle: 'بدون',
+          gender: 'male',
+          generationLevel: 3,
+          isRecordKeeper: false,
+          isDirectSpineLineage: true,
+          relationToTargetLabel: 'الجد الأول',
+          fatherId: undefined,
+          spouseIds: [],
+          vitalStatus: 'unspecified',
+          birthPrecision: 'year_only',
+          birthCalendar: 'hijri',
+          birthDateValue: '',
+          birthPlace: '',
+          femalePrivacyMasked: false,
+        });
+        return { nodes: nextNodes, changed: true };
+      }
+    }
+
+    return { nodes, changed: false };
   };
 
   /**
@@ -623,7 +820,8 @@ export const InteractiveFamilyTreeBuilder: React.FC<
       result.familyName
     );
     return cached && cached.length > 0
-      ? sanitizeHydratedTreeNodes(cached)
+      ? ensureRegistrationAncestorsOnNodes(sanitizeHydratedTreeNodes(cached))
+          .nodes
       : buildInitialTree();
   });
 
@@ -709,6 +907,7 @@ export const InteractiveFamilyTreeBuilder: React.FC<
 
   const isTreeHydratedRef = useRef<boolean>(false);
   const skipNextAutoSaveRef = useRef<boolean>(false);
+  const userDeletedDirectAncestorRef = useRef<boolean>(false);
   const [treeSaveState, setTreeSaveState] = useState<
     'loading' | 'saving' | 'saved' | 'local_only'
   >('loading');
@@ -719,6 +918,7 @@ export const InteractiveFamilyTreeBuilder: React.FC<
     if (isPublicMirror) return;
     let active = true;
     isTreeHydratedRef.current = false;
+    userDeletedDirectAncestorRef.current = false;
     setTreeSaveState('loading');
 
     const hydrateTree = async () => {
@@ -738,11 +938,28 @@ export const InteractiveFamilyTreeBuilder: React.FC<
                 ? { ...node, photoUrl: userAvatarUrl }
                 : node
           );
+          const {
+            nodes: hydratedNodes,
+            changed: backfilledRegistrationAncestors,
+          } = ensureRegistrationAncestorsOnNodes(cleanedNodes);
           skipNextAutoSaveRef.current = true;
-          setPeople(cleanedNodes);
+          setPeople(hydratedNodes);
           isTreeHydratedRef.current = true;
-          setTreeSaveState('saved');
-          setLastSavedLabel(formatSavedDateTime(new Date()));
+          if (backfilledRegistrationAncestors) {
+            const wrote = await saveUserFamilyTreeToFirebase(
+              userId || '',
+              result.familyName,
+              hydratedNodes,
+              userEmail
+            );
+            if (active) {
+              setTreeSaveState(wrote ? 'saved' : 'local_only');
+              setLastSavedLabel(formatSavedDateTime(new Date()));
+            }
+          } else {
+            setTreeSaveState('saved');
+            setLastSavedLabel(formatSavedDateTime(new Date()));
+          }
         } else {
           const initialSeed = buildInitialTree();
           skipNextAutoSaveRef.current = true;
@@ -769,7 +986,9 @@ export const InteractiveFamilyTreeBuilder: React.FC<
         skipNextAutoSaveRef.current = true;
         setPeople(
           fallbackLocal && fallbackLocal.length > 0
-            ? sanitizeHydratedTreeNodes(fallbackLocal)
+            ? ensureRegistrationAncestorsOnNodes(
+                sanitizeHydratedTreeNodes(fallbackLocal)
+              ).nodes
             : buildInitialTree()
         );
         isTreeHydratedRef.current = true;
@@ -816,6 +1035,23 @@ export const InteractiveFamilyTreeBuilder: React.FC<
       )
     );
   }, [isPublicMirror, userAvatarUrl]);
+
+  // If registered fatherName/grandfatherName hydrate asynchronously from user profile
+  // after the tree mounted (and the user did not explicitly delete them), attach them cleanly.
+  useEffect(() => {
+    if (
+      isPublicMirror ||
+      !isTreeHydratedRef.current ||
+      userDeletedDirectAncestorRef.current
+    ) {
+      return;
+    }
+    setPeople((prev) => {
+      const { nodes: nextNodes, changed } =
+        ensureRegistrationAncestorsOnNodes(prev);
+      return changed ? nextNodes : prev;
+    });
+  }, [isPublicMirror, result.fatherName, result.grandfatherName]);
 
   // Persist family tree nodes to Firebase + Local Cache and sync with خزانتي (`juthori:tree-updated`) whenever modified
   useEffect(() => {
@@ -3481,7 +3717,27 @@ export const InteractiveFamilyTreeBuilder: React.FC<
       });
     }
 
+    if (isProtectedSpineAncestor || person.isDirectSpineLineage) {
+      userDeletedDirectAncestorRef.current = true;
+    }
+
     setPeople(nextPeople);
+
+    if (!isProposalSandboxMode && onSyncImmediateParents) {
+      const updatedRk = nextPeople.find((p) => p.isRecordKeeper);
+      const nextFather = updatedRk?.fatherId
+        ? nextPeople.find((p) => p.id === updatedRk.fatherId)
+        : undefined;
+      const nextGrandfather = nextFather?.fatherId
+        ? nextPeople.find((p) => p.id === nextFather.fatherId)
+        : undefined;
+      if (isProtectedSpineAncestor || person.isDirectSpineLineage) {
+        onSyncImmediateParents(
+          nextFather?.firstName || '',
+          nextGrandfather?.firstName || ''
+        );
+      }
+    }
 
     if (!isProposalSandboxMode) {
       // Atomically scrub ALL deleted IDs from all vault items (`linkedPersonIds`) so zero Orphaned IDs remain
@@ -4466,15 +4722,15 @@ export const InteractiveFamilyTreeBuilder: React.FC<
       isVitalDimmed ? 'opacity-35 saturate-50' : ''
     }`;
 
-    // Structured Plaque Dimensions (flexibly breathes to max-w-[248px] when Epithet + Kunya appear together)
+    // Structured Plaque Dimensions (generous Arabic width so city/country & metadata never clip)
     const isCompactDensity = treeDisplaySettings.cardDensity === 'compact';
     const cardShellClasses = isCompactDensity
       ? hasCombinedEpithetAndSecondary
-        ? 'min-w-[164px] max-w-[228px] rounded-xl'
-        : 'min-w-[164px] max-w-[212px] rounded-xl'
+        ? 'min-w-[184px] max-w-[264px] rounded-xl'
+        : 'min-w-[180px] max-w-[252px] rounded-xl'
       : hasCombinedEpithetAndSecondary
-      ? 'min-w-[184px] max-w-[248px] rounded-2xl'
-      : 'min-w-[184px] max-w-[232px] rounded-2xl';
+      ? 'min-w-[214px] max-w-[292px] rounded-2xl'
+      : 'min-w-[208px] max-w-[276px] rounded-2xl';
 
     const avatarFrameHex = isMarriedInWife
       ? '#C89584'
@@ -4756,7 +5012,7 @@ export const InteractiveFamilyTreeBuilder: React.FC<
                       ? `tree-card-prestige-${person.id}`
                       : undefined
                   }
-                  className={`text-[9px] font-display font-semibold tracking-wide truncate max-w-[104px] leading-none ${
+                  className={`text-[9px] font-display font-semibold tracking-wide truncate max-w-[112px] leading-[1.35] ${
                     isDark ? 'text-[#E7C675]' : 'text-[#A37424]'
                   }`}
                 >
@@ -4764,15 +5020,15 @@ export const InteractiveFamilyTreeBuilder: React.FC<
                 </span>
               )}
               <div
-                className={`text-[13px] font-display font-bold truncate max-w-[114px] leading-tight ${activeTreeTheme.nameText}`}
+                className={`text-[13px] font-display font-bold truncate max-w-[120px] leading-snug ${activeTreeTheme.nameText}`}
               >
                 {mainName}
               </div>
               {(compactShapeSecondaryLine || personMediaCount > 0) && (
-                <div className="flex items-center justify-center gap-1 max-w-[112px]">
+                <div className="flex items-center justify-center gap-1 max-w-[118px]">
                   {compactShapeSecondaryLine && (
                     <span
-                      className={`text-[9.5px] font-medium truncate leading-none ${activeTreeTheme.metaText}`}
+                      className={`text-[9.5px] font-medium truncate leading-[1.35] ${activeTreeTheme.metaText}`}
                     >
                       {compactShapeSecondaryLine}
                     </span>
@@ -4914,7 +5170,7 @@ export const InteractiveFamilyTreeBuilder: React.FC<
                       ? `tree-card-prestige-${person.id}`
                       : undefined
                   }
-                  className={`text-[9px] font-display font-semibold tracking-wide truncate max-w-[126px] leading-none mt-0.5 ${
+                  className={`text-[9px] font-display font-semibold tracking-wide truncate max-w-[134px] leading-[1.35] mt-0.5 ${
                     isDark ? 'text-[#E7C675]' : 'text-[#A37424]'
                   }`}
                 >
@@ -4922,15 +5178,15 @@ export const InteractiveFamilyTreeBuilder: React.FC<
                 </span>
               )}
               <div
-                className={`text-[13px] font-display font-bold truncate max-w-[138px] leading-tight ${activeTreeTheme.nameText}`}
+                className={`text-[13px] font-display font-bold truncate max-w-[144px] leading-snug ${activeTreeTheme.nameText}`}
               >
                 {mainName}
               </div>
               {(compactShapeSecondaryLine || personMediaCount > 0) && (
-                <div className="flex items-center justify-center gap-1 max-w-[134px]">
+                <div className="flex items-center justify-center gap-1 max-w-[140px]">
                   {compactShapeSecondaryLine && (
                     <span
-                      className={`text-[9.5px] font-medium truncate leading-none ${activeTreeTheme.metaText}`}
+                      className={`text-[9.5px] font-medium truncate leading-[1.35] ${activeTreeTheme.metaText}`}
                     >
                       {compactShapeSecondaryLine}
                     </span>
@@ -4968,7 +5224,7 @@ export const InteractiveFamilyTreeBuilder: React.FC<
                     ? `tree-card-prestige-${person.id}`
                     : `tree-card-crown-${person.id}`
                 }
-                className={`absolute -top-2.5 left-1/2 -translate-x-1/2 z-20 inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border text-[9.5px] font-display font-bold leading-none whitespace-nowrap max-w-[184px] shadow-[0_2px_8px_rgba(165,123,44,0.16)] ${
+                className={`absolute -top-3 left-1/2 -translate-x-1/2 z-20 inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border text-[10px] font-display font-bold leading-[1.4] whitespace-nowrap max-w-[216px] shadow-[0_2px_8px_rgba(165,123,44,0.16)] ${
                   isDark
                     ? 'bg-[#2B2318] border-[#D4AF37]/75 text-[#F4D58D]'
                     : 'bg-gradient-to-b from-[#FFFDF7] to-[#FBF0D4] border-[#C99B3B]/65 text-[#8A5A17]'
@@ -4987,7 +5243,7 @@ export const InteractiveFamilyTreeBuilder: React.FC<
             {/* ZONE 2: Clean Core Identity Zone (Gilded Portrait + Same-Line Title/Name + Personal Line ONLY) */}
             <div
               className={`relative w-full flex items-center ${
-                isCompactDensity ? 'gap-2.5 px-2.5 py-2' : 'gap-3 px-3.5 py-2.5'
+                isCompactDensity ? 'gap-2.5 px-3 py-2.5' : 'gap-3 px-4 py-3'
               }`}
             >
               {/* Subtle Right-Edge Heritage Accent Strip for Record Keeper */}
@@ -5006,7 +5262,7 @@ export const InteractiveFamilyTreeBuilder: React.FC<
                 {/* Line 1: Optional Calm Honorific Prefix + Crisp Bold Name on the Same Line */}
                 <div
                   title={mainName}
-                  className="min-w-0 leading-tight truncate whitespace-nowrap"
+                  className="min-w-0 leading-snug py-0.5 truncate whitespace-nowrap"
                 >
                   {honorificLabel && (
                     <span
@@ -5020,7 +5276,7 @@ export const InteractiveFamilyTreeBuilder: React.FC<
                   <span
                     className={`${
                       isCompactDensity ? 'text-[14px]' : 'text-[16px]'
-                    } font-display font-bold leading-tight ${
+                    } font-display font-bold leading-snug ${
                       activeTreeTheme.nameText
                     }`}
                   >
@@ -5032,7 +5288,7 @@ export const InteractiveFamilyTreeBuilder: React.FC<
                 {personalSecondaryItems.length > 0 && (
                   <div
                     title={personalSecondaryLine}
-                    className={`text-[11px] font-medium leading-tight truncate whitespace-nowrap ${
+                    className={`text-[11px] font-medium leading-[1.45] py-0.5 truncate whitespace-nowrap ${
                       isMarriedInWife
                         ? isDark
                           ? 'text-[#D9B5A8]/85'
@@ -5072,21 +5328,21 @@ export const InteractiveFamilyTreeBuilder: React.FC<
             {hasPedestalStrip && (
               <div
                 data-testid={`tree-card-pedestal-${person.id}`}
-                className={`w-full px-3 py-1.5 rounded-b-[inherit] border-t flex items-center justify-between gap-2 text-[10.5px] leading-none whitespace-nowrap ${
+                className={`w-full px-3.5 py-2 rounded-b-[inherit] border-t flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[11px] leading-[1.45] ${
                   isDark
                     ? 'bg-[#2A231B]/80 border-[#D4AF37]/25 text-[#D8C5A0]'
                     : 'bg-[#F7F1E3]/65 border-[#D4AF37]/20 text-[#6F5842]'
                 }`}
               >
-                {/* Pedestal Right: Single-Calendar Date (w/ Alternate Tooltip) · City */}
-                <div className="flex items-center gap-1.5 min-w-0">
+                {/* Pedestal Right: Single-Calendar Date (w/ Alternate Tooltip) · City/Country */}
+                <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 min-w-0 flex-1">
                   {pedestalDate && (
                     <span
                       title={pedestalDate.alternateTooltip}
-                      className="inline-flex items-center gap-1 font-medium tabular-nums shrink-0"
+                      className="inline-flex items-center gap-1 font-medium tabular-nums shrink-0 leading-[1.45]"
                     >
                       <Calendar
-                        className="w-2.5 h-2.5 opacity-75 shrink-0"
+                        className="w-3 h-3 opacity-75 shrink-0"
                         aria-hidden="true"
                       />
                       <span>{pedestalDate.primaryText}</span>
@@ -5105,13 +5361,13 @@ export const InteractiveFamilyTreeBuilder: React.FC<
                   {pedestalPlace && (
                     <span
                       title={pedestalPlace}
-                      className="inline-flex items-center gap-0.5 min-w-0 font-medium"
+                      className="inline-flex items-center gap-1 min-w-0 font-medium leading-[1.45]"
                     >
                       <MapPin
-                        className="w-2.5 h-2.5 opacity-75 shrink-0"
+                        className="w-3 h-3 opacity-75 shrink-0"
                         aria-hidden="true"
                       />
-                      <span className="max-w-[78px] truncate">
+                      <span className="whitespace-normal break-words leading-[1.45]">
                         {pedestalPlace}
                       </span>
                     </span>
@@ -7177,13 +7433,13 @@ export const InteractiveFamilyTreeBuilder: React.FC<
               ref={canvasViewportRef}
               dir="rtl"
               onMouseDown={handleTreeCanvasMouseDown}
-              className={`w-full flex-1 overflow-auto touch-pan-x touch-pan-y ${
+              className={`w-full flex-1 overflow-auto juthori-canvas-scroll touch-pan-x touch-pan-y ${
                 isCanvasDragging
                   ? 'cursor-grabbing select-none'
                   : 'cursor-grab'
               } ${
                 isPublicMirror
-                  ? 'no-scrollbar px-4 sm:px-8 pt-10 pb-12'
+                  ? 'px-4 sm:px-8 pt-10 pb-12'
                   : 'px-2 sm:px-4 pt-4 pb-24'
               } ${
                 isCinemaMode || publicMirrorMode?.theaterMode
