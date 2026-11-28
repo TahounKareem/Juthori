@@ -53,6 +53,10 @@ import { LandingPage, SelectedPlanIntent } from './components/LandingPage';
 import { SearchProgressScreen } from './components/SearchProgressScreen';
 import { CustomerDashboard } from './components/CustomerDashboard';
 import { LoginModal } from './components/LoginModal';
+import {
+  GoogleProfileCompletionFields,
+  GoogleProfileCompletionModal,
+} from './components/GoogleProfileCompletionModal';
 import { AdminStaffPortal } from './components/AdminStaffPortal';
 import {
   PortalLoginSuccessPayload,
@@ -254,6 +258,19 @@ export function App() {
     initialSession?.isLoggedIn ? 3 : 1
   );
   const [loginModalOpen, setLoginModalOpen] = useState(false);
+  const googleOnboardingInProgressRef = useRef(false);
+  const [isSubmittingGoogleOnboarding, setIsSubmittingGoogleOnboarding] =
+    useState(false);
+  const [pendingGoogleOnboarding, setPendingGoogleOnboarding] = useState<{
+    uid: string;
+    email: string;
+    displayName: string;
+    avatarUrl: string;
+    existingByUid: UserProfileData | null;
+    existingProfile: UserProfileData | null;
+    selectedPlanIntent?: SelectedPlanIntent | null;
+    initialFields: GoogleProfileCompletionFields;
+  } | null>(null);
 
   const [activeView, setActiveView] = useState<
     'landing' | 'searching' | 'dashboard' | 'staff_portal'
@@ -696,6 +713,10 @@ export function App() {
             setPreviousPlatformView('landing');
             setActiveView((curr) => (curr === 'staff_portal' ? curr : 'landing'));
           }
+          return;
+        }
+
+        if (googleOnboardingInProgressRef.current) {
           return;
         }
 
@@ -1524,47 +1545,41 @@ export function App() {
       .catch(() => {});
   };
 
-  // Product-Led Google One-Click Direct Free Signup from Landing Page
-  const handleGoogleDirectFreeSignup = async (
-    selectedPlanIntent?: SelectedPlanIntent | null
-  ) => {
-    const res = await signInWithPopup(auth, googleProvider);
-    const user = res.user;
-    const cleanEmail = (user.email || '').trim();
-    if (
-      isCorporateStaffEmail(cleanEmail) ||
-      Boolean(await findTeamMemberByEmail(cleanEmail))
-    ) {
-      await signOut(auth).catch(() => {});
-      throw new Error('TEAM_ACCOUNT_ISOLATED');
-    }
+  // Finalize Google signup once all required & lineage fields are confirmed
+  const finalizeGoogleSignupWithFields = async (params: {
+    uid: string;
+    email: string;
+    avatarUrl: string;
+    existingByUid: UserProfileData | null;
+    existingProfile: UserProfileData | null;
+    selectedPlanIntent?: SelectedPlanIntent | null;
+    fields: GoogleProfileCompletionFields;
+  }) => {
+    const {
+      uid,
+      email: cleanEmail,
+      avatarUrl,
+      existingByUid,
+      existingProfile,
+      selectedPlanIntent,
+      fields,
+    } = params;
 
-    const existingByUid = await fetchUserProfile(user.uid);
-    const existingProfile =
-      existingByUid ||
-      (cleanEmail ? await fetchUserProfileByEmail(cleanEmail) : null);
-
-    const displayParts = (user.displayName || '').trim().split(/\s+/).filter(Boolean);
-    const resolvedFirst =
-      form.firstName.trim() ||
-      existingProfile?.firstName ||
-      displayParts[0] ||
-      'عضو';
-    const resolvedFather =
-      form.fatherName.trim() || existingProfile?.fatherName || '';
-    const resolvedGrandfather =
-      form.grandfatherName.trim() || existingProfile?.grandfatherName || '';
-    const resolvedFamily =
-      form.familyName.trim() ||
-      existingProfile?.familyName ||
-      (displayParts.length > 1
-        ? displayParts.slice(1).join(' ')
-        : resolvedFirst);
+    const resolvedFirst = fields.firstName.trim();
+    const resolvedFather = fields.fatherName.trim();
+    const resolvedGrandfather = fields.grandfatherName.trim();
+    const resolvedFamily = fields.familyName.trim();
     const resolvedCountry =
-      form.originCountry ||
+      fields.originCountry.trim() ||
       existingProfile?.originCountry ||
       selectedPortalCountry ||
       'السعودية';
+    const resolvedRegion =
+      fields.originRegion.trim() || existingProfile?.originRegion || '';
+    const resolvedTribe =
+      fields.tribeName.trim() || existingProfile?.tribeName || '';
+    const resolvedBranch =
+      fields.branchName.trim() || existingProfile?.familyBranch || '';
 
     const starterForm: RegistrationFormState = {
       ...form,
@@ -1573,6 +1588,9 @@ export function App() {
       grandfatherName: resolvedGrandfather,
       familyName: resolvedFamily,
       originCountry: resolvedCountry,
+      originRegion: resolvedRegion,
+      tribeName: resolvedTribe,
+      branchName: resolvedBranch,
       email: cleanEmail || 'user@juthori.com',
       accountType:
         existingProfile?.accountType === 'record_keeper'
@@ -1581,8 +1599,9 @@ export function App() {
       agreedToTerms: true,
     };
 
-    setUserId(user.uid);
-    if (user.photoURL) setUserAvatarUrl(user.photoURL);
+    setUserId(uid);
+    if (avatarUrl) setUserAvatarUrl(avatarUrl);
+    setUserDefaultCountry(resolvedCountry);
     setForm(starterForm);
 
     const immediateBaseline = resolveDeterministicLineage(starterForm);
@@ -1600,12 +1619,13 @@ export function App() {
       .filter(Boolean)
       .join(' ')
       .trim();
+    const agreedIso = new Date().toISOString();
 
     setLineageResult(immediateBaseline);
     setDashboardStateMode(resolvedMode);
 
     await createUserProfileIfMissing(
-      { uid: user.uid, email: cleanEmail, displayName: fullName },
+      { uid, email: cleanEmail, displayName: fullName },
       {
         fullName,
         firstName: resolvedFirst,
@@ -1613,7 +1633,7 @@ export function App() {
         grandfatherName: resolvedGrandfather,
         familyName: resolvedFamily,
         email: cleanEmail || 'user@juthori.com',
-        avatarUrl: user.photoURL || existingProfile?.avatarUrl || '',
+        avatarUrl: avatarUrl || existingProfile?.avatarUrl || '',
         accountType:
           starterForm.accountType === AccountLegalType.RecordKeeper
             ? 'record_keeper'
@@ -1621,21 +1641,61 @@ export function App() {
         subscriptionTier: existingProfile?.subscriptionTier || 'free',
         defaultCountry: resolvedCountry,
         originCountry: resolvedCountry,
-        originRegion: starterForm.originRegion || existingProfile?.originRegion,
-        tribeName: starterForm.tribeName || existingProfile?.tribeName,
-        familyBranch: starterForm.branchName || existingProfile?.familyBranch,
+        originRegion: resolvedRegion,
+        tribeName: resolvedTribe,
+        familyBranch: resolvedBranch,
         verifiedLineageSnapshot:
           existingProfile?.verifiedLineageSnapshot || initialSnap,
         lineageSnapshot: existingProfile?.lineageSnapshot || initialSnap,
+        agreedToTermsAndPrivacy: true,
+        termsAndPrivacyAgreedAt: agreedIso,
+        termsAndPrivacyVersion: TERMS_AND_PRIVACY_VERSION,
+        termsIpAddress: silentGeo.ip || '127.0.0.1',
         emailVerified: true,
-        emailVerifiedAt:
-          existingProfile?.emailVerifiedAt || new Date().toISOString(),
+        emailVerifiedAt: existingProfile?.emailVerifiedAt || agreedIso,
       },
       {
         knownExistingProfile: existingByUid,
         skipTeamCheck: true,
       }
     );
+
+    // Ensure any newly collected fields are also persisted if profile stub existed
+    await updateUserProfile(uid, {
+      fullName,
+      firstName: resolvedFirst,
+      fatherName: resolvedFather,
+      grandfatherName: resolvedGrandfather,
+      familyName: resolvedFamily,
+      defaultCountry: resolvedCountry,
+      originCountry: resolvedCountry,
+      originRegion: resolvedRegion,
+      tribeName: resolvedTribe,
+      familyBranch: resolvedBranch,
+      avatarUrl: avatarUrl || existingProfile?.avatarUrl || '',
+      emailVerified: true,
+      emailVerifiedAt: existingProfile?.emailVerifiedAt || agreedIso,
+    }).catch(() => {});
+
+    recordLegalAuditTrailInFirebase({
+      userId: uid,
+      userEmail: cleanEmail || 'user@juthori.com',
+      userFullName: fullName || resolvedFamily,
+      familyName: resolvedFamily,
+      eventType: 'TERMS_AND_PRIVACY_CONSENT',
+      documentTitle:
+        'شروط الاستخدام وسياسة الخصوصية وميثاق حفظ الأنساب — منصة جذوري',
+      documentVersion: TERMS_AND_PRIVACY_VERSION,
+      consentStatement:
+        'أوافق إلكترونياً على شروط الاستخدام وسياسة الخصوصية في منصة جذوري عند إنشاء الحساب عبر Google.',
+      ipAddress: silentGeo.ip || '127.0.0.1',
+      ipCountry: silentGeo.ip_country || resolvedCountry || 'السعودية',
+      ipCity: silentGeo.ip_city || resolvedRegion || '',
+      verificationMethod: 'google_oauth',
+    }).catch(() => {});
+
+    setPendingGoogleOnboarding(null);
+    googleOnboardingInProgressRef.current = false;
 
     clearPendingLineageHandoff();
     setInitialDashboardTab(DashboardTab.Home);
@@ -1675,7 +1735,7 @@ export function App() {
             : DashboardStateMode.State3Unmatched;
         });
         const snap = buildVerifiedLineageSnapshot(enriched);
-        updateUserProfile(user.uid, {
+        updateUserProfile(uid, {
           tribeName: enriched.rootTribeName || starterForm.tribeName,
           familyBranch: enriched.rootBranchName || starterForm.branchName,
           verifiedLineageSnapshot: snap,
@@ -1683,6 +1743,131 @@ export function App() {
         }).catch(() => {});
       })
       .catch(() => {});
+  };
+
+  // Product-Led Google One-Click Direct Free Signup from Landing Page
+  const handleGoogleDirectFreeSignup = async (
+    selectedPlanIntent?: SelectedPlanIntent | null
+  ) => {
+    googleOnboardingInProgressRef.current = true;
+    try {
+      const res = await signInWithPopup(auth, googleProvider);
+      const user = res.user;
+      const cleanEmail = (user.email || '').trim();
+      if (
+        isCorporateStaffEmail(cleanEmail) ||
+        Boolean(await findTeamMemberByEmail(cleanEmail))
+      ) {
+        googleOnboardingInProgressRef.current = false;
+        await signOut(auth).catch(() => {});
+        throw new Error('TEAM_ACCOUNT_ISOLATED');
+      }
+
+      const existingByUid = await fetchUserProfile(user.uid);
+      const existingProfile =
+        existingByUid ||
+        (cleanEmail ? await fetchUserProfileByEmail(cleanEmail) : null);
+
+      const hasCompleteExistingProfile = Boolean(
+        existingProfile?.firstName &&
+          existingProfile?.familyName &&
+          existingProfile.firstName !== 'مستخدم' &&
+          existingProfile.firstName !== 'عضو' &&
+          !isEmailPrefixOrAsciiPlaceholder(
+            existingProfile.familyName,
+            cleanEmail
+          )
+      );
+
+      const hasTypedRequiredFieldsInForm = Boolean(
+        form.firstName.trim() &&
+          form.familyName.trim() &&
+          (form.originCountry || selectedPortalCountry)
+      );
+
+      const resolvedCountry =
+        form.originCountry ||
+        existingProfile?.originCountry ||
+        selectedPortalCountry ||
+        'السعودية';
+
+      // New Google account without required lineage fields filled -> collect remaining required fields first!
+      if (!hasCompleteExistingProfile && !hasTypedRequiredFieldsInForm) {
+        const displayParts = (user.displayName || '')
+          .trim()
+          .split(/\s+/)
+          .filter(Boolean);
+        const firstTokenIsArabic =
+          displayParts[0] && /[\u0600-\u06FF]/.test(displayParts[0]);
+        const restTokensArabic =
+          displayParts.length > 1 &&
+          /[\u0600-\u06FF]/.test(displayParts[displayParts.length - 1]);
+
+        setPendingGoogleOnboarding({
+          uid: user.uid,
+          email: cleanEmail,
+          displayName: user.displayName || '',
+          avatarUrl: user.photoURL || '',
+          existingByUid,
+          existingProfile,
+          selectedPlanIntent,
+          initialFields: {
+            firstName:
+              form.firstName.trim() ||
+              (firstTokenIsArabic ? displayParts[0] : ''),
+            fatherName:
+              form.fatherName.trim() || existingProfile?.fatherName || '',
+            grandfatherName:
+              form.grandfatherName.trim() ||
+              existingProfile?.grandfatherName ||
+              '',
+            familyName:
+              form.familyName.trim() ||
+              (restTokensArabic ? displayParts[displayParts.length - 1] : ''),
+            originCountry: resolvedCountry,
+            originRegion:
+              (form.originRegion || '').trim() || existingProfile?.originRegion || '',
+            tribeName:
+              form.tribeName.trim() || existingProfile?.tribeName || '',
+            branchName:
+              form.branchName.trim() || existingProfile?.familyBranch || '',
+          },
+        });
+        return;
+      }
+
+      // Returning user with saved profile OR new user who already completed the required form fields
+      await finalizeGoogleSignupWithFields({
+        uid: user.uid,
+        email: cleanEmail,
+        avatarUrl: user.photoURL || existingProfile?.avatarUrl || '',
+        existingByUid,
+        existingProfile,
+        selectedPlanIntent,
+        fields: {
+          firstName:
+            form.firstName.trim() || existingProfile?.firstName || '',
+          fatherName:
+            form.fatherName.trim() || existingProfile?.fatherName || '',
+          grandfatherName:
+            form.grandfatherName.trim() ||
+            existingProfile?.grandfatherName ||
+            '',
+          familyName:
+            form.familyName.trim() || existingProfile?.familyName || '',
+          originCountry: resolvedCountry,
+          originRegion:
+            (form.originRegion || '').trim() || existingProfile?.originRegion || '',
+          tribeName:
+            form.tribeName.trim() || existingProfile?.tribeName || '',
+          branchName:
+            form.branchName.trim() || existingProfile?.familyBranch || '',
+        },
+      });
+    } catch (err) {
+      googleOnboardingInProgressRef.current = false;
+      throw err;
+    }
   };
 
   // Step 1: Submit search from Landing Page -> launches intermediate Verification Screen (Step 2)
@@ -2392,6 +2577,64 @@ export function App() {
       Boolean(
         existingProfile?.verifiedLineageSnapshot || existingProfile?.lineageSnapshot
       );
+
+    // If a brand-new Google user entered via LoginModal without required family fields, prompt GoogleProfileCompletionModal!
+    const isGoogleProviderSession = Boolean(
+      auth.currentUser?.providerData?.some((p) => p.providerId === 'google.com')
+    );
+    const missingRequiredForNewGoogleUser =
+      isGoogleProviderSession &&
+      !options?.stayOnMicrosite &&
+      !pendingHandoff &&
+      !existingHasSavedLineage &&
+      (!payload.firstName?.trim() ||
+        payload.firstName === 'مستخدم' ||
+        payload.firstName === 'عضو' ||
+        !payload.familyName?.trim() ||
+        isEmailPrefixOrAsciiPlaceholder(payload.familyName, payload.email));
+
+    if (missingRequiredForNewGoogleUser && resolvedUid) {
+      googleOnboardingInProgressRef.current = true;
+      setLoginModalOpen(false);
+      setPendingGoogleOnboarding({
+        uid: resolvedUid,
+        email: payload.email,
+        displayName: auth.currentUser?.displayName || '',
+        avatarUrl: auth.currentUser?.photoURL || existingProfile?.avatarUrl || '',
+        existingByUid: existingProfile || null,
+        existingProfile: existingProfile || null,
+        selectedPlanIntent: null,
+        initialFields: {
+          firstName:
+            form.firstName.trim() ||
+            (payload.firstName &&
+            payload.firstName !== 'مستخدم' &&
+            payload.firstName !== 'عضو' &&
+            /[\u0600-\u06FF]/.test(payload.firstName)
+              ? payload.firstName
+              : ''),
+          fatherName: form.fatherName.trim() || payload.fatherName || '',
+          grandfatherName:
+            form.grandfatherName.trim() || payload.grandfatherName || '',
+          familyName:
+            form.familyName.trim() ||
+            (payload.familyName &&
+            !isEmailPrefixOrAsciiPlaceholder(payload.familyName, payload.email) &&
+            /[\u0600-\u06FF]/.test(payload.familyName)
+              ? payload.familyName
+              : ''),
+          originCountry:
+            form.originCountry ||
+            payload.originCountry ||
+            selectedPortalCountry ||
+            'السعودية',
+          originRegion: form.originRegion || payload.originRegion || '',
+          tribeName: form.tribeName || payload.tribeName || '',
+          branchName: form.branchName || payload.branchName || '',
+        },
+      });
+      return;
+    }
 
     // 1. Check if we should migrate guest sessionStorage handoff immediately to Firestore
     if (
@@ -3402,6 +3645,48 @@ export function App() {
         isOpen={loginModalOpen}
         onClose={() => setLoginModalOpen(false)}
         onLoginSuccess={handleLoginSuccess}
+      />
+
+      <GoogleProfileCompletionModal
+        isOpen={Boolean(pendingGoogleOnboarding)}
+        email={pendingGoogleOnboarding?.email || ''}
+        displayName={pendingGoogleOnboarding?.displayName}
+        avatarUrl={pendingGoogleOnboarding?.avatarUrl}
+        initialValues={
+          pendingGoogleOnboarding?.initialFields || {
+            firstName: '',
+            fatherName: '',
+            grandfatherName: '',
+            familyName: '',
+            originCountry: selectedPortalCountry || 'السعودية',
+            originRegion: '',
+            tribeName: '',
+            branchName: '',
+          }
+        }
+        isSubmitting={isSubmittingGoogleOnboarding}
+        onSubmit={async (completedFields) => {
+          if (!pendingGoogleOnboarding) return;
+          setIsSubmittingGoogleOnboarding(true);
+          try {
+            await finalizeGoogleSignupWithFields({
+              uid: pendingGoogleOnboarding.uid,
+              email: pendingGoogleOnboarding.email,
+              avatarUrl: pendingGoogleOnboarding.avatarUrl,
+              existingByUid: pendingGoogleOnboarding.existingByUid,
+              existingProfile: pendingGoogleOnboarding.existingProfile,
+              selectedPlanIntent: pendingGoogleOnboarding.selectedPlanIntent,
+              fields: completedFields,
+            });
+          } finally {
+            setIsSubmittingGoogleOnboarding(false);
+          }
+        }}
+        onCancel={() => {
+          setPendingGoogleOnboarding(null);
+          googleOnboardingInProgressRef.current = false;
+          signOut(auth).catch(() => {});
+        }}
       />
     </>
   );

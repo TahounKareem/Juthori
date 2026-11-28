@@ -74,7 +74,7 @@ export const SUBSCRIPTION_PLANS: Record<
     taglineAr:
       'ابدأ رحلتك في جذوري — أسّس شجرة عائلتك واحفظ مقتنياتك وجرّب المنصة مجاناً',
     taglineEn: 'Start your family heritage journey free forever',
-    ctaLabelAr: 'ابدأ حسابك المجاني الآن — $0 دائماً',
+    ctaLabelAr: 'ابدأ حسابك المجاني الآن',
     monthlyPriceUsd: 0,
     annualPriceUsd: 0,
     annualMonthlyEquivalentUsd: 0,

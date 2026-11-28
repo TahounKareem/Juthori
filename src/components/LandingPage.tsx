@@ -105,25 +105,22 @@ const SITE_LANGUAGE_OPTIONS: Array<{
 ];
 
 const HERO_BULLET_POINTS = [
-  `ابنِ شجرة عائلتك التفاعلية مجاناً حتى ${SUBSCRIPTION_PLANS.free.limits.maxTreeNodes} فرد`,
-  `احفظ صور ووثائق الأجداد في خزانتك الآمنة مجاناً حتى ${SUBSCRIPTION_PLANS.free.limits.maxVaultItems} مقتنىً`,
+  'ابنِ شجرة عائلتك التفاعلية',
+  'احفظ صور ووثائق الأجداد في خزانتك الآمنة',
   'استكشف ربط الجذور وعمود النسب الموثّق وأطلق موقع ديوان عائلتك المستقل',
 ];
 
 const HERO_VALUE_CARDS = [
   {
-    title: 'شجرتي التفاعلية',
-    description: `مجانية حتى ${SUBSCRIPTION_PLANS.free.limits.maxTreeNodes} فرد لتأسيس فروع عائلتك`,
+    title: 'شجرتي',
     icon: Trees,
   },
   {
-    title: 'خزانة الذاكرة',
-    description: `مجانية حتى ${SUBSCRIPTION_PLANS.free.limits.maxVaultItems} صورة ووثيقة عائلية محفوظة`,
+    title: 'خزانتي',
     icon: Archive,
   },
   {
     title: 'رادار ربط الجذور',
-    description: 'مطابقة خلفية مع السجلات التاريخية وترقية مرنة متى شئت',
     icon: Compass,
   },
 ];
@@ -161,56 +158,50 @@ const CORE_STRENGTHS = [
 const PLATFORM_SERVICES_6 = [
   {
     number: '01',
-    title: 'شجرتي (My Tree)',
-    subtitle: `مجانية حتى ${SUBSCRIPTION_PLANS.free.limits.maxTreeNodes} فرد`,
+    title: 'عمود نسبي',
+    subtitle: 'السلسلة التاريخية الصاعدة والموثّقة',
     description:
-      'استوديو تفاعلي مرن لتكوين شجرة العائلة وإضافة الأجيال والفروع، مع التوسعة والتصدير والطباعة في الباقات المدفوعة.',
-    tierNote: 'متاحة مجاناً في باقة Free',
-    icon: JUTHORI_SERVICE_ICONS.tree,
-  },
-  {
-    number: '02',
-    title: 'خزانتي (My Vault)',
-    subtitle: `مجانية حتى ${SUBSCRIPTION_PLANS.free.limits.maxVaultItems} مقتنىً`,
-    description:
-      'وثّق واحفظ صور الأجداد والوثائق والذكريات العائلية في خزانة إلكترونية مشفرة ومصنفة بالمجلدات والأفراد.',
-    tierNote: 'متاحة مجاناً في باقة Free',
-    icon: JUTHORI_SERVICE_ICONS.vault,
-  },
-  {
-    number: '03',
-    title: 'ربط الجذور وعمود النسب',
-    subtitle: 'السلسلة التاريخية الموثّقة',
-    description:
-      'افتح البحث الكامل عن ربط عائلتك بالمصادر التاريخية والقبائل الأم مع رادار خلفي ينبّهك عند رصد مطابقة.',
-    tierNote: 'بدءاً من باقة Basic',
+      'توثيق عمود نسب العائلة وربطه بالمصادر التاريخية المعتمدة والقبيلة الأم حتى شجرة آدم للأجداد وفق منهجية تحقيق صارمة.',
     icon: JUTHORI_SERVICE_ICONS.lineage,
   },
   {
-    number: '04',
-    title: 'كشّافي (My Discoveries) *',
-    subtitle: 'اكتشافات ومصادر ووثائق أعمق',
+    number: '02',
+    title: 'شجرتي',
+    subtitle: 'تفرّع الأجيال والفروع التفاعلي',
     description:
-      'معلومات عائلية أعمق، ومصادر ومراجع، ووثائق ومواد تاريخية، وقصص وسير، واكتشافات مستمرة تبعاً لتوفر المصادر.',
-    tierNote: 'حصري لباقة Premium',
+      'استوديو مرن لتكوين شجرة عائلتك وإضافة الأجيال والفروع والأفراد، مع إمكانية التوسعة والتصدير والطباعة بجودة عالية.',
+    icon: JUTHORI_SERVICE_ICONS.tree,
+  },
+  {
+    number: '03',
+    title: 'خزانتي',
+    subtitle: 'ألبوم صور ومخطوطات ووثائق العائلة',
+    description:
+      'حفظ وتنظيم صور الأجداد والوثائق التاريخية والذكريات العائلية في خزانة إلكترونية آمنة ومصنفة حسب الأفراد والأجيال.',
+    icon: JUTHORI_SERVICE_ICONS.vault,
+  },
+  {
+    number: '04',
+    title: 'كشّافي',
+    subtitle: 'الاكتشاف والإثراء البحثي المتواصل',
+    description:
+      'استكشاف أعمق للمصادر والمراجع والوثائق التاريخية والقصص والسير المرتبطة بعائلتك وموطنها الأصلي عبر فريق التحقيق المختص.',
     icon: JUTHORI_SERVICE_ICONS.kashafi,
   },
   {
     number: '05',
-    title: 'موقعي (My Site)',
-    subtitle: 'بوابة رقمية مستقلة للعائلة',
+    title: 'موقعي',
+    subtitle: 'بوابة رقمية مستقلة ومحمية للعائلة',
     description:
-      'صمّم ديوان عائلتك الإلكتروني في الاستوديو وانشره برابط مستقل مع تحكم كامل بالخصوصية عند الترقية واستيفاء الميثاق.',
-    tierNote: 'النشر ضمن باقة Premium',
+      'إطلاق ديوان إلكتروني خاص بالعائلة على رابط مستقل يعرض شجرة العائلة وتاريخها ومقتنياتها بضوابط خصوصية وسيادة كاملة.',
     icon: JUTHORI_SERVICE_ICONS.site,
   },
   {
     number: '06',
-    title: 'مجتمعي ودائرة الأقارب',
-    subtitle: 'صلة الرحم والتوثيق التشاركي',
+    title: 'مجتمعي',
+    subtitle: 'صلة الرحم والتوثيق العائلي التشاركي',
     description:
-      'ادعُ أقاربك إلى دائرة العائلة وشاركوا في إثراء الذاكرة وتنظيم المناسبات العائلية في بيئة موثوقة ومحفوظة.',
-    tierNote: 'متكامل ضمن منظومة جذوري',
+      'دائرة عائلية موثوقة تجمع الأقارب وأبناء العمومة لإثراء الذاكرة المشتركة وتنظيم المناسبات وتعزيز صلة الرحم عبر الأجيال.',
     icon: JUTHORI_SERVICE_ICONS.community,
   },
 ];
@@ -449,7 +440,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       } else if (!msg.includes('popup-closed-by-user')) {
         setValidationErrors({
           general:
-            'تعذر التسجيل عبر Google في هذه النافذة. يمكنك إنشاء حسابك المجاني بالبريد الإلكتروني أدناه.',
+            'تعذر التسجيل عبر Google في هذه النافذة. يمكنك إنشاء حسابك المجاني بالبريد الإلكتروني أعلاه.',
         });
       }
     } finally {
@@ -836,12 +827,6 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   <div className="lg:col-span-7 flex flex-col justify-center space-y-6 pt-1">
                     <div className="flex flex-wrap items-center gap-2 text-xs sm:text-sm font-display font-bold text-[#F3C593]">
                       <span>منصة العائلة والأنساب العربية</span>
-                      <span aria-hidden="true" className="text-[#F5F1E8]/45">
-                        ·
-                      </span>
-                      <span className="text-[#FAF7F2]/90">
-                        بوابة {countryInfo.name} ({countryInfo.regionLabel})
-                      </span>
                     </div>
 
                     <div className="space-y-4">
@@ -851,10 +836,6 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                           واكتشف جذورك الموثّقة
                         </span>
                       </h1>
-
-                      <p className="text-sm sm:text-base text-[#F5F1E8]/90 leading-relaxed max-w-2xl">
-                        ابدأ اليوم بحساب مجاني دائم يمنحك دخولاً مباشراً لبناء شجرة عائلتك وحفظ صور ووثائق الأجداد في خزانتك الآمنة، بينما يعمل رادار جذوري في الخلفية للبحث عن ربط نسبك بالمصادر التاريخية.
-                      </p>
 
                       <ul className="space-y-2.5 pt-1">
                         {HERO_BULLET_POINTS.map((point) => (
@@ -892,17 +873,14 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                         return (
                           <div
                             key={card.title}
-                            className="flex items-start gap-2.5"
+                            className="flex items-center gap-2.5"
                           >
-                            <div className="w-8 h-8 rounded-xl bg-[#FAF7F2]/12 border border-[#F5F1E8]/25 flex items-center justify-center text-[#F3C593] shrink-0 mt-0.5">
+                            <div className="w-8 h-8 rounded-xl bg-[#FAF7F2]/12 border border-[#F5F1E8]/25 flex items-center justify-center text-[#F3C593] shrink-0">
                               <Icon className="w-4 h-4" aria-hidden="true" />
                             </div>
                             <div className="min-w-0">
                               <p className="text-xs sm:text-sm font-display font-extrabold text-[#FAF7F2] leading-tight">
                                 {card.title}
-                              </p>
-                              <p className="text-[11px] text-[#F5F1E8]/80 mt-1 leading-snug">
-                                {card.description}
                               </p>
                             </div>
                           </div>
@@ -918,18 +896,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                       className="w-full max-w-full md:max-w-[440px] rounded-3xl bg-[#FDFBF7] border border-[#D8C7B2] p-5 sm:p-6 shadow-[0_24px_55px_-28px_rgba(31,31,28,0.22)] text-[#1F1F1C] space-y-4"
                     >
                       <div className="space-y-1">
-                        <div className="flex items-center justify-between gap-2 text-xs font-display font-bold text-[#D97757]">
-                          <span>حساب مجاني دائم · $0</span>
-                          <span className="text-[#1F1F1C]/60">
-                            دخول مباشر للوحة التحكم
-                          </span>
-                        </div>
                         <h2 className="text-lg sm:text-xl font-display font-extrabold text-[#1F1F1C] leading-snug">
-                          أنشئ حسابك المجاني وابدأ شجرة عائلتك
+                          أنشئ حسابك وأسّس شجرة عائلتك
                         </h2>
-                        <p className="text-xs text-[#1F1F1C]/70 leading-relaxed">
-                          تُؤسَّس بطاقتك الأولى في «شجرتي» فوراً وتُدرج عائلتك في رادار ربط الجذور الخلفي تلقائياً.
-                        </p>
                       </div>
 
                       {/* Selected Paid Plan Intent Notice (if clicked from Pricing Table) */}
@@ -969,50 +938,6 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                         </div>
                       )}
 
-                      {/* Google One-Click Free Signup */}
-                      <button
-                        type="button"
-                        onClick={handleGoogleQuickStart}
-                        disabled={isGoogleLoading || isSubmittingFreeSignup}
-                        className="w-full min-h-[42px] py-2.5 px-4 rounded-xl bg-[#FAF7F2] hover:bg-[#E8DED2] border border-[#D8C7B2] text-[#1F1F1C] font-display font-bold text-xs sm:text-sm flex items-center justify-center gap-2.5 transition-colors cursor-pointer disabled:opacity-60"
-                      >
-                        {isGoogleLoading ? (
-                          <Loader2 className="w-4 h-4 animate-spin text-[#D97757]" />
-                        ) : (
-                          <svg
-                            className="w-4 h-4 shrink-0"
-                            viewBox="0 0 24 24"
-                            aria-hidden="true"
-                          >
-                            <path
-                              fill="#D97757"
-                              d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17z"
-                            />
-                            <path
-                              fill="#D97757"
-                              d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.1-6.72-4.93H1.25v3.15C3.26 21.36 7.33 24 12 24z"
-                            />
-                            <path
-                              fill="#D8C7B2"
-                              d="M5.28 14.27c-.25-.72-.38-1.49-.38-2.27s.13-1.55.38-2.27V6.58H1.25C.45 8.18 0 9.98 0 12s.45 3.82 1.25 5.42l4.03-3.15z"
-                            />
-                            <path
-                              fill="#D97757"
-                              d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.33 0 3.26 2.64 1.25 6.58l4.03 3.15c.95-2.83 3.6-4.98 6.72-4.98z"
-                            />
-                          </svg>
-                        )}
-                        <span>المتابعة السريعة بحساب Google</span>
-                      </button>
-
-                      <div className="flex items-center gap-3">
-                        <div className="flex-1 h-px bg-[#D8C7B2]" />
-                        <span className="text-[11px] font-medium text-[#1F1F1C]/55">
-                          أو أنشئ حسابك بالبريد الإلكتروني
-                        </span>
-                        <div className="flex-1 h-px bg-[#D8C7B2]" />
-                      </div>
-
                       <form
                         onSubmit={handleFreeSignupSubmit}
                         className="space-y-3"
@@ -1036,8 +961,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                                 onChange={(e) =>
                                   handleFieldChange('firstName', e.target.value)
                                 }
-                                placeholder="مثال: كريم"
-                                className="w-full h-9 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] px-2.5 text-sm text-[#1F1F1C] placeholder:text-[#1F1F1C]/35 focus:outline-none focus:bg-[#FDFBF7] focus:border-[#D97757]"
+                                className="w-full h-9 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] px-2.5 text-sm text-[#1F1F1C] focus:outline-none focus:bg-[#FDFBF7] focus:border-[#D97757]"
                               />
                             </div>
 
@@ -1058,8 +982,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                                     e.target.value
                                   )
                                 }
-                                placeholder="مثال: شريف"
-                                className="w-full h-9 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] px-2.5 text-sm text-[#1F1F1C] placeholder:text-[#1F1F1C]/35 focus:outline-none focus:bg-[#FDFBF7] focus:border-[#D97757]"
+                                className="w-full h-9 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] px-2.5 text-sm text-[#1F1F1C] focus:outline-none focus:bg-[#FDFBF7] focus:border-[#D97757]"
                               />
                             </div>
 
@@ -1080,8 +1003,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                                     e.target.value
                                   )
                                 }
-                                placeholder="مثال: خيري"
-                                className="w-full h-9 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] px-2.5 text-sm text-[#1F1F1C] placeholder:text-[#1F1F1C]/35 focus:outline-none focus:bg-[#FDFBF7] focus:border-[#D97757]"
+                                className="w-full h-9 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] px-2.5 text-sm text-[#1F1F1C] focus:outline-none focus:bg-[#FDFBF7] focus:border-[#D97757]"
                               />
                             </div>
                           </div>
@@ -1112,8 +1034,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                                     e.target.value
                                   )
                                 }
-                                placeholder="مثال: آل مقيت"
-                                className="w-full h-9 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] px-2.5 text-sm text-[#1F1F1C] placeholder:text-[#1F1F1C]/35 focus:outline-none focus:bg-[#FDFBF7] focus:border-[#D97757]"
+                                className="w-full h-9 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] px-2.5 text-sm text-[#1F1F1C] focus:outline-none focus:bg-[#FDFBF7] focus:border-[#D97757]"
                               />
                             </div>
 
@@ -1236,7 +1157,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                             className="w-full px-3 py-2 flex items-center justify-between text-right text-xs font-display font-bold text-[#1F1F1C] hover:bg-[#E8DED2]/60 transition-colors cursor-pointer"
                           >
                             <span>
-                              + الموطن / القبيلة (اختياري لدقة رادار الجذور)
+                              بيانات إضافية
                             </span>
                             {showOptionalTribe ? (
                               <ChevronUp
@@ -1265,7 +1186,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                                     htmlFor="input-origin-region"
                                     className="block text-[11px] font-bold text-[#1F1F1C] mb-1"
                                   >
-                                    الموطن / المحافظة (اختياري)
+                                    الموطن الأصلي
                                   </label>
                                   <input
                                     id="input-origin-region"
@@ -1277,8 +1198,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                                         e.target.value
                                       )
                                     }
-                                    placeholder="مثال: نجد، الحجاز، الشرقية، دير الزور..."
-                                    className="w-full h-9 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] px-2.5 text-xs text-[#1F1F1C] focus:outline-none focus:border-[#D97757]"
+                                    className="w-full h-9 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] px-2.5 text-xs text-[#1F1F1C] focus:outline-none focus:bg-[#FDFBF7] focus:border-[#D97757]"
                                   />
                                 </div>
                                 <div className="grid grid-cols-2 gap-2">
@@ -1287,7 +1207,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                                       htmlFor="input-tribe-name"
                                       className="block text-[11px] font-bold text-[#1F1F1C] mb-1"
                                     >
-                                      القبيلة (إن وجدت)
+                                      القبيلة
                                     </label>
                                     <input
                                       id="input-tribe-name"
@@ -1299,8 +1219,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                                           e.target.value
                                         )
                                       }
-                                      placeholder="مثال: قحطان / تميم"
-                                      className="w-full h-9 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] px-2.5 text-xs text-[#1F1F1C] focus:outline-none focus:border-[#D97757]"
+                                      className="w-full h-9 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] px-2.5 text-xs text-[#1F1F1C] focus:outline-none focus:bg-[#FDFBF7] focus:border-[#D97757]"
                                     />
                                   </div>
                                   <div>
@@ -1308,7 +1227,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                                       htmlFor="input-branch-name"
                                       className="block text-[11px] font-bold text-[#1F1F1C] mb-1"
                                     >
-                                      الفخذ / الفرع
+                                      فرع القبيلة / فخذ القبيلة
                                     </label>
                                     <input
                                       id="input-branch-name"
@@ -1320,8 +1239,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                                           e.target.value
                                         )
                                       }
-                                      placeholder="مثال: آل برمان"
-                                      className="w-full h-9 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] px-2.5 text-xs text-[#1F1F1C] focus:outline-none focus:border-[#D97757]"
+                                      className="w-full h-9 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] px-2.5 text-xs text-[#1F1F1C] focus:outline-none focus:bg-[#FDFBF7] focus:border-[#D97757]"
                                     />
                                   </div>
                                 </div>
@@ -1340,7 +1258,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                         )}
 
                         {/* Primary Free Account CTA */}
-                        <div className="pt-1 space-y-2">
+                        <div className="pt-1">
                           <button
                             type="submit"
                             disabled={isSubmittingFreeSignup || isSearching}
@@ -1357,11 +1275,52 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                               </span>
                             )}
                           </button>
-                          <p className="text-center text-[11px] text-[#1F1F1C]/65">
-                            شجرتي ({SUBSCRIPTION_PLANS.free.limits.maxTreeNodes} فرد) وخزانتي ({SUBSCRIPTION_PLANS.free.limits.maxVaultItems} مقتنىً) مجاناً · بدون بطاقة بنكية
-                          </p>
                         </div>
                       </form>
+
+                      <div className="flex items-center gap-3">
+                        <div className="flex-1 h-px bg-[#D8C7B2]" />
+                        <span className="text-[11px] font-medium text-[#1F1F1C]/55">
+                          أو
+                        </span>
+                        <div className="flex-1 h-px bg-[#D8C7B2]" />
+                      </div>
+
+                      {/* Google One-Click Free Signup (Relocated to bottom) */}
+                      <button
+                        type="button"
+                        onClick={handleGoogleQuickStart}
+                        disabled={isGoogleLoading || isSubmittingFreeSignup}
+                        className="w-full min-h-[42px] py-2.5 px-4 rounded-xl bg-[#FAF7F2] hover:bg-[#E8DED2] border border-[#D8C7B2] text-[#1F1F1C] font-display font-bold text-xs sm:text-sm flex items-center justify-center gap-2.5 transition-colors cursor-pointer disabled:opacity-60"
+                      >
+                        {isGoogleLoading ? (
+                          <Loader2 className="w-4 h-4 animate-spin text-[#D97757]" />
+                        ) : (
+                          <svg
+                            className="w-4 h-4 shrink-0"
+                            viewBox="0 0 24 24"
+                            aria-hidden="true"
+                          >
+                            <path
+                              fill="#D97757"
+                              d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17z"
+                            />
+                            <path
+                              fill="#D97757"
+                              d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.1-6.72-4.93H1.25v3.15C3.26 21.36 7.33 24 12 24z"
+                            />
+                            <path
+                              fill="#D8C7B2"
+                              d="M5.28 14.27c-.25-.72-.38-1.49-.38-2.27s.13-1.55.38-2.27V6.58H1.25C.45 8.18 0 9.98 0 12s.45 3.82 1.25 5.42l4.03-3.15z"
+                            />
+                            <path
+                              fill="#D97757"
+                              d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.33 0 3.26 2.64 1.25 6.58l4.03 3.15c.95-2.83 3.6-4.98 6.72-4.98z"
+                            />
+                          </svg>
+                        )}
+                        <span>المتابعة السريعة بحساب Google</span>
+                      </button>
 
                       <div className="pt-2 border-t border-[#D8C7B2]/70 text-center">
                         <button
@@ -1369,7 +1328,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                           onClick={onOpenLogin}
                           className="text-xs font-display font-bold text-[#D97757] hover:underline cursor-pointer"
                         >
-                          لديك حساب بالفعل؟ تسجيل الدخول إلى لوحة التحكم
+                          لديك حساب بالفعل؟ تسجيل الدخول الأن
                         </button>
                       </div>
                     </div>
@@ -1445,17 +1404,12 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 items-stretch">
-                {PLATFORM_SERVICES_6.map((service, index) => {
+                {PLATFORM_SERVICES_6.map((service) => {
                   const Icon = service.icon;
-                  const isFreeCore = index === 0 || index === 1;
                   return (
                     <article
                       key={service.number}
-                      className={`rounded-2xl p-6 flex flex-col justify-between border transition-transform duration-150 hover:-translate-y-0.5 ${
-                        isFreeCore
-                          ? 'bg-[#FDFBF7] border-[#D97757]/60'
-                          : 'bg-[#FAF7F2] border-[#D8C7B2]'
-                      }`}
+                      className="rounded-2xl p-6 flex flex-col justify-between bg-[#FAF7F2] border border-[#D8C7B2] hover:border-[#D97757]/60 transition-all duration-150 hover:-translate-y-0.5"
                     >
                       <div>
                         <div className="flex items-center justify-between mb-5">
@@ -1476,10 +1430,6 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                         <p className="text-sm text-[#1F1F1C]/80 leading-relaxed">
                           {service.description}
                         </p>
-                      </div>
-
-                      <div className="mt-6 pt-4 border-t border-[#D8C7B2]/75 text-xs font-display font-bold text-[#1F1F1C]/70">
-                        {service.tierNote}
                       </div>
                     </article>
                   );
