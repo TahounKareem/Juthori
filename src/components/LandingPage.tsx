@@ -14,9 +14,6 @@ import {
   X,
   Mail,
   Loader2,
-  Trees,
-  Archive,
-  Compass,
   Sparkles,
 } from 'lucide-react';
 import { JUTHORI_SERVICE_ICONS } from '../config/serviceIcons';
@@ -108,21 +105,6 @@ const HERO_BULLET_POINTS = [
   'ابنِ شجرة عائلتك التفاعلية',
   'احفظ صور ووثائق الأجداد في خزانتك الآمنة',
   'استكشف ربط الجذور وعمود النسب الموثّق وأطلق موقع ديوان عائلتك المستقل',
-];
-
-const HERO_VALUE_CARDS = [
-  {
-    title: 'شجرتي',
-    icon: Trees,
-  },
-  {
-    title: 'خزانتي',
-    icon: Archive,
-  },
-  {
-    title: 'رادار ربط الجذور',
-    icon: Compass,
-  },
 ];
 
 const CORE_STRENGTHS = [
@@ -864,28 +846,6 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                       <p className="text-xs sm:text-sm text-[#F5F1E8]/85 leading-relaxed">
                         {countryInfo.heritageNote}
                       </p>
-                    </div>
-
-                    {/* Clean Airy 3-Pillar Strip over Panoramic Hero */}
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 max-w-2xl pt-4 border-t border-[#F5F1E8]/22">
-                      {HERO_VALUE_CARDS.map((card) => {
-                        const Icon = card.icon;
-                        return (
-                          <div
-                            key={card.title}
-                            className="flex items-center gap-2.5"
-                          >
-                            <div className="w-8 h-8 rounded-xl bg-[#FAF7F2]/12 border border-[#F5F1E8]/25 flex items-center justify-center text-[#F3C593] shrink-0">
-                              <Icon className="w-4 h-4" aria-hidden="true" />
-                            </div>
-                            <div className="min-w-0">
-                              <p className="text-xs sm:text-sm font-display font-extrabold text-[#FAF7F2] leading-tight">
-                                {card.title}
-                              </p>
-                            </div>
-                          </div>
-                        );
-                      })}
                     </div>
                   </div>
 
