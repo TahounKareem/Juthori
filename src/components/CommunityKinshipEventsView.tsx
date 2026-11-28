@@ -1,22 +1,16 @@
 import React, { useMemo } from 'react';
 import {
   ArrowUpLeft,
-  Award,
   Calendar,
   CheckCircle2,
-  GitBranch,
-  HeartHandshake,
   MapPin,
   Share2,
-  Users,
   XCircle,
 } from 'lucide-react';
-import { JUTHORI_SERVICE_ICONS } from '../config/serviceIcons';
 import {
   KinshipCircleDoc,
   PublicMicrositeData,
   RawTreePersonForPublicProjection,
-  computeContemporaryTreeMetrics,
 } from '../services/priority4Service';
 import { DashboardTab } from '../types/juthori';
 import { resolveClientPublicAppBaseUrl } from '../config/referralAndSiteConfig';
@@ -61,41 +55,6 @@ export const CommunityKinshipEventsView: React.FC<
     [ownerMicrosite]
   );
 
-  const realGuardians = useMemo(
-    () =>
-      [...(circle.members || [])]
-        .filter((m) => (m.approvedEnrichmentsCount || 0) > 0)
-        .sort(
-          (a, b) =>
-            (b.approvedEnrichmentsCount || 0) -
-            (a.approvedEnrichmentsCount || 0)
-        ),
-    [circle.members]
-  );
-
-  const treePulse = useMemo(() => {
-    const contemporary = (rawTreeMembers || []).filter(
-      (n) => n && n.isCertifiedReference !== true
-    );
-    const metrics = computeContemporaryTreeMetrics(contemporary, familyName);
-    let deceasedCount = 0;
-    for (const n of contemporary) {
-      const isDec =
-        Boolean(n.isDeceased) ||
-        String(n.vitalStatus || '') === 'deceased' ||
-        Boolean(n.deathYear) ||
-        Boolean(n.deathDateValue) ||
-        n.isAlive === false;
-      if (isDec) deceasedCount += 1;
-    }
-    const livingCount = Math.max(0, contemporary.length - deceasedCount);
-    return {
-      ...metrics,
-      livingCount,
-      deceasedCount,
-    };
-  }, [rawTreeMembers, familyName]);
-
   const activePublicOrigin = resolveClientPublicAppBaseUrl();
   const cleanPortalUrl = activeSiteSlug
     ? `${activePublicOrigin}/${activeSiteSlug}`
@@ -127,7 +86,7 @@ export const CommunityKinshipEventsView: React.FC<
             </div>
             <div>
               <h3 className="text-sm font-display font-bold text-[#1F1F1C]">
-                متابعة مناسبات العائلة وتأكيد الحضور (RSVP)
+                متابعة مناسبات العائلة وتأكيد الحضور
               </h3>
               <p className="text-[11px] text-[#1F1F1C]/60">
                 مرتبطة لحظياً بالمناسبات المسجّلة في بوابة عائلة {familyName} «موقعي»
@@ -323,206 +282,6 @@ export const CommunityKinshipEventsView: React.FC<
               })}
             </div>
           )}
-        </div>
-      </div>
-
-      {/* Section 2: Memory Guardians Honor Roll & Live Tree Kinship Pulse */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Memory Guardians Honor Roll */}
-        <div className="rounded-2xl bg-[#F5F1E8] border border-[#D97757]/35 overflow-hidden flex flex-col">
-          <div className="px-6 py-4 border-b border-[#D97757]/25 flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <Award className="w-4.5 h-4.5 text-[#D97757]" />
-              <h3 className="text-sm font-display font-bold text-[#1F1F1C]">
-                لوحة شرف «حماة الذاكرة»
-              </h3>
-            </div>
-            <span className="text-[11px] text-[#1F1F1C]/60 tabular-nums">
-              {realGuardians.length} مساهم معتمد
-            </span>
-          </div>
-
-          <div className="p-6 flex-1">
-            {realGuardians.length === 0 ? (
-              <div className="h-full flex flex-col items-center justify-center text-center py-6 space-y-2.5">
-                <div className="w-11 h-11 rounded-2xl bg-[#F5F1E8] border border-[#D97757]/30 flex items-center justify-center text-[#D97757]">
-                  <HeartHandshake className="w-5 h-5" />
-                </div>
-                <div className="text-xs font-display font-bold text-[#1F1F1C]">
-                  بانتظار أول مساهمة معتمدة من العائلة
-                </div>
-                <p className="text-[11px] text-[#1F1F1C]/60 max-w-sm leading-relaxed">
-                  عند اعتمادك لأي مقترح إضافة فرد أو صورة تاريخية من قريبك في «مركز الإثراء»، يتصدّر اسمه تلقائياً لوحة شرف حماة الذاكرة هنا وفي موقع العائلة.
-                </p>
-              </div>
-            ) : (
-              <div className="space-y-2.5">
-                {realGuardians.slice(0, 8).map((member, idx) => {
-                  const rankColors =
-                    idx === 0
-                      ? 'bg-[#D97757]/20 text-[#D97757] border-[#D8C7B2]/50'
-                      : idx === 1
-                      ? 'bg-[#E8DED2]/70 text-[#1F1F1C]/70 border-[#D8C7B2]'
-                      : idx === 2
-                      ? 'bg-[#1F1F1C]/10 text-[#D97757] border-[#1F1F1C]/20'
-                      : 'bg-[#F5F1E8] text-[#1F1F1C]/70 border-[#D97757]/30';
-                  return (
-                    <div
-                      key={member.id}
-                      className="rounded-xl bg-[#F5F1E8] border border-[#D97757]/25 px-4 py-3 flex items-center justify-between gap-3"
-                    >
-                      <div className="flex items-center gap-3 min-w-0">
-                        <div
-                          className={`w-8 h-8 rounded-lg border font-display font-bold text-xs flex items-center justify-center shrink-0 tabular-nums ${rankColors}`}
-                        >
-                          #{idx + 1}
-                        </div>
-                        <div className="min-w-0">
-                          <div className="text-xs font-display font-bold text-[#1F1F1C] truncate">
-                            {member.name}
-                          </div>
-                          <div className="text-[11px] text-[#1F1F1C]/60 truncate">
-                            {member.kinshipRelation}
-                          </div>
-                        </div>
-                      </div>
-                      <span className="shrink-0 px-2.5 py-1 rounded-lg bg-[#F5F1E8] border border-[#D97757]/30 text-[11px] font-display font-bold text-[#D97757] tabular-nums">
-                        {member.approvedEnrichmentsCount} إثراء معتمد
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* Real Family Tree Kinship Pulse */}
-        <div className="rounded-2xl bg-[#F5F1E8] border border-[#D97757]/35 overflow-hidden flex flex-col">
-          <div className="px-6 py-4 border-b border-[#D97757]/25 flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <JUTHORI_SERVICE_ICONS.tree className="w-4.5 h-4.5 text-[#D97757]" />
-              <h3 className="text-sm font-display font-bold text-[#1F1F1C]">
-                نبض الأجيال والفروع الفعلي في «شجرتي»
-              </h3>
-            </div>
-            {onNavigateTab && (
-              <button
-                type="button"
-                onClick={() => onNavigateTab(DashboardTab.MyTree)}
-                className="text-[11px] font-display font-bold text-[#D97757] hover:underline cursor-pointer"
-              >
-                فتح شجرتي
-              </button>
-            )}
-          </div>
-
-          <div className="p-6 flex-1 space-y-5">
-            {treePulse.totalContemporaryMembers === 0 ? (
-              <div className="h-full flex flex-col items-center justify-center text-center py-6 space-y-2.5">
-                <div className="w-11 h-11 rounded-2xl bg-[#F5F1E8] border border-[#D97757]/30 flex items-center justify-center text-[#D97757]">
-                  <GitBranch className="w-5 h-5" />
-                </div>
-                <div className="text-xs font-display font-bold text-[#1F1F1C]">
-                  شجرة العائلة المعاصرة بانتظار التدوين
-                </div>
-                <p className="text-[11px] text-[#1F1F1C]/60 max-w-sm leading-relaxed">
-                  بمجرد إضافة أفراد عائلتك المعاصرين في «شجرتي»، تظهر هنا إحصائيات الأجيال والفروع والأسماء الأكثر تداولاً تلقائياً.
-                </p>
-              </div>
-            ) : (
-              <>
-                <div className="grid grid-cols-3 gap-3">
-                  <div className="rounded-xl bg-[#F5F1E8] border border-[#D97757]/25 p-3.5 text-center">
-                    <div className="text-[11px] text-[#1F1F1C]/60">
-                      أفراد العائلة
-                    </div>
-                    <div className="text-2xl font-display font-bold text-[#1F1F1C] tabular-nums mt-0.5">
-                      {treePulse.totalContemporaryMembers}
-                    </div>
-                  </div>
-                  <div className="rounded-xl bg-[#F5F1E8] border border-[#D97757]/25 p-3.5 text-center">
-                    <div className="text-[11px] text-[#1F1F1C]/60">
-                      طبقات الأجيال
-                    </div>
-                    <div className="text-2xl font-display font-bold text-[#D97757] tabular-nums mt-0.5">
-                      {treePulse.generationsCount}
-                    </div>
-                  </div>
-                  <div className="rounded-xl bg-[#F5F1E8] border border-[#D97757]/25 p-3.5 text-center">
-                    <div className="text-[11px] text-[#1F1F1C]/60">
-                      الأحياء · الراحلون
-                    </div>
-                    <div className="text-lg font-display font-bold text-[#1F1F1C] tabular-nums mt-1">
-                      {treePulse.livingCount}{' '}
-                      <span className="text-[#1F1F1C]/30">·</span>{' '}
-                      <span className="text-[#D97757]">
-                        {treePulse.deceasedCount}
-                      </span>
-                    </div>
-                  </div>
-                </div>
-
-                {treePulse.largestBranches.length > 0 && (
-                  <div className="space-y-2">
-                    <div className="text-xs font-display font-bold text-[#1F1F1C] flex items-center gap-1.5">
-                      <Users className="w-3.5 h-3.5 text-[#D97757]" />
-                      <span>أبرز فروع العائلة المدوّنة</span>
-                    </div>
-                    <div className="space-y-1.5">
-                      {treePulse.largestBranches.slice(0, 4).map((branch) => {
-                        const pct = Math.min(
-                          100,
-                          Math.max(
-                            12,
-                            Math.round(
-                              (branch.count /
-                                Math.max(1, treePulse.totalContemporaryMembers)) *
-                                100
-                            )
-                          )
-                        );
-                        return (
-                          <div key={branch.branchLabel} className="space-y-1">
-                            <div className="flex items-center justify-between text-[11px]">
-                              <span className="font-semibold text-[#1F1F1C]">
-                                {branch.branchLabel}
-                              </span>
-                              <span className="text-[#D97757] font-bold tabular-nums">
-                                {branch.count} فرد
-                              </span>
-                            </div>
-                            <div className="h-1.5 rounded-full bg-[#F5F1E8] overflow-hidden">
-                              <div
-                                className="h-full rounded-full bg-[#D97757]"
-                                style={{ width: `${pct}%` }}
-                              />
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-
-                {treePulse.topCommonNames.length > 0 && (
-                  <div className="pt-1 border-t border-[#D97757]/20 flex flex-wrap items-center gap-2 text-[11px]">
-                    <span className="font-semibold text-[#1F1F1C]/65">
-                      الأسماء المتكررة في العائلة:
-                    </span>
-                    {treePulse.topCommonNames.slice(0, 5).map((item) => (
-                      <span
-                        key={item.name}
-                        className="px-2.5 py-0.5 rounded-lg bg-[#F5F1E8] border border-[#D97757]/30 text-[#1F1F1C] font-medium tabular-nums"
-                      >
-                        {item.name} ({item.count})
-                      </span>
-                    ))}
-                  </div>
-                )}
-              </>
-            )}
-          </div>
         </div>
       </div>
     </div>

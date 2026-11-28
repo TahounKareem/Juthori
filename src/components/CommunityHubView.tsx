@@ -1464,7 +1464,7 @@ export const CommunityHubView: React.FC<CommunityHubViewProps> = ({
                 activeTab === 'events' ? 'text-[#F5F1E8]' : 'text-[#D97757]'
               }`}
             />
-            <span className="truncate">3. صلة الرحم والمناسبات (RSVP)</span>
+            <span className="truncate">3. مناسبات العائلة</span>
           </span>
           <span
             className={`px-2 py-0.5 rounded-md text-[11px] tabular-nums shrink-0 ${
@@ -2133,8 +2133,8 @@ export const CommunityHubView: React.FC<CommunityHubViewProps> = ({
             <div className="p-6 space-y-4">
               {filteredPendingEnrichments.length === 0 &&
               (!showFaceIdInQueue || realFaceIdEntries.length === 0) ? (
-                <div className="rounded-2xl bg-[#F5F1E8] border border-dashed border-[#D97757]/45 p-8 text-center space-y-2.5">
-                  <div className="w-12 h-12 rounded-2xl bg-[#F5F1E8] border border-[#D97757]/30 mx-auto flex items-center justify-center text-[#D97757]">
+                <div className="rounded-2xl bg-[#FAF7F2] border border-dashed border-[#D8C7B2] p-8 text-center space-y-2.5">
+                  <div className="w-12 h-12 rounded-2xl bg-[#E8DED2] border border-[#D8C7B2] mx-auto flex items-center justify-center text-[#D97757]">
                     <CheckCircle2 className="w-6 h-6" />
                   </div>
                   <h4 className="text-sm font-display font-bold text-[#1F1F1C]">
