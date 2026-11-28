@@ -1491,15 +1491,17 @@ export const LineageSpineColumn: React.FC<LineageSpineColumnProps> = ({
       effectiveResult.originRegion,
       effectiveResult.originCountry,
     ].filter((part) => part && part !== 'غير محدد' && part !== '—');
-    const locationSuffix =
-      locationParts.length > 0 ? ` (${locationParts.join(' / ')})` : '';
+    const locationPhrase =
+      locationParts.length > 0
+        ? ` وموطنها (${locationParts.join(' / ')})`
+        : '';
 
     return (
       <div
         data-testid="root-unlock-5usd-card"
         onClick={() =>
           triggerLineageBasicUpgrade(
-            `افتح البحث عن ربط الجذور واستعرض السلسلة المرصودة لعائلة ${effectiveResult.familyName}`
+            `اكتشف امتداد جذور عائلة «${effectiveResult.familyName}» واستعرض تسلسل النسب الموثّق`
           )
         }
         role="button"
@@ -1508,34 +1510,36 @@ export const LineageSpineColumn: React.FC<LineageSpineColumnProps> = ({
           if (e.key === 'Enter' || e.key === ' ') {
             e.preventDefault();
             triggerLineageBasicUpgrade(
-              `افتح البحث عن ربط الجذور واستعرض السلسلة المرصودة لعائلة ${effectiveResult.familyName}`
+              `اكتشف امتداد جذور عائلة «${effectiveResult.familyName}» واستعرض تسلسل النسب الموثّق`
             );
           }
         }}
-        title="رقِّ إلى Basic أو Premium لفتح البحث عن ربط الجذور"
+        title="رقِّ عضويتك لفتح البحث عن جذور عائلتك واستعراض تسلسل النسب"
         className="max-w-[480px] w-full mx-auto rounded-2xl p-5 sm:p-6 bg-[#FAF7F2] border-2 border-[#D97757]/60 shadow-[0_10px_28px_-14px_rgba(31,31,28,0.14)] hover:border-[#D97757] transition-all cursor-pointer group relative z-20 text-right overflow-hidden space-y-4"
       >
         <div className="flex items-center justify-between gap-2 relative z-10">
           <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-display font-bold bg-[#F5F1E8] border border-[#D8C7B2] text-[#D97757]">
-            <Sparkles className="w-3.5 h-3.5 text-[#D97757]" />
-            <span>رادار جذوري للربط المرجعي</span>
+            <span>✦ خيط تاريخي واعد</span>
           </span>
           <span className="text-[11px] font-display font-bold text-[#1F1F1C]/65">
-            متاح بدءاً من Basic ({formatPlanPriceUsd(SUBSCRIPTION_PLANS.basic.monthlyPriceUsd)}/شهر)
+            متاح في الباقة الأساسية والمميزة
           </span>
         </div>
 
-        <div className="space-y-1.5 relative z-10">
+        <div className="space-y-2 relative z-10">
           <h3 className="text-sm sm:text-base font-display font-extrabold leading-relaxed text-[#1F1F1C]">
-            ✦ رصد رادار جذوري تقاطعاً مرجعياً محتملاً يرتبط ببيانات عائلة ({effectiveResult.familyName}){locationSuffix} — رقِّ إلى الباقة الأساسية (Basic) أو المميزة (Premium) لفتح البحث عن ربط الجذور واستعراض السلسلة المرصودة
+            وجدنا في السجلات التاريخية امتداداً يرتبط بعائلة «{effectiveResult.familyName}»!
           </h3>
+          <p className="text-xs font-medium leading-relaxed text-[#1F1F1C]/80">
+            تظهر المؤشرات الأولية في مصادرنا وجود جذور تاريخية تتقاطع مع اسم عائلتك{locationPhrase}. رقِّ عضويتك الآن لفتح البحث في الجذور واستعراض تسلسل النسب.
+          </p>
         </div>
 
         <div className="relative z-10">
           <div className="rounded-xl px-4 py-3 flex items-center justify-between gap-3 bg-[#F5F1E8] border border-[#D8C7B2]">
             <div className="min-w-0 space-y-1">
               <div className="text-[11px] font-display font-extrabold text-[#D97757]">
-                🔒 الجذر التاريخي المرصود — مقفل على الباقة المجانية
+                🔒 أصل العائلة وامتداد الجذور — يُفتح عند ترقية الباقة
               </div>
               <div
                 className="text-sm font-display font-extrabold blur-sm select-none text-[#1F1F1C]"
@@ -1555,10 +1559,10 @@ export const LineageSpineColumn: React.FC<LineageSpineColumnProps> = ({
 
         <div className="pt-1 relative z-10 space-y-2">
           <div className="w-full py-3 px-4 rounded-xl text-xs sm:text-sm font-display font-extrabold bg-[#D97757] group-hover:bg-[#C46546] text-[#F5F1E8] shadow-xs flex items-center justify-center transition-colors">
-            <span>الترقية إلى Basic أو Premium لفتح البحث عن ربط الجذور</span>
+            <span>✦ اكتشف امتداد جذور عائلتك الآن</span>
           </div>
           <p className="text-[10.5px] text-[#1F1F1C]/65 leading-relaxed">
-            {officialMatchingDisclaimer}
+            ملاحظة: يعتمد اكتمال سلسلة النسب على مدى توفر المصادر والمراجع التاريخية الموثوقة لكل عائلة.
           </p>
         </div>
       </div>
@@ -1889,25 +1893,31 @@ export const LineageSpineColumn: React.FC<LineageSpineColumnProps> = ({
         >
           <div className="flex items-center justify-between gap-2">
             <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-display font-bold bg-[#F5F1E8] border border-[#D8C7B2] text-[#D97757]">
-              <Sparkles className="w-3.5 h-3.5 text-[#D97757]" />
-              <span>رادار الجذور · البحث عن ربط الجذور</span>
+              {freeLeadRadarSignal?.active ? (
+                <span>✦ خيط تاريخي واعد</span>
+              ) : (
+                <>
+                  <Sparkles className="w-3.5 h-3.5 text-[#D97757]" />
+                  <span>استكشاف الجذور التاريخية</span>
+                </>
+              )}
             </span>
             <span className="text-[11px] font-display font-bold text-[#1F1F1C]/65">
-              بدءاً من Basic
+              متاح في الباقة الأساسية والمميزة
             </span>
           </div>
 
           <div className="space-y-1.5">
             <h3 className="text-sm sm:text-base font-display font-extrabold leading-snug text-[#1F1F1C]">
               {freeLeadRadarSignal?.active
-                ? `✦ رصد مرصد جذوري إشارة مرجعية واعدة لعائلة (${result.familyName})`
-                : `كيف يعمل البحث عن ربط الجذور لعائلة (${result.familyName})؟`}
+                ? `وجدنا في السجلات التاريخية امتداداً يرتبط بعائلة «${result.familyName}»!`
+                : 'هل تتطلع لمعرفة أصل عائلتك وامتداد جذورها التاريخية؟'}
             </h3>
             <p className="text-xs font-medium leading-relaxed text-[#1F1F1C]/80">
               {freeLeadRadarSignal?.active
                 ? freeLeadRadarSignal.teaserNoteAr ||
-                  `رصد مرصد جذوري تقاطعاً مرجعياً واعداً يرتبط ببيانات عائلة (${result.familyName}) — رقِّ إلى الباقة الأساسية (Basic) أو المميزة (Premium) لفتح البحث الموثق واستعراض الجذر التاريخي دون قيود.`
-                : 'يُطابق رادار جذوري بيانات عائلتك مع فهرس الأنساب والمعاجم التاريخية الموثّقة. لم تُسجَّل مطابقة فورية حالياً، ويمكنك الترقية إلى الباقة الأساسية (Basic) لفتح أداة البحث الكامل عن ربط الجذور وتقديم طلب التحقق النسبي.'}
+                  `تظهر المؤشرات الأولية في مصادرنا وجود جذور تاريخية تتقاطع مع اسم عائلتك. رقِّ عضويتك الآن لفتح البحث في الجذور واستعراض تسلسل النسب.`
+                : 'رقِّ باقتك إلى الباقة الأساسية أو المميزة لفتح البحث المتخصص عن ربط الجذور وفحص ارتباط عائلتك بأمهات كتب الأنساب والمصادر الموثقة.'}
             </p>
           </div>
 
@@ -1915,16 +1925,20 @@ export const LineageSpineColumn: React.FC<LineageSpineColumnProps> = ({
             type="button"
             onClick={() =>
               triggerLineageBasicUpgrade(
-                `رقِّ إلى باقة Basic لفتح أداة البحث عن ربط الجذور لعائلة ${result.familyName}`
+                freeLeadRadarSignal?.active
+                  ? `اكتشف امتداد جذور عائلة «${result.familyName}» واستعرض تسلسل النسب الموثّق`
+                  : `ابدأ رحلة البحث عن جذور عائلة «${result.familyName}» وربطها بالمصادر التاريخية`
               )
             }
             className="w-full py-3 px-4 rounded-xl text-xs sm:text-sm font-display font-extrabold bg-[#D97757] hover:bg-[#C46546] text-[#F5F1E8] transition-colors cursor-pointer shadow-xs"
           >
-            الترقية إلى Basic لفتح البحث عن ربط الجذور ({formatPlanPriceUsd(SUBSCRIPTION_PLANS.basic.monthlyPriceUsd)}/شهر)
+            {freeLeadRadarSignal?.active
+              ? '✦ اكتشف امتداد جذور عائلتك الآن'
+              : '✦ ابدأ رحلة البحث عن جذور عائلتك'}
           </button>
 
           <p className="text-[10.5px] text-[#1F1F1C]/65 leading-relaxed">
-            {officialMatchingDisclaimer}
+            ملاحظة: يعتمد اكتمال سلسلة النسب على مدى توفر المصادر والمراجع التاريخية الموثوقة لكل عائلة.
           </p>
         </div>
       );

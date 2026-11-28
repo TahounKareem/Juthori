@@ -1968,7 +1968,7 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({
           nodesCountLabel: `${result.adamSpineNodes?.length || 1} محطة موثقة`,
         }).catch(() => {});
         appendActivity(
-          `سداد ذري ناجح (${txRef}) — تفعيل باقة Basic (${formatPlanPriceUsd(order.amountUsd)})`,
+          `سداد ذري ناجح (${txRef}) — تفعيل الباقة الأساسية (${formatPlanPriceUsd(order.amountUsd)})`,
           `تم فتح البحث الكامل عن ربط الجذور وعمود النسب + توسيع سعة شجرتي وخزانتي وخدمة العملاء`
         );
       }
@@ -2044,8 +2044,8 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({
           })
           .catch(() => {});
         appendActivity(
-          `سداد ذري ناجح (${txRef}) — تفعيل باقة Premium (${formatPlanPriceUsd(order.amountUsd)})`,
-          'تم تفعيل جميع مزايا Basic بالإضافة إلى كشّافي (My Discoveries) ونشر موقع العائلة المستقل'
+          `سداد ذري ناجح (${txRef}) — تفعيل الباقة المميزة (${formatPlanPriceUsd(order.amountUsd)})`,
+          'تم تفعيل جميع مزايا الباقة الأساسية بالإضافة إلى «كشّافي» ونشر موقع العائلة المستقل'
         );
       }
     } else if (order.type === 'unlock_capsule' && order.capsuleId) {
@@ -2573,9 +2573,9 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({
     extraTreeCapacity + ambassadorCapacityBonus;
   const activePlanShortBadgeLabel =
     caps.subscriptionPlan === 'premium'
-      ? 'باقة بريميوم Premium'
+      ? 'الباقة المميزة'
       : caps.subscriptionPlan === 'basic'
-      ? 'الباقة الأساسية Basic'
+      ? 'الباقة الأساسية'
       : 'الباقة المجانية';
 
   const [pendingCircleJoinRequests, setPendingCircleJoinRequests] = useState<

@@ -925,7 +925,7 @@ export const LuxuryReferenceLibrary: React.FC<LuxuryReferenceLibraryProps> = ({
           >
             <Lock className="w-4 h-4 shrink-0" />
             <span>
-              للاطلاع على أسماء الكتب والمخطوطات وأرقام الأجزاء والصفحات، رقِّ حسابك إلى الباقة السنوية (Premium)
+              للاطلاع على أسماء الكتب والمخطوطات وأرقام الأجزاء والصفحات، رقِّ حسابك إلى الباقة المميزة
             </span>
           </button>
         </div>

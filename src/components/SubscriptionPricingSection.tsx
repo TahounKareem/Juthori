@@ -124,7 +124,7 @@ export const SubscriptionPricingSection: React.FC<
           >
             {mode === 'landing'
               ? 'ابدأ بناء شجرة عائلتك وخزانتك مجاناً، واكتشف جذورك حين تكون مستعداً'
-              : 'ترقية سلسة من الباقة المجانية إلى Basic أو Premium'}
+              : 'ترقية سلسة من الباقة المجانية إلى الباقة الأساسية أو الباقة المميزة'}
           </h2>
           <p className="text-xs sm:text-sm text-[#1F1F1C]/75 leading-relaxed">
             ثلاث باقات واضحة بدون أي تكاليف خفية: باقة مجانية دائمة للتأسيس والحفظ، وباقتان مدفوعتان لربط الجذور والاكتشاف وبوابة العائلة.
@@ -206,10 +206,6 @@ export const SubscriptionPricingSection: React.FC<
                 <div className="flex items-start justify-between gap-3">
                   <div className="space-y-1">
                     <div className="flex items-center gap-2 text-xs font-display font-bold text-[#D97757]">
-                      <span>{plan.code}</span>
-                      <span aria-hidden="true" className="text-[#D8C7B2]">
-                        ·
-                      </span>
                       <span>{plan.badgeAr}</span>
                     </div>
                     <h3 className="text-xl sm:text-2xl font-display font-extrabold text-[#1F1F1C]">
@@ -368,13 +364,13 @@ export const SubscriptionPricingSection: React.FC<
                       الميزة / الخدمة
                     </th>
                     <th scope="col" className="py-4 px-4 text-center w-[22%]">
-                      <div className="font-extrabold">Free</div>
+                      <div className="font-extrabold">الباقة المجانية</div>
                       <div className="text-[11px] font-medium text-[#1F1F1C]/65 tabular-nums">
                         $0 دائماً
                       </div>
                     </th>
                     <th scope="col" className="py-4 px-4 text-center w-[22%]">
-                      <div className="font-extrabold">Basic</div>
+                      <div className="font-extrabold">الباقة الأساسية</div>
                       <div className="text-[11px] font-medium text-[#1F1F1C]/65 tabular-nums">
                         {formatPlanPriceUsd(getPlanPriceUsd('basic', billingCycle))}{' '}
                         {billingCycle === 'annual' ? '/ سنة' : '/ شهر'}
@@ -384,7 +380,7 @@ export const SubscriptionPricingSection: React.FC<
                       scope="col"
                       className="py-4 px-4 text-center w-[22%] bg-[#E8DED2]/45"
                     >
-                      <div className="font-extrabold text-[#D97757]">Premium</div>
+                      <div className="font-extrabold text-[#D97757]">الباقة المميزة</div>
                       <div className="text-[11px] font-medium text-[#1F1F1C]/75 tabular-nums">
                         {formatPlanPriceUsd(getPlanPriceUsd('premium', billingCycle))}{' '}
                         {billingCycle === 'annual' ? '/ سنة' : '/ شهر'}

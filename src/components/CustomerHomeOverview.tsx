@@ -496,9 +496,9 @@ export const CustomerHomeOverview: React.FC<CustomerHomeOverviewProps> = ({
   });
 
   const activePlanStatusPillLabel = isPremiumPlan
-    ? 'باقة Premium الملكية'
+    ? 'الباقة المميزة'
     : isBasicPlan
-    ? 'باقة Basic النشطة'
+    ? 'الباقة الأساسية'
     : 'الباقة المجانية';
 
   // Interactive 5-Milestone Family Legacy Journey (Aligned with 3-Tier Product-Led Pivot)
@@ -576,8 +576,8 @@ export const CustomerHomeOverview: React.FC<CustomerHomeOverviewProps> = ({
 
   const verifiedRootDisplay = !isLineageRootRevealed
     ? result.matched
-      ? 'جذر تاريخي مرصود · يُكشف بباقة Basic'
-      : 'رادار البحث يعمل بالخلفية'
+      ? 'خيط تاريخي واعد · يُكشف بالباقة الأساسية'
+      : 'استكشاف الجذور التاريخية'
     : result.matched
     ? result.rootTribeName || result.rootBranchName || 'موثق بالمرصد'
     : 'قيد الفحص والتحقيق المرجعي';
@@ -762,8 +762,8 @@ export const CustomerHomeOverview: React.FC<CustomerHomeOverviewProps> = ({
               <span className="text-[11px] font-display font-bold text-[#D97757] whitespace-nowrap">
                 {!isLineageRootRevealed
                   ? freeLeadRadarSignal?.active || result.matched
-                    ? 'رادار الجذور: رصد إشارة واعدة ✦'
-                    : 'رادار الجذور نشط'
+                    ? 'خيط تاريخي واعد ✦'
+                    : 'استكشاف الجذور التاريخية'
                   : lineageResearchStatus === 'verified_connected' || result.matched
                   ? 'ربط مرجعي موثق ✓'
                   : lineageResearchStatus === 'partial_investigating'
@@ -786,10 +786,10 @@ export const CustomerHomeOverview: React.FC<CustomerHomeOverviewProps> = ({
             {!isLineageRootRevealed && freeLeadRadarSignal?.active && (
               <div className="rounded-xl bg-[#FAF7F2] border border-[#D97757]/55 px-3.5 py-2.5 text-xs text-[#1F1F1C] leading-relaxed">
                 <span className="font-display font-bold text-[#D97757] block mb-0.5">
-                  ✦ إشارة مرجعية واعدة من مرصد جذوري
+                  ✦ مؤشر ارتباط تاريخي واعد
                 </span>
                 {freeLeadRadarSignal.teaserNoteAr ||
-                  `رصد مرصد جذوري مؤشراً مرجعياً واعداً يرتبط ببيانات عائلة (${result.familyName}) — رقِّ إلى Basic أو Premium لفتح التحقيق الموثق.`}
+                  `تظهر مؤشرات أولية لارتباط عائلة «${result.familyName}» بسجلات تاريخية — رقِّ إلى الباقة الأساسية أو المميزة لفتح البحث الموثّق.`}
               </div>
             )}
 
@@ -821,16 +821,16 @@ export const CustomerHomeOverview: React.FC<CustomerHomeOverviewProps> = ({
               ) : (
                 <>
                   <div>
-                    حالة الرادار:{' '}
+                    استكشاف الجذور:{' '}
                     <strong className="font-display text-[#1F1F1C]">
                       {freeLeadRadarSignal?.active || result.matched
-                        ? 'إشارة تاريخية جاهزة للكشف'
-                        : 'البحث الخلفي نشط في الأرشيف'}
+                        ? 'خيط تاريخي واعد جاهز للكشف'
+                        : 'البحث عن أصول العائلة في المصادر'}
                     </strong>
                   </div>
                   <div>
                     <strong className="font-display text-[#D97757]">
-                      يُفتح بباقة Basic
+                      يُفتح بالباقة الأساسية
                     </strong>
                   </div>
                 </>
@@ -846,7 +846,7 @@ export const CustomerHomeOverview: React.FC<CustomerHomeOverviewProps> = ({
             <span>
               {isLineageRootRevealed
                 ? 'استعراض عمود النسب الموثق'
-                : 'معاينة رادار عمود نسبي'}
+                : 'استكشاف جذور عمود نسبي'}
             </span>
           </button>
         </article>
@@ -985,7 +985,7 @@ export const CustomerHomeOverview: React.FC<CustomerHomeOverviewProps> = ({
                 </span>
               ) : (
                 <span className="text-[10px] font-bold text-[#D97757]/85">
-                  رادار البحوث
+                  الأبحاث والاكتشافات
                 </span>
               )}
             </div>

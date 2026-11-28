@@ -183,9 +183,9 @@ export const WalletView: React.FC<WalletViewProps> = ({
   const getInvoiceBadgeLabel = (tx: WalletTransactionData): string => {
     switch (tx.type) {
       case 'UPGRADE_ANNUAL_VIP':
-        return 'اشتراك باقة Premium';
+        return 'اشتراك الباقة المميزة';
       case 'PURCHASE_ROOT_5USD':
-        return 'اشتراك باقة Basic';
+        return 'اشتراك الباقة الأساسية';
       case 'UPGRADE_REGISTRAR':
         return 'توثيق أمين السجل';
       case 'UNLOCK_CAPSULE':
@@ -248,13 +248,12 @@ export const WalletView: React.FC<WalletViewProps> = ({
                   <span>باقتك الحالية في منصة جذوري</span>
                 </span>
                 <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#F5F1E8] border border-[#D97757]/40 text-[11px] font-display font-bold text-[#D97757]">
-                  {activePlan.code} · {activeCyclePriceLabel}
+                  {activeCyclePriceLabel}
                 </span>
               </div>
 
               <h2 className="text-2xl sm:text-3xl font-display font-extrabold text-[#1F1F1C]">
-                {activePlan.nameAr}{' '}
-                <span className="text-[#D97757]">({activePlan.code})</span>
+                {activePlan.nameAr}
               </h2>
               <p className="text-xs sm:text-sm text-[#1F1F1C]/75 leading-relaxed">
                 {activePlan.taglineAr}
@@ -265,7 +264,7 @@ export const WalletView: React.FC<WalletViewProps> = ({
               {effectivePlanId === 'premium' ? (
                 <span className="px-4 py-2.5 rounded-xl bg-[#E8DED2] border border-[#D8C7B2] text-[#1F1F1C] text-xs font-display font-bold inline-flex items-center gap-2">
                   <CheckCircle2 className="w-4 h-4 text-[#D97757]" />
-                  <span>جميع مزايا Premium مفعّلة بالكامل</span>
+                  <span>جميع مزايا الباقة المميزة مفعّلة بالكامل</span>
                 </span>
               ) : (
                 <>
@@ -276,7 +275,7 @@ export const WalletView: React.FC<WalletViewProps> = ({
                       className="px-4 py-2.5 rounded-xl bg-[#E8DED2] hover:bg-[#D8C7B2]/80 border border-[#D8C7B2] text-[#1F1F1C] text-xs font-display font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
                     >
                       <ScrollText className="w-4 h-4 text-[#D97757]" />
-                      <span>الترقية إلى Basic</span>
+                      <span>الترقية إلى الباقة الأساسية</span>
                     </button>
                   )}
                   <button
@@ -286,7 +285,7 @@ export const WalletView: React.FC<WalletViewProps> = ({
                   >
                     <Crown className="w-4 h-4" />
                     <span>
-                      الترقية إلى Premium
+                      الترقية إلى الباقة المميزة
                     </span>
                   </button>
                 </>
@@ -430,7 +429,7 @@ export const WalletView: React.FC<WalletViewProps> = ({
               لا توجد فواتير مدفوعة مسجلة حتى الآن
             </p>
             <p className="text-[11.5px] text-[#1F1F1C]/65">
-              عند ترقية باقتك إلى Basic أو Premium ستظهر جميع فواتيرك وإيصالاتك الموثّقة هنا تلقائياً.
+              عند ترقية باقتك إلى الباقة الأساسية أو الباقة المميزة ستظهر جميع فواتيرك وإيصالاتك الموثّقة هنا تلقائياً.
             </p>
           </div>
         ) : (

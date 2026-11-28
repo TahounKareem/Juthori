@@ -2449,8 +2449,8 @@ export const InteractiveFamilyTreeBuilder: React.FC<
         onRequirePremiumAction({
           feature: 'tree_add_relative',
           requiredTier: 'basic',
-          title: `وصلت شجرة عائلتك إلى الحد المجاني (${effectiveMaxTreeMembers} فرد) — رقِّ إلى Basic لمواصلة البناء`,
-          description: `أنجزت إضافة ${people.length} فرداً في الباقة المجانية بنجاح. رقِّ إلى الباقة الأساسية (Basic) أو المميزة (Premium) لتوسيع سعة شجرتك وفتح ربط الجذور والتصدير الطباعي.`,
+          title: `وصلت شجرة عائلتك إلى الحد المجاني (${effectiveMaxTreeMembers} فرد) — رقِّ إلى الباقة الأساسية لمواصلة البناء`,
+          description: `أنجزت إضافة ${people.length} فرداً في الباقة المجانية بنجاح. رقِّ إلى الباقة الأساسية أو الباقة المميزة لتوسيع سعة شجرتك وفتح ربط الجذور والتصدير الطباعي.`,
           onAuthorizedContinue: () =>
             openAddRelativeModal(targetNode, relationKind, preselectedMotherId, true),
         });
@@ -2630,7 +2630,7 @@ export const InteractiveFamilyTreeBuilder: React.FC<
         onRequirePremiumAction({
           feature: 'tree_add_relative',
           requiredTier: 'basic',
-          title: `وصلت شجرة عائلتك إلى الحد المجاني (${effectiveMaxTreeMembers} فرد) — رقِّ إلى Basic لمواصلة البناء`,
+          title: `وصلت شجرة عائلتك إلى الحد المجاني (${effectiveMaxTreeMembers} فرد) — رقِّ إلى الباقة الأساسية لمواصلة البناء`,
         });
       } else {
         setQuotaUpgradePrompt({
@@ -3048,7 +3048,7 @@ export const InteractiveFamilyTreeBuilder: React.FC<
           onRequirePremiumAction({
             feature: 'tree_add_relative',
             requiredTier: 'basic',
-            title: `وصلت شجرة عائلتك إلى الحد المجاني (${effectiveMaxTreeMembers} فرد) — رقِّ إلى Basic لإضافة المزيد`,
+            title: `وصلت شجرة عائلتك إلى الحد المجاني (${effectiveMaxTreeMembers} فرد) — رقِّ إلى الباقة الأساسية لإضافة المزيد`,
           });
         } else {
           setQuotaUpgradePrompt({
@@ -3254,8 +3254,8 @@ export const InteractiveFamilyTreeBuilder: React.FC<
         onRequirePremiumAction({
           feature: 'tree_add_relative',
           requiredTier: 'basic',
-          title: `وصلت شجرة عائلتك إلى الحد المجاني (${effectiveMaxTreeMembers} فرد) — رقِّ إلى Basic لإضافة المزيد`,
-          description: `بيانات الفرد الذي أدخلته محفوظة ولن تضيع. رقِّ إلى الباقة الأساسية (Basic) أو المميزة (Premium) لتوسيع سعة شجرتك ومواصلة الإضافة فوراً.`,
+          title: `وصلت شجرة عائلتك إلى الحد المجاني (${effectiveMaxTreeMembers} فرد) — رقِّ إلى الباقة الأساسية لإضافة المزيد`,
+          description: `بيانات الفرد الذي أدخلته محفوظة ولن تضيع. رقِّ إلى الباقة الأساسية أو الباقة المميزة لتوسيع سعة شجرتك ومواصلة الإضافة فوراً.`,
         });
       } else {
         setQuotaUpgradePrompt({
@@ -4880,7 +4880,7 @@ export const InteractiveFamilyTreeBuilder: React.FC<
                   onRequirePremiumAction({
                     feature: 'tree_add_relative',
                     requiredTier: 'basic',
-                    title: `وصلت شجرة عائلتك إلى الحد المجاني (${effectiveMaxTreeMembers} فرد) — رقِّ إلى Basic لمواصلة البناء`,
+                    title: `وصلت شجرة عائلتك إلى الحد المجاني (${effectiveMaxTreeMembers} فرد) — رقِّ إلى الباقة الأساسية لمواصلة البناء`,
                     onAuthorizedContinue: () =>
                       setRadialTargetNodeId(person.id),
                   });
@@ -7932,7 +7932,7 @@ export const InteractiveFamilyTreeBuilder: React.FC<
                     }}
                     className="px-3.5 py-2 rounded-xl bg-[#D97757] hover:bg-[#C46546] text-[#F5F1E8] text-xs font-display font-bold shrink-0 cursor-pointer"
                   >
-                    الترقية إلى Basic
+                    الترقية إلى الباقة الأساسية
                   </button>
                 </div>
               )}
@@ -7955,7 +7955,7 @@ export const InteractiveFamilyTreeBuilder: React.FC<
                         onRequirePremiumAction({
                           feature: 'kashafi',
                           requiredTier: 'premium',
-                          title: 'الترقية إلى باقة Premium للسعة الفائقة وكشّافي وموقعي',
+                          title: 'الترقية إلى الباقة المميزة للسعة الفائقة وكشّافي وموقعي',
                         });
                       } else {
                         onUpgradeAnnualVip();
@@ -7963,7 +7963,7 @@ export const InteractiveFamilyTreeBuilder: React.FC<
                     }}
                     className="px-3.5 py-2 rounded-xl bg-[#E8DED2] hover:bg-[#D97757] text-[#1F1F1C] hover:text-[#F5F1E8] border border-[#D8C7B2] text-xs font-display font-bold shrink-0 cursor-pointer transition-colors"
                   >
-                    الترقية إلى Premium
+                    الترقية إلى الباقة المميزة
                   </button>
                 </div>
               )}
@@ -8040,7 +8040,7 @@ export const InteractiveFamilyTreeBuilder: React.FC<
                 </span>
               </div>
               <p className="text-[11px] text-[#1F1F1C]/75">
-                يمكنك توسيع سعة شجرتك عبر الترقية إلى باقة Basic أو Premium، أو كسب حتى +100 مقعد مجاني عبر دعوة أقاربك من تبويب «سفير جذوري».
+                يمكنك توسيع سعة شجرتك عبر الترقية إلى الباقة الأساسية أو المميزة، أو كسب حتى +100 مقعد مجاني عبر دعوة أقاربك من تبويب «سفير جذوري».
               </p>
               {extraTreeCapacity > 0 && (
                 <div className="text-[11px] font-bold text-[#D97757]">

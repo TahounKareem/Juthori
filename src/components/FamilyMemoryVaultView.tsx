@@ -222,8 +222,8 @@ export const FamilyMemoryVaultView: React.FC<FamilyMemoryVaultViewProps> = ({
         onRequirePremiumAction({
           feature: 'vault_upload',
           requiredTier: 'basic',
-          title: `وصلت خزانتك إلى الحد المتاح (${maxDocs} مقتنىً) — رقِّ إلى Basic لمواصلة الأرشفة`,
-          description: `حفظت ${items.length} مقتنىً في خزانة عائلتك بنجاح. رقِّ إلى الباقة الأساسية (Basic) أو المميزة (Premium) لتوسيع سعة خزانتك وحفظ المزيد من الصور والوثائق.`,
+          title: `وصلت خزانتك إلى الحد المتاح (${maxDocs} مقتنىً) — رقِّ إلى الباقة الأساسية لمواصلة الأرشفة`,
+          description: `حفظت ${items.length} مقتنىً في خزانة عائلتك بنجاح. رقِّ إلى الباقة الأساسية أو الباقة المميزة لتوسيع سعة خزانتك وحفظ المزيد من الصور والوثائق.`,
           onAuthorizedContinue,
         });
       } else if (onUnlockRoot5Usd) {
@@ -586,8 +586,8 @@ export const FamilyMemoryVaultView: React.FC<FamilyMemoryVaultViewProps> = ({
         onRequirePremiumAction({
           feature: 'vault_upload',
           requiredTier: 'basic',
-          title: `تجاوزت الحد المتاح للخزانة (${effectiveMaxVaultDocuments} مقتنىً) — رقِّ إلى Basic لحفظ ملفاتك`,
-          description: `ملفاتك الجاهزة (${pendingDrafts.length}) محفوظة في قائمة الانتظار ولن تضيع. رقِّ إلى الباقة الأساسية (Basic) أو المميزة (Premium) لتوسيع سعة خزانتك وحفظها فوراً.`,
+          title: `تجاوزت الحد المتاح للخزانة (${effectiveMaxVaultDocuments} مقتنىً) — رقِّ إلى الباقة الأساسية لحفظ ملفاتك`,
+          description: `ملفاتك الجاهزة (${pendingDrafts.length}) محفوظة في قائمة الانتظار ولن تضيع. رقِّ إلى الباقة الأساسية أو الباقة المميزة لتوسيع سعة خزانتك وحفظها فوراً.`,
         });
       }
       return;
@@ -1236,7 +1236,7 @@ export const FamilyMemoryVaultView: React.FC<FamilyMemoryVaultViewProps> = ({
                     }}
                     className="px-3.5 py-2 rounded-xl bg-[#D97757] hover:bg-[#C46546] text-[#F5F1E8] text-xs font-display font-bold cursor-pointer"
                   >
-                    الترقية إلى Basic — توسيع سعة الخزانة والشجرة
+                    الترقية إلى الباقة الأساسية — توسيع سعة الخزانة والشجرة
                   </button>
                 )}
                 {caps && caps.subscriptionPlan !== 'premium' && (
@@ -1247,7 +1247,7 @@ export const FamilyMemoryVaultView: React.FC<FamilyMemoryVaultViewProps> = ({
                         onRequirePremiumAction({
                           feature: 'kashafi',
                           requiredTier: 'premium',
-                          title: 'الترقية إلى باقة Premium لسعة خزانة بلا حدود',
+                          title: 'الترقية إلى الباقة المميزة لسعة خزانة بلا حدود',
                         });
                       } else if (onUpgradeAnnualVip) {
                         onUpgradeAnnualVip();
@@ -1255,7 +1255,7 @@ export const FamilyMemoryVaultView: React.FC<FamilyMemoryVaultViewProps> = ({
                     }}
                     className="px-3.5 py-2 rounded-xl bg-[#E8DED2] hover:bg-[#D8C7B2]/70 border border-[#D8C7B2] text-[#1F1F1C] text-xs font-display font-bold cursor-pointer"
                   >
-                    الترقية إلى Premium — سعة بلا حدود + كشّافي وموقعي
+                    الترقية إلى الباقة المميزة — سعة بلا حدود + كشّافي وموقعي
                   </button>
                 )}
               </div>

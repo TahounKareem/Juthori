@@ -258,7 +258,7 @@ export const KashafiHubView: React.FC<KashafiHubViewProps> = ({
       if (effectivePrice > 0) {
         if (walletBalance < effectivePrice) {
           setOrderError(
-            `تتطلب هذه الخدمة الإضافية تفعيل الفوترة المباشرة بقيمة $${effectivePrice} أو الترقية إلى باقة Premium المشمولة بها.`
+            `تتطلب هذه الخدمة الإضافية تفعيل الفوترة المباشرة بقيمة $${effectivePrice} أو الترقية إلى الباقة المميزة المشمولة بها.`
           );
           setIsSubmittingOrder(false);
           return;
@@ -329,7 +329,7 @@ export const KashafiHubView: React.FC<KashafiHubViewProps> = ({
       setSelectedCampaignForOrder(null);
       setOrderCustomerNotes('');
       setOrderSuccessToast(
-        `تم تسجيل طلبك #${createdOrder.orderNumber} وإسناده تلقائياً إلى مدير البحوث — ستصلك النتيجة فور اعتمادها في رادار الاكتشافات أعلاه ✓`
+        `تم تسجيل طلبك #${createdOrder.orderNumber} وإسناده تلقائياً إلى مدير البحوث — ستصلك النتيجة فور اعتمادها في سجل الاكتشافات أعلاه ✓`
       );
       onLogActivity(
         'طلب خدمة كشّافي بحثية',
@@ -366,7 +366,7 @@ export const KashafiHubView: React.FC<KashafiHubViewProps> = ({
 
   const kashafiFootnote =
     SUBSCRIPTION_FOOTNOTES.find((f) => f.id === 'kashafi_note')?.textAr ||
-    'كشّافي (Kashafi): قد يتضمن معلومات عائلية أعمق، ومصادر ومراجع، ووثائق ومواد تاريخية، وقصصاً وسيراً، واكتشافات مستمرة — وذلك تبعاً لتوفر وكفاية المصادر والمعلومات ذات الصلة.';
+    'كشّافي: قد يتضمن معلومات عائلية أعمق، ومصادر ومراجع، ووثائق ومواد تاريخية، وقصصاً وسيراً، واكتشافات مستمرة — وذلك تبعاً لتوفر وكفاية المصادر والمعلومات ذات الصلة.';
 
   const triggerKashafiPremiumUpgrade = (customTitle?: string) => {
     if (onRequirePremiumAction) {
@@ -437,17 +437,17 @@ export const KashafiHubView: React.FC<KashafiHubViewProps> = ({
             <div className="space-y-3 max-w-2xl">
               <div className="inline-flex items-center gap-2 text-xs font-display font-extrabold text-[#D97757]">
                 <Crown className="w-4 h-4 shrink-0" />
-                <span>ميزة حصرية ضمن الباقة المميزة (Premium)</span>
+                <span>ميزة حصرية ضمن الباقة المميزة</span>
               </div>
               <h2 className="text-xl sm:text-2xl font-serif font-bold text-[#1F1F1C] leading-snug">
-                اكتشف ما وراء شجرة عائلة ({result.familyName}) عبر مرصد «كشّافي» *
+                اكتشف ما وراء شجرة عائلة ({result.familyName}) عبر «كشّافي» *
               </h2>
               <p className="text-xs sm:text-sm text-[#1F1F1C]/80 leading-relaxed">
                 يفتح لك «كشّافي» نافذة بحثية وتاريخية عميقة تتجاوز مجرد تدوين الأسماء؛ لتصل إلى المصادر والمراجع، والوثائق والمواد التاريخية، والقصص والسير، والاكتشافات المستمرة المرتبطة بعائلتك.
               </p>
               {isBasicUser && (
                 <p className="text-xs font-display font-bold text-[#D97757]">
-                  أنت على الباقة الأساسية (Basic) حالياً — يمكنك الانتقال إلى Premium بفارق +{formatPlanPriceUsd(monthlyDiff)}/شهر فقط لفتح «كشّافي» ونشر «موقعي».
+                  أنت على الباقة الأساسية حالياً — يمكنك الانتقال إلى الباقة المميزة بفارق +{formatPlanPriceUsd(monthlyDiff)}/شهر فقط لفتح «كشّافي» ونشر «موقعي».
                 </p>
               )}
             </div>
@@ -455,7 +455,7 @@ export const KashafiHubView: React.FC<KashafiHubViewProps> = ({
             <div className="rounded-2xl bg-[#F5F1E8] border border-[#D8C7B2] p-5 w-full lg:w-80 shrink-0 space-y-3">
               <div className="flex items-baseline justify-between gap-2">
                 <span className="text-xs font-display font-extrabold text-[#D97757]">
-                  الباقة المميزة · Premium
+                  الباقة المميزة
                 </span>
                 <span
                   dir="ltr"
@@ -466,20 +466,20 @@ export const KashafiHubView: React.FC<KashafiHubViewProps> = ({
                 </span>
               </div>
               <p className="text-[11px] text-[#1F1F1C]/75 leading-relaxed">
-                أو {formatPlanPriceUsd(SUBSCRIPTION_PLANS.premium.annualPriceUsd)} سنوياً (توفير {SUBSCRIPTION_PLANS.premium.annualSavingsPercent}%) · تشمل كشّافي ونشر موقعي وكافة مزايا Basic.
+                أو {formatPlanPriceUsd(SUBSCRIPTION_PLANS.premium.annualPriceUsd)} سنوياً (توفير {SUBSCRIPTION_PLANS.premium.annualSavingsPercent}%) · تشمل كشّافي ونشر موقعي وكافة مزايا الباقة الأساسية.
               </p>
               <button
                 type="button"
                 data-testid="kashafi-upgrade-premium-cta"
                 onClick={() =>
                   triggerKashafiPremiumUpgrade(
-                    `رقِّ إلى باقة Premium لفتح مرصد «كشّافي» لعائلة ${result.familyName}`
+                    `رقِّ إلى الباقة المميزة لفتح «كشّافي» لعائلة ${result.familyName}`
                   )
                 }
                 className="w-full py-3 px-4 rounded-xl bg-[#D97757] hover:bg-[#C46546] text-[#F5F1E8] text-xs sm:text-sm font-display font-extrabold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer shadow-xs"
               >
                 <Crown className="w-4 h-4 shrink-0" />
-                <span>الترقية إلى Premium وفتح كشّافي</span>
+                <span>الترقية إلى الباقة المميزة وفتح كشّافي</span>
               </button>
             </div>
           </div>
@@ -516,7 +516,7 @@ export const KashafiHubView: React.FC<KashafiHubViewProps> = ({
                 type="button"
                 onClick={() =>
                   triggerKashafiPremiumUpgrade(
-                    'استكشف الوثائق والمصادر التاريخية عبر باقة Premium'
+                    'استكشف الوثائق والمصادر التاريخية عبر الباقة المميزة'
                   )
                 }
                 className="px-4 py-2.5 rounded-xl bg-[#E8DED2] hover:bg-[#D8C7B2]/70 border border-[#D8C7B2] text-[#1F1F1C] text-xs font-display font-bold inline-flex items-center gap-2 cursor-pointer transition-colors"
@@ -528,7 +528,7 @@ export const KashafiHubView: React.FC<KashafiHubViewProps> = ({
                 type="button"
                 onClick={() =>
                   triggerKashafiPremiumUpgrade(
-                    'طلب مهمة بحثية وتوثيقية في «كشّافي» حصري لباقة Premium'
+                    'طلب مهمة بحثية وتوثيقية في «كشّافي» حصري للباقة المميزة'
                   )
                 }
                 className="px-4 py-2.5 rounded-xl bg-[#E8DED2] hover:bg-[#D8C7B2]/70 border border-[#D8C7B2] text-[#1F1F1C] text-xs font-display font-bold inline-flex items-center gap-2 cursor-pointer transition-colors"
@@ -609,7 +609,7 @@ export const KashafiHubView: React.FC<KashafiHubViewProps> = ({
             </div>
             <div>
               <h2 className="text-base sm:text-lg font-display font-bold text-[#1F1F1C]">
-                رادار الاكتشافات والبشارات العلمية لعائلتكم
+                سجل الاكتشافات والبشارات العلمية لعائلتكم
               </h2>
               <p className="text-xs text-[#1F1F1C]/70">
                 التحديثات الفعلية المعتمدة من مدير البحوث لعائلة {result.familyName}
@@ -656,7 +656,7 @@ export const KashafiHubView: React.FC<KashafiHubViewProps> = ({
             className="rounded-2xl bg-[#F5F1E8] border border-[#D8C7B2] p-6 text-right"
           >
             <p className="text-xs sm:text-sm text-[#1F1F1C]/70 leading-relaxed max-w-3xl">
-              رادار كشّافي يتابع سجلات عائلتكم لدى مرصد البحوث — ستظهر هنا تلقائياً أي حلقات نسب مكتشفة أو وثائق مرجعية فور رصدها واعتمادها.
+              يتابع فريق البحوث في «كشّافي» سجلات عائلتكم باستمرار — ستظهر هنا تلقائياً أي حلقات نسب مكتشفة أو وثائق مرجعية فور اعتمادها.
             </p>
           </div>
         ) : (
@@ -875,7 +875,7 @@ export const KashafiHubView: React.FC<KashafiHubViewProps> = ({
                     <span>·</span>
                     <span className="tabular-nums">
                       {ord.includedInPremium
-                        ? 'مشمول ضمن باقة Premium'
+                        ? 'مشمول ضمن الباقة المميزة'
                         : ord.pricePaidUsd > 0
                         ? `$${ord.pricePaidUsd} (فاتورة مستقلة)`
                         : 'مجاني'}
@@ -1050,7 +1050,7 @@ export const KashafiHubView: React.FC<KashafiHubViewProps> = ({
                 <span className="text-[#1F1F1C]/70">التكلفة المطلوبة:</span>
                 <strong className="font-mono tabular-nums text-[#D97757]">
                   {selectedCampaignForOrder.freeForPremium && caps.isVip
-                    ? '$0 (مشمول في باقة Premium)'
+                    ? '$0 (مشمول في الباقة المميزة)'
                     : selectedCampaignForOrder.priceUsd > 0
                     ? `$${selectedCampaignForOrder.priceUsd}`
                     : 'مجاني ($0)'}

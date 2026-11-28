@@ -772,10 +772,10 @@ export const SupportAndHelpCenterView: React.FC<SupportAndHelpCenterViewProps> =
                     </div>
                     <div>
                       <div className="text-[11px] font-display font-bold text-[#D97757]">
-                        خدمة العملاء المباشرة · بدءاً من باقة Basic
+                        خدمة العملاء المباشرة · بدءاً من الباقة الأساسية
                       </div>
                       <h3 className="text-base sm:text-lg font-display font-extrabold text-[#1F1F1C]">
-                        التواصل المباشر وفتح تذاكر الدعم متاح لمشتركي Basic وPremium
+                        التواصل المباشر وفتح تذاكر الدعم متاح لمشتركي الباقة الأساسية والمميزة
                       </h3>
                     </div>
                   </div>
@@ -790,7 +790,7 @@ export const SupportAndHelpCenterView: React.FC<SupportAndHelpCenterViewProps> =
                         className="px-5 py-2.5 rounded-xl bg-[#D97757] hover:bg-[#C46546] text-[#F5F1E8] text-xs sm:text-sm font-display font-extrabold inline-flex items-center gap-2 transition-colors cursor-pointer"
                       >
                         <Crown className="w-4 h-4 shrink-0" />
-                        <span>الترقية إلى Basic لفتح خدمة العملاء المباشرة</span>
+                        <span>الترقية إلى الباقة الأساسية لفتح خدمة العملاء المباشرة</span>
                       </button>
                     )}
                     <button
