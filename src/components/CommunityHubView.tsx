@@ -97,9 +97,8 @@ import type { UpgradePromptRequest } from './UpgradeToPremiumModal';
 import { PublicVisualTreeMirror } from './FamilySiteHeritageVisuals';
 import { SocialJoinRequestsList } from './CircleJoinRequestsPanel';
 import {
-  PlatformSearchFirstInviteWing,
-  RelativesYouMayKnowSection,
   SocialKinshipNetworkGrid,
+  UnifiedDiscoveryInviteHub,
 } from './KinshipSocialDiscoverySection';
 import {
   ArabicHonorificTitle,
@@ -345,6 +344,7 @@ export const CommunityHubView: React.FC<CommunityHubViewProps> = ({
   // Pillar 1: Smart Invite Studio & Majlis Link controls
   const [inviteStudioOpen, setInviteStudioOpen] = useState(false);
   const inviteStudioRef = useRef<HTMLDivElement | null>(null);
+  const discoverySearchInputRef = useRef<HTMLInputElement | null>(null);
   const [relName, setRelName] = useState('');
   const [relKinship, setRelKinship] = useState('ابن عم');
   const [relEmail, setRelEmail] = useState('');
@@ -899,6 +899,17 @@ export const CommunityHubView: React.FC<CommunityHubViewProps> = ({
         block: 'center',
       });
     }, 80);
+  };
+
+  const handleFocusDiscoverySearch = () => {
+    setActiveTab('circle');
+    inviteStudioRef.current?.scrollIntoView({
+      behavior: 'smooth',
+      block: 'start',
+    });
+    setTimeout(() => {
+      discoverySearchInputRef.current?.focus();
+    }, 260);
   };
 
   const handleAddRelative = async (e: React.FormEvent) => {
@@ -1464,7 +1475,7 @@ export const CommunityHubView: React.FC<CommunityHubViewProps> = ({
                 activeTab === 'events' ? 'text-[#F5F1E8]' : 'text-[#D97757]'
               }`}
             />
-            <span className="truncate">3. مناسبات العائلة</span>
+            <span className="truncate">3. صلة الرحم والمناسبات</span>
           </span>
           <span
             className={`px-2 py-0.5 rounded-md text-[11px] tabular-nums shrink-0 ${
@@ -1543,54 +1554,14 @@ export const CommunityHubView: React.FC<CommunityHubViewProps> = ({
           2. PILLAR 1: دائرة الأقارب
       ====================================================================== */}
       {!isLoading && activeTab === 'circle' && (
-        <div className="space-y-5">
-          {/* Section 0: Live Authenticated Social Join Requests (Synced with Bell & «موقعي») */}
-          {pendingJoinRequests.length > 0 && (
-            <div className="rounded-2xl bg-[#FAF7F2] border border-[#D97757]/45 p-5 shadow-[0_2px_14px_rgba(31,31,28,0.03)]">
-              <SocialJoinRequestsList
-                requests={pendingJoinRequests}
-                ownerName={ownerDisplayName}
-                variant="full"
-                title="طلبات انضمام جديدة لدائرة العائلة"
-                onApproved={(req, role, updatedCircle) => {
-                  setCircle(updatedCircle);
-                  setBanner({
-                    type: 'success',
-                    text: `تم قبول انضمام «${req.requesterName}» إلى دائرة العائلة بصلاحية «${resolveRoleLabel(role)}» ومزامنة وصوله فوراً ✓`,
-                  });
-                  onLogActivity?.(
-                    'اعتماد طلب انضمام لدائرة العائلة',
-                    `قُبل ${req.requesterName} (${req.kinshipNote}) في دائرة عائلة ${result.familyName}`
-                  );
-                }}
-                onRejected={(req) => {
-                  setBanner({
-                    type: 'info',
-                    text: `تم حذف طلب انضمام «${req.requesterName}».`,
-                  });
-                }}
-                onError={(msg) => setBanner({ type: 'error', text: msg })}
-              />
-            </div>
-          )}
-
-          {/* Section 1: Relatives You May Know on Juthori (Top Priority Social Discovery) */}
-          <RelativesYouMayKnowSection
+        <div className="space-y-8">
+          {/* Section 1: Unified Discovery, Live Search & External Invite Hub */}
+          <UnifiedDiscoveryInviteHub
+            containerRef={inviteStudioRef}
+            searchInputRef={discoverySearchInputRef}
             familyName={result.familyName}
             candidates={recommendedRelatives}
-            loading={loadingDiscovery}
-            addingCandidateId={addingPlatformCandidateId}
-            recentlyAddedIds={recentlyAddedCandidateIds}
-            onAddCandidate={(candidate, role) =>
-              void handleAddPlatformCandidate(candidate, role)
-            }
-            onDismissCandidate={handleDismissCandidate}
-          />
-
-          {/* Section 2: Live Platform Member Search First + Expandable External Email/WhatsApp Invite */}
-          <PlatformSearchFirstInviteWing
-            containerRef={inviteStudioRef}
-            familyName={result.familyName}
+            loadingDiscovery={loadingDiscovery}
             searchablePool={searchablePlatformPool}
             excludedUids={excludedDiscoveryUids}
             addingCandidateId={addingPlatformCandidateId}
@@ -1611,10 +1582,11 @@ export const CommunityHubView: React.FC<CommunityHubViewProps> = ({
             onAddPlatformCandidate={(candidate, role) =>
               void handleAddPlatformCandidate(candidate, role)
             }
+            onDismissCandidate={handleDismissCandidate}
             externalInviteForm={
               <form
                 onSubmit={handleAddRelative}
-                className="relative z-10 px-6 pb-6 pt-5 border-t border-[#D8C7B2]/60 bg-[#FDFBF7]/75 space-y-5"
+                className="mt-5 pt-5 border-t border-[#D8C7B2]/60 space-y-5"
               >
                 {/* Basic Relative Details */}
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -1628,7 +1600,7 @@ export const CommunityHubView: React.FC<CommunityHubViewProps> = ({
                       value={relName}
                       onChange={(e) => setRelName(e.target.value)}
                       placeholder="مثال: عبد الله بن خالد"
-                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#FAF6EE] focus:bg-[#FDFBF7] border border-[#D8C7B2] text-xs text-[#1F1F1C] placeholder:text-[#1F1F1C]/40 focus:outline-none focus:border-[#D97757] focus:ring-2 focus:ring-[#D97757]/15 transition-all"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#FDFBF7] border border-[#D8C7B2] text-xs text-[#1F1F1C] placeholder:text-[#1F1F1C]/40 focus:outline-none focus:border-[#D97757] focus:ring-2 focus:ring-[#D97757]/15 transition-all"
                     />
                   </div>
 
@@ -1643,7 +1615,7 @@ export const CommunityHubView: React.FC<CommunityHubViewProps> = ({
                       value={relEmail}
                       onChange={(e) => setRelEmail(e.target.value)}
                       placeholder="relative@example.com"
-                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#FAF6EE] focus:bg-[#FDFBF7] border border-[#D8C7B2] text-xs text-[#1F1F1C] placeholder:text-[#1F1F1C]/40 text-left focus:outline-none focus:border-[#D97757] focus:ring-2 focus:ring-[#D97757]/15 transition-all"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#FDFBF7] border border-[#D8C7B2] text-xs text-[#1F1F1C] placeholder:text-[#1F1F1C]/40 text-left focus:outline-none focus:border-[#D97757] focus:ring-2 focus:ring-[#D97757]/15 transition-all"
                     />
                   </div>
 
@@ -1657,7 +1629,7 @@ export const CommunityHubView: React.FC<CommunityHubViewProps> = ({
                       value={relKinship}
                       onChange={(e) => setRelKinship(e.target.value)}
                       placeholder="ابن عم / شقيق / عم"
-                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#FAF6EE] focus:bg-[#FDFBF7] border border-[#D8C7B2] text-xs text-[#1F1F1C] placeholder:text-[#1F1F1C]/40 focus:outline-none focus:border-[#D97757] focus:ring-2 focus:ring-[#D97757]/15 transition-all"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#FDFBF7] border border-[#D8C7B2] text-xs text-[#1F1F1C] placeholder:text-[#1F1F1C]/40 focus:outline-none focus:border-[#D97757] focus:ring-2 focus:ring-[#D97757]/15 transition-all"
                     />
                     <div className="flex flex-wrap gap-1.5 pt-1">
                       {KINSHIP_PRESETS.slice(0, 6).map((preset) => (
@@ -1665,7 +1637,7 @@ export const CommunityHubView: React.FC<CommunityHubViewProps> = ({
                           key={preset}
                           type="button"
                           onClick={() => setRelKinship(preset)}
-                          className={`px-2.5 py-0.5 rounded-full text-[10px] font-semibold border cursor-pointer transition-all ${
+                          className={`px-2.5 py-0.5 rounded-lg text-[10px] font-semibold border cursor-pointer transition-all ${
                             relKinship === preset
                               ? 'bg-[#D97757] text-[#F5F1E8] border-[#D97757] shadow-2xs'
                               : 'bg-[#F5F1E8] text-[#1F1F1C]/75 border-[#D8C7B2]/80 hover:bg-[#E8DED2]'
@@ -1678,12 +1650,12 @@ export const CommunityHubView: React.FC<CommunityHubViewProps> = ({
                   </div>
                 </div>
 
-                {/* Role Selector — 3 Sculpted Medallion Cards */}
+                {/* Role Selector — 3 Sculpted Role Cards */}
                 <div className="space-y-2.5">
                   <label className="block text-xs font-display font-bold text-[#1F1F1C]">
                     مستوى الصلاحية داخل دائرة العائلة
                   </label>
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
                     {ROLE_OPTIONS.map((roleOpt) => {
                       const selected = relRole === roleOpt.id;
                       return (
@@ -1693,18 +1665,10 @@ export const CommunityHubView: React.FC<CommunityHubViewProps> = ({
                           onClick={() => setRelRole(roleOpt.id)}
                           className={`relative overflow-hidden text-right rounded-2xl p-4 border transition-all cursor-pointer ${
                             selected
-                              ? 'bg-gradient-to-b from-[#FAF6EE] to-[#F5EFE4] border-[#D97757] ring-1 ring-[#D97757]/30 shadow-[0_4px_14px_rgba(217,119,87,0.09)]'
+                              ? 'bg-[#F5EFE4] border-[#D97757] ring-1 ring-[#D97757]/25 shadow-[0_3px_12px_rgba(217,119,87,0.08)]'
                               : 'bg-[#FDFBF7] border-[#D8C7B2]/80 hover:border-[#D97757]/55 hover:bg-[#FAF6EE]/70'
                           }`}
                         >
-                          <span
-                            aria-hidden="true"
-                            className={`pointer-events-none absolute -bottom-3 -left-3 w-12 h-12 rounded-full border transition-opacity ${
-                              selected
-                                ? 'border-[#D97757]/25 opacity-100'
-                                : 'border-[#D8C7B2]/35 opacity-60'
-                            }`}
-                          />
                           <div className="relative z-10 flex items-center justify-between gap-2">
                             <span className="text-xs font-display font-bold text-[#1F1F1C]">
                               {roleOpt.labelAr}
@@ -1729,7 +1693,7 @@ export const CommunityHubView: React.FC<CommunityHubViewProps> = ({
                 </div>
 
                 {/* Optional Smart Tree Member Binding */}
-                <div className="rounded-xl bg-[#F5F1E8]/85 border border-[#D8C7B2]/80 px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="rounded-xl bg-[#F5F1E8]/85 border border-[#D8C7B2]/75 px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div className="space-y-0.5">
                     <div className="text-xs font-display font-bold text-[#1F1F1C] flex items-center gap-1.5">
                       <JUTHORI_SERVICE_ICONS.tree className="w-4 h-4 text-[#D97757]" />
@@ -1746,7 +1710,7 @@ export const CommunityHubView: React.FC<CommunityHubViewProps> = ({
                       value={relTreePersonId}
                       onChange={(e) => setRelTreePersonId(e.target.value)}
                       disabled={contemporaryTreeOptions.length === 0}
-                      className="w-full appearance-none pr-3.5 pl-9 py-2 rounded-full bg-[#FDFBF7] border border-[#D8C7B2] text-xs font-semibold text-[#1F1F1C] focus:outline-none focus:border-[#D97757] disabled:opacity-50 cursor-pointer"
+                      className="w-full appearance-none pr-3.5 pl-9 py-2 rounded-xl bg-[#FDFBF7] border border-[#D8C7B2] text-xs font-semibold text-[#1F1F1C] focus:outline-none focus:border-[#D97757] disabled:opacity-50 cursor-pointer"
                     >
                       <option value="">— بدون ربط مسبق في الشجرة —</option>
                       {contemporaryTreeOptions.map((opt) => (
@@ -1765,7 +1729,8 @@ export const CommunityHubView: React.FC<CommunityHubViewProps> = ({
                   <div className="text-[11px] text-[#1F1F1C]/60 flex items-center gap-1.5">
                     <ShieldCheck className="w-4 h-4 text-[#D97757] shrink-0" />
                     <span>
-                      يصل القريب بريد دعوة رسمي مع خيار إلغاء الارتباط الفوري احتراماً لخصوصيته.
+                      يصل القريب بريد دعوة رسمي مع خيار إلغاء الارتباط الفوري
+                      احتراماً لخصوصيته.
                     </span>
                   </div>
 
@@ -1774,7 +1739,7 @@ export const CommunityHubView: React.FC<CommunityHubViewProps> = ({
                       href={craftedRelativeWhatsappHref}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="px-4 py-2.5 rounded-xl bg-[#FAF6EE] hover:bg-[#E8DED2] border border-[#D8C7B2] text-[#1F1F1C] text-xs font-display font-bold inline-flex items-center gap-2 transition-colors"
+                      className="px-4 py-2.5 rounded-xl bg-[#F5F1E8] hover:bg-[#E8DED2] border border-[#D8C7B2] text-[#1F1F1C] text-xs font-display font-bold inline-flex items-center gap-2 whitespace-nowrap transition-colors"
                     >
                       <MessageCircle className="w-3.5 h-3.5 text-[#D97757]" />
                       <span>مشاركة دعوة مجهزة عبر واتساب</span>
@@ -1783,7 +1748,7 @@ export const CommunityHubView: React.FC<CommunityHubViewProps> = ({
                     <button
                       type="submit"
                       disabled={invitingRelative}
-                      className="px-5 py-2.5 rounded-xl bg-[#D97757] hover:bg-[#C46546] disabled:opacity-55 text-[#F5F1E8] text-xs font-display font-bold inline-flex items-center gap-2 transition-colors cursor-pointer shadow-[0_2px_10px_rgba(217,119,87,0.2)]"
+                      className="px-5 py-2.5 rounded-xl bg-[#D97757] hover:bg-[#C46546] disabled:opacity-55 text-[#F5F1E8] text-xs font-display font-bold inline-flex items-center gap-2 whitespace-nowrap transition-colors cursor-pointer shadow-[0_2px_10px_rgba(217,119,87,0.18)]"
                     >
                       <Mail className="w-3.5 h-3.5" />
                       <span>
@@ -1798,237 +1763,225 @@ export const CommunityHubView: React.FC<CommunityHubViewProps> = ({
             }
           />
 
-          {/* Pending Private Site Access Requests (Only when real pending requests exist) */}
-          {canManagePublishedSiteEnrichments && accessRequests.length > 0 && (
-            <div className="rounded-2xl bg-gradient-to-l from-[#FAF6EE] to-[#FDFBF7] border border-[#D97757]/40 overflow-hidden shadow-[0_2px_12px_rgba(217,119,87,0.06)]">
-              <div className="px-6 py-3.5 bg-[#E8DED2]/55 border-b border-[#D8C7B2]/80 flex items-center justify-between">
-                <div className="flex items-center gap-2 text-xs font-display font-bold text-[#D97757]">
-                  <UserCheck className="w-4 h-4" />
-                  <span>طلبات دخول جديدة لبوابة العائلة الخاصة</span>
-                </div>
-                <span className="px-2.5 py-0.5 rounded-full bg-[#D97757] text-[#F5F1E8] text-[11px] font-bold tabular-nums">
-                  {accessRequests.length}
-                </span>
+          {/* Section 2: Pending Requests (Hidden When Empty) & Approved Kinship Roster */}
+          <div className="mt-8 pt-6 border-t border-[#D8C7B2]/60 space-y-6">
+            {pendingJoinRequests.length > 0 && (
+              <div className="rounded-2xl bg-[#FAF7F2] border border-[#D97757]/45 p-5 shadow-sm">
+                <SocialJoinRequestsList
+                  requests={pendingJoinRequests}
+                  ownerName={ownerDisplayName}
+                  variant="full"
+                  title="طلبات انضمام جديدة لدائرة العائلة"
+                  onApproved={(req, role, updatedCircle) => {
+                    setCircle(updatedCircle);
+                    setBanner({
+                      type: 'success',
+                      text: `تم قبول انضمام «${req.requesterName}» إلى دائرة العائلة بصلاحية «${resolveRoleLabel(role)}» ومزامنة وصوله فوراً ✓`,
+                    });
+                    onLogActivity?.(
+                      'اعتماد طلب انضمام لدائرة العائلة',
+                      `قُبل ${req.requesterName} (${req.kinshipNote}) في دائرة عائلة ${result.familyName}`
+                    );
+                  }}
+                  onRejected={(req) => {
+                    setBanner({
+                      type: 'info',
+                      text: `تم حذف طلب انضمام «${req.requesterName}».`,
+                    });
+                  }}
+                  onError={(msg) => setBanner({ type: 'error', text: msg })}
+                />
               </div>
-              <div className="divide-y divide-[#D8C7B2]/50">
-                {accessRequests.map((req) => (
-                  <div
-                    key={req.id}
-                    className="p-4 sm:px-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-                  >
-                    <div className="space-y-0.5">
-                      <div className="text-xs font-display font-bold text-[#1F1F1C]">
-                        {req.visitorName}
-                        <span
-                          className="font-normal text-[#1F1F1C]/60 mr-2"
-                          dir="ltr"
-                        >
-                          ({req.visitorEmail})
-                        </span>
-                      </div>
-                      {req.kinshipNote && (
-                        <div className="text-[11px] text-[#D97757]">
-                          ملاحظة القرابة: {req.kinshipNote}
+            )}
+
+            {canManagePublishedSiteEnrichments && accessRequests.length > 0 && (
+              <div className="rounded-2xl bg-[#FAF7F2] border border-[#D97757]/40 overflow-hidden shadow-sm">
+                <div className="px-6 py-3.5 bg-[#E8DED2]/55 border-b border-[#D8C7B2]/80 flex items-center justify-between">
+                  <div className="flex items-center gap-2 text-xs font-display font-bold text-[#D97757]">
+                    <UserCheck className="w-4 h-4" />
+                    <span>طلبات دخول جديدة لبوابة العائلة الخاصة</span>
+                  </div>
+                  <span className="px-2.5 py-0.5 rounded-lg bg-[#D97757] text-[#F5F1E8] text-[11px] font-bold tabular-nums">
+                    {accessRequests.length}
+                  </span>
+                </div>
+                <div className="divide-y divide-[#D8C7B2]/50">
+                  {accessRequests.map((req) => (
+                    <div
+                      key={req.id}
+                      className="p-4 sm:px-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                    >
+                      <div className="space-y-0.5">
+                        <div className="text-xs font-display font-bold text-[#1F1F1C]">
+                          {req.visitorName}
+                          <span
+                            className="font-normal text-[#1F1F1C]/60 mr-2"
+                            dir="ltr"
+                          >
+                            ({req.visitorEmail})
+                          </span>
                         </div>
-                      )}
+                        {req.kinshipNote && (
+                          <div className="text-[11px] text-[#D97757]">
+                            ملاحظة القرابة: {req.kinshipNote}
+                          </div>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          disabled={resolvingAccessId === req.id}
+                          onClick={() => handleResolveAccess(req, true)}
+                          className="px-3.5 py-2 rounded-xl bg-[#D97757] hover:bg-[#C46546] disabled:opacity-50 text-[#F5F1E8] text-xs font-display font-bold whitespace-nowrap cursor-pointer transition-colors"
+                        >
+                          قبول وإضافة للدائرة ✓
+                        </button>
+                        <button
+                          type="button"
+                          disabled={resolvingAccessId === req.id}
+                          onClick={() => handleResolveAccess(req, false)}
+                          className="px-3 py-2 rounded-xl bg-[#F5F1E8] hover:bg-[#E8DED2] border border-[#D8C7B2] disabled:opacity-50 text-[#1F1F1C] text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors"
+                        >
+                          اعتذار
+                        </button>
+                      </div>
                     </div>
-                    <div className="flex items-center gap-2 shrink-0">
-                      <button
-                        type="button"
-                        disabled={resolvingAccessId === req.id}
-                        onClick={() => handleResolveAccess(req, true)}
-                        className="px-3.5 py-2 rounded-xl bg-[#D97757] hover:bg-[#C46546] disabled:opacity-50 text-[#F5F1E8] text-xs font-display font-bold cursor-pointer transition-colors"
-                      >
-                        قبول وإضافة للدائرة ✓
-                      </button>
-                      <button
-                        type="button"
-                        disabled={resolvingAccessId === req.id}
-                        onClick={() => handleResolveAccess(req, false)}
-                        className="px-3 py-2 rounded-xl bg-[#F5F1E8] hover:bg-[#E8DED2] border border-[#D8C7B2] disabled:opacity-50 text-[#1F1F1C] text-xs font-semibold cursor-pointer transition-colors"
-                      >
-                        اعتذار
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* Section 3: Facebook-Inspired Luxury Kinship Network Grid */}
-          <SocialKinshipNetworkGrid
-            familyName={result.familyName}
-            members={circle.members}
-            cleanMajlisUrl={cleanMajlisUrl}
-            contemporaryTreeOptions={contemporaryTreeOptions}
-            updatingMemberId={updatingMemberId}
-            removingEmail={removingEmail}
-            onUpdateMember={handleUpdateMemberRoleOrTree}
-            onRemoveMember={handleRemoveRelative}
-            onOpenExternalInvite={() => handleOpenInviteStudioAction()}
-          />
-
-          {/* Section 3: Authorized Family Portals Gallery */}
-          {authorizedPortals.length === 0 ? (
-            /* Single Compact Sleek Horizon Banner (Zero Double Boxes) */
-            <div className="rounded-2xl bg-gradient-to-l from-[#FAF6EE] via-[#FDFBF7] to-[#F5EFE4] border border-[#D8C7B2]/80 px-6 py-4 relative overflow-hidden shadow-[0_2px_12px_rgba(31,31,28,0.02)]">
-              {/* Faint heritage arch watermark */}
-              <svg
-                aria-hidden="true"
-                viewBox="0 0 180 100"
-                fill="none"
-                className="pointer-events-none absolute -bottom-2 right-6 w-40 h-22 text-[#1F1F1C] opacity-[0.045]"
-              >
-                <path
-                  d="M20 100 V46 C20 22, 52 8, 90 8 C128 8, 160 22, 160 46 V100"
-                  stroke="currentColor"
-                  strokeWidth="1.8"
-                />
-                <path
-                  d="M42 100 V52 C42 34, 63 22, 90 22 C117 22, 138 34, 138 52 V100"
-                  stroke="currentColor"
-                  strokeWidth="1.2"
-                />
-              </svg>
-
-              <div className="relative z-10 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="flex items-center gap-3.5 min-w-0">
-                  <div className="w-10 h-10 rounded-full bg-[#E8DED2] border-2 border-white ring-1 ring-[#D8C7B2] text-[#D97757] flex items-center justify-center shrink-0">
-                    <Globe className="w-4.5 h-4.5" />
-                  </div>
-                  <div className="min-w-0 space-y-0.5">
-                    <h3 className="text-sm font-display font-bold text-[#1F1F1C]">
-                      البوابات العائلية المصرح لي بدخولها
-                    </h3>
-                    <p className="text-[11px] text-[#1F1F1C]/65 leading-relaxed">
-                      عندما يضيفك أحد أقاربك إلى دائرته العائلية، ستظهر بوابة عائلته هنا للدخول المباشر بنقرة واحدة.
-                    </p>
-                  </div>
+                  ))}
                 </div>
-
-                <span className="inline-flex items-center self-start sm:self-center px-3 py-1.5 rounded-full bg-[#E8DED2]/75 border border-[#D8C7B2]/80 text-[11px] font-display font-semibold text-[#1F1F1C]/65 whitespace-nowrap shrink-0">
-                  لا توجد دعوات خارجية حالياً
-                </span>
               </div>
-            </div>
-          ) : (
-            <section className="space-y-3.5">
-              {/* Editorial Header */}
-              <div className="flex items-center gap-3 pt-1">
-                <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            )}
+
+            <SocialKinshipNetworkGrid
+              familyName={result.familyName}
+              members={circle.members}
+              cleanMajlisUrl={cleanMajlisUrl}
+              contemporaryTreeOptions={contemporaryTreeOptions}
+              updatingMemberId={updatingMemberId}
+              removingEmail={removingEmail}
+              onUpdateMember={handleUpdateMemberRoleOrTree}
+              onRemoveMember={handleRemoveRelative}
+              onFocusDiscoverySearch={handleFocusDiscoverySearch}
+            />
+          </div>
+
+          {/* Section 3: Authorized Family Portals (Quiet Dashed Strip When Empty, Editorial Gallery When Populated) */}
+          <div className="mt-8 pt-6 border-t border-[#D8C7B2]/50">
+            {authorizedPortals.length === 0 ? (
+              <div className="bg-[#F5F1E8]/60 border border-dashed border-[#D8C7B2] rounded-2xl px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
                   <div className="w-8 h-8 rounded-full bg-[#E8DED2] border border-[#D8C7B2] text-[#D97757] flex items-center justify-center shrink-0">
                     <Globe className="w-4 h-4" />
                   </div>
-                  <h3 className="text-[15px] font-display font-bold text-[#1F1F1C]">
-                    البوابات العائلية المصرح لي بدخولها
-                  </h3>
-                  <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-[#E8DED2]/85 border border-[#D8C7B2] text-[11px] font-display font-bold text-[#1F1F1C]/80 tabular-nums">
-                    {authorizedPortals.length === 1
-                      ? 'بوابة واحدة'
-                      : authorizedPortals.length === 2
-                      ? 'بوابتان'
-                      : `${authorizedPortals.length} بوابات`}
-                  </span>
+                  <p className="text-xs text-[#1F1F1C]/75 leading-relaxed">
+                    <span className="font-display font-bold text-[#1F1F1C]">
+                      البوابات العائلية المصرح لي بدخولها:
+                    </span>{' '}
+                    عندما يضيفك أحد أقاربك إلى دائرته العائلية، ستظهر بوابة
+                    عائلته هنا للدخول المباشر بنقرة واحدة.
+                  </p>
                 </div>
-                <div className="hidden sm:block flex-1 h-px bg-gradient-to-l from-[#D8C7B2] via-[#D8C7B2]/45 to-transparent" />
+
+                <span className="text-[11px] font-display font-semibold text-[#1F1F1C]/55 whitespace-nowrap shrink-0">
+                  لا توجد دعوات خارجية حالياً
+                </span>
               </div>
+            ) : (
+              <section className="space-y-4">
+                <div className="flex items-center gap-3">
+                  <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                    <div className="w-8 h-8 rounded-full bg-[#E8DED2] border border-[#D8C7B2] text-[#D97757] flex items-center justify-center shrink-0">
+                      <Globe className="w-4 h-4" />
+                    </div>
+                    <h3 className="text-[15px] font-display font-extrabold text-[#1F1F1C]">
+                      البوابات العائلية المصرح لي بدخولها
+                    </h3>
+                    <span className="text-xs font-display font-bold text-[#D97757] tabular-nums">
+                      ·{' '}
+                      {authorizedPortals.length === 1
+                        ? 'بوابة واحدة'
+                        : authorizedPortals.length === 2
+                        ? 'بوابتان'
+                        : `${authorizedPortals.length} بوابات`}
+                    </span>
+                  </div>
+                  <div className="hidden sm:block flex-1 h-px bg-gradient-to-l from-[#D8C7B2] via-[#D8C7B2]/45 to-transparent" />
+                </div>
 
-              {/* Arch-Accented Family Portal Passes */}
-              <div
-                className={`grid grid-cols-1 gap-4 ${
-                  authorizedPortals.length >= 2 ? 'md:grid-cols-2' : ''
-                }`}
-              >
-                {authorizedPortals.map((portal) => {
-                  const hasTree =
-                    (portal.siteData.publishedTreeMembers || []).length > 0;
-                  return (
-                    <div
-                      key={portal.siteSlug}
-                      className="rounded-2xl bg-gradient-to-l from-[#FDFBF7] via-[#FAF6EE] to-[#F5EFE4] border border-[#D8C7B2]/90 hover:border-[#D97757]/60 p-5 relative overflow-hidden shadow-[0_2px_14px_rgba(31,31,28,0.03)] flex flex-col justify-between gap-4 transition-all"
-                    >
-                      {/* Heritage arch corner filigree */}
-                      <svg
-                        aria-hidden="true"
-                        viewBox="0 0 120 90"
-                        fill="none"
-                        className="pointer-events-none absolute -bottom-2 -left-2 w-28 h-20 text-[#D97757] opacity-[0.07]"
+                <div
+                  className={`grid grid-cols-1 gap-5 ${
+                    authorizedPortals.length >= 2 ? 'md:grid-cols-2' : ''
+                  }`}
+                >
+                  {authorizedPortals.map((portal) => {
+                    const hasTree =
+                      (portal.siteData.publishedTreeMembers || []).length > 0;
+                    return (
+                      <div
+                        key={portal.siteSlug}
+                        className="rounded-2xl bg-[#FAF7F2] border border-[#D8C7B2]/85 hover:border-[#D97757]/60 p-5 relative overflow-hidden shadow-sm flex flex-col justify-between gap-4 transition-all"
                       >
-                        <path
-                          d="M15 90 V42 C15 20, 35 8, 60 8 C85 8, 105 20, 105 42 V90"
-                          stroke="currentColor"
-                          strokeWidth="2"
-                        />
-                        <path
-                          d="M32 90 V48 C32 32, 45 22, 60 22 C75 22, 88 32, 88 48 V90"
-                          stroke="currentColor"
-                          strokeWidth="1.4"
-                        />
-                      </svg>
-
-                      <div className="relative z-10 flex items-start justify-between gap-3">
-                        <div className="flex items-center gap-3.5 min-w-0">
-                          {/* Host Family Seal / Monogram */}
-                          <div className="w-12 h-12 rounded-full bg-[#E8DED2] border-2 border-white ring-1 ring-[#D8C7B2] text-[#D97757] font-display font-extrabold text-base flex items-center justify-center shrink-0 shadow-xs">
-                            {getArabicInitials(portal.familyName)}
-                          </div>
-
-                          <div className="min-w-0 space-y-1">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <h4 className="text-[15px] font-display font-extrabold text-[#1F1F1C] truncate">
-                                ديوان عائلة {portal.familyName}
-                              </h4>
-                              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-[#E8DED2]/90 border border-[#D8C7B2] text-[10px] font-display font-bold text-[#D97757]">
-                                {portal.viewerRoleLabelAr}
-                                {portal.kinshipRelation
-                                  ? ` · ${portal.kinshipRelation}`
-                                  : ''}
-                              </span>
+                        <div className="relative z-10 flex items-start justify-between gap-3">
+                          <div className="flex items-center gap-3.5 min-w-0">
+                            <div className="w-12 h-12 rounded-full bg-[#E8DED2] border-2 border-[#FDFBF7] ring-1 ring-[#D8C7B2] text-[#D97757] font-display font-extrabold text-base flex items-center justify-center shrink-0 shadow-xs">
+                              {getArabicInitials(portal.familyName)}
                             </div>
-                            <div className="flex flex-wrap items-center gap-x-2 text-[11px] text-[#1F1F1C]/65">
-                              <span>بإشراف: {portal.ownerDisplayName}</span>
-                              <span
-                                aria-hidden="true"
-                                className="text-[#D8C7B2]"
-                              >
-                                •
-                              </span>
-                              <span
-                                dir="ltr"
-                                className="font-mono text-[#D97757] truncate"
-                              >
-                                {ACTIVE_PUBLIC_SITE_DISPLAY_HOST}/
-                                {portal.siteSlug}
-                              </span>
+
+                            <div className="min-w-0 space-y-1">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <h4 className="text-[15px] font-display font-extrabold text-[#1F1F1C] truncate">
+                                  ديوان عائلة {portal.familyName}
+                                </h4>
+                                <span className="text-[11px] font-display font-bold text-[#D97757]">
+                                  · {portal.viewerRoleLabelAr}
+                                  {portal.kinshipRelation
+                                    ? ` (${portal.kinshipRelation})`
+                                    : ''}
+                                </span>
+                              </div>
+                              <div className="flex flex-wrap items-center gap-x-2 text-[11px] text-[#1F1F1C]/65">
+                                <span>بإشراف: {portal.ownerDisplayName}</span>
+                                <span
+                                  aria-hidden="true"
+                                  className="text-[#D8C7B2]"
+                                >
+                                  •
+                                </span>
+                                <span
+                                  dir="ltr"
+                                  className="font-mono text-[#D97757] truncate"
+                                >
+                                  {ACTIVE_PUBLIC_SITE_DISPLAY_HOST}/
+                                  {portal.siteSlug}
+                                </span>
+                              </div>
                             </div>
                           </div>
                         </div>
-                      </div>
 
-                      <div className="relative z-10 flex flex-wrap items-center gap-2.5 pt-1">
-                        <button
-                          type="button"
-                          disabled={!hasTree}
-                          onClick={() => setActiveSharedTreePortal(portal)}
-                          className="flex-1 min-w-[155px] h-9.5 px-4 rounded-xl bg-[#D97757] hover:bg-[#C46546] disabled:opacity-45 text-[#F5F1E8] text-xs font-display font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors shadow-[0_2px_8px_rgba(217,119,87,0.18)]"
-                        >
-                          <span>🌳 فتح دوحة العائلة</span>
-                        </button>
+                        <div className="relative z-10 flex flex-wrap items-center gap-2.5 pt-1">
+                          <button
+                            type="button"
+                            disabled={!hasTree}
+                            onClick={() => setActiveSharedTreePortal(portal)}
+                            className="flex-1 min-w-[155px] h-9.5 px-4 rounded-xl bg-[#D97757] hover:bg-[#C46546] disabled:opacity-45 text-[#F5F1E8] text-xs font-display font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors shadow-[0_2px_8px_rgba(217,119,87,0.18)]"
+                          >
+                            <span>🌳 فتح دوحة العائلة</span>
+                          </button>
 
-                        <a
-                          href={`/${portal.siteSlug}`}
-                          className="flex-1 min-w-[155px] h-9.5 px-4 rounded-xl bg-[#FAF6EE] hover:bg-[#E8DED2] border border-[#D8C7B2] text-[#1F1F1C] text-xs font-display font-bold inline-flex items-center justify-center gap-1.5 transition-colors"
-                        >
-                          <span>🏛️ دخول موقع الديوان</span>
-                        </a>
+                          <a
+                            href={`/${portal.siteSlug}`}
+                            className="flex-1 min-w-[155px] h-9.5 px-4 rounded-xl bg-[#F5F1E8] hover:bg-[#E8DED2] border border-[#D8C7B2] text-[#1F1F1C] text-xs font-display font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors"
+                          >
+                            <span>🏛️ دخول موقع الديوان</span>
+                          </a>
+                        </div>
                       </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </section>
-          )}
+                    );
+                  })}
+                </div>
+              </section>
+            )}
+          </div>
         </div>
       )}
 
