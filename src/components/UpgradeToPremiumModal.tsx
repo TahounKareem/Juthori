@@ -262,7 +262,7 @@ export const UpgradeToPremiumModal: React.FC<UpgradeToPremiumModalProps> = ({
     ? (request.requiredTier ?? getRequiredPlanForFeature(request.feature))
     : 'premium';
 
-  const [billingCycle, setBillingCycle] = useState<BillingCycle>('annual');
+  const [billingCycle, setBillingCycle] = useState<BillingCycle>('monthly');
   const [selectedPlan, setSelectedPlan] = useState<'basic' | 'premium'>(
     requiredPlan
   );
@@ -538,8 +538,15 @@ export const UpgradeToPremiumModal: React.FC<UpgradeToPremiumModalProps> = ({
                     >
                       <div className="space-y-2">
                         <div className="flex items-center justify-between gap-2">
-                          <span className="text-xs font-display font-extrabold text-[#D97757]">
-                            {p.code} · {p.nameAr}
+                          <span className="inline-flex items-center gap-1.5 text-xs font-display font-extrabold text-[#D97757]">
+                            {pid === 'premium' ? (
+                              <Crown className="w-4 h-4 shrink-0" aria-hidden="true" />
+                            ) : (
+                              <ScrollText className="w-4 h-4 shrink-0" aria-hidden="true" />
+                            )}
+                            <span>
+                              {p.code} · {p.nameAr}
+                            </span>
                           </span>
                           <span
                             className={`text-[11px] font-display font-bold ${
@@ -621,7 +628,11 @@ export const UpgradeToPremiumModal: React.FC<UpgradeToPremiumModalProps> = ({
                   onClick={handleCheckoutNow}
                   className="w-full sm:flex-1 py-3.5 px-5 rounded-2xl bg-[#D97757] hover:bg-[#C46546] text-[#F5F1E8] text-xs sm:text-sm font-display font-extrabold shadow-sm transition-colors cursor-pointer flex items-center justify-center gap-2"
                 >
-                  <Crown className="w-4 h-4 shrink-0" />
+                  {selectedPlan === 'premium' ? (
+                    <Crown className="w-4 h-4 shrink-0" />
+                  ) : (
+                    <ScrollText className="w-4 h-4 shrink-0" />
+                  )}
                   <span>
                     الترقية إلى {activePlanDef.code} (
                     {formatPlanPriceUsd(activePriceUsd)}

@@ -22,6 +22,10 @@ import { ResilientImage } from './ResilientImage';
 import { KnowledgeCenterView } from './KnowledgeCenterView';
 import { SupportAndHelpCenterView } from './SupportAndHelpCenterView';
 import { SubscriptionPricingSection } from './SubscriptionPricingSection';
+import {
+  LegalDocumentType,
+  TermsAndPrivacyModal,
+} from './TermsAndPrivacyModal';
 import { JUTHORI_MEDIA } from '../assets/media';
 import {
   ORIGIN_COUNTRY_OPTIONS,
@@ -208,6 +212,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   >({});
   const [isSubmittingFreeSignup, setIsSubmittingFreeSignup] = useState(false);
   const [isGoogleLoading, setIsGoogleLoading] = useState(false);
+  const [activeLegalModal, setActiveLegalModal] =
+    useState<LegalDocumentType | null>(null);
   const [selectedPlanIntent, setSelectedPlanIntent] =
     useState<SelectedPlanIntent | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -360,6 +366,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     }
     if (!form.password || form.password.length < 6) {
       errors.password = 'كلمة المرور يجب أن تتكون من 6 أحرف على الأقل.';
+    }
+    if (!form.agreedToTerms) {
+      errors.agreedToTerms =
+        'يرجى تأكيد الموافقة على شروط الاستخدام وسياسة الخصوصية لإتمام إنشاء الحساب.';
     }
 
     if (Object.keys(errors).length > 0) {
@@ -763,7 +773,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
             <SubscriptionPricingSection
               mode="landing"
-              initialCycle="annual"
+              initialCycle="monthly"
               onSelectPlan={handleSelectPricingPlan}
               showComparisonTable={true}
             />
@@ -1208,6 +1218,55 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                           </AnimatePresence>
                         </div>
 
+                        {/* Mandatory Terms & Privacy Consent (Audit Trail) */}
+                        <div className="space-y-1">
+                          <label className="flex items-start gap-2 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] px-3 py-2 cursor-pointer select-none">
+                            <input
+                              type="checkbox"
+                              checked={Boolean(form.agreedToTerms)}
+                              onChange={(e) =>
+                                handleFieldChange(
+                                  'agreedToTerms',
+                                  e.target.checked
+                                )
+                              }
+                              className="mt-0.5 w-4 h-4 rounded accent-[#D97757] shrink-0 cursor-pointer"
+                            />
+                            <span className="text-[11px] leading-relaxed text-[#1F1F1C]/85">
+                              أوافق على{' '}
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  setActiveLegalModal('terms');
+                                }}
+                                className="font-display font-bold text-[#D97757] underline underline-offset-2 hover:text-[#C46546] cursor-pointer"
+                              >
+                                شروط الاستخدام
+                              </button>{' '}
+                              و
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  setActiveLegalModal('privacy');
+                                }}
+                                className="font-display font-bold text-[#D97757] underline underline-offset-2 hover:text-[#C46546] cursor-pointer"
+                              >
+                                سياسة الخصوصية
+                              </button>{' '}
+                              وتوثيق موافقتي في سجل التدقيق الإلكتروني.
+                            </span>
+                          </label>
+                          {validationErrors.agreedToTerms && (
+                            <p className="text-[11px] text-[#D97757] font-semibold">
+                              {validationErrors.agreedToTerms}
+                            </p>
+                          )}
+                        </div>
+
                         {validationErrors.general && (
                           <div
                             role="alert"
@@ -1624,26 +1683,6 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               onClick={() => navigatePublicPage('home')}
             />
 
-            <nav
-              aria-label="روابط التذييل"
-              className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2 text-xs sm:text-sm font-display font-bold text-[#1F1F1C]/80"
-            >
-              {PUBLIC_NAV_ITEMS.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => navigatePublicPage(item.id)}
-                  className={`transition-colors whitespace-nowrap cursor-pointer ${
-                    activePublicPage === item.id
-                      ? 'text-[#D97757]'
-                      : 'hover:text-[#D97757]'
-                  }`}
-                >
-                  {item.label}
-                </button>
-              ))}
-            </nav>
-
             <p className="text-sm sm:text-base font-display font-bold text-[#1F1F1C] pt-1">
               ما لا يُوثق اليوم… قد يصبح مجرد رواية غامضة غدًا.
             </p>
@@ -1665,6 +1704,13 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           </div>
         </div>
       </footer>
+
+      <TermsAndPrivacyModal
+        isOpen={Boolean(activeLegalModal)}
+        documentType={activeLegalModal || 'terms'}
+        onClose={() => setActiveLegalModal(null)}
+        onAgree={() => handleFieldChange('agreedToTerms', true)}
+      />
     </div>
   );
 };

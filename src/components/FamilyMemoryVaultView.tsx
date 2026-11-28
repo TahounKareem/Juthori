@@ -35,6 +35,7 @@ import {
 } from './UnifiedWorkspaceHeader';
 import { JUTHORI_SERVICE_ICONS } from '../config/serviceIcons';
 import {
+  AccountLegalType,
   DashboardAccessCapabilities,
   DashboardTab,
   LineageSearchResult,
@@ -58,6 +59,7 @@ import type { UpgradePromptRequest } from './UpgradeToPremiumModal';
 
 interface FamilyMemoryVaultViewProps {
   result: LineageSearchResult;
+  accountType?: AccountLegalType;
   caps?: DashboardAccessCapabilities;
   extraVaultCapacity?: number;
   userId?: string;
@@ -165,6 +167,7 @@ function getSmartVaultItemDisplayTitle(
 
 export const FamilyMemoryVaultView: React.FC<FamilyMemoryVaultViewProps> = ({
   result,
+  accountType,
   caps,
   extraVaultCapacity = 0,
   userId,
@@ -199,6 +202,16 @@ export const FamilyMemoryVaultView: React.FC<FamilyMemoryVaultViewProps> = ({
     feature: 'vault_upload' | 'vault_create_folder',
     onAuthorizedContinue: () => void
   ) => {
+    // Record Keeper Contract Gate: must sign the Record Keeper Contract before uploading documents/photos or adding folders to My Vault
+    if (
+      accountType &&
+      accountType !== AccountLegalType.RecordKeeper &&
+      onSignCharterAndEnableTree
+    ) {
+      onSignCharterAndEnableTree();
+      return;
+    }
+
     if (feature === 'vault_create_folder') {
       onAuthorizedContinue();
       return;

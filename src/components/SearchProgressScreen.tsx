@@ -20,6 +20,10 @@ import {
   RegistrationFormState,
 } from '../types/juthori';
 import { JuthoriLogo } from './JuthoriLogo';
+import {
+  LegalDocumentType,
+  TermsAndPrivacyModal,
+} from './TermsAndPrivacyModal';
 import { validateStep2PreservationForm } from '../utils/lineageEngine';
 import {
   findTeamMemberByEmail,
@@ -73,7 +77,8 @@ export const SearchProgressScreen: React.FC<SearchProgressScreenProps> = ({
   const [otpSentNotice, setOtpSentNotice] = useState<string | null>(null);
   const [isSendingOtp, setIsSendingOtp] = useState(false);
   const [agreedToTerms, setAgreedToTerms] = useState(true);
-  const [showTermsModal, setShowTermsModal] = useState(false);
+  const [activeLegalModal, setActiveLegalModal] =
+    useState<LegalDocumentType | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [formErrors, setFormErrors] = useState<Record<string, string>>({});
   const preservationCardRef = React.useRef<HTMLDivElement | null>(null);
@@ -776,18 +781,29 @@ export const SearchProgressScreen: React.FC<SearchProgressScreenProps> = ({
                           type="button"
                           onClick={(e) => {
                             e.preventDefault();
-                            setShowTermsModal(true);
+                            setActiveLegalModal('terms');
                           }}
                           className="font-display font-bold text-[#D97757] underline hover:text-[#D97757] cursor-pointer"
                         >
-                          شروط الاستخدام وسياسة الخصوصية وميثاق حفظ الأنساب
+                          شروط الاستخدام
+                        </button>{' '}
+                        و
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.preventDefault();
+                            setActiveLegalModal('privacy');
+                          }}
+                          className="font-display font-bold text-[#D97757] underline hover:text-[#D97757] cursor-pointer"
+                        >
+                          سياسة الخصوصية
                         </button>{' '}
                         في منصة جذوري، وأقرّ بتسجيل هذه الموافقة في سجل التدقيق الإلكتروني (Audit Trail) المرتبط بحسابي.
                       </span>
                     </label>
                     <button
                       type="button"
-                      onClick={() => setShowTermsModal(true)}
+                      onClick={() => setActiveLegalModal('terms')}
                       className="self-start sm:self-center shrink-0 px-2.5 py-1 rounded-lg bg-[#F5F1E8] hover:bg-[#E8DED2] border border-[#D97757]/45 text-[11px] font-display font-bold text-[#D97757] inline-flex items-center gap-1 cursor-pointer"
                     >
                       <FileText className="w-3.5 h-3.5 text-[#D97757]" />
@@ -838,91 +854,13 @@ export const SearchProgressScreen: React.FC<SearchProgressScreenProps> = ({
         منصة جذوري الرقمية للأنساب والإرث العائلي العربي — جميع البيانات مشفرة ومحفوظة وفق معايير الخصوصية.
       </footer>
 
-      {/* Terms of Use & Privacy Policy Reader Modal */}
-      {showTermsModal && (
-        <div
-          dir="rtl"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-[#1F1F1C]/70 backdrop-blur-xs p-3 sm:p-6"
-          role="dialog"
-          aria-modal="true"
-        >
-          <div className="w-full max-w-2xl max-h-[88vh] rounded-3xl bg-[#F5F1E8] border-2 border-[#D97757]/60 shadow-2xl flex flex-col overflow-hidden text-right">
-            <div className="bg-[#E8DED2] text-[#1F1F1C] px-5 py-4 flex items-center justify-between gap-3 border-b border-[#D8C7B2]">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-[#FAF7F2] border border-[#D8C7B2] text-[#D97757] flex items-center justify-center shrink-0">
-                  <ShieldCheck className="w-5 h-5" />
-                </div>
-                <div>
-                  <div className="text-[11px] font-mono text-[#D97757]">
-                    {TERMS_AND_PRIVACY_VERSION} · GeneaLab LLC (USA)
-                  </div>
-                  <h3 className="text-sm sm:text-base font-display font-extrabold text-[#1F1F1C]">
-                    شروط الاستخدام وسياسة الخصوصية وميثاق حفظ الأنساب
-                  </h3>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowTermsModal(false)}
-                className="w-8 h-8 rounded-lg bg-[#FAF7F2] hover:bg-[#D8C7B2]/55 border border-[#D8C7B2] text-[#1F1F1C] flex items-center justify-center cursor-pointer"
-                aria-label="إغلاق"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-4 text-xs sm:text-sm text-[#1F1F1C]/90 leading-relaxed">
-              <div className="rounded-xl bg-[#F5F1E8] border border-[#D97757]/40 p-4 space-y-2">
-                <div className="font-display font-bold text-[#1F1F1C]">
-                  1. الإطار القانوني وحفظ الخصوصية
-                </div>
-                <p>
-                  تُدار منصة «جذوري» (Juthori.com) بواسطة شركة جينيا لاب (GeneaLab LLC) المسجلة في الولايات المتحدة الأمريكية. تخضع جميع البيانات الشخصية والنسَبية المودعة في الحساب لمعايير التشفير وحماية الخصوصية، ولا يتم مشاركة بيانات التواصل الخاصة بالمستخدم مع أي أطراف خارجية.
-                </p>
-              </div>
-
-              <div className="rounded-xl bg-[#F5F1E8] border border-[#D97757]/40 p-4 space-y-2">
-                <div className="font-display font-bold text-[#1F1F1C]">
-                  2. طبيعة نتائج البحث والتوثيق المرجعي
-                </div>
-                <p>
-                  تعتمد المنصة على المطابقة العلمية والأرشيفية مع أمهات كتب ومصادر الأنساب العربية المعتمدة وقاعدة بيانات «شجرة آدم للأجداد». يقرّ المستخدم بأن إنشاء الحساب يمنحه حق استعراض نتائج الفحص الأولي وحفظ اكتشافه باسمه في سجله الرقمي الخاص.
-                </p>
-              </div>
-
-              <div className="rounded-xl bg-[#F5F1E8] border border-[#D97757]/40 p-4 space-y-2">
-                <div className="font-display font-bold text-[#1F1F1C]">
-                  3. التوثيق في سجل التدقيق الإلكتروني (Audit Trail)
-                </div>
-                <p>
-                  عند تسجيل البريد الإلكتروني وإنشاء الحساب، يقوم النظام آلياً بتسجيل موافقة المستخدم الإلكترونية، ورقم إصدار الشروط ({TERMS_AND_PRIVACY_VERSION})، والبصمة الزمنية، وعنوان البروتوكول (IP) في سجل التدقيق القانوني (Audit Trail) المرتبط بحساب المستخدم في قواعد البيانات لضمان الحجية والشفافية.
-                </p>
-              </div>
-            </div>
-
-            <div className="bg-[#F5F1E8] border-t border-[#D97757]/35 px-5 py-3.5 flex items-center justify-between gap-3">
-              <button
-                type="button"
-                onClick={() => {
-                  setAgreedToTerms(true);
-                  setShowTermsModal(false);
-                }}
-                className="px-5 py-2.5 rounded-xl bg-[#D97757] hover:bg-[#D97757]/90 text-[#F5F1E8] text-xs sm:text-sm font-display font-bold inline-flex items-center gap-2 cursor-pointer"
-              >
-                <CheckCircle2 className="w-4 h-4" />
-                <span>أوافق على الشروط وسياسة الخصوصية</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowTermsModal(false)}
-                className="px-4 py-2 rounded-xl bg-[#E8DED2] text-[#1F1F1C] text-xs font-bold cursor-pointer"
-              >
-                إغلاق
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* Terms of Use / Privacy Policy Reader Modal */}
+      <TermsAndPrivacyModal
+        isOpen={Boolean(activeLegalModal)}
+        documentType={activeLegalModal || 'terms'}
+        onClose={() => setActiveLegalModal(null)}
+        onAgree={() => setAgreedToTerms(true)}
+      />
     </div>
   );
 };

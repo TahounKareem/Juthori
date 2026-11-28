@@ -4,8 +4,8 @@ import {
   Clock,
   Crown,
   Lock,
-  Sparkles,
-  Trees,
+  ScrollText,
+  Sprout,
   ArrowLeft,
 } from 'lucide-react';
 import {
@@ -36,7 +36,7 @@ export const SubscriptionPricingSection: React.FC<
 > = ({
   mode = 'landing',
   currentPlanId,
-  initialCycle = 'annual',
+  initialCycle = 'monthly',
   onSelectPlan,
   showComparisonTable = true,
   compact = false,
@@ -184,7 +184,11 @@ export const SubscriptionPricingSection: React.FC<
             Boolean(currentPlanId) &&
             getPlanRank(planId) < getPlanRank(currentPlanId!);
 
-          const PlanIcon = isPremium ? Crown : isBasic ? Sparkles : Trees;
+          const PlanIcon = isPremium
+            ? Crown
+            : isBasic
+              ? ScrollText
+              : Sprout;
 
           return (
             <article
@@ -217,10 +221,12 @@ export const SubscriptionPricingSection: React.FC<
                     className={`w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 border ${
                       isPremium
                         ? 'bg-[#D97757] text-[#F5F1E8] border-[#D97757]'
-                        : 'bg-[#E8DED2] text-[#D97757] border-[#D8C7B2]'
+                        : isBasic
+                          ? 'bg-[#E8DED2] text-[#D97757] border-[#D8C7B2]'
+                          : 'bg-[#E8DED2] text-[#2E5239] border-[#D8C7B2]'
                     }`}
                   >
-                    <PlanIcon className="w-5 h-5" aria-hidden="true" />
+                    <PlanIcon className="w-5 h-5" strokeWidth={2} aria-hidden="true" />
                   </div>
                 </div>
 
@@ -306,12 +312,22 @@ export const SubscriptionPricingSection: React.FC<
                   >
                     <span>
                       {mode === 'dashboard'
-                        ? `الترقية إلى ${plan.code} (${formatPlanPriceUsd(price)}${
+                        ? `الترقية إلى ${
+                            plan.id === 'basic'
+                              ? 'الباقة الأساسية'
+                              : plan.id === 'premium'
+                                ? 'المميزة'
+                                : plan.nameAr
+                          } (${formatPlanPriceUsd(price)}${
                             billingCycle === 'annual' ? '/سنة' : '/شهر'
                           })`
                         : plan.id === 'free'
                           ? plan.ctaLabelAr
-                          : `اختر ${plan.code} (${formatPlanPriceUsd(price)}${
+                          : `اختر ${
+                              plan.id === 'basic'
+                                ? 'الباقة الأساسية'
+                                : 'المميزة'
+                            } (${formatPlanPriceUsd(price)}${
                               billingCycle === 'annual' ? '/سنة' : '/شهر'
                             })`}
                     </span>

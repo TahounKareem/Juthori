@@ -92,7 +92,6 @@ export const SUBSCRIPTION_PLANS: Record<
     highlightsAr: [
       'شجرتي التفاعلية مجاناً بحد أقصى 100 فرد',
       'خزانتي لحفظ صور ووثائق العائلة بحد أقصى 100 مقتنىً',
-      'رادار خلفي يبحث عن ربط جذور عائلتك ويُشعرك عند وجود مطابقة',
       'معاينة استوديو تصميم موقع العائلة وتجربة أدوات المنصة',
       'وصول مفتوح إلى المركز المعرفي والأسئلة الشائعة',
     ],
@@ -135,9 +134,9 @@ export const SUBSCRIPTION_PLANS: Record<
     shortLabelAr: 'Premium',
     badgeAr: 'الأكثر شمولاً · موصى بها',
     taglineAr:
-      'اكتشف ما وراء شجرة عائلتك — كل مزايا Basic مع كشّافي وإطلاق موقع عائلتك المستقل',
+      'اكتشف ما وراء شجرة عائلتك — كل مزايا الباقة الأساسية مع كشّافي وإطلاق موقع عائلتك المستقل',
     taglineEn: 'Discover what lies beyond your family tree',
-    ctaLabelAr: 'الترقية إلى Premium',
+    ctaLabelAr: 'الترقية إلى المميزة',
     monthlyPriceUsd: 14.99,
     annualPriceUsd: 149.99,
     annualMonthlyEquivalentUsd: 12.5,
@@ -154,9 +153,9 @@ export const SUBSCRIPTION_PLANS: Record<
       hasBackgroundLineageRadar: true,
     },
     highlightsAr: [
-      'جميع مزايا باقة Basic بالكامل (ربط الجذور، الشجرة والخزانة الموسّعة، خدمة العملاء)',
-      'كشّافي (My Discoveries) *: معلومات عائلية أعمق، مصادر ومراجع ووثائق وقصص واكتشافات مستمرة',
-      'موقعي (My Site): نشر وتفعيل البوابة الرقمية المستقلة لعائلتك فور استيفاء الميثاق والحد الأدنى',
+      'جميع مزايا الباقة الأساسية بالكامل (ربط الجذور، الشجرة والخزانة الموسّعة، خدمة العملاء)',
+      'كشّافي *: معلومات عائلية أعمق، مصادر ومراجع ووثائق وقصص واكتشافات مستمرة',
+      'موقعي: نشر وتفعيل البوابة الرقمية المستقلة لعائلتك فور استيفاء الميثاق والحد الأدنى',
       'صلاحيات كاملة لإدارة دائرة العائلة ومجتمعي وأولوية المتابعة البحثية',
     ],
   },
@@ -180,7 +179,7 @@ export interface SubscriptionComparisonRow {
 export const SUBSCRIPTION_COMPARISON_ROWS: SubscriptionComparisonRow[] = [
   {
     id: 'my_tree',
-    featureAr: 'شجرتي (My Tree)',
+    featureAr: 'شجرتي',
     featureSubtitleAr: 'بناء المشجرة التفاعلية وتفريعات الأجيال',
     free: {
       status: 'limited',
@@ -200,7 +199,7 @@ export const SUBSCRIPTION_COMPARISON_ROWS: SubscriptionComparisonRow[] = [
   },
   {
     id: 'my_vault',
-    featureAr: 'خزانتي (My Vault)',
+    featureAr: 'خزانتي',
     featureSubtitleAr: 'أرشفة وحفظ الصور والوثائق العائلية',
     free: {
       status: 'limited',
@@ -260,7 +259,7 @@ export const SUBSCRIPTION_COMPARISON_ROWS: SubscriptionComparisonRow[] = [
   },
   {
     id: 'kashafi',
-    featureAr: 'كشّافي (My Discoveries) *',
+    featureAr: 'كشّافي',
     featureSubtitleAr: 'المصادر والمراجع والوثائق التاريخية والقصص والاكتشافات المستمرة',
     free: {
       status: 'locked',
@@ -278,7 +277,7 @@ export const SUBSCRIPTION_COMPARISON_ROWS: SubscriptionComparisonRow[] = [
   },
   {
     id: 'my_site',
-    featureAr: 'موقعي (My Site)',
+    featureAr: 'موقعي',
     featureSubtitleAr: 'بوابة إلكترونية مستقلة لعائلتك برابط دائم',
     free: {
       status: 'locked',
@@ -321,13 +320,13 @@ export const SUBSCRIPTION_FOOTNOTES: Array<{ id: string; marker: string; textAr:
     id: 'kashafi_note',
     marker: '*',
     textAr:
-      'كشّافي (Kashafi): قد يتضمن معلومات عائلية أعمق، ومصادر ومراجع، ووثائق ومواد تاريخية، وقصصاً وسيراً، واكتشافات مستمرة — وذلك تبعاً لتوفر وكفاية المصادر والمعلومات ذات الصلة.',
+      'كشّافي: قد يتضمن معلومات عائلية أعمق، ومصادر ومراجع، ووثائق ومواد تاريخية، وقصصاً وسيراً، واكتشافات مستمرة — وذلك تبعاً لتوفر وكفاية المصادر والمعلومات ذات الصلة.',
   },
   {
     id: 'matching_note',
     marker: '•',
     textAr:
-      'الربط والمطابقة (Global Matching): يعتمد ربط سلاسل الأنساب على مدى توفر وكفاية المعلومات والمصادر الموثوقة، ولا يُعدّ العثور على اتصال أمراً مضموناً بالضرورة.',
+      'الربط والمطابقة: يعتمد ربط سلاسل الأنساب على مدى توفر وكفاية المعلومات والمصادر الموثوقة، ولا يُعدّ العثور على اتصال أمراً مضموناً بالضرورة.',
   },
   {
     id: 'future_discovery_note',

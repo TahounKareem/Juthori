@@ -697,7 +697,7 @@ export function validateStep2PreservationForm(
   }
 
   if (!agreedToTerms) {
-    errors.agreedToTerms = 'يلزم الموافقة على شروط الاستخدام وميثاق حفظ الأنساب';
+    errors.agreedToTerms = 'يلزم الموافقة على شروط الاستخدام وسياسة الخصوصية';
   }
 
   return {

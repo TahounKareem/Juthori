@@ -201,6 +201,7 @@ export const PremiumTabViews: React.FC<PremiumTabViewsProps> = ({
     return (
       <FamilyMemoryVaultView
         result={result}
+        accountType={accountType}
         caps={caps}
         extraVaultCapacity={extraVaultCapacity}
         userId={userId}

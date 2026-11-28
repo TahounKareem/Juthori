@@ -310,14 +310,14 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({
     }
   });
   const [activeBillingCycle, setActiveBillingCycle] = useState<BillingCycle>(() => {
-    if (typeof window === 'undefined') return 'annual';
+    if (typeof window === 'undefined') return 'monthly';
     try {
       const saved = window.localStorage.getItem(
         `juthori_billing_cycle_${userEmail || 'guest'}`
       );
-      return saved === 'monthly' ? 'monthly' : 'annual';
+      return saved === 'annual' ? 'annual' : 'monthly';
     } catch {
-      return 'annual';
+      return 'monthly';
     }
   });
   const [ambassadorCapacityBonus, setAmbassadorCapacityBonus] = useState<number>(0);
@@ -567,6 +567,33 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({
     }, 1000);
     return () => window.clearInterval(timer);
   }, [verificationResendCooldown]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleEmailVerifiedSync = (ev: Event) => {
+      const detail = (
+        ev as CustomEvent<{ email?: string; verifiedAt?: string }>
+      ).detail;
+      const syncedEmail = (detail?.email || '').trim().toLowerCase();
+      const currentEmail = (userEmail || '').trim().toLowerCase();
+      if (!syncedEmail || !currentEmail || syncedEmail === currentEmail) {
+        setIsEmailVerified(true);
+        if (detail?.verifiedAt) {
+          setEmailVerifiedAt(detail.verifiedAt);
+        }
+      }
+    };
+    window.addEventListener(
+      'juthori:email-verified-sync',
+      handleEmailVerifiedSync as EventListener
+    );
+    return () => {
+      window.removeEventListener(
+        'juthori:email-verified-sync',
+        handleEmailVerifiedSync as EventListener
+      );
+    };
+  }, [userEmail]);
 
   useEffect(() => {
     if (initialAvatarUrl) {
@@ -930,6 +957,20 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({
                 timestamp: entry.timestamp,
               }))
             );
+          }
+        } else if (profileDetailed.status !== 'transient_error') {
+          // Firestore confirmed no dashboard_workspace doc exists (fresh account or wiped DB): clear any stale local cache state
+          setSiteSettings(undefined);
+          setCommunityPosts(undefined);
+          setVerifiedResultOverride(null);
+          if (!profile?.unlockedCapsules?.length) {
+            setUnlockedCapsules([]);
+          }
+          if (!profile?.bridgedAncestors?.length) {
+            setBridgedAncestors([]);
+          }
+          if (!profile?.unlockedAddonSourceIds?.length) {
+            setUnlockedAddonSourceIds([]);
           }
         }
         isWorkspaceHydratedRef.current = true;
@@ -4498,7 +4539,12 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({
             }
             return;
           }
-          setActiveTab(DashboardTab.MyTree);
+          if (
+            activeTab !== DashboardTab.MyVault &&
+            activeTab !== DashboardTab.MyTree
+          ) {
+            setActiveTab(DashboardTab.MyTree);
+          }
         }}
         onConfirmElectronicSignature={handleConfirmRecordKeeperContractSignature}
         clientFullName={

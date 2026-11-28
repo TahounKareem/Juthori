@@ -10,7 +10,9 @@ import {
   Gift,
   Mail,
   Receipt,
+  ScrollText,
   Sparkles,
+  Sprout,
   Users,
   X,
 } from 'lucide-react';
@@ -59,7 +61,7 @@ export const WalletView: React.FC<WalletViewProps> = ({
   userEmail,
   isVip,
   currentPlanId,
-  billingCycle = 'annual',
+  billingCycle = 'monthly',
   ambassadorFreeMonths = 0,
   ambassadorCapacityBonus = 0,
   onUpgradeSuccess,
@@ -236,7 +238,13 @@ export const WalletView: React.FC<WalletViewProps> = ({
             <div className="space-y-2.5 max-w-2xl">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#E8DED2] border border-[#D8C7B2] text-xs font-display font-bold text-[#1F1F1C]">
-                  <Crown className="w-3.5 h-3.5 text-[#D97757]" />
+                  {effectivePlanId === 'premium' ? (
+                    <Crown className="w-3.5 h-3.5 text-[#D97757]" />
+                  ) : effectivePlanId === 'basic' ? (
+                    <ScrollText className="w-3.5 h-3.5 text-[#D97757]" />
+                  ) : (
+                    <Sprout className="w-3.5 h-3.5 text-[#2E5239]" />
+                  )}
                   <span>باقتك الحالية في منصة جذوري</span>
                 </span>
                 <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#F5F1E8] border border-[#D97757]/40 text-[11px] font-display font-bold text-[#D97757]">
@@ -264,21 +272,21 @@ export const WalletView: React.FC<WalletViewProps> = ({
                   {effectivePlanId === 'free' && (
                     <button
                       type="button"
-                      onClick={() => handlePlanSelection('basic', 'annual')}
+                      onClick={() => handlePlanSelection('basic', 'monthly')}
                       className="px-4 py-2.5 rounded-xl bg-[#E8DED2] hover:bg-[#D8C7B2]/80 border border-[#D8C7B2] text-[#1F1F1C] text-xs font-display font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
                     >
-                      <CreditCard className="w-4 h-4 text-[#D97757]" />
+                      <ScrollText className="w-4 h-4 text-[#D97757]" />
                       <span>الترقية إلى Basic</span>
                     </button>
                   )}
                   <button
                     type="button"
-                    onClick={() => handlePlanSelection('premium', 'annual')}
+                    onClick={() => handlePlanSelection('premium', 'monthly')}
                     className="px-5 py-2.5 rounded-xl bg-[#D97757] hover:bg-[#C46546] text-[#F5F1E8] text-xs sm:text-sm font-display font-bold inline-flex items-center gap-2 transition-colors shadow-xs cursor-pointer"
                   >
-                    <Sparkles className="w-4 h-4" />
+                    <Crown className="w-4 h-4" />
                     <span>
-                      الترقية إلى Premium (وفّر {ANNUAL_BILLING_SAVINGS_PERCENT}% سنوياً)
+                      الترقية إلى Premium
                     </span>
                   </button>
                 </>

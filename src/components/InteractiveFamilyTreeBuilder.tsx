@@ -1401,6 +1401,10 @@ export const InteractiveFamilyTreeBuilder: React.FC<
     explicitTargetPersonId?: string
   ) => {
     if (!fileList || fileList.length === 0) return;
+    if (!isRecordKeeperCharterSigned) {
+      onSignCharterAndEnableTree();
+      return;
+    }
     if (
       caps.maxVaultDocuments !== null &&
       vaultItems.length + 1 > caps.maxVaultDocuments
@@ -2146,6 +2150,12 @@ export const InteractiveFamilyTreeBuilder: React.FC<
     setRadialTargetNodeId(null);
     setActiveUnionQuickAddKey(null);
 
+    // 0. Record Keeper Contract Gate: must sign the Record Keeper Contract before building/adding to the family tree
+    if (!isProposalSandboxMode && !isRecordKeeperCharterSigned) {
+      onSignCharterAndEnableTree();
+      return;
+    }
+
     // 1. Tier Capacity Check: Free users build freely up to 100 members; member #101 triggers Basic upgrade modal
     if (
       !bypassGate &&
@@ -2328,6 +2338,10 @@ export const InteractiveFamilyTreeBuilder: React.FC<
   ) => {
     setRadialTargetNodeId(null);
     setActiveUnionQuickAddKey(null);
+    if (!isProposalSandboxMode && !isRecordKeeperCharterSigned) {
+      onSignCharterAndEnableTree();
+      return;
+    }
     if (!isProposalSandboxMode && people.length >= effectiveMaxTreeMembers) {
       if (caps.subscriptionPlan === 'free' && onRequirePremiumAction) {
         onRequirePremiumAction({
@@ -2387,6 +2401,12 @@ export const InteractiveFamilyTreeBuilder: React.FC<
   const openEditPersonModal = (person: InteractiveTreePerson) => {
     setRadialTargetNodeId(null);
     setActiveUnionQuickAddKey(null);
+
+    // Record Keeper Contract Gate before editing/building in My Tree
+    if (!isProposalSandboxMode && !isRecordKeeperCharterSigned) {
+      onSignCharterAndEnableTree();
+      return;
+    }
 
     // Strictly lock pre-existing baseline nodes in Proposal Sandbox Mode
     if (isProposalSandboxMode && baseSnapshotIdSet.has(person.id)) {

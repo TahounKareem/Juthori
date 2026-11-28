@@ -24,6 +24,7 @@ import {
   recordLegalAuditTrailInFirebase,
   canonicalCustomerEmailUid,
   signOutAllCustomerAuthSessions,
+  clearLocalCustomerCachesForUser,
   UserProfileData,
 } from './services/firestoreService';
 import { TERMS_AND_PRIVACY_VERSION } from './data/recordKeeperContractData';
@@ -57,6 +58,7 @@ import {
   GoogleProfileCompletionFields,
   GoogleProfileCompletionModal,
 } from './components/GoogleProfileCompletionModal';
+import { EmailVerificationOtpModal } from './components/EmailVerificationOtpModal';
 import { AdminStaffPortal } from './components/AdminStaffPortal';
 import {
   PortalLoginSuccessPayload,
@@ -258,6 +260,12 @@ export function App() {
     initialSession?.isLoggedIn ? 3 : 1
   );
   const [loginModalOpen, setLoginModalOpen] = useState(false);
+  const [pendingEmailVerification, setPendingEmailVerification] = useState<{
+    userId: string;
+    email: string;
+    clientName: string;
+    familyName: string;
+  } | null>(null);
   const googleOnboardingInProgressRef = useRef(false);
   const [isSubmittingGoogleOnboarding, setIsSubmittingGoogleOnboarding] =
     useState(false);
@@ -1428,6 +1436,13 @@ export function App() {
     const existingProfile =
       existingByUid || (await fetchUserProfileByEmail(cleanEmail));
 
+    // Brand-new account or wiped Firestore DB: purge any stale browser cache before mounting dashboard
+    if (!existingProfile) {
+      clearLocalCustomerCachesForUser(safeUid, cleanEmail, {
+        clearAllCustomerCaches: true,
+      });
+    }
+
     const resolvedInitialMode = resolveCustomerTierStateMode(
       existingProfile,
       immediateBaseline
@@ -1484,8 +1499,7 @@ export function App() {
       userFullName: fullName || starterForm.familyName,
       familyName: starterForm.familyName,
       eventType: 'TERMS_AND_PRIVACY_CONSENT',
-      documentTitle:
-        'شروط الاستخدام وسياسة الخصوصية وميثاق حفظ الأنساب — منصة جذوري',
+      documentTitle: 'شروط الاستخدام وسياسة الخصوصية — منصة جذوري',
       documentVersion: TERMS_AND_PRIVACY_VERSION,
       consentStatement:
         'أوافق إلكترونياً على شروط الاستخدام وسياسة الخصوصية في منصة جذوري عند إنشاء الحساب المجاني.',
@@ -1506,6 +1520,16 @@ export function App() {
     setPreviousPlatformView('dashboard');
     setActiveView('dashboard');
     window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
+
+    // Trigger automatic 6-digit OTP email verification immediately for newly registered / unverified email accounts
+    if (!existingProfile || existingProfile.emailVerified !== true) {
+      setPendingEmailVerification({
+        userId: safeUid,
+        email: cleanEmail,
+        clientName: starterForm.firstName || fullName || 'عضو جذوري',
+        familyName: starterForm.familyName || '',
+      });
+    }
 
     // Silent Background Lineage Radar: enroll the family & hydrate any verified match asynchronously
     searchJuthoriLineage(starterForm, {
@@ -1599,6 +1623,13 @@ export function App() {
       agreedToTerms: true,
     };
 
+    // Brand-new Google account or wiped Firestore DB: purge stale browser caches before mounting dashboard
+    if (!existingProfile) {
+      clearLocalCustomerCachesForUser(uid, cleanEmail, {
+        clearAllCustomerCaches: true,
+      });
+    }
+
     setUserId(uid);
     if (avatarUrl) setUserAvatarUrl(avatarUrl);
     setUserDefaultCountry(resolvedCountry);
@@ -1683,8 +1714,7 @@ export function App() {
       userFullName: fullName || resolvedFamily,
       familyName: resolvedFamily,
       eventType: 'TERMS_AND_PRIVACY_CONSENT',
-      documentTitle:
-        'شروط الاستخدام وسياسة الخصوصية وميثاق حفظ الأنساب — منصة جذوري',
+      documentTitle: 'شروط الاستخدام وسياسة الخصوصية — منصة جذوري',
       documentVersion: TERMS_AND_PRIVACY_VERSION,
       consentStatement:
         'أوافق إلكترونياً على شروط الاستخدام وسياسة الخصوصية في منصة جذوري عند إنشاء الحساب عبر Google.',
@@ -2143,11 +2173,10 @@ export function App() {
       userFullName: fullName || form.familyName,
       familyName: form.familyName,
       eventType: 'TERMS_AND_PRIVACY_CONSENT',
-      documentTitle:
-        'شروط الاستخدام وسياسة الخصوصية وميثاق حفظ الأنساب — منصة جذوري',
+      documentTitle: 'شروط الاستخدام وسياسة الخصوصية — منصة جذوري',
       documentVersion: TERMS_AND_PRIVACY_VERSION,
       consentStatement:
-        'أوافق إلكترونياً على شروط الاستخدام وسياسة الخصوصية وميثاق حفظ الأنساب وتوثيق السجلات في منصة جذوري عند تسجيل البريد الإلكتروني وإنشاء الحساب.',
+        'أوافق إلكترونياً على شروط الاستخدام وسياسة الخصوصية في منصة جذوري عند تسجيل البريد الإلكتروني وإنشاء الحساب.',
       ipAddress: silentGeo.ip || '127.0.0.1',
       ipCountry:
         silentGeo.ip_country || form.originCountry || selectedPortalCountry || 'السعودية',
@@ -2399,11 +2428,10 @@ export function App() {
         userFullName: fullName,
         familyName: form.familyName || 'جذوري',
         eventType: 'TERMS_AND_PRIVACY_CONSENT',
-        documentTitle:
-          'شروط الاستخدام وسياسة الخصوصية وميثاق حفظ الأنساب — منصة جذوري',
+        documentTitle: 'شروط الاستخدام وسياسة الخصوصية — منصة جذوري',
         documentVersion: TERMS_AND_PRIVACY_VERSION,
         consentStatement:
-          'أوافق إلكترونياً على شروط الاستخدام وسياسة الخصوصية وميثاق حفظ الأنساب وتوثيق السجلات في منصة جذوري عند تسجيل الحساب عبر Google.',
+          'أوافق إلكترونياً على شروط الاستخدام وسياسة الخصوصية في منصة جذوري عند تسجيل الحساب عبر Google.',
         ipAddress: silentGeo.ip || '127.0.0.1',
         ipCountry:
           silentGeo.ip_country || form.originCountry || selectedPortalCountry || 'السعودية',
@@ -2933,6 +2961,10 @@ export function App() {
     if (typeof window !== 'undefined') {
       localStorage.removeItem(ACTIVE_SESSION_STORAGE_KEY);
     }
+    clearLocalCustomerCachesForUser(userId, form.email, {
+      clearAllCustomerCaches: true,
+    });
+    setPendingEmailVerification(null);
     clearAllPortalSessionUnlocks();
     signOutAllCustomerAuthSessions().catch(() => {});
   };
@@ -3687,6 +3719,15 @@ export function App() {
           googleOnboardingInProgressRef.current = false;
           signOut(auth).catch(() => {});
         }}
+      />
+
+      <EmailVerificationOtpModal
+        isOpen={Boolean(pendingEmailVerification)}
+        userId={pendingEmailVerification?.userId || ''}
+        email={pendingEmailVerification?.email || ''}
+        clientName={pendingEmailVerification?.clientName}
+        familyName={pendingEmailVerification?.familyName}
+        onClose={() => setPendingEmailVerification(null)}
       />
     </>
   );

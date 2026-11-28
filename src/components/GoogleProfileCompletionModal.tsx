@@ -1,6 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { CheckCircle2, ChevronDown, Loader2, X } from 'lucide-react';
 import { ORIGIN_COUNTRY_OPTIONS } from '../data/arabCountries';
+import {
+  LegalDocumentType,
+  TermsAndPrivacyModal,
+} from './TermsAndPrivacyModal';
 
 export interface GoogleProfileCompletionFields {
   firstName: string;
@@ -38,13 +42,23 @@ export const GoogleProfileCompletionModal: React.FC<
 }) => {
   const [fields, setFields] =
     useState<GoogleProfileCompletionFields>(initialValues);
+  const [agreedToTerms, setAgreedToTerms] = useState(false);
+  const [activeLegalModal, setActiveLegalModal] =
+    useState<LegalDocumentType | null>(null);
   const [errors, setErrors] = useState<
-    Partial<Record<keyof GoogleProfileCompletionFields | 'general', string>>
+    Partial<
+      Record<
+        keyof GoogleProfileCompletionFields | 'agreedToTerms' | 'general',
+        string
+      >
+    >
   >({});
 
   useEffect(() => {
     if (isOpen) {
       setFields(initialValues);
+      setAgreedToTerms(false);
+      setActiveLegalModal(null);
       setErrors({});
     }
   }, [isOpen, initialValues]);
@@ -67,7 +81,10 @@ export const GoogleProfileCompletionModal: React.FC<
   const handleFormSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const nextErrors: Partial<
-      Record<keyof GoogleProfileCompletionFields | 'general', string>
+      Record<
+        keyof GoogleProfileCompletionFields | 'agreedToTerms' | 'general',
+        string
+      >
     > = {};
 
     if (!fields.firstName.trim()) {
@@ -78,6 +95,10 @@ export const GoogleProfileCompletionModal: React.FC<
     }
     if (!fields.originCountry.trim()) {
       nextErrors.originCountry = 'يرجى اختيار الدولة.';
+    }
+    if (!agreedToTerms) {
+      nextErrors.agreedToTerms =
+        'يرجى تأكيد الموافقة على شروط الاستخدام وسياسة الخصوصية لإتمام إنشاء الحساب.';
     }
 
     if (Object.keys(nextErrors).length > 0) {
@@ -340,6 +361,58 @@ export const GoogleProfileCompletionModal: React.FC<
             </div>
           </div>
 
+          {/* Mandatory Terms & Privacy Consent (Audit Trail) */}
+          <div className="space-y-1">
+            <label className="flex items-start gap-2.5 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] px-3 py-2.5 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={agreedToTerms}
+                onChange={(e) => {
+                  setAgreedToTerms(e.target.checked);
+                  setErrors((prev) => {
+                    const next = { ...prev };
+                    delete next.agreedToTerms;
+                    delete next.general;
+                    return next;
+                  });
+                }}
+                className="mt-0.5 w-4 h-4 rounded accent-[#D97757] shrink-0 cursor-pointer"
+              />
+              <span className="text-[11.5px] leading-relaxed text-[#1F1F1C]/85">
+                أوافق على{' '}
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setActiveLegalModal('terms');
+                  }}
+                  className="font-display font-bold text-[#D97757] underline underline-offset-2 hover:text-[#C46546] cursor-pointer"
+                >
+                  شروط الاستخدام
+                </button>{' '}
+                و
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setActiveLegalModal('privacy');
+                  }}
+                  className="font-display font-bold text-[#D97757] underline underline-offset-2 hover:text-[#C46546] cursor-pointer"
+                >
+                  سياسة الخصوصية
+                </button>{' '}
+                وتوثيق موافقتي في سجل التدقيق الإلكتروني.
+              </span>
+            </label>
+            {errors.agreedToTerms && (
+              <p className="text-[11px] text-[#D97757] font-semibold">
+                {errors.agreedToTerms}
+              </p>
+            )}
+          </div>
+
           {errors.general && (
             <div
               role="alert"
@@ -376,6 +449,20 @@ export const GoogleProfileCompletionModal: React.FC<
           </div>
         </form>
       </div>
+
+      <TermsAndPrivacyModal
+        isOpen={Boolean(activeLegalModal)}
+        documentType={activeLegalModal || 'terms'}
+        onClose={() => setActiveLegalModal(null)}
+        onAgree={() => {
+          setAgreedToTerms(true);
+          setErrors((prev) => {
+            const next = { ...prev };
+            delete next.agreedToTerms;
+            return next;
+          });
+        }}
+      />
     </div>
   );
 };

@@ -3128,6 +3128,70 @@ export async function saveUserFamilyTreeToFirebase(
   }
 }
 
+const CUSTOMER_SCOPED_LOCAL_CACHE_PREFIXES = [
+  'juthori_full_tree_v3_',
+  'juthori_tree_nodes_v2_',
+  'juthori_mirror_tree_default_',
+  'juthori_vault_v2_',
+  'juthori_workspace_v1_',
+  'juthori_email_verified_v1_',
+  'juthori_extra_tree_capacity_',
+  'juthori_billing_cycle_',
+  'juthori_tree_display_settings_v3_',
+  'juthori_shared_visual_appearance_v1_',
+];
+
+/**
+ * Purges stale customer-scoped localStorage caches (tree, vault, workspace, site settings, verification)
+ * on brand-new registrations, customer logout, or when Firestore confirms a clean/wiped database.
+ */
+export function clearLocalCustomerCachesForUser(
+  userId?: string,
+  userEmail?: string,
+  options?: { clearAllCustomerCaches?: boolean }
+): void {
+  if (typeof window === 'undefined') return;
+  const clearAll = options?.clearAllCustomerCaches ?? true;
+  const safeUid = (userId || '').replace(/[^a-zA-Z0-9_-]/g, '_');
+  const emailUid = canonicalCustomerEmailUid(userEmail);
+  const cleanEmail = (userEmail || '').trim().toLowerCase();
+
+  try {
+    const keysToRemove: string[] = [];
+    for (let i = 0; i < window.localStorage.length; i++) {
+      const key = window.localStorage.key(i);
+      if (!key) continue;
+      const isCustomerCacheKey = CUSTOMER_SCOPED_LOCAL_CACHE_PREFIXES.some(
+        (prefix) => key.startsWith(prefix)
+      );
+      if (!isCustomerCacheKey) continue;
+
+      if (clearAll) {
+        keysToRemove.push(key);
+        continue;
+      }
+
+      const matchesUser =
+        (safeUid && key.includes(safeUid)) ||
+        (emailUid && key.includes(emailUid)) ||
+        (cleanEmail && key.toLowerCase().includes(cleanEmail));
+      if (matchesUser) {
+        keysToRemove.push(key);
+      }
+    }
+
+    for (const key of keysToRemove) {
+      try {
+        window.localStorage.removeItem(key);
+      } catch {
+        // Ignore storage errors
+      }
+    }
+  } catch {
+    // Ignore storage access errors
+  }
+}
+
 export async function fetchUserFamilyTreeFromFirebase<T = unknown>(
   userId: string,
   userEmail?: string,
@@ -3137,13 +3201,26 @@ export async function fetchUserFamilyTreeFromFirebase<T = unknown>(
   const emailUid = canonicalCustomerEmailUid(userEmail);
   const candidateUids = resolveAuthorizedCloudUids(safeUid, emailUid);
 
+  if (candidateUids.length === 0) {
+    return readUserFamilyTreeFromLocal<T>(userId, userEmail, familyName);
+  }
+
+  let sawTransientError = false;
+
   for (const uid of candidateUids) {
     try {
-      const data = await dualGetDoc<{
+      const res = await dualGetDocWithStatus<{
         peopleJson?: string;
         familyName?: string;
         updatedAt?: string;
       }>(['users', uid, 'family_tree', 'main']);
+
+      if (res.status === 'transient_error') {
+        sawTransientError = true;
+        continue;
+      }
+
+      const data = res.status === 'found' ? res.data : null;
       if (data?.peopleJson) {
         if (
           data.familyName &&
@@ -3208,8 +3285,22 @@ export async function fetchUserFamilyTreeFromFirebase<T = unknown>(
         }
       }
     } catch {
-      // Try next candidate UID
+      sawTransientError = true;
     }
+  }
+
+  // Firestore is online and confirmed no tree exists for this user: purge stale browser cache
+  if (!sawTransientError) {
+    if (typeof window !== 'undefined') {
+      for (const key of getFullFamilyTreeLocalKeys(userId, userEmail, familyName)) {
+        try {
+          window.localStorage.removeItem(key);
+        } catch {
+          // Ignore storage errors
+        }
+      }
+    }
+    return null;
   }
 
   return readUserFamilyTreeFromLocal<T>(userId, userEmail, familyName);
@@ -7225,21 +7316,29 @@ export async function fetchUserVaultArchive(
   familyName?: string,
   userEmail?: string
 ): Promise<FamilyVaultArchivePayload> {
-  const localData = readVaultArchiveFromLocal(userId, familyName, userEmail);
   const safeUid = (userId || '').replace(/[^a-zA-Z0-9_-]/g, '_');
   const emailUid = canonicalCustomerEmailUid(userEmail);
   const candidateUids = resolveAuthorizedCloudUids(safeUid, emailUid);
   if (candidateUids.length === 0) {
-    return localData;
+    return readVaultArchiveFromLocal(userId, familyName, userEmail);
   }
+
+  let sawTransientError = false;
 
   for (const uid of candidateUids) {
     try {
-      const remoteDoc = await dualGetDoc<{
+      const res = await dualGetDocWithStatus<{
         userId: string;
         peopleJson: string;
         updatedAt?: string;
       }>(['users', uid, 'family_tree', 'vault_archive']);
+
+      if (res.status === 'transient_error') {
+        sawTransientError = true;
+        continue;
+      }
+
+      const remoteDoc = res.status === 'found' ? res.data : null;
       if (remoteDoc && typeof remoteDoc.peopleJson === 'string') {
         const parsed = JSON.parse(
           remoteDoc.peopleJson
@@ -7275,9 +7374,9 @@ export async function fetchUserVaultArchive(
             folders:
               Array.isArray(parsed.folders) && parsed.folders.length > 0
                 ? parsed.folders
-                : localData.folders,
+                : DEFAULT_STARTER_VAULT_FOLDERS,
             items: rehydratedItems,
-            updatedAt: parsed.updatedAt || localData.updatedAt,
+            updatedAt: parsed.updatedAt || new Date().toISOString(),
           };
           if (typeof window !== 'undefined') {
             for (const key of getVaultLocalStorageKeys(userId, familyName, userEmail)) {
@@ -7292,11 +7391,33 @@ export async function fetchUserVaultArchive(
         }
       }
     } catch {
-      // Try next candidate UID
+      sawTransientError = true;
     }
   }
 
-  return localData;
+  // Firestore is online and confirmed no vault archive exists: purge stale local cache & return clean empty state
+  if (!sawTransientError) {
+    const cleanEmptyVault: FamilyVaultArchivePayload = {
+      folders: DEFAULT_STARTER_VAULT_FOLDERS,
+      items: [],
+      updatedAt: new Date().toISOString(),
+    };
+    if (typeof window !== 'undefined') {
+      for (const key of getVaultLocalStorageKeys(userId, familyName, userEmail)) {
+        try {
+          window.localStorage.removeItem(key);
+        } catch {
+          // Ignore storage errors
+        }
+      }
+      window.dispatchEvent(
+        new CustomEvent('juthori:vault-updated', { detail: cleanEmptyVault })
+      );
+    }
+    return cleanEmptyVault;
+  }
+
+  return readVaultArchiveFromLocal(userId, familyName, userEmail);
 }
 
 export async function saveUserVaultArchive(
@@ -7504,13 +7625,26 @@ export async function fetchCustomerDashboardWorkspace(
   const emailUid = canonicalCustomerEmailUid(userEmail);
   const candidateUids = resolveAuthorizedCloudUids(safeUid, emailUid);
 
+  if (candidateUids.length === 0) {
+    return readCustomerDashboardWorkspaceFromLocal(userId, userEmail);
+  }
+
+  let sawTransientError = false;
+
   for (const uid of candidateUids) {
     try {
-      const remoteDoc = await dualGetDoc<{
+      const res = await dualGetDocWithStatus<{
         userId: string;
         peopleJson: string;
         updatedAt?: string;
       }>(['users', uid, 'family_tree', 'dashboard_workspace']);
+
+      if (res.status === 'transient_error') {
+        sawTransientError = true;
+        continue;
+      }
+
+      const remoteDoc = res.status === 'found' ? res.data : null;
       if (remoteDoc?.peopleJson) {
         const parsed = JSON.parse(
           remoteDoc.peopleJson
@@ -7529,8 +7663,22 @@ export async function fetchCustomerDashboardWorkspace(
         }
       }
     } catch {
-      // Try next candidate
+      sawTransientError = true;
     }
+  }
+
+  // Firestore is online and confirmed no workspace exists: purge stale local cache & return null
+  if (!sawTransientError) {
+    if (typeof window !== 'undefined') {
+      for (const key of getWorkspaceLocalKeys(userId, userEmail)) {
+        try {
+          window.localStorage.removeItem(key);
+        } catch {
+          // Ignore storage errors
+        }
+      }
+    }
+    return null;
   }
 
   return readCustomerDashboardWorkspaceFromLocal(userId, userEmail);
