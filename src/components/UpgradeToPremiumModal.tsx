@@ -5,6 +5,7 @@ import {
   Crown,
   FileSignature,
   Loader2,
+  Lock,
   ScrollText,
   ShieldCheck,
   Sparkles,
@@ -15,6 +16,7 @@ import type { LegalAuditTrailEntry } from '../services/firestoreService';
 import {
   ANNUAL_BILLING_SAVINGS_PERCENT,
   BillingCycle,
+  SUBSCRIPTION_FOOTNOTES,
   SUBSCRIPTION_PLANS,
   SubscriptionPlanId,
   formatPlanPriceUsd,
@@ -279,6 +281,7 @@ export const UpgradeToPremiumModal: React.FC<UpgradeToPremiumModalProps> = ({
     } else {
       setSelectedPlan('basic');
     }
+    setBillingCycle('monthly');
     setSignError('');
   }, [isOpen, request, effectivePlanId]);
 
@@ -358,7 +361,11 @@ export const UpgradeToPremiumModal: React.FC<UpgradeToPremiumModalProps> = ({
       aria-modal="true"
       aria-labelledby="upgrade-premium-modal-title"
     >
-      <div className="w-full max-w-2xl rounded-3xl bg-[#F5F1E8] border border-[#D8C7B2] shadow-[0_28px_70px_-20px_rgba(31,31,28,0.28)] overflow-hidden my-auto">
+      <div
+        className={`w-full ${
+          selectablePlans.length > 1 ? 'max-w-3xl' : 'max-w-2xl'
+        } rounded-3xl bg-[#F5F1E8] border border-[#D8C7B2] shadow-[0_28px_70px_-20px_rgba(31,31,28,0.28)] overflow-hidden my-auto`}
+      >
         {/* Warm Ivory & Soft Beige Top Header */}
         <div className="relative px-6 pt-6 pb-5 bg-[#E8DED2] border-b border-[#D8C7B2]">
           <button
@@ -581,6 +588,41 @@ export const UpgradeToPremiumModal: React.FC<UpgradeToPremiumModalProps> = ({
                         <p className="text-xs font-display font-bold text-[#1F1F1C]/90 leading-relaxed pt-1">
                           {p.taglineAr}
                         </p>
+
+                        {/* Quick scannable differences aligned with Pricing & Plans */}
+                        <ul className="pt-2 space-y-1.5 text-[11px] leading-relaxed border-t border-[#D8C7B2]/50">
+                          {pid === 'basic' ? (
+                            <>
+                              <li className="flex items-start gap-1.5 text-[#1F1F1C]/80">
+                                <Check className="w-3.5 h-3.5 text-[#D97757] shrink-0 mt-0.5" />
+                                <span>ربط الجذور وعمود النسب الموثّق</span>
+                              </li>
+                              <li className="flex items-start gap-1.5 text-[#1F1F1C]/80">
+                                <Check className="w-3.5 h-3.5 text-[#D97757] shrink-0 mt-0.5" />
+                                <span>شجرتي وخزانتي الموسّعة + خدمة العملاء</span>
+                              </li>
+                              <li className="flex items-start gap-1.5 text-[#1F1F1C]/50">
+                                <Lock className="w-3.5 h-3.5 text-[#1F1F1C]/40 shrink-0 mt-0.5" />
+                                <span>لا تشمل «كشّافي» أو نشر بوابة «موقعي»</span>
+                              </li>
+                            </>
+                          ) : (
+                            <>
+                              <li className="flex items-start gap-1.5 text-[#1F1F1C]/85">
+                                <Check className="w-3.5 h-3.5 text-[#D97757] shrink-0 mt-0.5" />
+                                <span>كل مزايا الباقة الأساسية + خزانتي بلا حدود</span>
+                              </li>
+                              <li className="flex items-start gap-1.5 text-[#1F1F1C]/85">
+                                <Check className="w-3.5 h-3.5 text-[#D97757] shrink-0 mt-0.5" />
+                                <span>«كشّافي» * للمصادر والوثائق والاكتشافات</span>
+                              </li>
+                              <li className="flex items-start gap-1.5 text-[#1F1F1C]/85">
+                                <Check className="w-3.5 h-3.5 text-[#D97757] shrink-0 mt-0.5" />
+                                <span>نشر بوابة «موقعي» المستقلة وأولوية المتابعة</span>
+                              </li>
+                            </>
+                          )}
+                        </ul>
                       </div>
 
                       <div className="pt-2 border-t border-[#D8C7B2]/60 flex items-center justify-between text-[11px] font-display font-bold">
@@ -600,16 +642,25 @@ export const UpgradeToPremiumModal: React.FC<UpgradeToPremiumModalProps> = ({
                 })}
               </div>
 
-              {/* Benefits List */}
-              <div className="rounded-2xl bg-[#FAF7F2] border border-[#D8C7B2] p-4 space-y-2.5">
-                <div className="text-xs font-display font-extrabold text-[#1F1F1C] flex items-center gap-2">
-                  <Sparkles className="w-4 h-4 text-[#D97757]" />
-                  <span>ما ستحصل عليه فوراً لعائلة ({cleanFamily}):</span>
+              {/* Dynamic Plan-Specific Benefits List (Synced with subscriptionPlans.ts) */}
+              <div className="rounded-2xl bg-[#FAF7F2] border border-[#D8C7B2] p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-xs font-display font-extrabold text-[#1F1F1C] flex items-center gap-2">
+                    <Sparkles className="w-4 h-4 text-[#D97757] shrink-0" />
+                    <span>
+                      ما ستحصل عليه فوراً في {activePlanDef.nameAr} لعائلة (
+                      {cleanFamily}):
+                    </span>
+                  </div>
+                  <span className="text-[11px] font-display font-bold text-[#D97757]">
+                    {activePlanDef.badgeAr}
+                  </span>
                 </div>
+
                 <ul className="space-y-2">
-                  {meta.highlights.map((item, idx) => (
+                  {activePlanDef.highlightsAr.map((item, idx) => (
                     <li
-                      key={idx}
+                      key={`${selectedPlan}-${idx}`}
                       className="flex items-start gap-2 text-xs text-[#1F1F1C]/85 leading-relaxed"
                     >
                       <CheckCircle2 className="w-4 h-4 text-[#D97757] shrink-0 mt-0.5" />
@@ -617,6 +668,35 @@ export const UpgradeToPremiumModal: React.FC<UpgradeToPremiumModalProps> = ({
                     </li>
                   ))}
                 </ul>
+
+                {selectedPlan === 'basic' ? (
+                  <div className="pt-2.5 border-t border-[#D8C7B2]/65 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#1F1F1C]/65">
+                    <div className="flex items-start gap-1.5">
+                      <Lock className="w-3.5 h-3.5 text-[#1F1F1C]/45 shrink-0 mt-0.5" />
+                      <span>
+                        لا تشمل هذه الباقة «كشّافي» أو نشر بوابة «موقعي» المستقلة (متاحتان في الباقة المميزة).
+                      </span>
+                    </div>
+                    {selectablePlans.includes('premium') && (
+                      <button
+                        type="button"
+                        onClick={() => setSelectedPlan('premium')}
+                        className="font-display font-bold text-[#D97757] hover:underline cursor-pointer shrink-0"
+                      >
+                        عرض مزايا الباقة المميزة
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  <p className="pt-2.5 border-t border-[#D8C7B2]/65 text-[11px] text-[#1F1F1C]/62 leading-relaxed">
+                    *{' '}
+                    {
+                      SUBSCRIPTION_FOOTNOTES.find(
+                        (f) => f.id === 'kashafi_note'
+                      )?.textAr
+                    }
+                  </p>
+                )}
               </div>
 
               {/* Primary CTA */}

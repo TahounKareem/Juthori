@@ -82,7 +82,7 @@ export const OnboardingJourneyFlow: React.FC<OnboardingJourneyFlowProps> = ({
   const [matchedFamilyDisplay, setMatchedFamilyDisplay] = useState<string>(
     form.familyName || ''
   );
-  const [billingCycle, setBillingCycle] = useState<BillingCycle>('annual');
+  const [billingCycle, setBillingCycle] = useState<BillingCycle>('monthly');
 
   const emailInputRef = useRef<HTMLInputElement | null>(null);
 
