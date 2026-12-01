@@ -8,8 +8,15 @@ import {
   ChevronUp,
   Eye,
   EyeOff,
+  GitBranch,
+  Globe,
+  KeyRound,
   Lock,
+  Mail,
+  MapPin,
   Sparkles,
+  User,
+  Users,
 } from 'lucide-react';
 import { JuthoriLogo } from './JuthoriLogo';
 import {
@@ -62,7 +69,6 @@ export const OnboardingJourneyFlow: React.FC<OnboardingJourneyFlowProps> = ({
   onBackToLanding,
   onOpenLogin,
   onExecuteRound1Signup,
-  onGoogleRound1Signup,
   onSelectPaidPlan,
   onContinueFreeToMySpace,
 }) => {
@@ -76,7 +82,6 @@ export const OnboardingJourneyFlow: React.FC<OnboardingJourneyFlowProps> = ({
   const [errors, setErrors] = useState<
     Partial<Record<keyof RegistrationFormState | 'general', string>>
   >({});
-  const [isGoogleLoading, setIsGoogleLoading] = useState<boolean>(false);
   const [round1Outcome, setRound1Outcome] =
     useState<Round1MatchOutcome>('no_reliable_match');
   const [matchedFamilyDisplay, setMatchedFamilyDisplay] = useState<string>(
@@ -84,7 +89,7 @@ export const OnboardingJourneyFlow: React.FC<OnboardingJourneyFlowProps> = ({
   );
   const [billingCycle, setBillingCycle] = useState<BillingCycle>('monthly');
 
-  const emailInputRef = useRef<HTMLInputElement | null>(null);
+  const firstNameInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     window.scrollTo({ top: 0, left: 0, behavior: 'smooth' });
@@ -93,25 +98,23 @@ export const OnboardingJourneyFlow: React.FC<OnboardingJourneyFlowProps> = ({
   useEffect(() => {
     if (stage !== 'step_1_form') return;
     const timer = window.setTimeout(() => {
-      emailInputRef.current?.focus();
+      firstNameInputRef.current?.focus();
     }, 120);
     return () => window.clearTimeout(timer);
   }, [stage]);
 
-  const validateStep1 = (requireEmailAndPassword: boolean): boolean => {
+  const validateStep1 = (): boolean => {
     const nextErrors: Partial<
       Record<keyof RegistrationFormState | 'general', string>
     > = {};
 
-    if (requireEmailAndPassword) {
-      const cleanEmail = form.email.trim();
-      if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
-        nextErrors.email = 'يرجى إدخال بريد إلكتروني صحيح.';
-      }
-      if (!form.password.trim() || form.password.trim().length < 6) {
-        nextErrors.password =
-          'يرجى اختيار كلمة مرور من 6 أحرف على الأقل لحفظ رحلتك.';
-      }
+    const cleanEmail = form.email.trim();
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      nextErrors.email = 'يرجى إدخال بريد إلكتروني صحيح.';
+    }
+    if (!form.password.trim() || form.password.trim().length < 6) {
+      nextErrors.password =
+        'يرجى اختيار كلمة مرور من 6 أحرف على الأقل لحفظ رحلتك.';
     }
 
     if (!form.firstName.trim()) {
@@ -140,7 +143,7 @@ export const OnboardingJourneyFlow: React.FC<OnboardingJourneyFlowProps> = ({
 
   const handleSubmitStep1 = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!validateStep1(true)) return;
+    if (!validateStep1()) return;
 
     setErrors({});
     const formSnapshot: RegistrationFormState = {
@@ -198,62 +201,6 @@ export const OnboardingJourneyFlow: React.FC<OnboardingJourneyFlowProps> = ({
     }
   };
 
-  const handleGoogleContinue = async () => {
-    if (!onGoogleRound1Signup) return;
-    if (!validateStep1(false)) return;
-
-    setErrors({});
-    setIsGoogleLoading(true);
-    const formSnapshot: RegistrationFormState = {
-      ...form,
-      firstName: form.firstName.trim(),
-      familyName: form.familyName.trim(),
-      fatherName: form.fatherName.trim(),
-      grandfatherName: (form.grandfatherName || '').trim(),
-      originCountry: form.originCountry.trim(),
-      originRegion: (form.originRegion || '').trim(),
-      tribeName: (form.tribeName || '').trim(),
-      branchName: (form.branchName || '').trim(),
-    };
-    setMatchedFamilyDisplay(formSnapshot.familyName);
-
-    try {
-      const dwellPromise = new Promise<void>((resolve) =>
-        window.setTimeout(resolve, MIN_SEARCH_DWELL_MS)
-      );
-      setStage('step_2_searching');
-      const [execution] = await Promise.all([
-        onGoogleRound1Signup({ formSnapshot }),
-        dwellPromise,
-      ]);
-      if (!execution) {
-        setStage('step_1_form');
-        return;
-      }
-      setRound1Outcome(execution.outcome);
-      setMatchedFamilyDisplay(
-        execution.result.familyName || formSnapshot.familyName
-      );
-      setStage('step_3_result');
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : String(err);
-      setStage('step_1_form');
-      if (msg === 'TEAM_ACCOUNT_ISOLATED') {
-        setErrors({
-          general:
-            'هذا الحساب مسجل كحساب إداري في منظومة فريق العمل ولا يمكن التسجيل به كحساب عائلي.',
-        });
-      } else if (!msg.includes('popup-closed-by-user')) {
-        setErrors({
-          general:
-            'تعذر إتمام المتابعة بحساب Google حالياً. يمكنك المتابعة مباشرة عبر البريد الإلكتروني أعلاه.',
-        });
-      }
-    } finally {
-      setIsGoogleLoading(false);
-    }
-  };
-
   const stageStepNumber =
     stage === 'step_1_form'
       ? 1
@@ -263,6 +210,38 @@ export const OnboardingJourneyFlow: React.FC<OnboardingJourneyFlowProps> = ({
 
   const basicPlan = SUBSCRIPTION_PLANS.basic;
   const premiumPlan = SUBSCRIPTION_PLANS.premium;
+
+  // Live Lineage Crest Preview derivations
+  const cleanFirstName = form.firstName.trim();
+  const cleanFatherName = form.fatherName.trim();
+  const cleanFamilyDisplay = form.familyName.trim().replace(/^عائلة\s+/, '');
+  const cleanOriginRegion = (form.originRegion || '').trim();
+  const cleanTribe = (form.tribeName || '').trim();
+  const cleanBranch = (form.branchName || '').trim();
+
+  const hasLiveCrestData = Boolean(
+    cleanFirstName ||
+      cleanFatherName ||
+      cleanFamilyDisplay ||
+      cleanOriginRegion ||
+      cleanTribe ||
+      cleanBranch
+  );
+
+  const livePersonLine =
+    cleanFirstName && cleanFatherName
+      ? `${cleanFirstName} بن ${cleanFatherName}`
+      : cleanFirstName
+      ? cleanFirstName
+      : cleanFatherName
+      ? `بن ${cleanFatherName}`
+      : '';
+
+  const liveGeographicTribeMeta = [
+    cleanOriginRegion,
+    cleanTribe,
+    cleanBranch,
+  ].filter(Boolean);
 
   return (
     <div
@@ -328,7 +307,7 @@ export const OnboardingJourneyFlow: React.FC<OnboardingJourneyFlowProps> = ({
         <div className="w-full max-w-2xl">
           <AnimatePresence mode="wait">
             {/* ==============================================================
-                SCREEN 01 — نقطة البداية
+                SCREEN 01 — نقطة البداية (Editorial Lineage Manuscript UX)
             ============================================================== */}
             {stage === 'step_1_form' && (
               <motion.section
@@ -337,15 +316,211 @@ export const OnboardingJourneyFlow: React.FC<OnboardingJourneyFlowProps> = ({
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -10 }}
                 transition={{ duration: 0.25 }}
-                className="rounded-3xl bg-[#FAF7F2] border border-[#D8C7B2] p-6 sm:p-10 shadow-[0_20px_50px_-28px_rgba(31,31,28,0.16)] space-y-7"
+                className="relative overflow-hidden rounded-3xl bg-[#FDFBF7] border border-[#D8C7B2] p-6 sm:p-10 shadow-[0_28px_70px_-30px_rgba(31,31,28,0.18)] space-y-6"
               >
-                <div className="space-y-2 text-right">
-                  <h1 className="text-2xl sm:text-3xl font-display font-extrabold text-[#1F1F1C] leading-snug">
+                {/* Manuscript Framing: Delicate Heritage Geometric Corner Ornaments */}
+                <svg
+                  aria-hidden="true"
+                  className="pointer-events-none select-none absolute top-3.5 right-3.5 w-7 h-7 text-[#D97757]/35"
+                  viewBox="0 0 28 28"
+                  fill="none"
+                >
+                  <path
+                    d="M27 1H8C4.134 1 1 4.134 1 8V27"
+                    stroke="currentColor"
+                    strokeWidth="1"
+                    transform="scale(-1,1) translate(-28,0)"
+                  />
+                  <path
+                    d="M23 5H10C7.239 5 5 7.239 5 10V23"
+                    stroke="currentColor"
+                    strokeWidth="0.75"
+                    strokeOpacity="0.55"
+                    transform="scale(-1,1) translate(-28,0)"
+                  />
+                </svg>
+                <svg
+                  aria-hidden="true"
+                  className="pointer-events-none select-none absolute top-3.5 left-3.5 w-7 h-7 text-[#D97757]/35"
+                  viewBox="0 0 28 28"
+                  fill="none"
+                >
+                  <path
+                    d="M27 1H8C4.134 1 1 4.134 1 8V27"
+                    stroke="currentColor"
+                    strokeWidth="1"
+                  />
+                  <path
+                    d="M23 5H10C7.239 5 5 7.239 5 10V23"
+                    stroke="currentColor"
+                    strokeWidth="0.75"
+                    strokeOpacity="0.55"
+                  />
+                </svg>
+                <svg
+                  aria-hidden="true"
+                  className="pointer-events-none select-none absolute bottom-3.5 right-3.5 w-7 h-7 text-[#D97757]/25"
+                  viewBox="0 0 28 28"
+                  fill="none"
+                >
+                  <path
+                    d="M27 1H8C4.134 1 1 4.134 1 8V27"
+                    stroke="currentColor"
+                    strokeWidth="1"
+                    transform="scale(-1,-1) translate(-28,-28)"
+                  />
+                </svg>
+                <svg
+                  aria-hidden="true"
+                  className="pointer-events-none select-none absolute bottom-3.5 left-3.5 w-7 h-7 text-[#D97757]/25"
+                  viewBox="0 0 28 28"
+                  fill="none"
+                >
+                  <path
+                    d="M27 1H8C4.134 1 1 4.134 1 8V27"
+                    stroke="currentColor"
+                    strokeWidth="1"
+                    transform="scale(1,-1) translate(0,-28)"
+                  />
+                </svg>
+
+                {/* Subtle Lineage Tree Watermark (2.5% Opacity) in Upper Manuscript Backdrop */}
+                <svg
+                  aria-hidden="true"
+                  viewBox="0 0 240 200"
+                  fill="none"
+                  className="pointer-events-none select-none absolute -top-6 left-4 w-56 sm:w-64 h-auto text-[#1F1F1C] opacity-[0.025]"
+                >
+                  <path
+                    d="M120 185V88M120 128C96 120 74 106 58 84M120 128C144 120 166 106 182 84M120 100C102 88 88 70 80 48M120 100C138 88 152 70 160 48M120 88V30"
+                    stroke="currentColor"
+                    strokeWidth="2.4"
+                    strokeLinecap="round"
+                  />
+                  <path
+                    d="M120 185C100 178 82 179 64 190M120 185C140 178 158 179 176 190M120 185C112 192 106 196 100 198M120 185C128 192 134 196 140 198"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                  />
+                  <circle cx="120" cy="24" r="7" stroke="currentColor" strokeWidth="2" />
+                  <circle cx="80" cy="44" r="5.5" stroke="currentColor" strokeWidth="1.8" />
+                  <circle cx="160" cy="44" r="5.5" stroke="currentColor" strokeWidth="1.8" />
+                  <circle cx="56" cy="80" r="5" stroke="currentColor" strokeWidth="1.8" />
+                  <circle cx="184" cy="80" r="5" stroke="currentColor" strokeWidth="1.8" />
+                </svg>
+
+                {/* Editorial Header */}
+                <div className="relative space-y-2 text-right">
+                  <h1 className="text-2xl sm:text-3xl font-display font-extrabold text-[#1F1F1C] leading-snug text-balance">
                     لنبدأ بما تعرفه عن عائلتك.
                   </h1>
                   <p className="text-sm sm:text-base text-[#1F1F1C]/72 leading-relaxed">
                     بضع معلومات منك تساعدنا على بدء رحلتك.
                   </p>
+                </div>
+
+                {/* Live Lineage Crest Preview (Double Hairline Manuscript Card) */}
+                <div
+                  aria-live="polite"
+                  className="relative rounded-2xl border border-[#D8C7B2] bg-[#F5F1E8]/80 p-1.5"
+                >
+                  <div className="rounded-xl border border-[#D8C7B2]/75 bg-[#FDFBF7]/90 px-4 py-3.5 sm:px-5 sm:py-4 transition-colors duration-150">
+                    {hasLiveCrestData ? (
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="flex items-center gap-3 min-w-0">
+                          {/* Delicate Heritage Seal Mark */}
+                          <div className="w-10 h-10 rounded-xl bg-[#E8DED2]/70 border border-[#D8C7B2] flex items-center justify-center text-[#D97757] shrink-0">
+                            <svg
+                              viewBox="0 0 24 24"
+                              fill="none"
+                              className="w-5 h-5"
+                              aria-hidden="true"
+                            >
+                              <path
+                                d="M12 20V10M12 13.5C9.5 12.7 7.6 11.2 6.5 9M12 13.5C14.5 12.7 16.4 11.2 17.5 9M12 10V5.5"
+                                stroke="currentColor"
+                                strokeWidth="1.6"
+                                strokeLinecap="round"
+                              />
+                              <circle
+                                cx="12"
+                                cy="4.2"
+                                r="1.4"
+                                fill="currentColor"
+                              />
+                              <circle
+                                cx="6.2"
+                                cy="8.2"
+                                r="1.2"
+                                fill="currentColor"
+                              />
+                              <circle
+                                cx="17.8"
+                                cy="8.2"
+                                r="1.2"
+                                fill="currentColor"
+                              />
+                            </svg>
+                          </div>
+
+                          <div className="min-w-0 space-y-1">
+                            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                              {livePersonLine && (
+                                <span className="text-sm sm:text-base font-display font-extrabold text-[#1F1F1C]">
+                                  {livePersonLine}
+                                </span>
+                              )}
+
+                              {cleanFamilyDisplay && (
+                                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg bg-[#D97757]/12 border border-[#D97757]/35 text-xs sm:text-sm font-display font-extrabold text-[#B85232]">
+                                  <span aria-hidden="true" className="text-[10px]">
+                                    ✦
+                                  </span>
+                                  <span>عائلة {cleanFamilyDisplay}</span>
+                                </span>
+                              )}
+                            </div>
+
+                            {liveGeographicTribeMeta.length > 0 && (
+                              <div className="flex flex-wrap items-center gap-1.5 text-xs text-[#1F1F1C]/65 font-medium">
+                                {liveGeographicTribeMeta.map((part, idx) => (
+                                  <React.Fragment key={`${part}-${idx}`}>
+                                    {idx > 0 && (
+                                      <span
+                                        aria-hidden="true"
+                                        className="text-[#D97757]/70"
+                                      >
+                                        ·
+                                      </span>
+                                    )}
+                                    <span>{part}</span>
+                                  </React.Fragment>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+
+                        <span className="text-[11px] font-display font-bold text-[#1F1F1C]/45 shrink-0">
+                          معاينة بطاقة النسب
+                        </span>
+                      </div>
+                    ) : (
+                      <div className="flex items-center gap-3 text-[#1F1F1C]/52">
+                        <div className="w-9 h-9 rounded-xl bg-[#E8DED2]/55 border border-[#D8C7B2]/80 flex items-center justify-center text-[#D97757]/65 shrink-0">
+                          <GitBranch
+                            className="w-4 h-4"
+                            strokeWidth={1.6}
+                            aria-hidden="true"
+                          />
+                        </div>
+                        <p className="text-xs sm:text-sm font-display leading-relaxed">
+                          ستتشكل بطاقة تعريف عائلتك الأولى هنا مع بدء الكتابة...
+                        </p>
+                      </div>
+                    )}
+                  </div>
                 </div>
 
                 {errors.general && (
@@ -354,44 +529,14 @@ export const OnboardingJourneyFlow: React.FC<OnboardingJourneyFlowProps> = ({
                   </div>
                 )}
 
-                <form onSubmit={handleSubmitStep1} className="space-y-5" noValidate>
-                  {/* 6 Visible Core Fields */}
+                <form
+                  onSubmit={handleSubmitStep1}
+                  className="relative space-y-5"
+                  noValidate
+                >
+                  {/* Family & Identity Fields First */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    {/* 1. البريد الإلكتروني */}
-                    <div className="space-y-1.5 sm:col-span-2">
-                      <label
-                        htmlFor="onboarding-email"
-                        className="block text-xs sm:text-sm font-display font-bold text-[#1F1F1C]"
-                      >
-                        البريد الإلكتروني
-                      </label>
-                      <input
-                        ref={emailInputRef}
-                        id="onboarding-email"
-                        type="email"
-                        dir="ltr"
-                        autoComplete="email"
-                        value={form.email}
-                        onChange={(e) => {
-                          onChangeForm((prev) => ({
-                            ...prev,
-                            email: e.target.value,
-                          }));
-                          if (errors.email) {
-                            setErrors((prev) => ({ ...prev, email: undefined }));
-                          }
-                        }}
-                        placeholder="name@example.com"
-                        className="w-full rounded-xl bg-[#FDFBF7] border border-[#D8C7B2] focus:border-[#D97757] focus:outline-none px-4 py-3 text-sm text-[#1F1F1C] placeholder:text-[#1F1F1C]/40 transition-colors text-left"
-                      />
-                      {errors.email && (
-                        <p className="text-xs font-bold text-[#B84A2D]">
-                          {errors.email}
-                        </p>
-                      )}
-                    </div>
-
-                    {/* 2. الاسم */}
+                    {/* Row 1 Right: الاسم */}
                     <div className="space-y-1.5">
                       <label
                         htmlFor="onboarding-first-name"
@@ -399,26 +544,34 @@ export const OnboardingJourneyFlow: React.FC<OnboardingJourneyFlowProps> = ({
                       >
                         الاسم
                       </label>
-                      <input
-                        id="onboarding-first-name"
-                        type="text"
-                        autoComplete="given-name"
-                        value={form.firstName}
-                        onChange={(e) => {
-                          onChangeForm((prev) => ({
-                            ...prev,
-                            firstName: e.target.value,
-                          }));
-                          if (errors.firstName) {
-                            setErrors((prev) => ({
+                      <div className="relative">
+                        <User
+                          className="pointer-events-none w-4 h-4 text-[#1F1F1C]/42 absolute right-3.5 top-1/2 -translate-y-1/2"
+                          strokeWidth={1.65}
+                          aria-hidden="true"
+                        />
+                        <input
+                          ref={firstNameInputRef}
+                          id="onboarding-first-name"
+                          type="text"
+                          autoComplete="given-name"
+                          value={form.firstName}
+                          onChange={(e) => {
+                            onChangeForm((prev) => ({
                               ...prev,
-                              firstName: undefined,
+                              firstName: e.target.value,
                             }));
-                          }
-                        }}
-                        placeholder="مثال: عبد الله"
-                        className="w-full rounded-xl bg-[#FDFBF7] border border-[#D8C7B2] focus:border-[#D97757] focus:outline-none px-4 py-3 text-sm text-[#1F1F1C] placeholder:text-[#1F1F1C]/40 transition-colors"
-                      />
+                            if (errors.firstName) {
+                              setErrors((prev) => ({
+                                ...prev,
+                                firstName: undefined,
+                              }));
+                            }
+                          }}
+                          placeholder="مثال: عبد الله"
+                          className="w-full rounded-xl bg-[#FAF7F2] border border-[#D8C7B2] hover:border-[#D8C7B2] focus:bg-[#FDFBF7] focus:border-[#D97757] focus:ring-2 focus:ring-[#D97757]/15 focus:outline-none pr-10 pl-4 py-3 text-sm text-[#1F1F1C] placeholder:text-[#1F1F1C]/38 transition-all duration-150"
+                        />
+                      </div>
                       {errors.firstName && (
                         <p className="text-xs font-bold text-[#B84A2D]">
                           {errors.firstName}
@@ -426,42 +579,7 @@ export const OnboardingJourneyFlow: React.FC<OnboardingJourneyFlowProps> = ({
                       )}
                     </div>
 
-                    {/* 3. اسم العائلة */}
-                    <div className="space-y-1.5">
-                      <label
-                        htmlFor="onboarding-family-name"
-                        className="block text-xs sm:text-sm font-display font-bold text-[#1F1F1C]"
-                      >
-                        اسم العائلة
-                      </label>
-                      <input
-                        id="onboarding-family-name"
-                        type="text"
-                        autoComplete="family-name"
-                        value={form.familyName}
-                        onChange={(e) => {
-                          onChangeForm((prev) => ({
-                            ...prev,
-                            familyName: e.target.value,
-                          }));
-                          if (errors.familyName) {
-                            setErrors((prev) => ({
-                              ...prev,
-                              familyName: undefined,
-                            }));
-                          }
-                        }}
-                        placeholder="مثال: القحطاني، السنوسي، الدوسري..."
-                        className="w-full rounded-xl bg-[#FDFBF7] border border-[#D8C7B2] focus:border-[#D97757] focus:outline-none px-4 py-3 text-sm text-[#1F1F1C] placeholder:text-[#1F1F1C]/40 transition-colors"
-                      />
-                      {errors.familyName && (
-                        <p className="text-xs font-bold text-[#B84A2D]">
-                          {errors.familyName}
-                        </p>
-                      )}
-                    </div>
-
-                    {/* 4. اسم الأب */}
+                    {/* Row 1 Left: اسم الأب */}
                     <div className="space-y-1.5">
                       <label
                         htmlFor="onboarding-father-name"
@@ -469,25 +587,32 @@ export const OnboardingJourneyFlow: React.FC<OnboardingJourneyFlowProps> = ({
                       >
                         اسم الأب
                       </label>
-                      <input
-                        id="onboarding-father-name"
-                        type="text"
-                        value={form.fatherName}
-                        onChange={(e) => {
-                          onChangeForm((prev) => ({
-                            ...prev,
-                            fatherName: e.target.value,
-                          }));
-                          if (errors.fatherName) {
-                            setErrors((prev) => ({
+                      <div className="relative">
+                        <Users
+                          className="pointer-events-none w-4 h-4 text-[#1F1F1C]/42 absolute right-3.5 top-1/2 -translate-y-1/2"
+                          strokeWidth={1.65}
+                          aria-hidden="true"
+                        />
+                        <input
+                          id="onboarding-father-name"
+                          type="text"
+                          value={form.fatherName}
+                          onChange={(e) => {
+                            onChangeForm((prev) => ({
                               ...prev,
-                              fatherName: undefined,
+                              fatherName: e.target.value,
                             }));
-                          }
-                        }}
-                        placeholder="مثال: محمد"
-                        className="w-full rounded-xl bg-[#FDFBF7] border border-[#D8C7B2] focus:border-[#D97757] focus:outline-none px-4 py-3 text-sm text-[#1F1F1C] placeholder:text-[#1F1F1C]/40 transition-colors"
-                      />
+                            if (errors.fatherName) {
+                              setErrors((prev) => ({
+                                ...prev,
+                                fatherName: undefined,
+                              }));
+                            }
+                          }}
+                          placeholder="مثال: محمد"
+                          className="w-full rounded-xl bg-[#FAF7F2] border border-[#D8C7B2] focus:bg-[#FDFBF7] focus:border-[#D97757] focus:ring-2 focus:ring-[#D97757]/15 focus:outline-none pr-10 pl-4 py-3 text-sm text-[#1F1F1C] placeholder:text-[#1F1F1C]/38 transition-all duration-150"
+                        />
+                      </div>
                       {errors.fatherName && (
                         <p className="text-xs font-bold text-[#B84A2D]">
                           {errors.fatherName}
@@ -495,7 +620,68 @@ export const OnboardingJourneyFlow: React.FC<OnboardingJourneyFlowProps> = ({
                       )}
                     </div>
 
-                    {/* 5. الدولة الحالية */}
+                    {/* Row 2 Full-Width Spotlight Field: اسم العائلة */}
+                    <div className="sm:col-span-2 rounded-2xl bg-[#F5F1E8]/90 border border-[#D97757]/40 focus-within:border-[#D97757] focus-within:ring-2 focus-within:ring-[#D97757]/15 p-4 space-y-2 transition-all duration-150">
+                      <div className="flex items-center justify-between gap-2">
+                        <label
+                          htmlFor="onboarding-family-name"
+                          className="text-xs sm:text-sm font-display font-extrabold text-[#1F1F1C]"
+                        >
+                          اسم العائلة
+                        </label>
+                        <span className="text-[11px] font-display font-bold text-[#D97757]">
+                          ✦ ركيزة البحث الأساسية
+                        </span>
+                      </div>
+
+                      <div className="relative">
+                        {/* Delicate Heritage Family Seal / Tree Icon on Right */}
+                        <svg
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          aria-hidden="true"
+                          className="pointer-events-none w-5 h-5 text-[#D97757] absolute right-3.5 top-1/2 -translate-y-1/2"
+                        >
+                          <path
+                            d="M12 20V9.5M12 13.5C9.4 12.7 7.5 11.1 6.4 8.8M12 13.5C14.6 12.7 16.5 11.1 17.6 8.8M12 9.5V5.2"
+                            stroke="currentColor"
+                            strokeWidth="1.65"
+                            strokeLinecap="round"
+                          />
+                          <circle cx="12" cy="4.2" r="1.4" fill="currentColor" />
+                          <circle cx="6.2" cy="8.2" r="1.2" fill="currentColor" />
+                          <circle cx="17.8" cy="8.2" r="1.2" fill="currentColor" />
+                        </svg>
+                        <input
+                          id="onboarding-family-name"
+                          type="text"
+                          autoComplete="family-name"
+                          value={form.familyName}
+                          onChange={(e) => {
+                            onChangeForm((prev) => ({
+                              ...prev,
+                              familyName: e.target.value,
+                            }));
+                            if (errors.familyName) {
+                              setErrors((prev) => ({
+                                ...prev,
+                                familyName: undefined,
+                              }));
+                            }
+                          }}
+                          placeholder="مثال: القحطاني، السنوسي، الدوسري..."
+                          className="w-full rounded-xl bg-[#FDFBF7] border border-[#D8C7B2]/90 focus:border-[#D97757] focus:outline-none pr-11 pl-4 py-3 text-base sm:text-[17px] font-display font-bold text-[#1F1F1C] placeholder:font-normal placeholder:text-sm placeholder:text-[#1F1F1C]/38 transition-all duration-150"
+                        />
+                      </div>
+
+                      {errors.familyName && (
+                        <p className="text-xs font-bold text-[#B84A2D]">
+                          {errors.familyName}
+                        </p>
+                      )}
+                    </div>
+
+                    {/* Row 3 Right: الدولة الحالية */}
                     <div className="space-y-1.5">
                       <label
                         htmlFor="onboarding-current-country"
@@ -503,32 +689,44 @@ export const OnboardingJourneyFlow: React.FC<OnboardingJourneyFlowProps> = ({
                       >
                         الدولة الحالية
                       </label>
-                      <select
-                        id="onboarding-current-country"
-                        value={form.originCountry}
-                        onChange={(e) => {
-                          onChangeForm((prev) => ({
-                            ...prev,
-                            originCountry: e.target.value,
-                          }));
-                          if (errors.originCountry) {
-                            setErrors((prev) => ({
+                      <div className="relative">
+                        <Globe
+                          className="pointer-events-none w-4 h-4 text-[#1F1F1C]/42 absolute right-3.5 top-1/2 -translate-y-1/2"
+                          strokeWidth={1.65}
+                          aria-hidden="true"
+                        />
+                        <select
+                          id="onboarding-current-country"
+                          value={form.originCountry}
+                          onChange={(e) => {
+                            onChangeForm((prev) => ({
                               ...prev,
-                              originCountry: undefined,
+                              originCountry: e.target.value,
                             }));
-                          }
-                        }}
-                        className="w-full rounded-xl bg-[#FDFBF7] border border-[#D8C7B2] focus:border-[#D97757] focus:outline-none px-4 py-3 text-sm text-[#1F1F1C] transition-colors cursor-pointer"
-                      >
-                        {ORIGIN_COUNTRY_OPTIONS.map((countryName) => (
-                          <option key={countryName} value={countryName}>
-                            {countryName}
+                            if (errors.originCountry) {
+                              setErrors((prev) => ({
+                                ...prev,
+                                originCountry: undefined,
+                              }));
+                            }
+                          }}
+                          className="w-full appearance-none rounded-xl bg-[#FAF7F2] border border-[#D8C7B2] focus:bg-[#FDFBF7] focus:border-[#D97757] focus:ring-2 focus:ring-[#D97757]/15 focus:outline-none pr-10 pl-9 py-3 text-sm text-[#1F1F1C] transition-all duration-150 cursor-pointer"
+                        >
+                          {ORIGIN_COUNTRY_OPTIONS.map((countryName) => (
+                            <option key={countryName} value={countryName}>
+                              {countryName}
+                            </option>
+                          ))}
+                          <option value="دولة أخرى (خارج العالم العربي)">
+                            دولة أخرى (خارج العالم العربي)
                           </option>
-                        ))}
-                        <option value="دولة أخرى (خارج العالم العربي)">
-                          دولة أخرى (خارج العالم العربي)
-                        </option>
-                      </select>
+                        </select>
+                        <ChevronDown
+                          className="pointer-events-none w-4 h-4 text-[#1F1F1C]/45 absolute left-3 top-1/2 -translate-y-1/2"
+                          strokeWidth={1.65}
+                          aria-hidden="true"
+                        />
+                      </div>
                       {errors.originCountry && (
                         <p className="text-xs font-bold text-[#B84A2D]">
                           {errors.originCountry}
@@ -536,33 +734,40 @@ export const OnboardingJourneyFlow: React.FC<OnboardingJourneyFlowProps> = ({
                       )}
                     </div>
 
-                    {/* 6. أصل العائلة / المنطقة (bound directly to originRegion) */}
-                    <div className="space-y-1.5 sm:col-span-2">
+                    {/* Row 3 Left: أصل العائلة / المنطقة (bound directly to originRegion / homeland) */}
+                    <div className="space-y-1.5">
                       <label
                         htmlFor="onboarding-origin-region"
                         className="block text-xs sm:text-sm font-display font-bold text-[#1F1F1C]"
                       >
                         أصل العائلة / المنطقة
                       </label>
-                      <input
-                        id="onboarding-origin-region"
-                        type="text"
-                        value={form.originRegion || ''}
-                        onChange={(e) => {
-                          onChangeForm((prev) => ({
-                            ...prev,
-                            originRegion: e.target.value,
-                          }));
-                          if (errors.originRegion) {
-                            setErrors((prev) => ({
+                      <div className="relative">
+                        <MapPin
+                          className="pointer-events-none w-4 h-4 text-[#1F1F1C]/42 absolute right-3.5 top-1/2 -translate-y-1/2"
+                          strokeWidth={1.65}
+                          aria-hidden="true"
+                        />
+                        <input
+                          id="onboarding-origin-region"
+                          type="text"
+                          value={form.originRegion || ''}
+                          onChange={(e) => {
+                            onChangeForm((prev) => ({
                               ...prev,
-                              originRegion: undefined,
+                              originRegion: e.target.value,
                             }));
-                          }
-                        }}
-                        placeholder="مثال: نجد، سراة عبيدة، صعيد مصر، الكرك، حلب، تعز..."
-                        className="w-full rounded-xl bg-[#FDFBF7] border border-[#D8C7B2] focus:border-[#D97757] focus:outline-none px-4 py-3 text-sm text-[#1F1F1C] placeholder:text-[#1F1F1C]/40 transition-colors"
-                      />
+                            if (errors.originRegion) {
+                              setErrors((prev) => ({
+                                ...prev,
+                                originRegion: undefined,
+                              }));
+                            }
+                          }}
+                          placeholder="مثال: نجد، سراة عبيدة، صعيد مصر، الكرك..."
+                          className="w-full rounded-xl bg-[#FAF7F2] border border-[#D8C7B2] focus:bg-[#FDFBF7] focus:border-[#D97757] focus:ring-2 focus:ring-[#D97757]/15 focus:outline-none pr-10 pl-4 py-3 text-sm text-[#1F1F1C] placeholder:text-[#1F1F1C]/38 transition-all duration-150"
+                        />
+                      </div>
                       {errors.originRegion && (
                         <p className="text-xs font-bold text-[#B84A2D]">
                           {errors.originRegion}
@@ -571,8 +776,8 @@ export const OnboardingJourneyFlow: React.FC<OnboardingJourneyFlowProps> = ({
                     </div>
                   </div>
 
-                  {/* Progressive Collapsible Optional Drawer: Tribe & Branch */}
-                  <div className="rounded-2xl bg-[#F5F1E8]/80 border border-[#D8C7B2]/85 overflow-hidden">
+                  {/* Progressive Collapsible Drawer: Tribe & Branches */}
+                  <div className="rounded-2xl bg-[#F5F1E8]/70 border border-[#D8C7B2]/85 overflow-hidden">
                     <button
                       type="button"
                       onClick={() =>
@@ -581,7 +786,7 @@ export const OnboardingJourneyFlow: React.FC<OnboardingJourneyFlowProps> = ({
                       aria-expanded={showOptionalTribeDrawer}
                       className="w-full px-4 py-3.5 flex items-center justify-between gap-3 text-xs sm:text-sm font-display font-bold text-[#1F1F1C]/85 hover:text-[#1F1F1C] transition-colors cursor-pointer"
                     >
-                      <span>+ إضافة القبيلة أو الفخذ (اختياري)</span>
+                      <span>+ إضافة القبيلة أو فروعها</span>
                       {showOptionalTribeDrawer ? (
                         <ChevronUp className="w-4 h-4 text-[#D97757] shrink-0" />
                       ) : (
@@ -604,7 +809,7 @@ export const OnboardingJourneyFlow: React.FC<OnboardingJourneyFlowProps> = ({
                                 htmlFor="onboarding-tribe-name"
                                 className="block text-xs font-display font-bold text-[#1F1F1C]/85"
                               >
-                                القبيلة (اختياري)
+                                القبيلة
                               </label>
                               <input
                                 id="onboarding-tribe-name"
@@ -617,7 +822,7 @@ export const OnboardingJourneyFlow: React.FC<OnboardingJourneyFlowProps> = ({
                                   }))
                                 }
                                 placeholder="مثال: عتيبة، قحطان، بني سليم..."
-                                className="w-full rounded-xl bg-[#FDFBF7] border border-[#D8C7B2] focus:border-[#D97757] focus:outline-none px-3.5 py-2.5 text-sm text-[#1F1F1C] placeholder:text-[#1F1F1C]/40 transition-colors"
+                                className="w-full rounded-xl bg-[#FDFBF7] border border-[#D8C7B2] focus:border-[#D97757] focus:ring-2 focus:ring-[#D97757]/15 focus:outline-none px-3.5 py-2.5 text-sm text-[#1F1F1C] placeholder:text-[#1F1F1C]/38 transition-all duration-150"
                               />
                             </div>
 
@@ -626,7 +831,7 @@ export const OnboardingJourneyFlow: React.FC<OnboardingJourneyFlowProps> = ({
                                 htmlFor="onboarding-branch-name"
                                 className="block text-xs font-display font-bold text-[#1F1F1C]/85"
                               >
-                                الفخذ / الفرع (اختياري)
+                                الفخذ / الفرع
                               </label>
                               <input
                                 id="onboarding-branch-name"
@@ -639,7 +844,7 @@ export const OnboardingJourneyFlow: React.FC<OnboardingJourneyFlowProps> = ({
                                   }))
                                 }
                                 placeholder="اسم الفخذ أو البطن إن كان معروفاً"
-                                className="w-full rounded-xl bg-[#FDFBF7] border border-[#D8C7B2] focus:border-[#D97757] focus:outline-none px-3.5 py-2.5 text-sm text-[#1F1F1C] placeholder:text-[#1F1F1C]/40 transition-colors"
+                                className="w-full rounded-xl bg-[#FDFBF7] border border-[#D8C7B2] focus:border-[#D97757] focus:ring-2 focus:ring-[#D97757]/15 focus:outline-none px-3.5 py-2.5 text-sm text-[#1F1F1C] placeholder:text-[#1F1F1C]/38 transition-all duration-150"
                               />
                             </div>
                           </div>
@@ -648,63 +853,130 @@ export const OnboardingJourneyFlow: React.FC<OnboardingJourneyFlowProps> = ({
                     </AnimatePresence>
                   </div>
 
-                  {/* Quiet Integrated Password for Saving the Private Journey */}
-                  <div className="space-y-1.5 pt-1">
-                    <div className="flex items-center justify-between gap-2">
-                      <label
-                        htmlFor="onboarding-password"
-                        className="block text-xs sm:text-sm font-display font-bold text-[#1F1F1C]"
-                      >
-                        كلمة المرور لحفظ رحلتك
-                      </label>
-                      <span className="text-[11px] text-[#1F1F1C]/55">
-                        6 أحرف على الأقل
-                      </span>
-                    </div>
-                    <div className="relative">
-                      <input
-                        id="onboarding-password"
-                        type={showPassword ? 'text' : 'password'}
-                        dir="ltr"
-                        autoComplete="new-password"
-                        value={form.password}
-                        onChange={(e) => {
-                          onChangeForm((prev) => ({
-                            ...prev,
-                            password: e.target.value,
-                          }));
-                          if (errors.password) {
-                            setErrors((prev) => ({
-                              ...prev,
-                              password: undefined,
-                            }));
-                          }
-                        }}
-                        placeholder="••••••••"
-                        className="w-full rounded-xl bg-[#FDFBF7] border border-[#D8C7B2] focus:border-[#D97757] focus:outline-none pl-11 pr-4 py-3 text-sm text-[#1F1F1C] placeholder:text-[#1F1F1C]/40 transition-colors text-left"
+                  {/* Calm Lower Credentials Divider & 2-Column Account-Saving Section */}
+                  <div className="pt-2 space-y-4">
+                    <div className="flex items-center gap-3">
+                      <span
+                        className="h-px flex-1 bg-[#D8C7B2]/75"
+                        aria-hidden="true"
                       />
-                      <button
-                        type="button"
-                        onClick={() => setShowPassword((prev) => !prev)}
-                        aria-label={
-                          showPassword
-                            ? 'إخفاء كلمة المرور'
-                            : 'إظهار كلمة المرور'
-                        }
-                        className="absolute left-3 top-1/2 -translate-y-1/2 text-[#1F1F1C]/55 hover:text-[#1F1F1C] transition-colors cursor-pointer"
-                      >
-                        {showPassword ? (
-                          <EyeOff className="w-4 h-4" />
-                        ) : (
-                          <Eye className="w-4 h-4" />
-                        )}
-                      </button>
+                      <span className="text-xs font-display font-bold text-[#1F1F1C]/58 whitespace-nowrap">
+                        حفظ رحلتك ومساحتك الخاصة
+                      </span>
+                      <span
+                        className="h-px flex-1 bg-[#D8C7B2]/75"
+                        aria-hidden="true"
+                      />
                     </div>
-                    {errors.password && (
-                      <p className="text-xs font-bold text-[#B84A2D]">
-                        {errors.password}
-                      </p>
-                    )}
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      {/* البريد الإلكتروني */}
+                      <div className="space-y-1.5">
+                        <label
+                          htmlFor="onboarding-email"
+                          className="block text-xs sm:text-sm font-display font-bold text-[#1F1F1C]"
+                        >
+                          البريد الإلكتروني
+                        </label>
+                        <div className="relative">
+                          <Mail
+                            className="pointer-events-none w-4 h-4 text-[#1F1F1C]/42 absolute right-3.5 top-1/2 -translate-y-1/2"
+                            strokeWidth={1.65}
+                            aria-hidden="true"
+                          />
+                          <input
+                            id="onboarding-email"
+                            type="email"
+                            dir="ltr"
+                            autoComplete="email"
+                            value={form.email}
+                            onChange={(e) => {
+                              onChangeForm((prev) => ({
+                                ...prev,
+                                email: e.target.value,
+                              }));
+                              if (errors.email) {
+                                setErrors((prev) => ({
+                                  ...prev,
+                                  email: undefined,
+                                }));
+                              }
+                            }}
+                            placeholder="name@example.com"
+                            className="w-full rounded-xl bg-[#FAF7F2] border border-[#D8C7B2] focus:bg-[#FDFBF7] focus:border-[#D97757] focus:ring-2 focus:ring-[#D97757]/15 focus:outline-none pr-10 pl-4 py-3 text-sm text-[#1F1F1C] placeholder:text-[#1F1F1C]/38 transition-all duration-150 text-left"
+                          />
+                        </div>
+                        {errors.email && (
+                          <p className="text-xs font-bold text-[#B84A2D]">
+                            {errors.email}
+                          </p>
+                        )}
+                      </div>
+
+                      {/* كلمة المرور لحفظ رحلتك */}
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <label
+                            htmlFor="onboarding-password"
+                            className="block text-xs sm:text-sm font-display font-bold text-[#1F1F1C]"
+                          >
+                            كلمة المرور لحفظ رحلتك
+                          </label>
+                          <span className="text-[11px] text-[#1F1F1C]/50">
+                            6 أحرف على الأقل
+                          </span>
+                        </div>
+                        <div className="relative">
+                          <KeyRound
+                            className="pointer-events-none w-4 h-4 text-[#1F1F1C]/42 absolute right-3.5 top-1/2 -translate-y-1/2"
+                            strokeWidth={1.65}
+                            aria-hidden="true"
+                          />
+                          <input
+                            id="onboarding-password"
+                            type={showPassword ? 'text' : 'password'}
+                            dir="ltr"
+                            autoComplete="new-password"
+                            value={form.password}
+                            onChange={(e) => {
+                              onChangeForm((prev) => ({
+                                ...prev,
+                                password: e.target.value,
+                              }));
+                              if (errors.password) {
+                                setErrors((prev) => ({
+                                  ...prev,
+                                  password: undefined,
+                                }));
+                              }
+                            }}
+                            placeholder="••••••••"
+                            className="w-full rounded-xl bg-[#FAF7F2] border border-[#D8C7B2] focus:bg-[#FDFBF7] focus:border-[#D97757] focus:ring-2 focus:ring-[#D97757]/15 focus:outline-none pl-10 pr-10 py-3 text-sm text-[#1F1F1C] placeholder:text-[#1F1F1C]/38 transition-all duration-150 text-left"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setShowPassword((prev) => !prev)}
+                            aria-label={
+                              showPassword
+                                ? 'إخفاء كلمة المرور'
+                                : 'إظهار كلمة المرور'
+                            }
+                            className="absolute left-3 top-1/2 -translate-y-1/2 text-[#1F1F1C]/50 hover:text-[#1F1F1C] transition-colors cursor-pointer"
+                          >
+                            {showPassword ? (
+                              <EyeOff className="w-4 h-4" strokeWidth={1.65} />
+                            ) : (
+                              <Eye className="w-4 h-4" strokeWidth={1.65} />
+                            )}
+                          </button>
+                        </div>
+                        {errors.password && (
+                          <p className="text-xs font-bold text-[#B84A2D]">
+                            {errors.password}
+                          </p>
+                        )}
+                      </div>
+                    </div>
                   </div>
 
                   {/* Terms & Privacy Checkbox */}
@@ -760,52 +1032,19 @@ export const OnboardingJourneyFlow: React.FC<OnboardingJourneyFlowProps> = ({
                     )}
                   </div>
 
-                  {/* Primary CTA */}
-                  <div className="pt-2 space-y-3">
+                  {/* Single Primary CTA */}
+                  <div className="pt-2">
                     <button
                       type="submit"
-                      className="w-full min-h-[52px] rounded-2xl bg-[#D97757] hover:bg-[#C46546] text-[#F5F1E8] text-base font-display font-extrabold transition-colors cursor-pointer shadow-[0_10px_24px_-12px_rgba(217,119,87,0.65)]"
+                      className="w-full min-h-[52px] rounded-2xl bg-[#D97757] hover:bg-[#C46546] text-[#F5F1E8] text-base font-display font-extrabold transition-colors duration-150 cursor-pointer shadow-[0_12px_26px_-12px_rgba(217,119,87,0.65)]"
                     >
                       ابدأ رحلتي
                     </button>
-
-                    {onGoogleRound1Signup && (
-                      <button
-                        type="button"
-                        disabled={isGoogleLoading}
-                        onClick={handleGoogleContinue}
-                        className="w-full min-h-[46px] rounded-2xl bg-[#FDFBF7] hover:bg-[#E8DED2]/65 border border-[#D8C7B2] text-[#1F1F1C] text-xs sm:text-sm font-display font-bold transition-colors cursor-pointer flex items-center justify-center gap-2.5 disabled:opacity-60"
-                      >
-                        <svg
-                          className="w-4 h-4 shrink-0"
-                          viewBox="0 0 24 24"
-                          aria-hidden="true"
-                        >
-                          <path
-                            fill="#4285F4"
-                            d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17z"
-                          />
-                          <path
-                            fill="#34A853"
-                            d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24z"
-                          />
-                          <path
-                            fill="#FBBC05"
-                            d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14z"
-                          />
-                          <path
-                            fill="#EA4335"
-                            d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96z"
-                          />
-                        </svg>
-                        <span>المتابعة بحساب Google</span>
-                      </button>
-                    )}
                   </div>
                 </form>
 
                 {/* Faint Subtle Login Footer Link */}
-                <div className="pt-2 border-t border-[#D8C7B2]/60 text-center">
+                <div className="relative pt-2 border-t border-[#D8C7B2]/60 text-center">
                   <button
                     type="button"
                     onClick={onOpenLogin}
