@@ -574,13 +574,18 @@ export const CustomerHomeOverview: React.FC<CustomerHomeOverviewProps> = ({
     ? getTicketProgressPercent(activeTicket)
     : null;
 
+  const isVerifiedConnectionVisible =
+    isLineageRootRevealed &&
+    (lineageResearchStatus === 'verified_connected' || result.matched) &&
+    result.lineageConfirmationStatus !== 'disputed_by_user';
+
   const verifiedRootDisplay = !isLineageRootRevealed
     ? result.matched
       ? 'خيط تاريخي واعد · يُكشف بالباقة الأساسية'
       : 'استكشاف الجذور التاريخية'
-    : result.matched
-    ? result.rootTribeName || result.rootBranchName || 'موثق بالمرصد'
-    : 'قيد الفحص والتحقيق المرجعي';
+    : isVerifiedConnectionVisible
+    ? result.rootTribeName || result.rootBranchName || 'اتصال نسبي موثّق'
+    : 'مراجعة اتصال العائلة';
 
   return (
     <div
@@ -764,13 +769,11 @@ export const CustomerHomeOverview: React.FC<CustomerHomeOverviewProps> = ({
                   ? freeLeadRadarSignal?.active || result.matched
                     ? 'خيط تاريخي واعد ✦'
                     : 'استكشاف الجذور التاريخية'
-                  : lineageResearchStatus === 'verified_connected' || result.matched
-                  ? 'ربط مرجعي موثق ✓'
-                  : lineageResearchStatus === 'partial_investigating'
-                  ? 'تقاطع جزئي — قيد الاستقصاء'
-                  : lineageResearchStatus === 'needs_client_info'
-                  ? 'مطلوب إيضاح منكم'
-                  : 'قيد التحقيق'}
+                  : isVerifiedConnectionVisible
+                  ? result.lineageConfirmationStatus === 'confirmed_by_user'
+                    ? 'اتصال نسبي مؤكد ✓'
+                    : 'اتصال جاهز للمراجعة ✦'
+                  : 'استكشاف ومراجعة الجذور'}
               </span>
             </div>
 
@@ -778,9 +781,11 @@ export const CustomerHomeOverview: React.FC<CustomerHomeOverviewProps> = ({
             <LineageGlowPathVisual
               familyName={result.familyName || 'العائلة'}
               rootLabel={verifiedRootDisplay}
-              matched={isLineageRootRevealed && result.matched}
+              matched={isVerifiedConnectionVisible}
               totalCapsules={totalCapsules}
-              unlockedCapsulesCount={isLineageRootRevealed ? unlockedCapsulesCount : 0}
+              unlockedCapsulesCount={
+                isVerifiedConnectionVisible ? unlockedCapsulesCount : 0
+              }
             />
 
             {!isLineageRootRevealed && freeLeadRadarSignal?.active && (

@@ -326,6 +326,98 @@ export interface LineageSearchResult {
   conflictingNarrativesNote: string;
   confidenceLabel: string;
   recommendedInitialState: DashboardStateMode;
+  /** Round 1 silent matching classification (Outcome A / B / C) for onboarding & My Space */
+  round1Outcome?: Round1MatchOutcome;
+  /** Internal Round 1 criteria & candidate snapshot saved for researcher cockpit (never shown verbatim to customer) */
+  round1Snapshot?: Round1InternalSnapshot;
+  /** Scenario A user confirmation status for verified lineage connection */
+  lineageConfirmationStatus?: LineageConfirmationStatus;
+  /** Scenario B Round 2 narrowing answers provided by user after upgrade */
+  round2Answers?: Round2NarrowingAnswers;
+  /** ISO timestamp when a silent internal review ticket was opened for researchers */
+  silentReviewRequestedAt?: string;
+}
+
+export type Round1MatchOutcome =
+  | 'verified_match'
+  | 'potential_match'
+  | 'no_reliable_match';
+
+export type LineageConfirmationStatus =
+  | 'pending'
+  | 'confirmed_by_user'
+  | 'disputed_by_user';
+
+export type SilentInternalTicketCaseType =
+  | 'A_DISPUTED'
+  | 'B_UNRESOLVED'
+  | 'C_NO_RELIABLE_MATCH';
+
+export interface Round2NarrowingAnswers {
+  highestKnownAncestor?: string;
+  preciseOriginLocality?: string;
+  familyBranchOrSubtribe?: string;
+  alternateFamilyName?: string;
+  submittedAt?: string;
+}
+
+export interface Round1InternalSnapshot {
+  outcome: Round1MatchOutcome;
+  evaluatedAt: string;
+  familyName: string;
+  fatherName?: string;
+  originCountry?: string;
+  originRegion?: string;
+  tribeName?: string;
+  branchName?: string;
+  candidateRootTribe?: string;
+  candidateRootBranch?: string;
+  sourcesCount?: number;
+  requiresDisambiguation?: boolean;
+  candidatePathsSummary?: string;
+}
+
+export interface SilentInternalResearchTicketDossier {
+  caseOriginType: SilentInternalTicketCaseType;
+  caseOriginLabelAr: string;
+  createdAt: string;
+  originalUserData: {
+    fullName: string;
+    firstName: string;
+    fatherName?: string;
+    grandfatherName?: string;
+    familyName: string;
+    email: string;
+    phone?: string;
+    originCountry?: string;
+    originRegion?: string;
+    tribeName?: string;
+    branchName?: string;
+  };
+  round2Answers?: Round2NarrowingAnswers;
+  round1Summary: {
+    outcome: Round1MatchOutcome;
+    evaluatedAt?: string;
+    candidateRootTribe?: string;
+    candidateRootBranch?: string;
+    sourcesCount?: number;
+    requiresDisambiguation?: boolean;
+    summaryLabel?: string;
+  };
+  testedMatchingCriteria: string[];
+  userTreeSummary: {
+    totalNodes: number;
+    directLineNames: string[];
+    sampleNames: string[];
+  };
+  candidateRootsAndHits: Array<{
+    rootTribe?: string;
+    rootBranch?: string;
+    geographicScope?: string;
+    sourcesCount?: number;
+    citation?: string;
+  }>;
+  disputedCandidateLabel?: string;
 }
 
 export type MembershipTierGovernanceKey =

@@ -39,7 +39,12 @@ import {
 } from './firebase';
 import {
   DashboardStateMode,
+  LineageConfirmationStatus,
   LineageSearchResult,
+  Round1InternalSnapshot,
+  Round1MatchOutcome,
+  Round2NarrowingAnswers,
+  SilentInternalResearchTicketDossier,
   StructuredWalletTxType,
   WalletTransactionStatus,
 } from '../types/juthori';
@@ -739,6 +744,11 @@ export interface UserProfileData {
     | 'needs_client_info'
     | 'insufficient_sources';
   lineageResearchStatusNote?: string;
+  round1Outcome?: Round1MatchOutcome;
+  round1Snapshot?: Round1InternalSnapshot;
+  lineageConfirmationStatus?: LineageConfirmationStatus;
+  round2Answers?: Round2NarrowingAnswers;
+  silentReviewRequestedAt?: string;
   createdAt: string;
   updatedAt?: string;
 }
@@ -808,6 +818,11 @@ export interface VerifiedLineageSnapshotData {
   conflictingNarrativesNote: string;
   confidenceLabel: string;
   recommendedInitialState: DashboardStateMode;
+  round1Outcome?: Round1MatchOutcome;
+  round1Snapshot?: Round1InternalSnapshot;
+  lineageConfirmationStatus?: LineageConfirmationStatus;
+  round2Answers?: Round2NarrowingAnswers;
+  silentReviewRequestedAt?: string;
   syncedAt: string;
 }
 
@@ -890,6 +905,11 @@ export function buildVerifiedLineageSnapshot(
       (result.matched
         ? DashboardStateMode.State2MatchedUnpaid
         : DashboardStateMode.State3Unmatched),
+    round1Outcome: result.round1Outcome,
+    round1Snapshot: result.round1Snapshot,
+    lineageConfirmationStatus: result.lineageConfirmationStatus,
+    round2Answers: result.round2Answers,
+    silentReviewRequestedAt: result.silentReviewRequestedAt,
     syncedAt: new Date().toISOString(),
   };
 
@@ -974,6 +994,11 @@ export function hydrateLineageResultFromSnapshot(
       (snapshot.matched
         ? DashboardStateMode.State2MatchedUnpaid
         : DashboardStateMode.State3Unmatched),
+    round1Outcome: snapshot.round1Outcome,
+    round1Snapshot: snapshot.round1Snapshot,
+    lineageConfirmationStatus: snapshot.lineageConfirmationStatus,
+    round2Answers: snapshot.round2Answers,
+    silentReviewRequestedAt: snapshot.silentReviewRequestedAt,
   };
 }
 
@@ -2371,6 +2396,11 @@ export async function createUserProfileIfMissing(
       additional.lineageSnapshot || additional.verifiedLineageSnapshot,
     emailVerified: additional.emailVerified ?? false,
     emailVerifiedAt: additional.emailVerifiedAt,
+    round1Outcome: additional.round1Outcome,
+    round1Snapshot: additional.round1Snapshot,
+    lineageConfirmationStatus: additional.lineageConfirmationStatus,
+    round2Answers: additional.round2Answers,
+    silentReviewRequestedAt: additional.silentReviewRequestedAt,
     referralCode: deterministicRefCode,
     referralRewardClaimed: false,
     createdAt: new Date().toISOString(),
@@ -4178,6 +4208,206 @@ export async function syncClientLineageTicketToFirebase(params: {
   if (existingLegacy && legacyDocId !== docId) {
     dualDeleteDoc(['research_tickets', legacyDocId]).catch(() => {});
   }
+  return record;
+}
+
+/**
+ * Creates or updates a Silent Internal Research Ticket in Firestore (`research_tickets`)
+ * for `/team` researchers & Research Manager without showing any anxious pending timer to the customer.
+ * Supports:
+ * - A_DISPUTED: Customer objected ("هذا ليس اتصالي") to a Round 1 / Round 2 verified candidate
+ * - B_UNRESOLVED: Round 2 narrowing completed but connection remains unconfirmed with researchable leads
+ * - C_NO_RELIABLE_MATCH: Upgraded customer with no reliable match yet — full 6-part internal dossier
+ */
+export async function createSilentInternalResearchTicket(params: {
+  userId: string;
+  userEmail: string;
+  dossier: SilentInternalResearchTicketDossier;
+  result: LineageSearchResult;
+}): Promise<ResearchTicketData | null> {
+  const { userId, userEmail, dossier, result } = params;
+  const cleanFam = (
+    dossier.originalUserData.familyName ||
+    result.familyName ||
+    'العائلة'
+  ).trim();
+  if (!cleanFam) return null;
+
+  const safeUserSlug = (userId || userEmail || 'client')
+    .replace(/[^a-zA-Z0-9_-]/g, '_')
+    .slice(0, 28);
+
+  let famHashNum = 5381;
+  for (let i = 0; i < cleanFam.length; i += 1) {
+    famHashNum = ((famHashNum << 5) + famHashNum + cleanFam.charCodeAt(i)) >>> 0;
+  }
+  const famAsciiHash = famHashNum.toString(36);
+
+  const docId = `tkt_${safeUserSlug}_${famAsciiHash}`
+    .replace(/[^a-zA-Z0-9_-]/g, '_')
+    .slice(0, 80);
+
+  const existing = await dualGetDoc<ResearchTicketData>([
+    'research_tickets',
+    docId,
+  ]).catch(() => null);
+
+  const casePrefix =
+    dossier.caseOriginType === 'A_DISPUTED'
+      ? 'JTH-DISPUTE'
+      : dossier.caseOriginType === 'B_UNRESOLVED'
+      ? 'JTH-R2'
+      : 'JTH-REV';
+  const ticketNumber =
+    existing?.ticketNumber || `${casePrefix}-${famAsciiHash.toUpperCase()}`;
+
+  const notesLines: string[] = [
+    `[تذكرة بحث داخلية صامتة — ${dossier.caseOriginLabelAr}]`,
+    `تاريخ الحالة: ${dossier.createdAt}`,
+    `العميل: ${dossier.originalUserData.fullName} | العائلة: ${cleanFam}`,
+    `الدولة الحالية: ${dossier.originalUserData.originCountry || 'غير محدد'} | أصل العائلة / المنطقة: ${dossier.originalUserData.originRegion || 'غير محدد'}`,
+  ];
+  if (dossier.originalUserData.tribeName || dossier.originalUserData.branchName) {
+    notesLines.push(
+      `القبيلة / الفخذ المدخل: ${dossier.originalUserData.tribeName || '—'} / ${dossier.originalUserData.branchName || '—'}`
+    );
+  }
+  if (dossier.disputedCandidateLabel) {
+    notesLines.push(`المرشح المعترض عليه من العميل: ${dossier.disputedCandidateLabel}`);
+  }
+  if (dossier.round2Answers) {
+    const r2Parts = [
+      dossier.round2Answers.highestKnownAncestor
+        ? `الجد الأعلى: ${dossier.round2Answers.highestKnownAncestor}`
+        : '',
+      dossier.round2Answers.preciseOriginLocality
+        ? `الموطن الدقيق: ${dossier.round2Answers.preciseOriginLocality}`
+        : '',
+      dossier.round2Answers.familyBranchOrSubtribe
+        ? `الفرع/الفخذ: ${dossier.round2Answers.familyBranchOrSubtribe}`
+        : '',
+      dossier.round2Answers.alternateFamilyName
+        ? `اسم/شهرة سابقة: ${dossier.round2Answers.alternateFamilyName}`
+        : '',
+    ].filter(Boolean);
+    if (r2Parts.length > 0) {
+      notesLines.push(`إجابات الجولة الثانية (Round 2): ${r2Parts.join(' | ')}`);
+    }
+  }
+  if (dossier.testedMatchingCriteria.length > 0) {
+    notesLines.push(
+      `معايير المطابقة المجربة آلياً: ${dossier.testedMatchingCriteria.join(' ، ')}`
+    );
+  }
+  if (dossier.userTreeSummary.totalNodes > 0) {
+    notesLines.push(
+      `شجرة المستخدم (${dossier.userTreeSummary.totalNodes} فرد): ${dossier.userTreeSummary.directLineNames.join(' ← ') || dossier.userTreeSummary.sampleNames.join('، ')}`
+    );
+  }
+  if (dossier.candidateRootsAndHits.length > 0) {
+    notesLines.push(
+      `مرشحون / تقاطعات قريبة: ${dossier.candidateRootsAndHits
+        .slice(0, 4)
+        .map((c) =>
+          [c.rootBranch, c.rootTribe, c.geographicScope]
+            .filter(Boolean)
+            .join(' — ')
+        )
+        .join(' || ')}`
+    );
+  }
+
+  const studioPayload = {
+    familyName: cleanFam,
+    clientName: dossier.originalUserData.fullName,
+    originCountry: dossier.originalUserData.originCountry || '',
+    originRegion: dossier.originalUserData.originRegion || '',
+    rootBranchName:
+      dossier.round2Answers?.familyBranchOrSubtribe ||
+      dossier.originalUserData.branchName ||
+      result.rootBranchName ||
+      '',
+    rootTribeName:
+      dossier.originalUserData.tribeName || result.rootTribeName || '',
+    matched: false,
+    isSilentInternalTicket: true,
+    silentInternalDossier: dossier,
+    verified_sources: result.verified_sources || [],
+    corroborating_alpha_evidence_for_researcher:
+      result.corroborating_alpha_evidence_for_researcher ||
+      result.alpha_evidence ||
+      [],
+    sibling_branches_in_record: result.sibling_branches_in_record || [],
+    notables_in_record: result.notables_in_record || [],
+    enrichedLocations: result.enrichedLocations || [],
+    adamSpineNodesCount: result.adamSpineNodes?.length || 1,
+    adamSpineNodes: result.adamSpineNodes || [],
+    full_stitched_lineage_for_researcher:
+      result.full_stitched_lineage_for_researcher || [],
+    verificationChoiceLabel: dossier.caseOriginLabelAr,
+  };
+
+  const nowIso = new Date().toISOString();
+  const record: ResearchTicketData = {
+    ...(existing || {}),
+    id: docId,
+    ticketNumber,
+    userId: (userId || 'usr_client').replace(/[^a-zA-Z0-9_-]/g, '_'),
+    userFullName: dossier.originalUserData.fullName || cleanFam,
+    userEmail: userEmail || existing?.userEmail || '',
+    userPhone: dossier.originalUserData.phone || existing?.userPhone || '',
+    familyName: cleanFam,
+    targetAncestor: cleanFam,
+    tribeName:
+      dossier.originalUserData.tribeName ||
+      result.rootTribeName ||
+      existing?.tribeName ||
+      '',
+    familyBranch:
+      dossier.round2Answers?.familyBranchOrSubtribe ||
+      dossier.originalUserData.branchName ||
+      result.rootBranchName ||
+      existing?.familyBranch ||
+      '',
+    originCountry:
+      dossier.originalUserData.originCountry ||
+      existing?.originCountry ||
+      'غير محدد',
+    originRegion:
+      dossier.round2Answers?.preciseOriginLocality ||
+      dossier.originalUserData.originRegion ||
+      existing?.originRegion ||
+      '',
+    verificationChoiceLabel: dossier.caseOriginLabelAr,
+    additionalNotes: notesLines.join('\n'),
+    ticketCategory: 'P1_CUSTOMER_SEARCH',
+    adamNodeId: result.adamNodeId || existing?.adamNodeId || '',
+    status: 'OPEN',
+    lifecycleStage: 'OPEN',
+    priorityTag:
+      dossier.caseOriginType === 'A_DISPUTED'
+        ? 'DISPUTED_CONNECTION_REVIEW'
+        : dossier.caseOriginType === 'B_UNRESOLVED'
+        ? 'ROUND2_UNRESOLVED_REVIEW'
+        : 'INTERNAL_REVIEW_C',
+    attachments: existing?.attachments || [],
+    messages: existing?.messages || [],
+    assignedResearcherName:
+      existing?.assignedResearcherName || 'فريق التحقيق النَّسبي',
+    verifiedSources:
+      (result.verified_sources && result.verified_sources.length > 0
+        ? result.verified_sources.join(' | ')
+        : existing?.verifiedSources) || '',
+    studioPayloadJson: JSON.stringify(studioPayload),
+    clientNotified: false,
+    openedAt: existing?.openedAt || nowIso,
+    updatedAt: nowIso,
+  };
+
+  await dualSetDoc(
+    ['research_tickets', docId],
+    record as unknown as Record<string, unknown>
+  );
   return record;
 }
 

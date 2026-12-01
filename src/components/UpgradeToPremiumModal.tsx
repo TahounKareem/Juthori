@@ -401,7 +401,7 @@ export const UpgradeToPremiumModal: React.FC<UpgradeToPremiumModalProps> = ({
                 </span>
                 <div className="min-w-0">
                   <div className="text-[11px] font-display font-extrabold text-[#1F1F1C] truncate">
-                    تفعيل باقة {SUBSCRIPTION_PLANS[requiredPlan].code}
+                    تفعيل {SUBSCRIPTION_PLANS[requiredPlan].nameAr}
                   </div>
                   <div className="text-[10px] font-bold text-[#D97757] tabular-nums">
                     {hasSufficientPlan
@@ -578,7 +578,7 @@ export const UpgradeToPremiumModal: React.FC<UpgradeToPremiumModalProps> = ({
                           </div>
                         )}
 
-                        <p className="text-[11.5px] text-[#1F1F1C]/80 leading-relaxed pt-1">
+                        <p className="text-xs font-display font-bold text-[#1F1F1C]/90 leading-relaxed pt-1">
                           {p.taglineAr}
                         </p>
                       </div>

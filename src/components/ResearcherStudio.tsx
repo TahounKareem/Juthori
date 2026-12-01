@@ -69,6 +69,7 @@ import {
   Lake3UnlinkedProjectRecord,
   LineageSearchResult,
   ParsedOtherSourceLead,
+  SilentInternalResearchTicketDossier,
   SuggestedAdamBridgeForResearcher,
   UpperAncestorNode,
   VerifiedAddonSourceItem,
@@ -242,6 +243,7 @@ export interface ResearcherStudioTicket {
   messages?: ResearchTicketMessageData[];
   attachments?: ResearchTicketAttachmentRef[];
   resolutionPayload?: ResearchTicketResolutionPayload;
+  silentInternalDossier?: SilentInternalResearchTicketDossier;
 }
 
 export interface AdamPrimeCompletedBundle {
@@ -1772,6 +1774,10 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
             ? docItem.attachments
             : [];
           built.resolutionPayload = docItem.resolutionPayload || undefined;
+          if (parsedPayload.silentInternalDossier) {
+            built.silentInternalDossier =
+              parsedPayload.silentInternalDossier as SilentInternalResearchTicketDossier;
+          }
 
           const upperStatus = String(docItem.status || '').toUpperCase();
           if (
@@ -12034,6 +12040,245 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                               })}
                             </div>
                           </div>
+
+                          {/* Silent Internal Research Ticket 6-Part Dossier (Scenarios A Disputed / B Unresolved / C No Match) */}
+                          {selectedTicket.silentInternalDossier && (
+                            <div
+                              data-testid="researcher-silent-internal-dossier"
+                              className="rounded-2xl bg-[#FAF7F2] border border-[#D8C7B2] p-4 sm:p-5 space-y-4 text-right"
+                            >
+                              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E8DED2] pb-3">
+                                <div className="flex items-center gap-2">
+                                  <FileText className="w-4 h-4 text-[#D97757] shrink-0" />
+                                  <span className="text-xs sm:text-sm font-display font-extrabold text-[#1F1F1C]">
+                                    ملف الحالة البحثي الداخلي (تذكرة صامتة)
+                                  </span>
+                                </div>
+                                <span className="inline-flex items-center px-2.5 py-1 rounded-lg bg-[#E8DED2] border border-[#D8C7B2] text-[11px] font-display font-bold text-[#D97757]">
+                                  {
+                                    selectedTicket.silentInternalDossier
+                                      .caseOriginLabelAr
+                                  }
+                                </span>
+                              </div>
+
+                              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs text-[#1F1F1C]/85">
+                                {/* 1. Original User Data + Round 2 */}
+                                <div className="rounded-xl bg-[#FDFBF7] border border-[#E8DED2] p-3 space-y-1.5">
+                                  <div className="font-display font-bold text-[#D97757]">
+                                    1. بيانات المستخدم الأصلية وإجابات الجولة
+                                    الثانية
+                                  </div>
+                                  <div>
+                                    الاسم:{' '}
+                                    <strong className="text-[#1F1F1C]">
+                                      {selectedTicket.silentInternalDossier
+                                        .originalUserData.fullName ||
+                                        [
+                                          selectedTicket.silentInternalDossier
+                                            .originalUserData.firstName,
+                                          selectedTicket.silentInternalDossier
+                                            .originalUserData.fatherName,
+                                          selectedTicket.silentInternalDossier
+                                            .originalUserData.grandfatherName,
+                                          selectedTicket.silentInternalDossier
+                                            .originalUserData.familyName,
+                                        ]
+                                          .filter(Boolean)
+                                          .join(' ')}
+                                    </strong>
+                                  </div>
+                                  <div>
+                                    الموطن:{' '}
+                                    <strong className="text-[#1F1F1C]">
+                                      {selectedTicket.silentInternalDossier
+                                        .originalUserData.originCountry || '—'}
+                                      {selectedTicket.silentInternalDossier
+                                        .originalUserData.originRegion
+                                        ? ` · ${selectedTicket.silentInternalDossier.originalUserData.originRegion}`
+                                        : ''}
+                                    </strong>
+                                  </div>
+                                  {(selectedTicket.silentInternalDossier
+                                    .originalUserData.branchName ||
+                                    selectedTicket.silentInternalDossier
+                                      .originalUserData.tribeName) && (
+                                    <div>
+                                      الفرع / القبيلة:{' '}
+                                      <strong className="text-[#1F1F1C]">
+                                        {[
+                                          selectedTicket.silentInternalDossier
+                                            .originalUserData.branchName,
+                                          selectedTicket.silentInternalDossier
+                                            .originalUserData.tribeName,
+                                        ]
+                                          .filter(Boolean)
+                                          .join(' — ')}
+                                      </strong>
+                                    </div>
+                                  )}
+                                  {selectedTicket.silentInternalDossier
+                                    .round2Answers && (
+                                    <div className="pt-1.5 mt-1.5 border-t border-[#E8DED2] space-y-1">
+                                      <div className="text-[11px] font-bold text-[#1F1F1C]">
+                                        إجابات تضييق النطاق (Round 2):
+                                      </div>
+                                      {selectedTicket.silentInternalDossier
+                                        .round2Answers.highestKnownAncestor && (
+                                        <div>
+                                          • الجد الأعلى:{' '}
+                                          {
+                                            selectedTicket.silentInternalDossier
+                                              .round2Answers
+                                              .highestKnownAncestor
+                                          }
+                                        </div>
+                                      )}
+                                      {selectedTicket.silentInternalDossier
+                                        .round2Answers
+                                        .preciseOriginLocality && (
+                                        <div>
+                                          • البلدة / المنطقة الدقيقة:{' '}
+                                          {
+                                            selectedTicket.silentInternalDossier
+                                              .round2Answers
+                                              .preciseOriginLocality
+                                          }
+                                        </div>
+                                      )}
+                                      {selectedTicket.silentInternalDossier
+                                        .round2Answers
+                                        .familyBranchOrSubtribe && (
+                                        <div>
+                                          • الفرع / الفخذ:{' '}
+                                          {
+                                            selectedTicket.silentInternalDossier
+                                              .round2Answers
+                                              .familyBranchOrSubtribe
+                                          }
+                                        </div>
+                                      )}
+                                      {selectedTicket.silentInternalDossier
+                                        .round2Answers.alternateFamilyName && (
+                                        <div>
+                                          • اسم أو شهرة سابقة:{' '}
+                                          {
+                                            selectedTicket.silentInternalDossier
+                                              .round2Answers.alternateFamilyName
+                                          }
+                                        </div>
+                                      )}
+                                    </div>
+                                  )}
+                                </div>
+
+                                {/* 2 & 3. Round 1 Summary & Tested Criteria */}
+                                <div className="rounded-xl bg-[#FDFBF7] border border-[#E8DED2] p-3 space-y-1.5">
+                                  <div className="font-display font-bold text-[#D97757]">
+                                    2 و 3. ملخص الجولة الأولى ومعايير المطابقة
+                                  </div>
+                                  <p className="leading-relaxed">
+                                    {selectedTicket.silentInternalDossier
+                                      .round1Summary?.summaryLabel ||
+                                      selectedTicket.silentInternalDossier
+                                        .round1Summary?.outcome}
+                                  </p>
+                                  {selectedTicket.silentInternalDossier
+                                    .disputedCandidateLabel && (
+                                    <div className="text-[#D97757] font-bold">
+                                      الاتصال المعترض عليه:{' '}
+                                      {
+                                        selectedTicket.silentInternalDossier
+                                          .disputedCandidateLabel
+                                      }
+                                    </div>
+                                  )}
+                                  {selectedTicket.silentInternalDossier
+                                    .testedMatchingCriteria &&
+                                    selectedTicket.silentInternalDossier
+                                      .testedMatchingCriteria.length > 0 && (
+                                      <div className="pt-1.5 mt-1.5 border-t border-[#E8DED2] space-y-0.5">
+                                        <div className="text-[11px] font-bold text-[#1F1F1C]">
+                                          المعايير المختبرة آلياً:
+                                        </div>
+                                        {selectedTicket.silentInternalDossier.testedMatchingCriteria.map(
+                                          (cr: string, i: number) => (
+                                            <div key={i}>• {cr}</div>
+                                          )
+                                        )}
+                                      </div>
+                                    )}
+                                </div>
+
+                                {/* 4. User Family Tree Info */}
+                                <div className="rounded-xl bg-[#FDFBF7] border border-[#E8DED2] p-3 space-y-1">
+                                  <div className="font-display font-bold text-[#D97757]">
+                                    4. معلومات شجرة المستخدم («شجرتي»)
+                                  </div>
+                                  <div>
+                                    عدد الأفراد المدخلين:{' '}
+                                    <strong className="text-[#1F1F1C]">
+                                      {selectedTicket.silentInternalDossier
+                                        .userTreeSummary?.totalNodes ?? 0}
+                                    </strong>
+                                  </div>
+                                  {selectedTicket.silentInternalDossier
+                                    .userTreeSummary?.sampleNames &&
+                                    selectedTicket.silentInternalDossier
+                                      .userTreeSummary.sampleNames.length >
+                                      0 && (
+                                      <div className="text-[#1F1F1C]/75 leading-relaxed">
+                                        أسماء بارزة:{' '}
+                                        {selectedTicket.silentInternalDossier.userTreeSummary.sampleNames.join(
+                                          '، '
+                                        )}
+                                      </div>
+                                    )}
+                                </div>
+
+                                {/* 5 & 6. Candidate Roots & Case Timestamp */}
+                                <div className="rounded-xl bg-[#FDFBF7] border border-[#E8DED2] p-3 space-y-1">
+                                  <div className="font-display font-bold text-[#D97757]">
+                                    5 و 6. الجذور المرشحة وتاريخ الحالة
+                                  </div>
+                                  {selectedTicket.silentInternalDossier
+                                    .candidateRootsAndHits &&
+                                  selectedTicket.silentInternalDossier
+                                    .candidateRootsAndHits.length > 0 ? (
+                                    <div className="space-y-0.5">
+                                      {selectedTicket.silentInternalDossier.candidateRootsAndHits.map(
+                                        (hit, i: number) => (
+                                          <div key={i}>
+                                            •{' '}
+                                            {[
+                                              hit.rootBranch,
+                                              hit.rootTribe,
+                                              hit.geographicScope,
+                                              hit.citation,
+                                            ]
+                                              .filter(Boolean)
+                                              .join(' — ')}
+                                          </div>
+                                        )
+                                      )}
+                                    </div>
+                                  ) : (
+                                    <div className="text-[#1F1F1C]/65">
+                                      لا توجد جذور مرشحة آلياً حتى الآن
+                                    </div>
+                                  )}
+                                  <div className="pt-1.5 mt-1.5 border-t border-[#E8DED2] text-[11px] text-[#1F1F1C]/65">
+                                    تاريخ تسجيل الحالة:{' '}
+                                    <span dir="ltr" className="font-mono">
+                                      {new Date(
+                                        selectedTicket.silentInternalDossier.createdAt
+                                      ).toLocaleString('ar-SA')}
+                                    </span>
+                                  </div>
+                                </div>
+                              </div>
+                            </div>
+                          )}
 
                           {/* Customer Supporting Attachments (Vault & Uploaded Files) */}
                           {selectedTicket.attachments &&

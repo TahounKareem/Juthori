@@ -16,6 +16,9 @@ import {
   NodeRepresentation,
   ParsedOtherSourceLead,
   RegistrationFormState,
+  Round1InternalSnapshot,
+  Round1MatchOutcome,
+  Round2NarrowingAnswers,
   SpineConnectorLabel,
   SuggestedAdamBridgeForResearcher,
   UpperAncestorNode,
@@ -557,21 +560,58 @@ export function resolveGeoAdministrativeOntology(
     countryNorm.includes('غير محدد') ||
     countryNorm.includes('كل الدول');
 
-  // Check locality map first
+  // Check ancestral homeland / locality map FIRST (never let current residence country override ancestral homeland)
   if (regionNorm) {
     for (const entry of LOCALITY_TO_COUNTRIES_MAP) {
       if (entry.keywords.some((kw) => regionNorm.includes(normalizeArabic(kw)))) {
+        const prioritizedCountries = Array.from(
+          new Set([...entry.inferredCountries, ...inferredClientCountries])
+        );
         return {
-          canonicalCountry:
-            !isUnspecifiedCountry && originCountry
-              ? originCountry
-              : entry.canonicalCountry,
+          canonicalCountry: entry.canonicalCountry,
           inferredClientCountries:
-            inferredClientCountries.length > 0
-              ? inferredClientCountries
+            prioritizedCountries.length > 0
+              ? prioritizedCountries
               : entry.inferredCountries,
           regionGroup: entry.regionGroup,
           ontologyLabel: `(${originRegion?.trim()} | ${entry.canonicalCountry})`,
+        };
+      }
+    }
+
+    // If originRegion itself names an Arab country (e.g., "اليمن"، "الأردن"، "مصر"، "السعودية")
+    const regionDirectCountryChecks: Array<{
+      needle: string;
+      canonical: string;
+      group: GeoOntologyResolution['regionGroup'];
+      label: string;
+    }> = [
+      { needle: 'السعوديه', canonical: 'السعودية', group: 'saudi_arabia', label: '(شبه الجزيرة العربية | المملكة العربية السعودية)' },
+      { needle: 'اردن', canonical: 'الأردن', group: 'jordan_palestine', label: '(المملكة الأردنية الهاشمية)' },
+      { needle: 'فلسطين', canonical: 'فلسطين', group: 'jordan_palestine', label: '(فلسطين التاريخية)' },
+      { needle: 'سوريا', canonical: 'سوريا', group: 'syria_euphrates', label: '(الجمهورية العربية السورية)' },
+      { needle: 'العراق', canonical: 'العراق', group: 'iraq_mesopotamia', label: '(وادي الرافدين | جمهورية العراق)' },
+      { needle: 'مصر', canonical: 'مصر', group: 'egypt', label: '(حواضر وصعيد مصر | جمهورية مصر العربية)' },
+      { needle: 'اليمن', canonical: 'اليمن', group: 'yemen', label: '(الجمهورية اليمنية)' },
+      { needle: 'لبنان', canonical: 'لبنان', group: 'unspecified', label: '(الجمهورية اللبنانية)' },
+      { needle: 'عمان', canonical: 'عُمان', group: 'unspecified', label: '(سلطنة عُمان)' },
+      { needle: 'الكويت', canonical: 'الكويت', group: 'unspecified', label: '(دولة الكويت)' },
+      { needle: 'قطر', canonical: 'قطر', group: 'unspecified', label: '(دولة قطر)' },
+      { needle: 'البحرين', canonical: 'البحرين', group: 'unspecified', label: '(مملكة البحرين)' },
+      { needle: 'الامارات', canonical: 'الإمارات', group: 'unspecified', label: '(الإمارات العربية المتحدة)' },
+      { needle: 'ليبيا', canonical: 'ليبيا', group: 'unspecified', label: '(دولة ليبيا)' },
+      { needle: 'تونس', canonical: 'تونس', group: 'unspecified', label: '(الجمهورية التونسية)' },
+      { needle: 'الجزائر', canonical: 'الجزائر', group: 'unspecified', label: '(الجمهورية الجزائرية)' },
+      { needle: 'المغرب', canonical: 'المغرب', group: 'unspecified', label: '(المملكة المغربية)' },
+      { needle: 'السودان', canonical: 'السودان', group: 'unspecified', label: '(جمهورية السودان)' },
+    ];
+    for (const check of regionDirectCountryChecks) {
+      if (regionNorm.includes(check.needle)) {
+        return {
+          canonicalCountry: check.canonical,
+          inferredClientCountries: [check.canonical],
+          regionGroup: check.group,
+          ontologyLabel: `(${originRegion?.trim()} | ${check.canonical})`,
         };
       }
     }
@@ -5480,11 +5520,11 @@ export function filterEvidenceByFamilyAndStrictGeography(
   );
   if (familyMatched.length === 0) return [];
 
-  const cleanCountry = (originCountry || '').trim();
-  const hasExplicitCountry =
-    Boolean(cleanCountry) &&
-    !cleanCountry.includes('غير محدد') &&
-    !cleanCountry.includes('كل الدول');
+  const cleanCurrentCountry = (originCountry || '').trim();
+  const hasCurrentResidenceCountry =
+    Boolean(cleanCurrentCountry) &&
+    !cleanCurrentCountry.includes('غير محدد') &&
+    !cleanCurrentCountry.includes('كل الدول');
 
   const cleanLocality = (originRegion || '').trim();
   const hasExplicitLocality =
@@ -5492,8 +5532,22 @@ export function filterEvidenceByFamilyAndStrictGeography(
     cleanLocality !== '—' &&
     !cleanLocality.includes('غير محدد');
 
+  // Derive ancestral country strictly from `originRegion` (أصل العائلة / المنطقة) so that current residence country
+  // in diaspora NEVER excludes genuine historical matches from the family's ancestral homeland!
+  const ancestralGeoOnly = hasExplicitLocality
+    ? resolveGeoAdministrativeOntology(undefined, cleanLocality)
+    : null;
+  const ancestralCountryFromRegion =
+    ancestralGeoOnly &&
+    ancestralGeoOnly.canonicalCountry &&
+    !ancestralGeoOnly.canonicalCountry.includes('غير محدد') &&
+    ancestralGeoOnly.inferredClientCountries.length > 0
+      ? ancestralGeoOnly.canonicalCountry
+      : '';
+  const hasAncestralCountryAnchor = Boolean(ancestralCountryFromRegion);
+  const softScoringCountry = ancestralCountryFromRegion || cleanCurrentCountry;
+
   // Collect co-occurring parent governorate tokens & lineage stems from records that explicitly match `cleanLocality`
-  // (e.g., if `ALP_B_264f0ad878b8` matches `مغاغة` and also lists `المنيا` with lineage `العرفاء`, then `ALP_9550e68a47c5f6` in `المنيا` with `العرفاء` is co-located)
   const explicitLocalityMatchedRecords = hasExplicitLocality
     ? familyMatched.filter((ev) => doesEvidenceRecordMatchLocality(ev, cleanLocality))
     : [];
@@ -5502,7 +5556,7 @@ export function filterEvidenceByFamilyAndStrictGeography(
   const queryStem = normalizeArabicStem(displayFamilyName);
 
   for (const mEv of explicitLocalityMatchedRecords) {
-    extractSpecificLocalityTokens(mEv.locations, cleanCountry).forEach((t) => {
+    extractSpecificLocalityTokens(mEv.locations, softScoringCountry).forEach((t) => {
       const nt = normalizeLocalityTokenForMatching(t);
       if (nt && nt.length >= 3) coLocatedGovernorateNorms.add(nt);
     });
@@ -5518,24 +5572,29 @@ export function filterEvidenceByFamilyAndStrictGeography(
   for (const ev of familyMatched) {
     const matchesLocalityDirect =
       hasExplicitLocality && doesEvidenceRecordMatchLocality(ev, cleanLocality);
-    const countryCheck = doesEvidenceRecordMatchCountry(ev, cleanCountry);
+    const ancestralCountryCheck = hasAncestralCountryAnchor
+      ? doesEvidenceRecordMatchCountry(ev, ancestralCountryFromRegion)
+      : { matchesTargetCountryExplicitly: false, belongsToForeignCountry: false };
+    const currentCountryCheck = hasCurrentResidenceCountry
+      ? doesEvidenceRecordMatchCountry(ev, cleanCurrentCountry)
+      : { matchesTargetCountryExplicitly: false, belongsToForeignCountry: false };
     const specificLocalityTokens = extractSpecificLocalityTokens(
       ev.locations,
-      cleanCountry
+      softScoringCountry
     );
     const isEmptyOrCountryOnlyLocality = specificLocalityTokens.length === 0;
 
-    // Hard Exclusion A: Foreign country in `locations` or foreign regional dictionary (unless it directly matches `cleanLocality`)
+    // Only exclude foreign records when they explicitly conflict with the ancestral homeland inferred from `originRegion`
+    // (NEVER exclude solely based on current residence country `originCountry`!)
     if (
-      hasExplicitCountry &&
-      countryCheck.belongsToForeignCountry &&
+      hasAncestralCountryAnchor &&
+      ancestralCountryCheck.belongsToForeignCountry &&
       !matchesLocalityDirect
     ) {
       continue;
     }
 
     if (hasExplicitLocality) {
-      // Check if this record matches the explicit locality directly or shares a parent governorate + lineage stem with an explicit locality match
       const sharesCoGovernorateAndLineage =
         !matchesLocalityDirect &&
         specificLocalityTokens.length > 0 &&
@@ -5558,8 +5617,21 @@ export function filterEvidenceByFamilyAndStrictGeography(
         continue;
       }
 
-      // Rule 1: Never exclude records with empty/unspecified locality (or country-only locality) from general or matching-country books!
-      if (isEmptyOrCountryOnlyLocality && !countryCheck.belongsToForeignCountry) {
+      // If `originRegion` resolved to an ancestral country and this record matches that ancestral country
+      if (
+        hasAncestralCountryAnchor &&
+        ancestralCountryCheck.matchesTargetCountryExplicitly &&
+        explicitLocalityMatchedRecords.length === 0
+      ) {
+        keptWithStatus.push({
+          ...ev,
+          locality_match_status: 'EXPLICIT_COUNTRY_MATCH',
+        });
+        continue;
+      }
+
+      // Rule 1: Never exclude records with empty/unspecified locality (or country-only locality)
+      if (isEmptyOrCountryOnlyLocality && !ancestralCountryCheck.belongsToForeignCountry) {
         keptWithStatus.push({
           ...ev,
           locality_match_status: 'UNSPECIFIED_NON_CONFLICTING_LOCALITY',
@@ -5568,41 +5640,32 @@ export function filterEvidenceByFamilyAndStrictGeography(
         continue;
       }
 
-      // Rule 2: Hard Exclude any record that explicitly specifies a different/conflicting locality!
-      continue;
-    }
-
-    if (hasExplicitCountry) {
-      if (isEmptyOrCountryOnlyLocality && !countryCheck.belongsToForeignCountry) {
-        const hasNoLocAtAll =
-          !ev.locations ||
-          ev.locations.trim() === '' ||
-          ev.locations.trim() === '—';
-        keptWithStatus.push({
-          ...ev,
-          locality_match_status: hasNoLocAtAll
-            ? 'UNSPECIFIED_NON_CONFLICTING_LOCALITY'
-            : 'EXPLICIT_COUNTRY_MATCH',
-          locality_status_badge: hasNoLocAtAll
-            ? UNSPECIFIED_LOCALITY_BADGE_TEXT
-            : ev.locality_status_badge,
-        });
+      // If the explicit locality actually matched at least one record, exclude conflicting localities;
+      // otherwise keep non-conflicting ancestral records so an unfamiliar village spelling never erases a genuine lead
+      if (explicitLocalityMatchedRecords.length > 0) {
         continue;
       }
 
-      if (countryCheck.matchesTargetCountryExplicitly) {
+      if (!ancestralCountryCheck.belongsToForeignCountry) {
         keptWithStatus.push({
           ...ev,
-          locality_match_status: 'EXPLICIT_COUNTRY_MATCH',
+          locality_match_status: 'UNSPECIFIED_NON_CONFLICTING_LOCALITY',
+          locality_status_badge: UNSPECIFIED_LOCALITY_BADGE_TEXT,
         });
-        continue;
       }
-
-      // Specific localities mentioned that do NOT belong to `cleanCountry` -> Hard Exclude!
       continue;
     }
 
-    // Neither locality nor country specified: keep all family-matching records, tagging empty-locality records
+    // No explicit `originRegion` provided: use `originCountry` (current residence country) ONLY as a soft ranking boost,
+    // NEVER as a hard exclusion filter (diaspora users must still discover their ancestral records).
+    if (hasCurrentResidenceCountry && currentCountryCheck.matchesTargetCountryExplicitly) {
+      keptWithStatus.push({
+        ...ev,
+        locality_match_status: 'EXPLICIT_COUNTRY_MATCH',
+      });
+      continue;
+    }
+
     if (isEmptyOrCountryOnlyLocality) {
       keptWithStatus.push({
         ...ev,
@@ -9231,15 +9294,28 @@ export async function searchJuthoriLineage(
     form.originRegion
   );
 
-  const cleanFather = form.fatherName.trim();
-  const cleanGrandfather = form.grandfatherName.trim();
+  const ancestralGeoOnly = form.originRegion?.trim()
+    ? resolveGeoAdministrativeOntology(undefined, form.originRegion)
+    : null;
+  const ancestralCountryFromRegion =
+    ancestralGeoOnly &&
+    ancestralGeoOnly.inferredClientCountries.length > 0 &&
+    !ancestralGeoOnly.canonicalCountry.includes('غير محدد')
+      ? ancestralGeoOnly.canonicalCountry
+      : null;
 
+  const cleanFather = (form.fatherName || '').trim();
+  const cleanGrandfather = (form.grandfatherName || '').trim();
+
+  // Prioritize ancestral country inferred from `originRegion` (أصل العائلة / المنطقة);
+  // never let current residence country (`originCountry`) block a diaspora user's historical match.
   const explicitOriginCountry =
-    form.originCountry?.trim() &&
+    ancestralCountryFromRegion ||
+    (form.originCountry?.trim() &&
     !form.originCountry.includes('غير محدد') &&
     !form.originCountry.includes('كل الدول')
       ? form.originCountry.trim()
-      : geoOntology.inferredClientCountries[0] ?? null;
+      : geoOntology.inferredClientCountries[0] ?? null);
   const explicitOriginLocality = form.originRegion?.trim() || null;
 
   const requestPayload = {
@@ -9251,8 +9327,8 @@ export async function searchJuthoriLineage(
     family_name: form.familyName.trim(),
     origin_country: explicitOriginCountry || 'غير محدد',
     origin_locality: explicitOriginLocality,
-    optional_tribe: form.tribeName.trim() || null,
-    optional_subtribe: form.branchName.trim() || null,
+    optional_tribe: (form.tribeName || '').trim() || null,
+    optional_subtribe: (form.branchName || '').trim() || null,
     disambiguation_choice_id: disambiguationChoiceId || null,
     subscription_tier: 'annual_vip',
     unlocked_capsule_ids: [],
@@ -9324,6 +9400,15 @@ export async function searchJuthoriLineage(
                   {
                     ...requestPayload,
                     origin_locality: null,
+                  },
+                ]
+              : []),
+            // Diaspora-safe country-agnostic parallel query: ensures current residence country never blocks a historical match
+            ...(explicitOriginCountry && !ancestralCountryFromRegion
+              ? [
+                  {
+                    ...requestPayload,
+                    origin_country: 'غير محدد',
                   },
                 ]
               : []),
@@ -11147,5 +11232,361 @@ export function inspectNameInAdamMasterTree(
     directChildren,
   };
 }
+
+/**
+ * Classifies Round 1 automatic matching into the three narrative outcomes (A / B / C):
+ * - 'verified_match' (Outcome A): reliable single-path connection in Juthori's verified records.
+ * - 'potential_match' (Outcome B): promising indicators / multiple candidate paths / partial leads needing further research.
+ * - 'no_reliable_match' (Outcome C): insufficient information for a reliable connection at this stage.
+ */
+export function classifyRound1Outcome(
+  result: LineageSearchResult | null | undefined
+): Round1MatchOutcome {
+  if (!result) return 'no_reliable_match';
+
+  const hasReliableVerifiedConnection =
+    result.matched === true &&
+    !result.requiresBlindDisambiguation &&
+    (result.primary_source_of_truth === 'ADAM_MASTER_TREE' ||
+      result.primary_source_of_truth === 'ALPHA_PROJECTS_MULTI_SOURCE_AGGREGATED' ||
+      (Array.isArray(result.adamSpineNodes) &&
+        result.adamSpineNodes.length > 0 &&
+        Boolean(result.rootBranchName || result.rootTribeName)));
+
+  if (hasReliableVerifiedConnection) {
+    return 'verified_match';
+  }
+
+  const hasPotentialIndicators =
+    Boolean(result.requiresBlindDisambiguation) ||
+    (Array.isArray(result.disambiguationOptions) &&
+      result.disambiguationOptions.length > 0) ||
+    (Array.isArray(result.consensusClusterGroups) &&
+      result.consensusClusterGroups.length > 0) ||
+    (Array.isArray(result.alpha_evidence) && result.alpha_evidence.length > 0) ||
+    (Array.isArray(result.corroborating_alpha_evidence_for_researcher) &&
+      result.corroborating_alpha_evidence_for_researcher.length > 0) ||
+    (Array.isArray(result.lake3_unlinked_projects_for_researcher) &&
+      result.lake3_unlinked_projects_for_researcher.length > 0) ||
+    Boolean(result.suggested_adam_bridge_for_researcher);
+
+  if (hasPotentialIndicators) {
+    return 'potential_match';
+  }
+
+  return 'no_reliable_match';
+}
+
+/**
+ * Builds the internal Round 1 snapshot saved to the user's Firestore profile for the researcher cockpit
+ * and downstream continuity (never displayed as technical metrics to the end user).
+ */
+export function buildRound1InternalSnapshot(
+  form: Pick<
+    RegistrationFormState,
+    | 'familyName'
+    | 'fatherName'
+    | 'originCountry'
+    | 'originRegion'
+    | 'tribeName'
+    | 'branchName'
+  >,
+  result: LineageSearchResult,
+  outcome: Round1MatchOutcome
+): Round1InternalSnapshot {
+  const sourcesCount =
+    result.verified_sources?.length ||
+    result.alpha_evidence?.length ||
+    result.corroborating_alpha_evidence_for_researcher?.length ||
+    0;
+
+  return {
+    outcome,
+    evaluatedAt: new Date().toISOString(),
+    familyName: (form.familyName || result.familyName || '').trim(),
+    fatherName: (form.fatherName || result.fatherName || '').trim() || undefined,
+    originCountry:
+      (form.originCountry || result.originCountry || '').trim() || undefined,
+    originRegion:
+      (form.originRegion || result.originRegion || '').trim() || undefined,
+    tribeName: (form.tribeName || '').trim() || undefined,
+    branchName: (form.branchName || '').trim() || undefined,
+    candidateRootTribe: result.rootTribeName || undefined,
+    candidateRootBranch: result.rootBranchName || undefined,
+    sourcesCount,
+    requiresDisambiguation: Boolean(result.requiresBlindDisambiguation),
+    candidatePathsSummary:
+      result.disambiguationPathsSummaryForTicket ||
+      result.rootSummaryLabel ||
+      undefined,
+  };
+}
+
+export type Round2QuestionFieldKey =
+  | 'highestKnownAncestor'
+  | 'preciseOriginLocality'
+  | 'familyBranchOrSubtribe'
+  | 'alternateFamilyName';
+
+export interface SmartNarrowingQuestion {
+  id: Round2QuestionFieldKey;
+  questionAr: string;
+  inputLabelAr: string;
+  placeholderAr: string;
+  helperNoteAr?: string;
+}
+
+const GENERIC_COUNTRY_ONLY_REGION_SET = new Set([
+  'السعودية',
+  'المملكة العربية السعودية',
+  'مصر',
+  'الأردن',
+  'الاردن',
+  'اليمن',
+  'سوريا',
+  'العراق',
+  'فلسطين',
+  'لبنان',
+  'الكويت',
+  'قطر',
+  'البحرين',
+  'عمان',
+  'عُمان',
+  'الإمارات',
+  'الامارات',
+  'ليبيا',
+  'تونس',
+  'الجزائر',
+  'المغرب',
+  'السودان',
+  'غير محدد',
+  'كل الدول',
+]);
+
+/**
+ * Generates 2 to 4 selective, high-signal Round 2 narrowing questions for Scenario B (`Potential Match`),
+ * automatically skipping any information the user already clearly provided in Screen 01.
+ */
+export function generateRound2NarrowingQuestions(params: {
+  grandfatherName?: string;
+  originRegion?: string;
+  tribeName?: string;
+  branchName?: string;
+  result?: LineageSearchResult | null;
+}): SmartNarrowingQuestion[] {
+  const cleanGrandfather = (params.grandfatherName || '').replace('—', '').trim();
+  const cleanRegion = (params.originRegion || '').replace('—', '').trim();
+  const cleanBranch = (params.branchName || '').replace('—', '').trim();
+
+  const isRegionGenericOrMissing =
+    !cleanRegion ||
+    cleanRegion.length < 3 ||
+    GENERIC_COUNTRY_ONLY_REGION_SET.has(cleanRegion) ||
+    GENERIC_COUNTRY_ONLY_REGION_SET.has(normalizeArabic(cleanRegion));
+
+  const questions: SmartNarrowingQuestion[] = [];
+
+  // 1. Highest known ancestor (always high value unless already clearly provided as a multi-part ancestor chain)
+  if (!cleanGrandfather || cleanGrandfather.split(/\s+/).length < 2) {
+    questions.push({
+      id: 'highestKnownAncestor',
+      questionAr:
+        'هل تعرف اسم أحد أجدادك الأعلى الذين تنتسب إليهم العائلة؟',
+      inputLabelAr: 'اسم الجد / السلف الأعلى',
+      placeholderAr: 'مثال: الجد الأعلى المعروف أو اسم السلف الجامع',
+    });
+  }
+
+  // 2. Precise ancestral locality (only ask if missing or too general like a country name)
+  if (isRegionGenericOrMissing) {
+    questions.push({
+      id: 'preciseOriginLocality',
+      questionAr: 'ما المنطقة أو البلدة التي تعرف أن عائلتك ترجع إليها؟',
+      inputLabelAr: 'المنطقة أو البلدة',
+      placeholderAr: 'مثال: سراة عبيدة، الزلفي، مغاغة، الكرك، ريف حلب...',
+    });
+  }
+
+  // 3. Family branch / subtribe (skip if the user already provided branchName clearly in Screen 01)
+  if (!cleanBranch) {
+    questions.push({
+      id: 'familyBranchOrSubtribe',
+      questionAr: 'هل تعرف اسم الفرع أو الفخذ الذي تنتمي إليه عائلتك؟',
+      inputLabelAr: 'اسم الفرع أو الفخذ',
+      placeholderAr: 'مثال: اسم الفخذ أو البطن القريب إن كان معروفًا',
+    });
+  }
+
+  // 4. Former or alternate family name / epithet
+  questions.push({
+    id: 'alternateFamilyName',
+    questionAr:
+      'هل عُرفت عائلتك باسم آخر، أو باسم فرع مختلف في فترة سابقة؟',
+    inputLabelAr: 'الاسم الآخر أو الشهرة السابقة',
+    placeholderAr: 'مثال: لقب سابق أو اسم فرع قديم عُرفت به الأسرة',
+  });
+
+  // Guarantee between 2 and 4 questions (never fewer than 2 even if user filled optional branch + precise region)
+  if (questions.length < 2 && !questions.some((q) => q.id === 'highestKnownAncestor')) {
+    questions.unshift({
+      id: 'highestKnownAncestor',
+      questionAr:
+        'هل تعرف اسم أحد أجدادك الأعلى الذين تنتسب إليهم العائلة؟',
+      inputLabelAr: 'اسم الجد / السلف الأعلى',
+      placeholderAr: 'مثال: الجد الأعلى المعروف أو اسم السلف الجامع',
+    });
+  }
+
+  return questions.slice(0, 4);
+}
+
+/**
+ * Executes Round 2 Lineage Narrowing for Scenario B (`Potential Match`) using the user's additional answers.
+ * Returns the updated LineageSearchResult, the newly classified Round 2 outcome, and tested matching criteria
+ * for internal researcher documentation.
+ */
+export async function runRound2LineageNarrowing(params: {
+  baseForm: RegistrationFormState;
+  previousResult: LineageSearchResult;
+  answers: Round2NarrowingAnswers;
+  geo?: { ip_country: string; ip_city: string };
+}): Promise<{
+  result: LineageSearchResult;
+  outcome: Round1MatchOutcome;
+  testedCriteria: string[];
+}> {
+  const { baseForm, previousResult, answers, geo } = params;
+
+  const cleanAncestor = (answers.highestKnownAncestor || '').trim();
+  const cleanLocality = (answers.preciseOriginLocality || '').trim();
+  const cleanBranch = (answers.familyBranchOrSubtribe || '').trim();
+  const cleanAlternate = (answers.alternateFamilyName || '').trim();
+
+  const testedCriteria: string[] = [
+    `اسم العائلة الأساسي: ${baseForm.familyName}`,
+  ];
+  if (baseForm.originRegion) {
+    testedCriteria.push(`الموطن الأولي: ${baseForm.originRegion}`);
+  }
+  if (cleanLocality) {
+    testedCriteria.push(`الموطن الدقيق (Round 2): ${cleanLocality}`);
+  }
+  if (cleanBranch) {
+    testedCriteria.push(`الفرع / الفخذ (Round 2): ${cleanBranch}`);
+  }
+  if (cleanAncestor) {
+    testedCriteria.push(`الجد / السلف الأعلى (Round 2): ${cleanAncestor}`);
+  }
+  if (cleanAlternate) {
+    testedCriteria.push(`الاسم / الشهرة السابقة (Round 2): ${cleanAlternate}`);
+  }
+
+  const enrichedForm: RegistrationFormState = {
+    ...baseForm,
+    grandfatherName: baseForm.grandfatherName?.trim() || cleanAncestor || '',
+    originRegion: cleanLocality || baseForm.originRegion || '',
+    branchName: cleanBranch || baseForm.branchName || '',
+    tribeName: baseForm.tribeName || '',
+  };
+
+  // Primary Round 2 search with narrowed parameters
+  let candidateResult = await searchJuthoriLineage(enrichedForm, geo).catch(
+    () => resolveDeterministicLineage(enrichedForm)
+  );
+  let outcome = classifyRound1Outcome(candidateResult);
+
+  // If still requires disambiguation and we have candidate options, try matching Round 2 hints against the candidate options
+  if (
+    outcome !== 'verified_match' &&
+    Array.isArray(candidateResult.disambiguationOptions) &&
+    candidateResult.disambiguationOptions.length > 0
+  ) {
+    const hintsNorm = [cleanBranch, cleanLocality, cleanAncestor, cleanAlternate]
+      .map((h) => normalizeArabic(h))
+      .filter((h) => h.length >= 2);
+
+    if (hintsNorm.length > 0) {
+      const matchedOptIdx = candidateResult.disambiguationOptions.findIndex(
+        (opt) => {
+          const optBlob = normalizeArabic(
+            `${opt.title || ''} ${opt.originTribeLabel || ''} ${opt.geographicScope || ''} ${opt.nearBranchHint || ''}`
+          );
+          return hintsNorm.some((h) => optBlob.includes(h));
+        }
+      );
+      if (matchedOptIdx >= 0) {
+        const chosenOpt = candidateResult.disambiguationOptions[matchedOptIdx];
+        const chosenCluster =
+          candidateResult.consensusClusterGroups?.[matchedOptIdx];
+        candidateResult = buildResolvedLineageFromDisambiguationOption(
+          candidateResult,
+          chosenOpt,
+          chosenCluster
+        );
+        outcome = classifyRound1Outcome(candidateResult);
+      }
+    }
+  }
+
+  // Secondary Round 2 search if alternateFamilyName was provided and primary didn't reach verified_match
+  if (outcome !== 'verified_match' && cleanAlternate.length >= 2) {
+    const alternateForm: RegistrationFormState = {
+      ...enrichedForm,
+      familyName: cleanAlternate,
+    };
+    const altResult = await searchJuthoriLineage(alternateForm, geo).catch(
+      () => resolveDeterministicLineage(alternateForm)
+    );
+    const altOutcome = classifyRound1Outcome(altResult);
+    if (
+      altOutcome === 'verified_match' ||
+      (altOutcome === 'potential_match' && outcome === 'no_reliable_match')
+    ) {
+      candidateResult = {
+        ...altResult,
+        familyName: baseForm.familyName || previousResult.familyName,
+      };
+      outcome = altOutcome;
+    }
+  }
+
+  const stampedAnswers: Round2NarrowingAnswers = {
+    highestKnownAncestor: cleanAncestor || undefined,
+    preciseOriginLocality: cleanLocality || undefined,
+    familyBranchOrSubtribe: cleanBranch || undefined,
+    alternateFamilyName: cleanAlternate || undefined,
+    submittedAt: new Date().toISOString(),
+  };
+
+  const finalSnapshot = buildRound1InternalSnapshot(
+    enrichedForm,
+    candidateResult,
+    outcome
+  );
+
+  const finalResult: LineageSearchResult = {
+    ...candidateResult,
+    clientName: baseForm.firstName || candidateResult.clientName,
+    fatherName: baseForm.fatherName || candidateResult.fatherName,
+    grandfatherName:
+      baseForm.grandfatherName || candidateResult.grandfatherName || '',
+    familyName: baseForm.familyName || candidateResult.familyName,
+    originCountry: baseForm.originCountry || candidateResult.originCountry,
+    originRegion: enrichedForm.originRegion || candidateResult.originRegion,
+    round1Outcome: outcome,
+    round1Snapshot: finalSnapshot,
+    round2Answers: stampedAnswers,
+    lineageConfirmationStatus:
+      outcome === 'verified_match' ? 'pending' : undefined,
+  };
+
+  return {
+    result: finalResult,
+    outcome,
+    testedCriteria,
+  };
+}
+
+
 
 

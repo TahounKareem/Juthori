@@ -261,8 +261,8 @@ export const SubscriptionPricingSection: React.FC<
                   )}
                 </div>
 
-                {/* Tagline */}
-                <p className="text-xs sm:text-sm text-[#1F1F1C]/85 leading-relaxed font-medium">
+                {/* Official Storytelling Tagline */}
+                <p className="text-sm sm:text-[15px] font-display font-bold text-[#1F1F1C] leading-relaxed">
                   {plan.taglineAr}
                 </p>
 
@@ -365,13 +365,19 @@ export const SubscriptionPricingSection: React.FC<
                     </th>
                     <th scope="col" className="py-4 px-4 text-center w-[22%]">
                       <div className="font-extrabold">الباقة المجانية</div>
-                      <div className="text-[11px] font-medium text-[#1F1F1C]/65 tabular-nums">
+                      <div className="text-[10.5px] font-medium text-[#1F1F1C]/65 mt-0.5">
+                        {SUBSCRIPTION_PLANS.free.taglineAr}
+                      </div>
+                      <div className="text-[11px] font-bold text-[#1F1F1C]/75 tabular-nums mt-0.5">
                         $0 دائماً
                       </div>
                     </th>
                     <th scope="col" className="py-4 px-4 text-center w-[22%]">
                       <div className="font-extrabold">الباقة الأساسية</div>
-                      <div className="text-[11px] font-medium text-[#1F1F1C]/65 tabular-nums">
+                      <div className="text-[10.5px] font-medium text-[#1F1F1C]/65 mt-0.5">
+                        {SUBSCRIPTION_PLANS.basic.taglineAr}
+                      </div>
+                      <div className="text-[11px] font-bold text-[#1F1F1C]/75 tabular-nums mt-0.5">
                         {formatPlanPriceUsd(getPlanPriceUsd('basic', billingCycle))}{' '}
                         {billingCycle === 'annual' ? '/ سنة' : '/ شهر'}
                       </div>
@@ -381,7 +387,10 @@ export const SubscriptionPricingSection: React.FC<
                       className="py-4 px-4 text-center w-[22%] bg-[#E8DED2]/45"
                     >
                       <div className="font-extrabold text-[#D97757]">الباقة المميزة</div>
-                      <div className="text-[11px] font-medium text-[#1F1F1C]/75 tabular-nums">
+                      <div className="text-[10.5px] font-medium text-[#1F1F1C]/70 mt-0.5">
+                        {SUBSCRIPTION_PLANS.premium.taglineAr}
+                      </div>
+                      <div className="text-[11px] font-bold text-[#1F1F1C]/80 tabular-nums mt-0.5">
                         {formatPlanPriceUsd(getPlanPriceUsd('premium', billingCycle))}{' '}
                         {billingCycle === 'annual' ? '/ سنة' : '/ شهر'}
                       </div>

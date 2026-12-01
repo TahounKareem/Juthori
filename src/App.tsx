@@ -38,6 +38,8 @@ import {
 } from './types/juthori';
 import { resolveVisitorCountryName } from './data/arabCountries';
 import {
+  buildRound1InternalSnapshot,
+  classifyRound1Outcome,
   normalizeArabicForSearch,
   resolveDeterministicLineage,
   searchJuthoriLineage,
@@ -51,6 +53,10 @@ import {
   savePendingLineageHandoff,
 } from './utils/handoffStorage';
 import { LandingPage, SelectedPlanIntent } from './components/LandingPage';
+import {
+  OnboardingJourneyFlow,
+  OnboardingRound1ExecutionResult,
+} from './components/OnboardingJourneyFlow';
 import { SearchProgressScreen } from './components/SearchProgressScreen';
 import { CustomerDashboard } from './components/CustomerDashboard';
 import { LoginModal } from './components/LoginModal';
@@ -267,6 +273,7 @@ export function App() {
     familyName: string;
   } | null>(null);
   const googleOnboardingInProgressRef = useRef(false);
+  const onboardingJourneyInProgressRef = useRef(false);
   const [isSubmittingGoogleOnboarding, setIsSubmittingGoogleOnboarding] =
     useState(false);
   const [pendingGoogleOnboarding, setPendingGoogleOnboarding] = useState<{
@@ -281,7 +288,7 @@ export function App() {
   } | null>(null);
 
   const [activeView, setActiveView] = useState<
-    'landing' | 'searching' | 'dashboard' | 'staff_portal'
+    'landing' | 'onboarding' | 'searching' | 'dashboard' | 'staff_portal'
   >(() => {
     if (typeof window !== 'undefined') {
       if (isTeamRouteInWindow()) {
@@ -724,7 +731,10 @@ export function App() {
           return;
         }
 
-        if (googleOnboardingInProgressRef.current) {
+        if (
+          googleOnboardingInProgressRef.current ||
+          onboardingJourneyInProgressRef.current
+        ) {
           return;
         }
 
@@ -1321,7 +1331,11 @@ export function App() {
               setHasActiveSession(true);
               setSearchStep(3);
               setPreviousPlatformView('dashboard');
-              setActiveView((curr) => (curr === 'staff_portal' ? curr : 'dashboard'));
+              setActiveView((curr) =>
+                curr === 'staff_portal' || curr === 'onboarding'
+                  ? curr
+                  : 'dashboard'
+              );
             }
           }
         } catch (err) {
@@ -1567,6 +1581,303 @@ export function App() {
         }).catch(() => {});
       })
       .catch(() => {});
+  };
+
+  // Package 2 Narrative Onboarding: Account Creation + Round 1 Matching + Classification (A / B / C)
+  const executeRound1ForAuthenticatedOnboardingUser = async (params: {
+    uid: string;
+    email: string;
+    avatarUrl?: string;
+    starterForm: RegistrationFormState;
+    verificationMethod: 'email_registration' | 'google_oauth';
+  }): Promise<OnboardingRound1ExecutionResult> => {
+    const { uid, email: cleanEmail, avatarUrl = '', starterForm, verificationMethod } = params;
+    const safeUid = uid || `usr_${Date.now()}`;
+    setUserId(safeUid);
+    if (avatarUrl) setUserAvatarUrl(avatarUrl);
+    setUserDefaultCountry(starterForm.originCountry || selectedPortalCountry || 'السعودية');
+    setForm(starterForm);
+
+    const fullName = [
+      starterForm.firstName,
+      starterForm.fatherName,
+      starterForm.grandfatherName,
+      starterForm.familyName,
+    ]
+      .filter(Boolean)
+      .join(' ')
+      .trim();
+
+    const [existingByUid, engineResult] = await Promise.all([
+      fetchUserProfile(safeUid).catch(() => null),
+      searchJuthoriLineage(starterForm, {
+        ip_country: silentGeo.ip_country,
+        ip_city: silentGeo.ip_city,
+      }).catch(() => resolveDeterministicLineage(starterForm)),
+    ]);
+
+    const existingProfile =
+      existingByUid || (await fetchUserProfileByEmail(cleanEmail).catch(() => null));
+
+    if (!existingProfile) {
+      clearLocalCustomerCachesForUser(safeUid, cleanEmail, {
+        clearAllCustomerCaches: true,
+      });
+    }
+
+    const baseResult = engineResult || resolveDeterministicLineage(starterForm);
+    const outcome = classifyRound1Outcome(baseResult);
+    const round1Snapshot = buildRound1InternalSnapshot(
+      starterForm,
+      baseResult,
+      outcome
+    );
+
+    const enrichedResult: LineageSearchResult = {
+      ...baseResult,
+      clientName: starterForm.firstName || baseResult.clientName,
+      fatherName: starterForm.fatherName || '',
+      grandfatherName: (starterForm.grandfatherName || '').trim(),
+      familyName: starterForm.familyName || baseResult.familyName,
+      originCountry: starterForm.originCountry || baseResult.originCountry,
+      originRegion: starterForm.originRegion || baseResult.originRegion,
+      round1Outcome: outcome,
+      round1Snapshot,
+    };
+
+    const resolvedInitialMode = resolveCustomerTierStateMode(
+      existingProfile,
+      enrichedResult
+    );
+    const resolvedAccountType =
+      existingProfile?.accountType === 'record_keeper'
+        ? AccountLegalType.RecordKeeper
+        : AccountLegalType.Individual;
+
+    setLineageResult(enrichedResult);
+    setDashboardStateMode(resolvedInitialMode);
+
+    const agreedIso = new Date().toISOString();
+    const initialSnap = buildVerifiedLineageSnapshot(enrichedResult);
+
+    await createUserProfileIfMissing(
+      { uid: safeUid, email: cleanEmail, displayName: fullName },
+      {
+        fullName,
+        firstName: starterForm.firstName,
+        fatherName: starterForm.fatherName,
+        grandfatherName: (starterForm.grandfatherName || '').trim(),
+        familyName: starterForm.familyName,
+        email: cleanEmail,
+        avatarUrl: avatarUrl || existingProfile?.avatarUrl || '',
+        accountType:
+          resolvedAccountType === AccountLegalType.RecordKeeper
+            ? 'record_keeper'
+            : 'individual',
+        subscriptionTier: existingProfile?.subscriptionTier || 'free',
+        defaultCountry: starterForm.originCountry,
+        originCountry: starterForm.originCountry,
+        originRegion: starterForm.originRegion,
+        tribeName: starterForm.tribeName || enrichedResult.rootTribeName || '',
+        familyBranch: starterForm.branchName || enrichedResult.rootBranchName || '',
+        round1Outcome: outcome,
+        round1Snapshot,
+        verifiedLineageSnapshot:
+          existingProfile?.verifiedLineageSnapshot || initialSnap,
+        lineageSnapshot: existingProfile?.lineageSnapshot || initialSnap,
+        agreedToTermsAndPrivacy: true,
+        termsAndPrivacyAgreedAt: agreedIso,
+        termsAndPrivacyVersion: TERMS_AND_PRIVACY_VERSION,
+        termsIpAddress: silentGeo.ip || '127.0.0.1',
+        emailVerified:
+          verificationMethod === 'google_oauth'
+            ? true
+            : existingProfile?.emailVerified ?? false,
+        emailVerifiedAt:
+          verificationMethod === 'google_oauth'
+            ? agreedIso
+            : existingProfile?.emailVerifiedAt,
+      },
+      {
+        knownExistingProfile: existingByUid,
+        skipTeamCheck: true,
+      }
+    );
+
+    if (existingByUid) {
+      updateUserProfile(safeUid, {
+        firstName: starterForm.firstName,
+        fatherName: starterForm.fatherName,
+        grandfatherName: (starterForm.grandfatherName || '').trim(),
+        familyName: starterForm.familyName,
+        defaultCountry: starterForm.originCountry,
+        originCountry: starterForm.originCountry,
+        originRegion: starterForm.originRegion,
+        tribeName: starterForm.tribeName || enrichedResult.rootTribeName || '',
+        familyBranch: starterForm.branchName || enrichedResult.rootBranchName || '',
+        round1Outcome: outcome,
+        round1Snapshot,
+        verifiedLineageSnapshot: initialSnap,
+        lineageSnapshot: initialSnap,
+      }).catch(() => {});
+    }
+
+    recordLegalAuditTrailInFirebase({
+      userId: safeUid,
+      userEmail: cleanEmail,
+      userFullName: fullName || starterForm.familyName,
+      familyName: starterForm.familyName,
+      eventType: 'TERMS_AND_PRIVACY_CONSENT',
+      documentTitle: 'شروط الاستخدام وسياسة الخصوصية — منصة جذوري',
+      documentVersion: TERMS_AND_PRIVACY_VERSION,
+      consentStatement:
+        'أوافق على شروط استخدام جذوري وسياسة الخصوصية عند بدء الرحلة.',
+      ipAddress: silentGeo.ip || '127.0.0.1',
+      ipCountry:
+        silentGeo.ip_country || starterForm.originCountry || 'السعودية',
+      ipCity: silentGeo.ip_city || starterForm.originRegion || '',
+      verificationMethod,
+    }).catch(() => {});
+
+    clearPendingLineageHandoff();
+    setHasActiveSession(true);
+    setSearchStep(3);
+
+    return {
+      outcome,
+      result: enrichedResult,
+    };
+  };
+
+  const handleOnboardingRound1Signup = async ({
+    formSnapshot,
+    email,
+    password,
+  }: {
+    formSnapshot: RegistrationFormState;
+    email: string;
+    password: string;
+  }): Promise<OnboardingRound1ExecutionResult> => {
+    const cleanEmail = email.trim();
+    if (
+      isCorporateStaffEmail(cleanEmail) ||
+      Boolean(await findTeamMemberByEmail(cleanEmail))
+    ) {
+      await signOut(auth).catch(() => {});
+      throw new Error('TEAM_ACCOUNT_ISOLATED');
+    }
+
+    onboardingJourneyInProgressRef.current = true;
+    try {
+      let uid = '';
+      try {
+        const cred = await createUserWithEmailAndPassword(
+          auth,
+          cleanEmail,
+          password
+        );
+        uid = cred.user.uid;
+      } catch (regErr: unknown) {
+        const regMsg = regErr instanceof Error ? regErr.message : String(regErr);
+        if (regMsg.includes('email-already-in-use')) {
+          try {
+            const signCred = await signInWithEmailAndPassword(
+              auth,
+              cleanEmail,
+              password
+            );
+            uid = signCred.user.uid;
+          } catch {
+            onboardingJourneyInProgressRef.current = false;
+            throw new Error('WRONG_PASSWORD_EXISTING');
+          }
+        } else {
+          uid = canonicalCustomerEmailUid(cleanEmail) || `usr_${Date.now()}`;
+        }
+      }
+
+      const starterForm: RegistrationFormState = {
+        ...formSnapshot,
+        accountType: AccountLegalType.Individual,
+        email: cleanEmail,
+        password,
+        agreedToTerms: true,
+      };
+
+      return await executeRound1ForAuthenticatedOnboardingUser({
+        uid,
+        email: cleanEmail,
+        starterForm,
+        verificationMethod: 'email_registration',
+      });
+    } catch (err) {
+      onboardingJourneyInProgressRef.current = false;
+      throw err;
+    }
+  };
+
+  const handleOnboardingGoogleRound1Signup = async ({
+    formSnapshot,
+  }: {
+    formSnapshot: RegistrationFormState;
+  }): Promise<OnboardingRound1ExecutionResult | null> => {
+    onboardingJourneyInProgressRef.current = true;
+    googleOnboardingInProgressRef.current = true;
+    try {
+      const cred = await signInWithPopup(auth, googleProvider);
+      const user = cred.user;
+      const cleanEmail = (user.email || formSnapshot.email || '').trim();
+      if (
+        isCorporateStaffEmail(cleanEmail) ||
+        Boolean(cleanEmail && (await findTeamMemberByEmail(cleanEmail)))
+      ) {
+        await signOut(auth).catch(() => {});
+        onboardingJourneyInProgressRef.current = false;
+        throw new Error('TEAM_ACCOUNT_ISOLATED');
+      }
+
+      const starterForm: RegistrationFormState = {
+        ...formSnapshot,
+        accountType: AccountLegalType.Individual,
+        email: cleanEmail,
+        agreedToTerms: true,
+      };
+
+      return await executeRound1ForAuthenticatedOnboardingUser({
+        uid: user.uid,
+        email: cleanEmail,
+        avatarUrl: user.photoURL || '',
+        starterForm,
+        verificationMethod: 'google_oauth',
+      });
+    } catch (err) {
+      onboardingJourneyInProgressRef.current = false;
+      throw err;
+    } finally {
+      googleOnboardingInProgressRef.current = false;
+    }
+  };
+
+  const handleOnboardingSelectPaidPlan = (intent: SelectedPlanIntent) => {
+    onboardingJourneyInProgressRef.current = false;
+    setSelectedPlanIntentForDashboard(intent);
+    setInitialDashboardTab(DashboardTab.Lineage);
+    setHasActiveSession(true);
+    setSearchStep(3);
+    setPreviousPlatformView('dashboard');
+    setActiveView('dashboard');
+    window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
+  };
+
+  const handleOnboardingContinueFreeToMySpace = () => {
+    onboardingJourneyInProgressRef.current = false;
+    setSelectedPlanIntentForDashboard(null);
+    setInitialDashboardTab(DashboardTab.Home);
+    setHasActiveSession(true);
+    setSearchStep(3);
+    setPreviousPlatformView('dashboard');
+    setActiveView('dashboard');
+    window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
   };
 
   // Finalize Google signup once all required & lineage fields are confirmed
@@ -3589,6 +3900,11 @@ export function App() {
           isSearching={isSearching}
           searchStep={searchStep}
           onOpenLogin={() => setLoginModalOpen(true)}
+          onStartJourney={() => {
+            onboardingJourneyInProgressRef.current = false;
+            setActiveView('onboarding');
+            window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
+          }}
           isAuthenticated={hasActiveSession}
           onOpenDashboardForPlan={(intent) => {
             if (intent) {
@@ -3599,6 +3915,24 @@ export function App() {
             window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
           }}
           silentGeo={silentGeo}
+        />
+      ) : activeView === 'onboarding' ? (
+        <OnboardingJourneyFlow
+          form={form}
+          onChangeForm={setForm}
+          onBackToLanding={() => {
+            onboardingJourneyInProgressRef.current = false;
+            setActiveView('landing');
+            window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
+          }}
+          onOpenLogin={() => {
+            onboardingJourneyInProgressRef.current = false;
+            setLoginModalOpen(true);
+          }}
+          onExecuteRound1Signup={handleOnboardingRound1Signup}
+          onGoogleRound1Signup={handleOnboardingGoogleRound1Signup}
+          onSelectPaidPlan={handleOnboardingSelectPaidPlan}
+          onContinueFreeToMySpace={handleOnboardingContinueFreeToMySpace}
         />
       ) : activeView === 'searching' ? (
         <SearchProgressScreen

@@ -36,6 +36,7 @@ import {
   canonicalCustomerEmailUid,
   changeCustomerAccountPassword,
   createCharterRequestInFirebase,
+  createSilentInternalResearchTicket,
   CustomerCommunityPostData,
   CustomerSiteSettingsData,
   deleteUserAccountFromFirebase,
@@ -49,6 +50,8 @@ import {
   hydrateLineageResultFromSnapshot,
   LegalAuditTrailEntry,
   readCustomerDashboardWorkspaceFromLocal,
+  readSyncedTreePeopleList,
+  readUserFamilyTreeFromLocal,
   recordLegalAuditTrailInFirebase,
   saveCustomerDashboardWorkspace,
   syncClientLineageTicketToFirebase,
@@ -81,18 +84,27 @@ import {
   LineageConnectionDecisionStatus,
   LineageSearchResult,
   NotificationItem,
+  RegistrationFormState,
+  Round2NarrowingAnswers,
   SilentGeoMetadata,
+  SilentInternalResearchTicketDossier,
+  SilentInternalTicketCaseType,
   VerifiedAddonSourceItem,
 } from '../types/juthori';
 import { ORIGIN_COUNTRY_OPTIONS } from '../data/arabCountries';
 import {
   AL_MUQIT_8_CAPSULES,
   buildResolvedLineageFromDisambiguationOption,
+  classifyRound1Outcome,
   getDashboardCapabilities,
   searchJuthoriLineage,
 } from '../utils/lineageEngine';
 import { PendingResearchTicketDraft } from '../utils/handoffStorage';
 import { LineageSpineColumn } from './LineageSpineColumn';
+import {
+  PostUpgradeNarrativeFlow,
+  PostUpgradeNarrativeMode,
+} from './PostUpgradeNarrativeFlow';
 import { PremiumTabViews } from './PremiumTabViews';
 import { WalletView } from './WalletView';
 import { JuthoriLogo } from './JuthoriLogo';
@@ -170,7 +182,7 @@ const DASHBOARD_TABS: Array<{
   premium: boolean;
   icon: React.ComponentType<{ className?: string; 'aria-hidden'?: boolean }>;
 }> = [
-  { id: DashboardTab.Home, label: 'الرئيسية', premium: false, icon: JUTHORI_SERVICE_ICONS.home },
+  { id: DashboardTab.Home, label: 'مساحتي', premium: false, icon: JUTHORI_SERVICE_ICONS.home },
   {
     id: DashboardTab.Lineage,
     label: 'عمود نسبي',
@@ -455,6 +467,10 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({
     signedAt: string;
   } | null>(null);
   const [lockedTabPromptName, setLockedTabPromptName] = useState<string | null>(null);
+  const [activePostUpgradeFlow, setActivePostUpgradeFlow] =
+    useState<PostUpgradeNarrativeMode | null>(null);
+  const [showLineageConfirmedToast, setShowLineageConfirmedToast] =
+    useState<boolean>(false);
   const [activeUtilityDrawer, setActiveUtilityDrawer] = useState<
     'profile' | 'settings' | 'cart' | 'notifications' | 'activity' | 'help' | null
   >(null);
@@ -911,9 +927,39 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({
                 Boolean(
                   savedSnap.confidenceLabel?.includes('معتمد من مدير البحوث')
                 ) || profile.lineageResearchStatus === 'verified_connected';
+              const preparedHydrated: LineageSearchResult =
+                isManagerApproved &&
+                hydratedFromProfile.lineageConfirmationStatus !==
+                  'confirmed_by_user'
+                  ? {
+                      ...hydratedFromProfile,
+                      lineageConfirmationStatus: 'pending',
+                      round1Outcome: 'verified_match',
+                    }
+                  : hydratedFromProfile;
               setVerifiedResultOverride((curr) =>
-                isManagerApproved ? hydratedFromProfile : curr || hydratedFromProfile
+                isManagerApproved ? preparedHydrated : curr || preparedHydrated
               );
+              if (
+                isManagerApproved &&
+                preparedHydrated.lineageConfirmationStatus === 'pending'
+              ) {
+                setNotifications((prev) => {
+                  if (prev.some((n) => n.id === 'notif-manager-verified-match')) {
+                    return prev;
+                  }
+                  return [
+                    {
+                      id: 'notif-manager-verified-match',
+                      title: 'تم التوصل إلى اتصال نسبي موثّق لعائلتك ✦',
+                      body: `أصبح اتصال عائلة «${preparedHydrated.familyName}» جاهزًا للاستعراض والتأكيد في «عمود نسبي».`,
+                      timestamp: 'الآن',
+                      unread: true,
+                    },
+                    ...prev,
+                  ];
+                });
+              }
             }
           }
         }
@@ -1129,24 +1175,335 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({
 
   const [notifications, setNotifications] = useState<NotificationItem[]>([
     {
-      id: 'notif-1',
-      title: 'تم رصد عقدة مطابقة لعائلتك',
-      body: `وجدنا ارتباطاً موثقاً لـ ${result.familyName}. افتح الجذر بـ $5 أو رقِّ لبريميوم لفتح العمود الكامل.`,
+      id: 'notif-welcome',
+      title: 'أهلاً بك في مساحتي',
+      body: `مساحة عائلة «${result.familyName || 'عائلتك'}» جاهزة لحفظ شجرة العائلة والصور والذكريات، واستكشاف عمود نسبك الموثّق.`,
       timestamp: 'الآن',
-      unread: true,
-      actionType: 'unlock_5',
-    },
-    {
-      id: 'notif-2',
-      title: 'مزايا الاشتراك السنوي (بريميوم)',
-      body: 'ارفع الأقفال الحمراء عن المحطات المرمّزة في شجرة آدم وفعّل شجرتي وخزانتي وموقعي ومجتمعي.',
-      timestamp: 'منذ دقيقتين',
-      unread: true,
-      actionType: 'upgrade_vip',
+      unread: false,
     },
   ]);
 
   const caps = getDashboardCapabilities(stateMode, accountType);
+
+  const buildBaseRegistrationForm = (): RegistrationFormState => ({
+    firstName: editFirstName || activeResult.clientName || '',
+    fatherName:
+      editFatherName ||
+      (activeResult.fatherName && activeResult.fatherName !== '—'
+        ? activeResult.fatherName
+        : ''),
+    grandfatherName:
+      editGrandfatherName ||
+      (activeResult.grandfatherName && activeResult.grandfatherName !== '—'
+        ? activeResult.grandfatherName
+        : ''),
+    familyName: editFamilyName || activeResult.familyName || '',
+    originCountry: editOriginCountry || activeResult.originCountry || '',
+    originRegion: editOriginRegion || activeResult.originRegion || '',
+    tribeName:
+      activeResult.round1Snapshot?.tribeName ||
+      activeResult.rootTribeName ||
+      '',
+    branchName:
+      activeResult.round1Snapshot?.branchName ||
+      activeResult.rootBranchName ||
+      '',
+    accountType,
+    email: userEmail || '',
+    password: '',
+    agreedToTerms: true,
+  });
+
+  const buildSilentInternalDossier = (
+    caseType: SilentInternalTicketCaseType,
+    targetResult: LineageSearchResult,
+    extra?: {
+      round2Answers?: Round2NarrowingAnswers;
+      testedCriteria?: string[];
+    }
+  ): SilentInternalResearchTicketDossier => {
+    const activeUid =
+      userId ||
+      auth.currentUser?.uid ||
+      resolvedCustomerUid ||
+      canonicalCustomerEmailUid(userEmail);
+
+    const caseOriginLabelAr =
+      caseType === 'A_DISPUTED'
+        ? 'اعتراض المستخدم على الاتصال المقترح (A - Disputed)'
+        : caseType === 'B_UNRESOLVED'
+        ? 'لم يُحسم بعد أسئلة تضييق النطاق (B - Unresolved)'
+        : 'لم يُثبت اتصال موثوق في الجولة الأولى (C - No Reliable Match)';
+
+    const firstNm = editFirstName || targetResult.clientName || '';
+    const fatherNm =
+      editFatherName ||
+      (targetResult.fatherName && targetResult.fatherName !== '—'
+        ? targetResult.fatherName
+        : '');
+    const grandNm =
+      editGrandfatherName ||
+      (targetResult.grandfatherName && targetResult.grandfatherName !== '—'
+        ? targetResult.grandfatherName
+        : '');
+    const familyNm = editFamilyName || targetResult.familyName || '';
+    const fullNameStr =
+      [firstNm, fatherNm, grandNm, familyNm].filter(Boolean).join(' ') ||
+      familyNm;
+
+    // Collect user tree members from local synced tree list + raw family tree cache
+    const treeNamesSet = new Set<string>();
+    try {
+      const syncedPeople = readSyncedTreePeopleList(activeUid, {
+        clientName: firstNm,
+        fatherName: fatherNm,
+        grandfatherName: grandNm,
+        familyName: familyNm,
+        rootBranchName: targetResult.rootBranchName,
+        rootTribeName: targetResult.rootTribeName,
+      });
+      syncedPeople.forEach((p) => {
+        if (p.fullName && !p.isCertifiedReference) {
+          treeNamesSet.add(p.fullName.trim());
+        }
+      });
+      const rawTree = readUserFamilyTreeFromLocal<{
+        firstName?: string;
+        fullName?: string;
+        name?: string;
+      }>(activeUid, userEmail, familyNm);
+      if (Array.isArray(rawTree)) {
+        rawTree.forEach((n) => {
+          const nm = (n?.fullName || n?.name || n?.firstName || '').trim();
+          if (nm) treeNamesSet.add(nm);
+        });
+      }
+    } catch {
+      // Non-blocking tree summary read
+    }
+    const sampleNames = Array.from(treeNamesSet).slice(0, 12);
+    const directLineNames = [firstNm, fatherNm, grandNm, familyNm].filter(
+      Boolean
+    );
+
+    const candidateRootsAndHits: SilentInternalResearchTicketDossier['candidateRootsAndHits'] =
+      [];
+    if (
+      targetResult.rootBranchName &&
+      !targetResult.rootBranchName.includes('غير مفهرس') &&
+      !targetResult.rootBranchName.includes('تحتاج إلى توثيق')
+    ) {
+      candidateRootsAndHits.push({
+        rootTribe: targetResult.rootTribeName || undefined,
+        rootBranch: targetResult.rootBranchName || undefined,
+        geographicScope:
+          targetResult.originRegion || targetResult.originCountry || undefined,
+        sourcesCount: targetResult.verified_sources?.length || 1,
+        citation: targetResult.verifiedSourceCitation || undefined,
+      });
+    }
+    (targetResult.disambiguationOptions || []).forEach((opt) => {
+      candidateRootsAndHits.push({
+        rootTribe: opt.originTribeLabel || undefined,
+        rootBranch: opt.title || undefined,
+        geographicScope: opt.geographicScope || undefined,
+        sourcesCount: opt.sourcesCount,
+      });
+    });
+    (targetResult.corroborating_alpha_evidence_for_researcher || [])
+      .slice(0, 5)
+      .forEach((ev) => {
+        candidateRootsAndHits.push({
+          rootBranch: ev.record_name || undefined,
+          rootTribe: ev.lineage_ancestors || undefined,
+          geographicScope: ev.locations || undefined,
+          citation: ev.source_book || undefined,
+        });
+      });
+
+    const effectiveOutcome =
+      targetResult.round1Outcome || classifyRound1Outcome(targetResult);
+
+    const summaryLabel =
+      effectiveOutcome === 'verified_match'
+        ? `تمت المطابقة المرجعية في الجولة الأولى مع (${targetResult.rootBranchName || targetResult.rootTribeName || 'سجل مرجعي'})، غير أن المستخدم اعترض على نسب الاتصال لعائلته.`
+        : effectiveOutcome === 'potential_match'
+        ? `وُجدت مؤشرات جزئية أو احتمالات متداخلة لعائلة «${familyNm}» في نطاق (${targetResult.originRegion || targetResult.originCountry || 'غير محدد'}) وتحتاج إلى تحقق بشري.`
+        : `لم تتوفر مطابقة مرجعية حاسمة لعائلة «${familyNm}» في الفهارس الآلية ضمن الموطن (${targetResult.originRegion || targetResult.originCountry || 'غير محدد'}).`;
+
+    const defaultCriteria: string[] = [`اسم العائلة: ${familyNm}`];
+    if (targetResult.originRegion || editOriginRegion) {
+      defaultCriteria.push(
+        `الموطن الأصلي: ${targetResult.originRegion || editOriginRegion}`
+      );
+    }
+    if (targetResult.originCountry || editOriginCountry) {
+      defaultCriteria.push(
+        `الدولة: ${targetResult.originCountry || editOriginCountry}`
+      );
+    }
+    if (targetResult.confidenceLabel) {
+      defaultCriteria.push(`تصنيف المطابقة: ${targetResult.confidenceLabel}`);
+    }
+
+    return {
+      caseOriginType: caseType,
+      caseOriginLabelAr,
+      createdAt: new Date().toISOString(),
+      originalUserData: {
+        fullName: fullNameStr,
+        firstName: firstNm,
+        fatherName: fatherNm || undefined,
+        grandfatherName: grandNm || undefined,
+        familyName: familyNm,
+        email: userEmail || '',
+        phone: editPhone || undefined,
+        originCountry: editOriginCountry || targetResult.originCountry || undefined,
+        originRegion: editOriginRegion || targetResult.originRegion || undefined,
+        tribeName: targetResult.round1Snapshot?.tribeName || undefined,
+        branchName: targetResult.round1Snapshot?.branchName || undefined,
+      },
+      round2Answers: extra?.round2Answers || targetResult.round2Answers,
+      round1Summary: {
+        outcome: effectiveOutcome,
+        evaluatedAt: targetResult.round1Snapshot?.evaluatedAt,
+        candidateRootTribe:
+          targetResult.round1Snapshot?.candidateRootTribe ||
+          targetResult.rootTribeName ||
+          undefined,
+        candidateRootBranch:
+          targetResult.round1Snapshot?.candidateRootBranch ||
+          targetResult.rootBranchName ||
+          undefined,
+        sourcesCount:
+          targetResult.round1Snapshot?.sourcesCount ??
+          targetResult.verified_sources?.length ??
+          0,
+        requiresDisambiguation: targetResult.requiresBlindDisambiguation,
+        summaryLabel,
+      },
+      testedMatchingCriteria:
+        extra?.testedCriteria && extra.testedCriteria.length > 0
+          ? extra.testedCriteria
+          : defaultCriteria,
+      userTreeSummary: {
+        totalNodes: sampleNames.length,
+        directLineNames,
+        sampleNames,
+      },
+      candidateRootsAndHits: candidateRootsAndHits.slice(0, 8),
+      disputedCandidateLabel:
+        caseType === 'A_DISPUTED'
+          ? [targetResult.rootBranchName, targetResult.rootTribeName]
+              .filter(Boolean)
+              .join(' ← ') || undefined
+          : undefined,
+    };
+  };
+
+  const triggerSilentInternalTicket = async (
+    caseType: SilentInternalTicketCaseType,
+    params: {
+      result: LineageSearchResult;
+      round2Answers?: Round2NarrowingAnswers;
+      testedCriteria: string[];
+    }
+  ) => {
+    const activeUid =
+      userId ||
+      auth.currentUser?.uid ||
+      resolvedCustomerUid ||
+      canonicalCustomerEmailUid(userEmail);
+
+    const stampedResult: LineageSearchResult = {
+      ...params.result,
+      round2Answers: params.round2Answers || params.result.round2Answers,
+      silentReviewRequestedAt: new Date().toISOString(),
+      lineageConfirmationStatus:
+        caseType === 'A_DISPUTED'
+          ? 'disputed_by_user'
+          : params.result.lineageConfirmationStatus,
+    };
+
+    setVerifiedResultOverride(stampedResult);
+    onUpdateLineageResult?.(stampedResult);
+
+    const snap = buildVerifiedLineageSnapshot(stampedResult);
+    updateUserProfile(activeUid, {
+      verifiedLineageSnapshot: snap,
+      lineageSnapshot: snap,
+      round2Answers: stampedResult.round2Answers,
+      silentReviewRequestedAt: stampedResult.silentReviewRequestedAt,
+      lineageConfirmationStatus: stampedResult.lineageConfirmationStatus,
+    }).catch(() => {});
+
+    const dossier = buildSilentInternalDossier(caseType, stampedResult, {
+      round2Answers: params.round2Answers,
+      testedCriteria: params.testedCriteria,
+    });
+
+    await createSilentInternalResearchTicket({
+      userId: activeUid,
+      userEmail,
+      dossier,
+      result: stampedResult,
+    }).catch(() => {});
+  };
+
+  const handleConfirmVerifiedConnection = () => {
+    const activeUid =
+      userId ||
+      auth.currentUser?.uid ||
+      resolvedCustomerUid ||
+      canonicalCustomerEmailUid(userEmail);
+
+    const confirmedResult: LineageSearchResult = {
+      ...activeResult,
+      lineageConfirmationStatus: 'confirmed_by_user',
+      round1Outcome: 'verified_match',
+    };
+
+    setVerifiedResultOverride(confirmedResult);
+    onUpdateLineageResult?.(confirmedResult);
+
+    const snap = buildVerifiedLineageSnapshot(confirmedResult);
+    updateUserProfile(activeUid, {
+      lineageConfirmationStatus: 'confirmed_by_user',
+      verifiedLineageSnapshot: snap,
+      lineageSnapshot: snap,
+    }).catch(() => {});
+
+    appendActivity(
+      'تأكيد الاتصال النسبي',
+      `تم تأكيد اتصال عائلة «${confirmedResult.familyName}» بعمود نسبها الموثّق`
+    );
+
+    setShowLineageConfirmedToast(true);
+    window.setTimeout(() => {
+      setActiveTab(DashboardTab.Home);
+      window.setTimeout(() => {
+        setShowLineageConfirmedToast(false);
+      }, 2600);
+    }, 1050);
+  };
+
+  const handleDisputeVerifiedConnection = () => {
+    const disputedResult: LineageSearchResult = {
+      ...activeResult,
+      lineageConfirmationStatus: 'disputed_by_user',
+    };
+    const disputedCriteria = [
+      `اسم العائلة: ${activeResult.familyName}`,
+      `الاتصال المعترض عليه: ${[activeResult.rootBranchName, activeResult.rootTribeName]
+        .filter(Boolean)
+        .join(' ← ')}`,
+    ];
+    void triggerSilentInternalTicket('A_DISPUTED', {
+      result: disputedResult,
+      testedCriteria: disputedCriteria,
+    });
+    setActivePostUpgradeFlow('scenario_a_disputed');
+  };
 
   const appendActivity = (action: string, detail: string) => {
     const stamp = new Date().toLocaleString('ar-SA', {
@@ -2098,15 +2455,22 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({
     setActiveCheckoutOrder(null);
     setActiveUtilityDrawer(null);
 
+    const isPlanUpgradeOrder =
+      order.type === 'upgrade_vip_60' ||
+      order.type === 'upgrade_premium' ||
+      order.type === 'upgrade_basic' ||
+      order.type === 'unlock_root_5';
+
     const pendingPrompt = pendingUpgradePromptRef.current;
-    if (
-      (order.type === 'upgrade_vip_60' ||
-        order.type === 'upgrade_premium' ||
-        order.type === 'upgrade_basic') &&
-      pendingPrompt
-    ) {
+    const isNonLineageFeatureUpgrade =
+      Boolean(pendingPrompt) &&
+      pendingPrompt?.feature !== 'lineage_connection';
+
+    if (isPlanUpgradeOrder && pendingPrompt && isNonLineageFeatureUpgrade) {
       const upgradedPlan =
-        order.type === 'upgrade_basic' ? 'basic' : 'premium';
+        order.type === 'upgrade_basic' || order.type === 'unlock_root_5'
+          ? 'basic'
+          : 'premium';
       const reqPlan = getRequiredPlanForFeature(pendingPrompt.feature);
       const needsCharter =
         pendingPrompt.feature === 'site_publish' ||
@@ -2130,6 +2494,38 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({
         // Stay on current tab and advance seamlessly to Step 2 (Registrar Charter Signature)
         setActiveUpgradePrompt(pendingPrompt);
       }
+      return;
+    }
+
+    if (isPlanUpgradeOrder) {
+      pendingUpgradePromptRef.current = null;
+      setActiveUpgradePrompt(null);
+
+      const postUpgradeOutcome =
+        activeResult.round1Outcome || classifyRound1Outcome(activeResult);
+
+      if (postUpgradeOutcome === 'verified_match') {
+        if (activeResult.lineageConfirmationStatus !== 'confirmed_by_user') {
+          const pendingConfirmResult: LineageSearchResult = {
+            ...activeResult,
+            round1Outcome: 'verified_match',
+            lineageConfirmationStatus: 'pending',
+          };
+          setVerifiedResultOverride(pendingConfirmResult);
+          onUpdateLineageResult?.(pendingConfirmResult);
+        }
+        setActivePostUpgradeFlow(null);
+        setActiveTab(DashboardTab.Lineage);
+        return;
+      }
+
+      if (postUpgradeOutcome === 'potential_match') {
+        setActivePostUpgradeFlow('scenario_b_round2');
+        return;
+      }
+
+      // Scenario C: No Reliable Match -> direct honest review screen + silent internal ticket
+      setActivePostUpgradeFlow('scenario_c_review');
       return;
     }
 
@@ -4249,6 +4645,15 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({
             freeLeadRadarSignal={freeLeadRadarSignal}
             lineageResearchStatus={lineageResearchStatus}
             lineageResearchStatusNote={lineageResearchStatusNote}
+            onConfirmVerifiedConnection={handleConfirmVerifiedConnection}
+            onDisputeVerifiedConnection={handleDisputeVerifiedConnection}
+            onOpenMySpaceTab={() => {
+              setActiveUtilityDrawer(null);
+              setActiveTab(DashboardTab.Home);
+            }}
+            onOpenRound2Narrowing={() => {
+              setActivePostUpgradeFlow('scenario_b_round2');
+            }}
           />
         ) : activeTab === DashboardTab.MyExplorer ? (
           <KashafiHubView
@@ -4274,9 +4679,25 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({
             onWalletBalanceUpdated={(nextBal) => setWalletBalance(nextBal)}
             onLogActivity={appendActivity}
             onAdoptResolvedLineage={(enriched) => {
-              setVerifiedResultOverride(enriched);
-              onUpdateLineageResult?.(enriched);
+              const readyForConfirmation: LineageSearchResult = {
+                ...enriched,
+                round1Outcome: 'verified_match',
+                lineageConfirmationStatus: 'pending',
+              };
+              setVerifiedResultOverride(readyForConfirmation);
+              onUpdateLineageResult?.(readyForConfirmation);
               setHasResearcherReplyWaiting(false);
+              setNotifications((prev) => [
+                {
+                  id: `notif-resolved-${Date.now()}`,
+                  title: 'تم التوصل إلى اتصال نسبي موثّق لعائلتك ✦',
+                  body: `افتح «عمود نسبي» الآن لاستعراض وتأكيد اتصال عائلة «${readyForConfirmation.familyName}».`,
+                  timestamp: 'الآن',
+                  unread: true,
+                },
+                ...prev,
+              ]);
+              setActiveTab(DashboardTab.Lineage);
             }}
             onTicketsStatusChange={({
               hasAnyTicket,
@@ -4300,9 +4721,25 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({
             onRequestUpgradeVip={handleUpgradeAnnualVip}
             onLogActivity={appendActivity}
             onAdoptResolvedLineage={(enriched) => {
-              setVerifiedResultOverride(enriched);
-              onUpdateLineageResult?.(enriched);
+              const readyForConfirmation: LineageSearchResult = {
+                ...enriched,
+                round1Outcome: 'verified_match',
+                lineageConfirmationStatus: 'pending',
+              };
+              setVerifiedResultOverride(readyForConfirmation);
+              onUpdateLineageResult?.(readyForConfirmation);
               setHasResearcherReplyWaiting(false);
+              setNotifications((prev) => [
+                {
+                  id: `notif-resolved-${Date.now()}`,
+                  title: 'تم التوصل إلى اتصال نسبي موثّق لعائلتك ✦',
+                  body: `افتح «عمود نسبي» الآن لاستعراض وتأكيد اتصال عائلة «${readyForConfirmation.familyName}».`,
+                  timestamp: 'الآن',
+                  unread: true,
+                },
+                ...prev,
+              ]);
+              setActiveTab(DashboardTab.Lineage);
             }}
           />
         ) : (
@@ -4669,6 +5106,62 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({
           setShowCharterModal(true);
         }}
       />
+
+      {/* POST-UPGRADE NARRATIVE FLOW (Scenario B Round 2 / Scenario C Review / Scenario A Disputed) */}
+      {activePostUpgradeFlow && (
+        <PostUpgradeNarrativeFlow
+          mode={activePostUpgradeFlow}
+          baseForm={buildBaseRegistrationForm()}
+          result={activeResult}
+          geo={{
+            ip_country: silentGeo?.ip_country || editOriginCountry || '',
+            ip_city: silentGeo?.ip_city || editOriginRegion || '',
+          }}
+          onRound2VerifiedMatch={(nextResult) => {
+            const activeUid =
+              userId ||
+              auth.currentUser?.uid ||
+              resolvedCustomerUid ||
+              canonicalCustomerEmailUid(userEmail);
+            const verifiedNext: LineageSearchResult = {
+              ...nextResult,
+              round1Outcome: 'verified_match',
+              lineageConfirmationStatus: 'pending',
+            };
+            setVerifiedResultOverride(verifiedNext);
+            onUpdateLineageResult?.(verifiedNext);
+            const snap = buildVerifiedLineageSnapshot(verifiedNext);
+            updateUserProfile(activeUid, {
+              verifiedLineageSnapshot: snap,
+              lineageSnapshot: snap,
+              round2Answers: verifiedNext.round2Answers,
+              lineageConfirmationStatus: 'pending',
+            }).catch(() => {});
+            setActivePostUpgradeFlow(null);
+            setActiveTab(DashboardTab.Lineage);
+          }}
+          onTriggerSilentTicket={triggerSilentInternalTicket}
+          onContinueToMySpace={() => {
+            setActivePostUpgradeFlow(null);
+            setActiveTab(DashboardTab.Home);
+          }}
+        />
+      )}
+
+      {/* BRIEF JOYFUL CONFIRMATION TOAST AFTER «✓ هذا هو اتصالي» */}
+      {showLineageConfirmedToast && (
+        <div
+          data-testid="lineage-confirmed-global-toast"
+          className="fixed bottom-6 left-1/2 -translate-x-1/2 z-[130] rounded-2xl bg-[#FAF7F2] border border-[#D97757] shadow-[0_12px_32px_-10px_rgba(31,31,28,0.22)] px-5 py-3.5 flex items-center gap-3"
+        >
+          <div className="w-8 h-8 rounded-xl bg-[#D97757] text-[#F5F1E8] flex items-center justify-center shrink-0">
+            <CheckCircle2 className="w-4 h-4" />
+          </div>
+          <span className="text-sm font-display font-extrabold text-[#1F1F1C]">
+            تم تأكيد اتصالك النسبي.
+          </span>
+        </div>
+      )}
     </div>
   );
 };

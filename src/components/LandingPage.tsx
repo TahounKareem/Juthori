@@ -1,27 +1,32 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
+  ArrowDown,
   ArrowRight,
+  BookOpenCheck,
+  CheckCircle2,
   ChevronDown,
   ChevronUp,
-  Database,
   Languages,
+  Loader2,
+  Lock,
+  Mail,
   Menu,
   ShieldCheck,
-  Lock,
-  CheckCircle2,
-  Send,
-  X,
-  Mail,
-  Loader2,
   Sparkles,
+  Sprout,
+  X,
 } from 'lucide-react';
-import { JUTHORI_SERVICE_ICONS } from '../config/serviceIcons';
 import { JuthoriLogo } from './JuthoriLogo';
 import { ResilientImage } from './ResilientImage';
+import {
+  HeritageArchitecturalWatermark,
+  HeritageRootsRingsWatermark,
+  JourneyStepVignette,
+  MuseumCornerFlourishes,
+} from './LandingEditorialArt';
 import { KnowledgeCenterView } from './KnowledgeCenterView';
 import { SupportAndHelpCenterView } from './SupportAndHelpCenterView';
-import { SubscriptionPricingSection } from './SubscriptionPricingSection';
 import {
   LegalDocumentType,
   TermsAndPrivacyModal,
@@ -39,12 +44,10 @@ import {
 import {
   BillingCycle,
   SUBSCRIPTION_PLANS,
-  SubscriptionPlanId,
   formatPlanPriceUsd,
   getPlanPriceUsd,
 } from '../config/subscriptionPlans';
 import {
-  createSupportTicketInFirebase,
   fetchKnowledgeArticlesFromFirebase,
   KnowledgeArticleRecord,
 } from '../services/firestoreService';
@@ -71,6 +74,7 @@ interface LandingPageProps {
   isSearching: boolean;
   searchStep: 1 | 2 | 3;
   onOpenLogin: () => void;
+  onStartJourney?: () => void;
   isAuthenticated?: boolean;
   onOpenDashboardForPlan?: (intent: SelectedPlanIntent | null) => void;
   silentGeo: SilentGeoMetadata;
@@ -78,15 +82,13 @@ interface LandingPageProps {
 
 type PublicPageId =
   | 'home'
-  | 'what-is-juthori'
-  | 'pricing-plans'
+  | 'how-juthori-works'
   | 'knowledge-center'
   | 'support-center';
 
 const PUBLIC_NAV_ITEMS: Array<{ id: PublicPageId; label: string }> = [
   { id: 'home', label: 'الرئيسية' },
-  { id: 'what-is-juthori', label: 'ما هو جذوري' },
-  { id: 'pricing-plans', label: 'الباقات والأسعار' },
+  { id: 'how-juthori-works', label: 'كيف تعمل جذوري' },
   { id: 'knowledge-center', label: 'المركز المعرفي' },
   { id: 'support-center', label: 'التواصل والدعم' },
 ];
@@ -105,92 +107,61 @@ const SITE_LANGUAGE_OPTIONS: Array<{
   { code: 'fa', label: 'الفارسية', enabled: false },
 ];
 
-const HERO_BULLET_POINTS = [
-  'ابنِ شجرة عائلتك التفاعلية',
-  'احفظ صور ووثائق الأجداد في خزانتك الآمنة',
-  'استكشف ربط الجذور وعمود النسب الموثّق وأطلق موقع ديوان عائلتك المستقل',
-];
-
-const CORE_STRENGTHS = [
+const JOURNEY_STEPS = [
   {
     number: '01',
-    title: 'ابدأ مجاناً بلا قيود',
-    description: `أنشئ حسابك المجاني فوراً ($0 دائماً) وابدأ في بناء شجرتك حتى ${SUBSCRIPTION_PLANS.free.limits.maxTreeNodes} فرد وحفظ ${SUBSCRIPTION_PLANS.free.limits.maxVaultItems} مقتنىً دون الحاجة لبطاقة بنكية.`,
-    icon: JUTHORI_SERVICE_ICONS.tree,
+    title: 'ابدأ بما تعرفه',
+    description: 'ابنِ مشجرتك.',
   },
   {
     number: '02',
-    title: 'قاعدة بيانات نسبية مهيكلة',
-    description:
-      'أكثر من 2.27 مليون عقدة نسب ومصدر تاريخي مهيكل تغطي 22 دولة عربية والمهجر لربط عائلتك بجذورها الموثقة.',
-    icon: Database,
+    title: 'دع جذوري تبحث عما لا تعرفه',
+    description: 'ابحث عن اتصال موثوق بعمودك النسبي.',
   },
   {
     number: '03',
-    title: 'التوثيق المرجعي الصارم',
-    description:
-      'لا تخمينات أو روايات مرسلة؛ كل ربط نسبي واكتشاف في «كشّافي» يُسند إلى مصادره وكتبه ومخطوطاته المعتمدة.',
-    icon: ShieldCheck,
+    title: 'وحين يظهر خيط موثوق، يصبح له معنى',
+    description: 'تظهر علاقتك بالطبقات الأعلى من نسبك.',
   },
   {
     number: '04',
-    title: 'الخصوصية والسيادة العائلية',
-    description:
-      'بيانات شجرتك وخزانتك معزولة ومحمية بالكامل لحسابك، مع تحكم مطلق في من يطّلع على سجل العائلة أو موقعها.',
-    icon: Lock,
-  },
-];
-
-const PLATFORM_SERVICES_6 = [
-  {
-    number: '01',
-    title: 'عمود نسبي',
-    subtitle: 'السلسلة التاريخية الصاعدة والموثّقة',
-    description:
-      'توثيق عمود نسب العائلة وربطه بالمصادر التاريخية المعتمدة والقبيلة الأم حتى شجرة آدم للأجداد وفق منهجية تحقيق صارمة.',
-    icon: JUTHORI_SERVICE_ICONS.lineage,
-  },
-  {
-    number: '02',
-    title: 'شجرتي',
-    subtitle: 'تفرّع الأجيال والفروع التفاعلي',
-    description:
-      'استوديو مرن لتكوين شجرة عائلتك وإضافة الأجيال والفروع والأفراد، مع إمكانية التوسعة والتصدير والطباعة بجودة عالية.',
-    icon: JUTHORI_SERVICE_ICONS.tree,
-  },
-  {
-    number: '03',
-    title: 'خزانتي',
-    subtitle: 'ألبوم صور ومخطوطات ووثائق العائلة',
-    description:
-      'حفظ وتنظيم صور الأجداد والوثائق التاريخية والذكريات العائلية في خزانة إلكترونية آمنة ومصنفة حسب الأفراد والأجيال.',
-    icon: JUTHORI_SERVICE_ICONS.vault,
-  },
-  {
-    number: '04',
-    title: 'كشّافي',
-    subtitle: 'الاكتشاف والإثراء البحثي المتواصل',
-    description:
-      'استكشاف أعمق للمصادر والمراجع والوثائق التاريخية والقصص والسير المرتبطة بعائلتك وموطنها الأصلي عبر فريق التحقيق المختص.',
-    icon: JUTHORI_SERVICE_ICONS.kashafi,
+    title: 'ثم تبدأ الاكتشافات',
+    description: 'معلومات ومصادر وقصص مرتبطة بعائلتك.',
   },
   {
     number: '05',
-    title: 'موقعي',
-    subtitle: 'بوابة رقمية مستقلة ومحمية للعائلة',
+    title: 'واحفظ ما لا تريد أن يضيع',
+    description: 'في خزانة عائلتك الرقمية.',
+  },
+] as const;
+
+const TRUST_PILLARS = [
+  {
+    number: '01',
+    title: 'قاعدة بيانات نسبية موثوقة',
     description:
-      'إطلاق ديوان إلكتروني خاص بالعائلة على رابط مستقل يعرض شجرة العائلة وتاريخها ومقتنياتها بضوابط خصوصية وسيادة كاملة.',
-    icon: JUTHORI_SERVICE_ICONS.site,
+      'ما لدى جذوري من بيانات نسبية مبنية على مصادر ومعلومات متاحة',
+    icon: ShieldCheck,
   },
   {
-    number: '06',
-    title: 'مجتمعي',
-    subtitle: 'صلة الرحم والتوثيق العائلي التشاركي',
-    description:
-      'دائرة عائلية موثوقة تجمع الأقارب وأبناء العمومة لإثراء الذاكرة المشتركة وتنظيم المناسبات وتعزيز صلة الرحم عبر الأجيال.',
-    icon: JUTHORI_SERVICE_ICONS.community,
+    number: '02',
+    title: 'التوثيق المرجعي',
+    description: 'نربط المعلومات بمصادرها عندما تتوفر.',
+    icon: BookOpenCheck,
   },
-];
+  {
+    number: '03',
+    title: 'الخصوصية والسيادة العائلية',
+    description: 'بيانات عائلتك ليست مادة عامة.',
+    icon: Lock,
+  },
+  {
+    number: '04',
+    title: 'ابدأ بما لديك',
+    description: 'لا تحتاج أن تعرف كل شيء حتى تبدأ.',
+    icon: Sprout,
+  },
+] as const;
 
 export const LandingPage: React.FC<LandingPageProps> = ({
   form,
@@ -202,11 +173,14 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   onGoogleFreeSignup,
   isSearching,
   onOpenLogin,
+  onStartJourney,
   isAuthenticated = false,
   onOpenDashboardForPlan,
 }) => {
-  const [activePublicPage, setActivePublicPage] = useState<PublicPageId>('home');
-  const [showOptionalTribe, setShowOptionalTribe] = useState(false);
+  const [activePublicPage, setActivePublicPage] =
+    useState<PublicPageId>('home');
+  const [startJourneyModalOpen, setStartJourneyModalOpen] = useState(false);
+  const [showOptionalDetails, setShowOptionalDetails] = useState(false);
   const [validationErrors, setValidationErrors] = useState<
     Partial<Record<keyof RegistrationFormState | 'general', string>>
   >({});
@@ -224,15 +198,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     KnowledgeArticleRecord[]
   >([]);
 
-  // Support form state
-  const [supportName, setSupportName] = useState('');
-  const [supportEmail, setSupportEmail] = useState('');
-  const [supportMessage, setSupportMessage] = useState('');
-  const [supportSent, setSupportSent] = useState(false);
-  const [supportError, setSupportError] = useState('');
-
   useEffect(() => {
-    if (typeof window !== 'undefined') {
+    if (
+      typeof window !== 'undefined' &&
+      activePublicPage !== 'how-juthori-works'
+    ) {
       window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
       document.documentElement.scrollTop = 0;
       document.body.scrollTop = 0;
@@ -283,56 +253,69 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     };
   }, [languageMenuOpen]);
 
+  useEffect(() => {
+    if (!startJourneyModalOpen) return;
+    const timer = window.setTimeout(() => {
+      firstNameInputRef.current?.focus();
+    }, 120);
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !activeLegalModal) {
+        setStartJourneyModalOpen(false);
+      }
+    };
+    document.addEventListener('keydown', handleEsc);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener('keydown', handleEsc);
+    };
+  }, [startJourneyModalOpen, activeLegalModal]);
+
   const countryInfo = getCountryInfoByName(selectedPortalCountry);
 
-  const navigatePublicPage = (pageId: PublicPageId) => {
-    setActivePublicPage(pageId);
-    setMobileMenuOpen(false);
-    setLanguageMenuOpen(false);
+  const scrollToHowItWorks = () => {
     if (
-      pageId === 'knowledge-center' ||
-      pageId === 'support-center' ||
-      pageId === 'pricing-plans' ||
-      pageId === 'home'
+      activePublicPage !== 'home' &&
+      activePublicPage !== 'how-juthori-works'
     ) {
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-      return;
+      setActivePublicPage('how-juthori-works');
     }
-    setTimeout(() => {
-      const el = document.getElementById(pageId);
+    window.setTimeout(() => {
+      const el = document.getElementById('how-juthori-works');
       if (el) {
         el.scrollIntoView({ behavior: 'smooth', block: 'start' });
       }
     }, 60);
   };
 
-  const scrollToSignupCard = () => {
-    if (activePublicPage !== 'home') {
-      setActivePublicPage('home');
+  const navigatePublicPage = (pageId: PublicPageId) => {
+    setMobileMenuOpen(false);
+    setLanguageMenuOpen(false);
+    if (pageId === 'how-juthori-works') {
+      setActivePublicPage('how-juthori-works');
+      window.setTimeout(() => {
+        const el = document.getElementById('how-juthori-works');
+        if (el) {
+          el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+      }, 60);
+      return;
     }
-    setTimeout(() => {
-      const el = document.getElementById('free-signup-card');
-      if (el) {
-        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      }
-      firstNameInputRef.current?.focus();
-    }, 80);
+    setActivePublicPage(pageId);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const handleSelectPricingPlan = (
-    planId: SubscriptionPlanId,
-    billingCycle: BillingCycle
-  ) => {
-    const intent: SelectedPlanIntent | null =
-      planId === 'free' ? null : { planId, billingCycle };
-
+  const openStartJourney = (intent: SelectedPlanIntent | null = null) => {
     if (isAuthenticated && onOpenDashboardForPlan) {
       onOpenDashboardForPlan(intent);
       return;
     }
-
+    if (onStartJourney) {
+      onStartJourney();
+      return;
+    }
     setSelectedPlanIntent(intent);
-    scrollToSignupCard();
+    setValidationErrors({});
+    setStartJourneyModalOpen(true);
   };
 
   const handleFieldChange = <K extends keyof RegistrationFormState>(
@@ -355,7 +338,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     > = {};
 
     if (!form.firstName.trim()) {
-      errors.firstName = 'يرجى إدخال الاسم الأول لتأسيس بطاقتك في شجرتي.';
+      errors.firstName = 'يرجى إدخال الاسم الأول لبدء رحلة عائلتك.';
     }
     if (!form.familyName.trim()) {
       errors.familyName = 'يرجى إدخال اسم العائلة.';
@@ -369,7 +352,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     }
     if (!form.agreedToTerms) {
       errors.agreedToTerms =
-        'يرجى تأكيد الموافقة على شروط الاستخدام وسياسة الخصوصية لإتمام إنشاء الحساب.';
+        'يرجى تأكيد الموافقة على شروط الاستخدام وسياسة الخصوصية للمتابعة.';
     }
 
     if (Object.keys(errors).length > 0) {
@@ -386,6 +369,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           password: form.password,
           selectedPlanIntent,
         });
+        setStartJourneyModalOpen(false);
       } catch (err) {
         const msg = err instanceof Error ? err.message : '';
         if (msg === 'TEAM_ACCOUNT_ISOLATED') {
@@ -396,12 +380,12 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         } else if (msg === 'WRONG_PASSWORD_EXISTING') {
           setValidationErrors({
             general:
-              'هذا البريد مسجل بالفعل بكلمة مرور مختلفة. يرجى الضغط على «تسجيل الدخول» أدناه للدخول لحسابك.',
+              'هذا البريد مسجل بالفعل بكلمة مرور مختلفة. يرجى الضغط على «تسجيل الدخول» للدخول إلى حسابك.',
           });
         } else {
           setValidationErrors({
             general:
-              'تعذر إتمام إنشاء الحساب حالياً. يرجى المحاولة مجدداً أو الدخول بحساب Google.',
+              'تعذر إتمام إنشاء الحساب حالياً. يرجى المحاولة مجدداً أو المتابعة بحساب Google.',
           });
         }
       } finally {
@@ -415,6 +399,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
   const handleGoogleQuickStart = async () => {
     if (!onGoogleFreeSignup) {
+      setStartJourneyModalOpen(false);
       onOpenLogin();
       return;
     }
@@ -422,6 +407,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     setIsGoogleLoading(true);
     try {
       await onGoogleFreeSignup(selectedPlanIntent);
+      setStartJourneyModalOpen(false);
     } catch (err) {
       const msg = err instanceof Error ? err.message : '';
       if (msg === 'TEAM_ACCOUNT_ISOLATED') {
@@ -432,7 +418,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       } else if (!msg.includes('popup-closed-by-user')) {
         setValidationErrors({
           general:
-            'تعذر التسجيل عبر Google في هذه النافذة. يمكنك إنشاء حسابك المجاني بالبريد الإلكتروني أعلاه.',
+            'تعذر التسجيل عبر Google في هذه النافذة. يمكنك المتابعة بالبريد الإلكتروني أعلاه.',
         });
       }
     } finally {
@@ -440,43 +426,24 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     }
   };
 
-  const handleSupportSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!supportName.trim() || !supportEmail.trim() || !supportMessage.trim()) {
-      setSupportError('يرجى تعبئة الاسم والبريد الإلكتروني وتفاصيل الاستفسار.');
-      return;
-    }
-    setSupportError('');
-    await createSupportTicketInFirebase({
-      clientName: supportName.trim(),
-      email: supportEmail.trim(),
-      category: 'استفسار نسبي',
-      subject: supportMessage.trim(),
-    }).catch(() => {});
-    setSupportSent(true);
-    setSupportName('');
-    setSupportEmail('');
-    setSupportMessage('');
-  };
-
   return (
     <div
       dir="rtl"
       className="min-h-screen bg-[#F5F1E8] text-[#1F1F1C] flex flex-col justify-between overflow-x-hidden"
     >
-      {/* A. Top Navigation Bar (Warm Heritage Ivory · Clean 3-Zone Contract) */}
+      {/* Top Navigation Bar (Warm Heritage Ivory · Clean 3-Zone Contract) */}
       <header className="sticky top-0 z-40 bg-[#F5F1E8]/95 backdrop-blur-xs border-b border-[#D8C7B2]">
-        <div className="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 h-16 sm:h-20 flex items-center justify-between gap-4 sm:gap-6">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 sm:h-20 flex items-center justify-between gap-4 sm:gap-8">
           {/* Zone 1: Brand Wordmark */}
           <JuthoriLogo
             size="md"
             onClick={() => navigatePublicPage('home')}
           />
 
-          {/* Zone 2: 5 Clean Single-Line Nav Links */}
+          {/* Zone 2: Clean Single-Line Nav Links */}
           <nav
             aria-label="التنقل الرئيسي"
-            className="hidden lg:flex items-center gap-5 text-sm font-display font-bold"
+            className="hidden lg:flex items-center gap-6 text-sm font-display font-bold"
           >
             {PUBLIC_NAV_ITEMS.map((item) => {
               const isActive = activePublicPage === item.id;
@@ -512,7 +479,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   onSelectPortalCountry(nextCountry);
                   handleFieldChange('originCountry', nextCountry);
                 }}
-                className="appearance-none rounded-xl bg-[#E8DED2] border border-[#D8C7B2] pr-2.5 sm:pr-3.5 pl-7 sm:pl-8 py-1.5 sm:py-2 text-xs sm:text-sm font-semibold text-[#1F1F1C] max-w-[135px] sm:max-w-[190px] truncate focus:outline-none focus:border-[#D97757] cursor-pointer"
+                className="appearance-none rounded-xl bg-[#E8DED2] border border-[#D8C7B2] pr-2.5 sm:pr-3.5 pl-7 sm:pl-8 py-1.5 sm:py-2 text-xs sm:text-sm font-semibold text-[#1F1F1C] max-w-[135px] sm:max-w-[185px] truncate focus:outline-none focus:border-[#D97757] cursor-pointer"
               >
                 {PORTAL_COUNTRY_SWITCHER_OPTIONS.map((country) => (
                   <option key={country.code} value={country.name}>
@@ -641,7 +608,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 <div className="space-y-4">
                   <div className="pb-3 border-b border-[#D8C7B2] flex items-center justify-between">
                     <span className="text-xs font-display font-bold text-[#D97757]">
-                      تصفح بوابة جذوري
+                      تصفح جذوري
                     </span>
                     <button
                       type="button"
@@ -678,7 +645,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                       htmlFor="mobile-country-switcher"
                       className="block text-xs font-bold text-[#1F1F1C]/80"
                     >
-                      تخصيص الدولة والشعار المحلي:
+                      اختر الدولة:
                     </label>
                     <select
                       id="mobile-country-switcher"
@@ -698,14 +665,24 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   </div>
                 </div>
 
-                <div className="pt-4 border-t border-[#D8C7B2]">
+                <div className="pt-4 border-t border-[#D8C7B2] space-y-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileMenuOpen(false);
+                      openStartJourney(null);
+                    }}
+                    className="w-full min-h-[44px] py-3 px-4 rounded-xl bg-[#D97757] hover:bg-[#C46546] text-[#F5F1E8] text-sm font-display font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                  >
+                    <span>ابدأ مجانًا</span>
+                  </button>
                   <button
                     type="button"
                     onClick={() => {
                       setMobileMenuOpen(false);
                       onOpenLogin();
                     }}
-                    className="w-full min-h-[44px] py-3 px-4 rounded-xl bg-[#D97757] hover:bg-[#C46546] text-[#F5F1E8] text-sm font-display font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                    className="w-full min-h-[44px] py-3 px-4 rounded-xl bg-[#E8DED2] hover:bg-[#D8C7B2]/70 border border-[#D8C7B2] text-[#1F1F1C] text-sm font-display font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer"
                   >
                     <span>تسجيل الدخول</span>
                   </button>
@@ -720,7 +697,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         {activePublicPage === 'knowledge-center' ? (
           <section
             id="knowledge-center"
-            className="py-10 sm:py-14 max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8"
+            className="py-10 sm:py-14 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8"
           >
             <KnowledgeCenterView
               articles={publishedArticles}
@@ -730,7 +707,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         ) : activePublicPage === 'support-center' ? (
           <section
             id="support-center-page"
-            className="py-8 sm:py-12 max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8"
+            className="py-8 sm:py-12 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8"
           >
             <SupportAndHelpCenterView
               onBackHome={() => navigatePublicPage('home')}
@@ -739,62 +716,25 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               }
             />
           </section>
-        ) : activePublicPage === 'pricing-plans' ? (
-          <section
-            id="pricing-plans-page"
-            className="py-10 sm:py-14 max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 space-y-8"
-          >
-            <div className="flex flex-wrap items-center justify-between gap-3 pb-5 border-b border-[#D8C7B2]">
-              <button
-                type="button"
-                onClick={() => navigatePublicPage('home')}
-                className="inline-flex items-center gap-2 text-xs sm:text-sm font-display font-bold text-[#1F1F1C]/80 hover:text-[#D97757] transition-colors cursor-pointer"
-              >
-                <ArrowRight className="w-4 h-4 shrink-0" aria-hidden="true" />
-                <span>العودة إلى الصفحة الرئيسية</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  if (isAuthenticated && onOpenDashboardForPlan) {
-                    onOpenDashboardForPlan(null);
-                  } else {
-                    onOpenLogin();
-                  }
-                }}
-                className="text-xs sm:text-sm font-display font-bold text-[#D97757] hover:underline cursor-pointer"
-              >
-                {isAuthenticated
-                  ? 'الانتقال إلى لوحة التحكم والترقية'
-                  : 'لديك حساب بالفعل؟ تسجيل الدخول للترقية'}
-              </button>
-            </div>
-
-            <SubscriptionPricingSection
-              mode="landing"
-              initialCycle="monthly"
-              onSelectPlan={handleSelectPricingPlan}
-              showComparisonTable={true}
-            />
-          </section>
         ) : (
           <>
-            {/* B. Geo-Dynamic Panoramic Heritage Hero + Bright Warm Ivory Free Account Registration */}
+            {/* ==============================================================
+                STATION 1 — CURIOSITY (HERO SECTION · CINEMATIC FRAMED PLATE)
+            ============================================================== */}
             <section
               id="hero-portal"
-              className="scroll-mt-20 relative w-full overflow-hidden py-10 sm:py-14 lg:py-16 border-b border-[#D8C7B2] bg-[#2B1F16]"
+              className="scroll-mt-20 relative w-full min-h-[72vh] sm:min-h-[82vh] flex items-center justify-center overflow-hidden py-24 sm:py-32 lg:py-36 border-b border-[#D8C7B2]"
             >
-              {/* Full-Bleed Geo-Dynamic Architectural Photograph with Smooth Crossfade & Warm Bronze/Sepia Vignette */}
-              <div className="absolute inset-0 z-0">
+              {/* Dynamic Country Heritage Photograph with Subtle Slow Cinematic Scale */}
+              <div className="absolute inset-0 z-0 bg-[#3B2A1E] overflow-hidden">
                 <AnimatePresence mode="sync">
                   <motion.div
                     key={`${countryInfo.code}-${countryInfo.heroImageUrl}`}
                     initial={{ opacity: 0 }}
                     animate={{ opacity: 1 }}
                     exit={{ opacity: 0 }}
-                    transition={{ duration: 0.6 }}
-                    className="absolute inset-0"
+                    transition={{ duration: 0.7 }}
+                    className="absolute inset-0 juthori-hero-kenburns"
                   >
                     <ResilientImage
                       src={
@@ -808,866 +748,418 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     />
                   </motion.div>
                 </AnimatePresence>
-                {/* Warm Bronze / Sepia Cinematic Vignette Overlay for High-Contrast Ivory & Gold Typography */}
-                <div className="absolute inset-0 bg-gradient-to-l from-[#241810]/86 via-[#332216]/68 to-[#22160E]/48 pointer-events-none" />
-                <div className="absolute inset-0 bg-gradient-to-t from-[#1E140D]/72 via-transparent to-[#281B12]/35 pointer-events-none" />
+                {/* Measured Warm Bronze / Amber Contrast Scrim */}
+                <div className="absolute inset-0 bg-gradient-to-b from-[#2B1D13]/72 via-[#332216]/64 to-[#24170E]/82 pointer-events-none" />
+                <div className="absolute inset-0 bg-[radial-gradient(circle_at_center,rgba(217,119,87,0.16)_0%,transparent_64%)] pointer-events-none" />
               </div>
 
-              <div className="relative z-10 max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 w-full">
-                <div className="grid grid-cols-1 lg:grid-cols-12 items-start gap-8 lg:gap-10">
-                  {/* RIGHT COLUMN (First in RTL): Ivory & Warm Gold Editorial Hero over Country Photograph */}
-                  <div className="lg:col-span-7 flex flex-col justify-center space-y-6 pt-1">
-                    <div className="flex flex-wrap items-center gap-2 text-xs sm:text-sm font-display font-bold text-[#F3C593]">
-                      <span>منصة العائلة والأنساب العربية</span>
-                    </div>
+              {/* Museum Gallery Framed Inset Hairline Border */}
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-3.5 sm:inset-6 lg:inset-8 z-[5] rounded-2xl sm:rounded-3xl border border-[#F5F1E8]/20"
+              >
+                <MuseumCornerFlourishes
+                  colorClass="border-[#F5F1E8]/45"
+                  insetClass="inset-2.5 sm:inset-3.5"
+                />
+              </div>
 
-                    <div className="space-y-4">
-                      <h1 className="text-3xl sm:text-4xl lg:text-[46px] font-display font-extrabold text-[#FAF7F2] leading-[1.2] tracking-tight text-balance drop-shadow-[0_2px_14px_rgba(24,14,8,0.45)]">
-                        أسّس شجرة عائلتك واحفظ ذاكرتها..{' '}
-                        <span className="text-[#F2B57E] sm:block mt-1">
-                          واكتشف جذورك الموثّقة
-                        </span>
-                      </h1>
+              {/* Centered, Majestic, Pure Storytelling Focal Anchor */}
+              <div className="relative z-10 max-w-7xl mx-auto px-6 sm:px-10 lg:px-12 w-full">
+                <motion.div
+                  initial={{ opacity: 0, y: 14 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.55, ease: [0.16, 1, 0.3, 1] }}
+                  className="max-w-3xl mx-auto text-center space-y-7"
+                >
+                  <h1 className="text-4xl sm:text-5xl lg:text-[62px] font-display font-extrabold text-[#FAF7F2] leading-[1.18] tracking-tight text-balance drop-shadow-[0_4px_20px_rgba(24,14,8,0.48)]">
+                    اكتشف أين يبدأ نسب عائلتك.
+                  </h1>
 
-                      <ul className="space-y-2.5 pt-1">
-                        {HERO_BULLET_POINTS.map((point) => (
-                          <li
-                            key={point}
-                            className="flex items-start gap-2.5 text-sm sm:text-[15px] font-display font-bold text-[#FAF7F2]"
-                          >
-                            <CheckCircle2
-                              className="w-4 h-4 text-[#F0A47A] shrink-0 mt-1"
-                              aria-hidden="true"
-                            />
-                            <span>{point}</span>
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
+                  <p className="text-base sm:text-xl lg:text-[22px] font-display font-medium text-[#F5F1E8]/92 leading-relaxed max-w-2xl mx-auto text-balance">
+                    ابدأ بما تعرفه، ودع جذوري تساعدك على اكتشاف ما لا تعرفه
+                  </p>
 
-                    {/* Airy Translucent Regional Slogan Frame (Lets Country Photography Breathe Behind Text) */}
-                    <div className="rounded-2xl bg-[#FAF7F2]/10 backdrop-blur-xs border border-[#F5F1E8]/25 p-4 sm:p-5 max-w-2xl space-y-1.5">
-                      <div className="text-[11px] font-display font-bold text-[#F3C593]">
-                        {countryInfo.name} · {countryInfo.regionLabel}
-                      </div>
-                      <p className="text-base sm:text-lg font-display font-extrabold text-[#FAF7F2] leading-snug">
-                        «{countryInfo.slogan}»
-                      </p>
-                      <p className="text-xs sm:text-sm text-[#F5F1E8]/85 leading-relaxed">
-                        {countryInfo.heritageNote}
-                      </p>
-                    </div>
+                  <div className="pt-3 flex flex-col sm:flex-row items-center justify-center gap-3.5 sm:gap-4">
+                    <button
+                      type="button"
+                      onClick={() => openStartJourney(null)}
+                      className="w-full sm:w-auto min-h-[54px] px-9 py-3.5 rounded-2xl bg-[#D97757] hover:bg-[#C46546] text-[#F5F1E8] text-base font-display font-extrabold transition-all duration-200 hover:-translate-y-0.5 whitespace-nowrap shrink-0 cursor-pointer shadow-[0_14px_34px_-10px_rgba(217,119,87,0.72)]"
+                    >
+                      ابدأ مجانًا
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={scrollToHowItWorks}
+                      className="w-full sm:w-auto min-h-[54px] px-7 py-3.5 rounded-2xl bg-[#FAF7F2]/12 hover:bg-[#FAF7F2]/22 border border-[#F5F1E8]/45 text-[#FAF7F2] text-sm sm:text-base font-display font-bold backdrop-blur-xs transition-all duration-200 hover:-translate-y-0.5 whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      كيف تعمل جذوري؟
+                    </button>
+                  </div>
+                </motion.div>
+              </div>
+
+              {/* Subtle Architectural Bottom Scroll Cue */}
+              <button
+                type="button"
+                onClick={scrollToHowItWorks}
+                aria-label="الانتقال إلى رحلتك في جذوري"
+                className="absolute bottom-7 sm:bottom-10 left-1/2 -translate-x-1/2 z-10 flex flex-col items-center gap-1.5 text-[#FAF7F2]/80 hover:text-[#FAF7F2] transition-colors cursor-pointer group"
+              >
+                <span className="w-px h-7 bg-gradient-to-b from-transparent via-[#F5F1E8]/55 to-[#F5F1E8]/90" />
+                <span className="w-8 h-8 rounded-full border border-[#F5F1E8]/35 bg-[#FAF7F2]/10 backdrop-blur-xs flex items-center justify-center group-hover:border-[#F5F1E8]/65 transition-colors juthori-scroll-cue">
+                  <ArrowDown className="w-3.5 h-3.5 stroke-[2.2]" aria-hidden="true" />
+                </span>
+              </button>
+            </section>
+
+            {/* ==============================================================
+                STATION 2 — WHAT WILL HAPPEN TO ME? (ALTERNATING VISUAL STORYLINE)
+            ============================================================== */}
+            <section
+              id="how-juthori-works"
+              className="scroll-mt-20 relative bg-[#F5F1E8] py-22 sm:py-28 lg:py-36 overflow-hidden"
+            >
+              {/* Soft Ambient Parchment Lighting */}
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-x-0 top-0 h-56 bg-gradient-to-b from-[#E8DED2]/40 to-transparent"
+              />
+
+              <div className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+                <motion.div
+                  initial={{ opacity: 0, y: 16 }}
+                  whileInView={{ opacity: 1, y: 0 }}
+                  viewport={{ once: true, amount: 0.3 }}
+                  transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
+                  className="max-w-2xl mx-auto text-center space-y-3.5 mb-16 sm:mb-22"
+                >
+                  {/* Quiet Ornamental Heritage Hairline */}
+                  <div
+                    aria-hidden="true"
+                    className="flex items-center justify-center gap-3 pb-1"
+                  >
+                    <span className="h-px w-10 bg-gradient-to-l from-[#D97757]/60 to-transparent" />
+                    <span className="w-2 h-2 rotate-45 bg-[#D97757]/80" />
+                    <span className="h-px w-10 bg-gradient-to-r from-[#D97757]/60 to-transparent" />
                   </div>
 
-                  {/* LEFT COLUMN (Second in RTL): Bright Warm Ivory Free Account Registration Card */}
-                  <div className="lg:col-span-5 flex justify-center lg:justify-end w-full">
-                    <div
-                      id="free-signup-card"
-                      className="w-full max-w-full md:max-w-[440px] rounded-3xl bg-[#FDFBF7] border border-[#D8C7B2] p-5 sm:p-6 shadow-[0_24px_55px_-28px_rgba(31,31,28,0.22)] text-[#1F1F1C] space-y-4"
-                    >
-                      <div className="space-y-1">
-                        <h2 className="text-lg sm:text-xl font-display font-extrabold text-[#1F1F1C] leading-snug">
-                          أنشئ حسابك وأسّس شجرة عائلتك
-                        </h2>
-                      </div>
+                  <h2 className="text-3xl sm:text-4xl lg:text-[44px] font-display font-extrabold text-[#1F1F1C] leading-tight text-balance">
+                    رحلتك في جذوري
+                  </h2>
+                  <p className="text-base sm:text-lg text-[#1F1F1C]/72 leading-relaxed text-balance">
+                    خمس خطوات متصلة، من أول ما تعرفه عن عائلتك إلى ما قد تكتشفه
+                    عنها.
+                  </p>
+                </motion.div>
 
-                      {/* Selected Paid Plan Intent Notice (if clicked from Pricing Table) */}
-                      {selectedPlanIntent && (
-                        <div className="rounded-2xl bg-[#E8DED2] border border-[#D97757]/50 px-3.5 py-2.5 flex items-start justify-between gap-2 text-xs">
-                          <div className="flex items-start gap-2">
-                            <Sparkles className="w-4 h-4 text-[#D97757] shrink-0 mt-0.5" />
-                            <div className="leading-snug">
-                              <span className="font-display font-extrabold text-[#1F1F1C]">
-                                تم اختيار باقة{' '}
-                                {SUBSCRIPTION_PLANS[selectedPlanIntent.planId].code}{' '}
-                                (
-                                {formatPlanPriceUsd(
-                                  getPlanPriceUsd(
-                                    selectedPlanIntent.planId,
-                                    selectedPlanIntent.billingCycle
-                                  )
-                                )}
-                                {selectedPlanIntent.billingCycle === 'annual'
-                                  ? '/سنة'
-                                  : '/شهر'}
-                                )
-                              </span>
-                              <span className="block text-[11px] text-[#1F1F1C]/75 mt-0.5">
-                                أكمل إنشاء حسابك المجاني الآن لتنتقل مباشرة إلى تفعيل الباقة داخل لوحة التحكم.
-                              </span>
+                {/* Central Vertical Genealogical Spine + Alternating Storyline */}
+                <div className="relative max-w-6xl mx-auto">
+                  {/* Desktop Central Lineage Spine */}
+                  <div
+                    aria-hidden="true"
+                    className="hidden lg:block absolute top-10 bottom-10 left-1/2 -translate-x-1/2 w-[2px] bg-gradient-to-b from-[#D8C7B2]/35 via-[#D97757]/65 to-[#D8C7B2]/35"
+                  />
+                  {/* Mobile Right-Side Lineage Spine */}
+                  <div
+                    aria-hidden="true"
+                    className="lg:hidden absolute top-8 bottom-8 right-6 w-[2px] bg-gradient-to-b from-[#D8C7B2]/45 via-[#D97757]/60 to-[#D8C7B2]/45"
+                  />
+
+                  <ol className="space-y-10 sm:space-y-12 lg:space-y-16">
+                    {JOURNEY_STEPS.map((step, index) => {
+                      const isTextFirst = index % 2 === 0;
+                      return (
+                        <motion.li
+                          key={step.number}
+                          initial={{ opacity: 0, y: 22 }}
+                          whileInView={{ opacity: 1, y: 0 }}
+                          viewport={{ once: true, amount: 0.22 }}
+                          transition={{
+                            duration: 0.5,
+                            delay: 0.04,
+                            ease: [0.16, 1, 0.3, 1],
+                          }}
+                          className="group relative"
+                        >
+                          {/* DESKTOP 3-COLUMN ALTERNATING STORYLINE */}
+                          <div className="hidden lg:grid lg:grid-cols-[1fr_84px_1fr] items-center gap-8">
+                            {/* Right Column (Start in RTL) */}
+                            <div className="relative">
+                              {isTextFirst ? (
+                                <div className="relative rounded-3xl bg-[#FAF7F2] border border-[#D8C7B2]/90 px-8 py-8 shadow-[0_12px_32px_-22px_rgba(31,31,28,0.12)] transition-all duration-300 group-hover:-translate-y-1 group-hover:border-[#D97757]/55 group-hover:shadow-[0_18px_38px_-22px_rgba(31,31,28,0.18)]">
+                                  <div
+                                    aria-hidden="true"
+                                    className="pointer-events-none absolute inset-2.5 rounded-[18px] border border-[#E8DED2]/85"
+                                  />
+                                  <div className="relative z-10 space-y-2.5 text-right">
+                                    <h3 className="text-xl xl:text-2xl font-display font-extrabold text-[#1F1F1C] leading-snug text-balance">
+                                      {step.title}
+                                    </h3>
+                                    <p className="text-base text-[#1F1F1C]/74 leading-relaxed">
+                                      {step.description}
+                                    </p>
+                                  </div>
+                                </div>
+                              ) : (
+                                <div className="relative rounded-3xl bg-gradient-to-br from-[#FDFBF7] via-[#FAF7F2] to-[#EFE6D8]/75 border border-[#D8C7B2]/85 p-5 shadow-[0_12px_32px_-24px_rgba(31,31,28,0.14)] transition-all duration-300 group-hover:-translate-y-1 group-hover:border-[#D97757]/50">
+                                  <MuseumCornerFlourishes
+                                    colorClass="border-[#D8C7B2]/90"
+                                    insetClass="inset-3"
+                                  />
+                                  <JourneyStepVignette
+                                    stepNumber={step.number}
+                                  />
+                                </div>
+                              )}
+                            </div>
+
+                            {/* Center Column: Sculpted Genealogical Numbered Medallion */}
+                            <div className="relative flex items-center justify-center">
+                              {/* Horizontal subtle hairline connector */}
+                              <span
+                                aria-hidden="true"
+                                className={`absolute top-1/2 -translate-y-1/2 h-px w-8 bg-gradient-to-r from-[#D8C7B2] to-[#D97757]/60 ${
+                                  isTextFirst ? 'right-1/2 mr-7' : 'left-1/2 ml-7'
+                                }`}
+                              />
+                              <div
+                                aria-hidden="true"
+                                className="relative z-10 w-15 h-15 rounded-full bg-[#FAF7F2] border border-[#D8C7B2] p-1.5 shadow-[0_8px_22px_-12px_rgba(31,31,28,0.22)] transition-transform duration-300 group-hover:scale-105 group-hover:border-[#D97757]"
+                              >
+                                <div className="w-full h-full rounded-full bg-gradient-to-br from-[#F5F1E8] to-[#E8DED2] border border-[#D8C7B2]/80 flex items-center justify-center">
+                                  <span className="font-mono text-base font-extrabold text-[#D97757] tabular-nums">
+                                    {step.number}
+                                  </span>
+                                </div>
+                              </div>
+                            </div>
+
+                            {/* Left Column (End in RTL) */}
+                            <div className="relative">
+                              {isTextFirst ? (
+                                <div className="relative rounded-3xl bg-gradient-to-br from-[#FDFBF7] via-[#FAF7F2] to-[#EFE6D8]/75 border border-[#D8C7B2]/85 p-5 shadow-[0_12px_32px_-24px_rgba(31,31,28,0.14)] transition-all duration-300 group-hover:-translate-y-1 group-hover:border-[#D97757]/50">
+                                  <MuseumCornerFlourishes
+                                    colorClass="border-[#D8C7B2]/90"
+                                    insetClass="inset-3"
+                                  />
+                                  <JourneyStepVignette
+                                    stepNumber={step.number}
+                                  />
+                                </div>
+                              ) : (
+                                <div className="relative rounded-3xl bg-[#FAF7F2] border border-[#D8C7B2]/90 px-8 py-8 shadow-[0_12px_32px_-22px_rgba(31,31,28,0.12)] transition-all duration-300 group-hover:-translate-y-1 group-hover:border-[#D97757]/55 group-hover:shadow-[0_18px_38px_-22px_rgba(31,31,28,0.18)]">
+                                  <div
+                                    aria-hidden="true"
+                                    className="pointer-events-none absolute inset-2.5 rounded-[18px] border border-[#E8DED2]/85"
+                                  />
+                                  <div className="relative z-10 space-y-2.5 text-right">
+                                    <h3 className="text-xl xl:text-2xl font-display font-extrabold text-[#1F1F1C] leading-snug text-balance">
+                                      {step.title}
+                                    </h3>
+                                    <p className="text-base text-[#1F1F1C]/74 leading-relaxed">
+                                      {step.description}
+                                    </p>
+                                  </div>
+                                </div>
+                              )}
                             </div>
                           </div>
-                          <button
-                            type="button"
-                            onClick={() => setSelectedPlanIntent(null)}
-                            aria-label="إلغاء اختيار الباقة المدفوعة"
-                            className="p-1 rounded-lg hover:bg-[#F5F1E8] text-[#1F1F1C]/60 cursor-pointer shrink-0"
-                          >
-                            <X className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      )}
 
-                      <form
-                        onSubmit={handleFreeSignupSubmit}
-                        className="space-y-3"
-                        noValidate
-                      >
-                        {/* Row 1: First Name, Father Name, Grandfather Name */}
-                        <div>
-                          <div className="grid grid-cols-3 gap-2">
-                            <div>
-                              <label
-                                htmlFor="input-first-name"
-                                className="block text-[11px] font-bold text-[#1F1F1C] mb-1 truncate"
-                              >
-                                الاسم الأول *
-                              </label>
-                              <input
-                                ref={firstNameInputRef}
-                                id="input-first-name"
-                                type="text"
-                                value={form.firstName}
-                                onChange={(e) =>
-                                  handleFieldChange('firstName', e.target.value)
-                                }
-                                className="w-full h-9 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] px-2.5 text-sm text-[#1F1F1C] focus:outline-none focus:bg-[#FDFBF7] focus:border-[#D97757]"
-                              />
+                          {/* MOBILE / TABLET COHESIVE RAIL CARD */}
+                          <div className="lg:hidden relative pr-14">
+                            {/* Rail Numbered Medallion */}
+                            <div
+                              aria-hidden="true"
+                              className="absolute top-6 right-0 w-12 h-12 rounded-full bg-[#FAF7F2] border border-[#D8C7B2] p-1 shadow-xs"
+                            >
+                              <div className="w-full h-full rounded-full bg-gradient-to-br from-[#F5F1E8] to-[#E8DED2] flex items-center justify-center">
+                                <span className="font-mono text-sm font-extrabold text-[#D97757] tabular-nums">
+                                  {step.number}
+                                </span>
+                              </div>
                             </div>
 
-                            <div>
-                              <label
-                                htmlFor="input-father-name"
-                                className="block text-[11px] font-bold text-[#1F1F1C] mb-1 truncate"
-                              >
-                                اسم الأب
-                              </label>
-                              <input
-                                id="input-father-name"
-                                type="text"
-                                value={form.fatherName}
-                                onChange={(e) =>
-                                  handleFieldChange(
-                                    'fatherName',
-                                    e.target.value
-                                  )
-                                }
-                                className="w-full h-9 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] px-2.5 text-sm text-[#1F1F1C] focus:outline-none focus:bg-[#FDFBF7] focus:border-[#D97757]"
-                              />
-                            </div>
-
-                            <div>
-                              <label
-                                htmlFor="input-grandfather-name"
-                                className="block text-[11px] font-bold text-[#1F1F1C] mb-1 truncate"
-                              >
-                                اسم الجد
-                              </label>
-                              <input
-                                id="input-grandfather-name"
-                                type="text"
-                                value={form.grandfatherName}
-                                onChange={(e) =>
-                                  handleFieldChange(
-                                    'grandfatherName',
-                                    e.target.value
-                                  )
-                                }
-                                className="w-full h-9 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] px-2.5 text-sm text-[#1F1F1C] focus:outline-none focus:bg-[#FDFBF7] focus:border-[#D97757]"
-                              />
-                            </div>
-                          </div>
-                          {validationErrors.firstName && (
-                            <p className="mt-1 text-[11px] text-[#D97757] font-semibold">
-                              {validationErrors.firstName}
-                            </p>
-                          )}
-                        </div>
-
-                        {/* Row 2: Family Name & Country */}
-                        <div>
-                          <div className="grid grid-cols-2 gap-2">
-                            <div>
-                              <label
-                                htmlFor="input-family-name"
-                                className="block text-[11px] font-bold text-[#1F1F1C] mb-1 truncate"
-                              >
-                                اسم العائلة *
-                              </label>
-                              <input
-                                id="input-family-name"
-                                type="text"
-                                value={form.familyName}
-                                onChange={(e) =>
-                                  handleFieldChange(
-                                    'familyName',
-                                    e.target.value
-                                  )
-                                }
-                                className="w-full h-9 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] px-2.5 text-sm text-[#1F1F1C] focus:outline-none focus:bg-[#FDFBF7] focus:border-[#D97757]"
-                              />
-                            </div>
-
-                            <div>
-                              <label
-                                htmlFor="input-origin-country"
-                                className="block text-[11px] font-bold text-[#1F1F1C] mb-1 truncate"
-                              >
-                                الدولة
-                              </label>
-                              <div className="relative">
-                                <select
-                                  id="input-origin-country"
-                                  value={form.originCountry}
-                                  onChange={(e) => {
-                                    handleFieldChange(
-                                      'originCountry',
-                                      e.target.value
-                                    );
-                                    if (e.target.value) {
-                                      onSelectPortalCountry(e.target.value);
-                                    }
-                                  }}
-                                  className="w-full h-9 appearance-none rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] pr-2.5 pl-7 text-xs sm:text-sm text-[#1F1F1C] focus:outline-none focus:bg-[#FDFBF7] focus:border-[#D97757] cursor-pointer"
-                                >
-                                  <option value="">اختر الدولة</option>
-                                  {ORIGIN_COUNTRY_OPTIONS.map((country) => (
-                                    <option key={country} value={country}>
-                                      {country}
-                                    </option>
-                                  ))}
-                                </select>
-                                <ChevronDown
-                                  className="w-3.5 h-3.5 text-[#1F1F1C]/65 pointer-events-none absolute left-2 top-1/2 -translate-y-1/2"
-                                  aria-hidden="true"
-                                />
+                            <div className="rounded-3xl bg-[#FAF7F2] border border-[#D8C7B2]/90 overflow-hidden shadow-[0_10px_26px_-18px_rgba(31,31,28,0.12)]">
+                              <div className="px-5 sm:px-7 pt-6 pb-5 space-y-2 text-right">
+                                <h3 className="text-lg sm:text-xl font-display font-extrabold text-[#1F1F1C] leading-snug">
+                                  {step.title}
+                                </h3>
+                                <p className="text-sm sm:text-base text-[#1F1F1C]/74 leading-relaxed">
+                                  {step.description}
+                                </p>
+                              </div>
+                              <div className="relative bg-gradient-to-br from-[#FDFBF7] to-[#EFE6D8]/70 border-t border-[#E8DED2] px-4 py-4">
+                                <JourneyStepVignette stepNumber={step.number} />
                               </div>
                             </div>
                           </div>
-                          {validationErrors.familyName && (
-                            <p className="mt-1 text-[11px] text-[#D97757] font-semibold">
-                              {validationErrors.familyName}
-                            </p>
-                          )}
-                        </div>
-
-                        {/* Row 3: Email & Password */}
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                          <div>
-                            <label
-                              htmlFor="input-signup-email"
-                              className="block text-[11px] font-bold text-[#1F1F1C] mb-1"
-                            >
-                              البريد الإلكتروني *
-                            </label>
-                            <div className="relative">
-                              <input
-                                id="input-signup-email"
-                                type="email"
-                                dir="ltr"
-                                value={form.email}
-                                onChange={(e) =>
-                                  handleFieldChange('email', e.target.value)
-                                }
-                                placeholder="name@example.com"
-                                className="w-full h-9 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] px-2.5 pl-8 text-right text-xs sm:text-sm text-[#1F1F1C] placeholder:text-[#1F1F1C]/35 focus:outline-none focus:bg-[#FDFBF7] focus:border-[#D97757]"
-                              />
-                              <Mail
-                                className="w-3.5 h-3.5 text-[#D97757] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
-                                aria-hidden="true"
-                              />
-                            </div>
-                            {validationErrors.email && (
-                              <p className="mt-1 text-[11px] text-[#D97757] font-semibold">
-                                {validationErrors.email}
-                              </p>
-                            )}
-                          </div>
-
-                          <div>
-                            <label
-                              htmlFor="input-signup-password"
-                              className="block text-[11px] font-bold text-[#1F1F1C] mb-1"
-                            >
-                              كلمة المرور *
-                            </label>
-                            <div className="relative">
-                              <input
-                                id="input-signup-password"
-                                type="password"
-                                dir="ltr"
-                                value={form.password}
-                                onChange={(e) =>
-                                  handleFieldChange('password', e.target.value)
-                                }
-                                placeholder="6 أحرف فأكثر"
-                                className="w-full h-9 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] px-2.5 pl-8 text-right text-xs sm:text-sm text-[#1F1F1C] placeholder:text-[#1F1F1C]/35 focus:outline-none focus:bg-[#FDFBF7] focus:border-[#D97757]"
-                              />
-                              <Lock
-                                className="w-3.5 h-3.5 text-[#D97757] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
-                                aria-hidden="true"
-                              />
-                            </div>
-                            {validationErrors.password && (
-                              <p className="mt-1 text-[11px] text-[#D97757] font-semibold">
-                                {validationErrors.password}
-                              </p>
-                            )}
-                          </div>
-                        </div>
-
-                        {/* Optional Origin Region / Tribe Accordion for Background Lineage Radar */}
-                        <div className="rounded-xl border border-[#D8C7B2] bg-[#FAF7F2] overflow-hidden">
-                          <button
-                            type="button"
-                            aria-expanded={showOptionalTribe}
-                            onClick={() =>
-                              setShowOptionalTribe((prev) => !prev)
-                            }
-                            className="w-full px-3 py-2 flex items-center justify-between text-right text-xs font-display font-bold text-[#1F1F1C] hover:bg-[#E8DED2]/60 transition-colors cursor-pointer"
-                          >
-                            <span>
-                              بيانات إضافية
-                            </span>
-                            {showOptionalTribe ? (
-                              <ChevronUp
-                                className="w-3.5 h-3.5 text-[#D97757]"
-                                aria-hidden="true"
-                              />
-                            ) : (
-                              <ChevronDown
-                                className="w-3.5 h-3.5 text-[#D97757]"
-                                aria-hidden="true"
-                              />
-                            )}
-                          </button>
-
-                          <AnimatePresence initial={false}>
-                            {showOptionalTribe && (
-                              <motion.div
-                                initial={{ opacity: 0, y: -4 }}
-                                animate={{ opacity: 1, y: 0 }}
-                                exit={{ opacity: 0, y: -4 }}
-                                transition={{ duration: 0.15 }}
-                                className="px-3 pb-3 pt-2 border-t border-[#D8C7B2]/70 space-y-2"
-                              >
-                                <div>
-                                  <label
-                                    htmlFor="input-origin-region"
-                                    className="block text-[11px] font-bold text-[#1F1F1C] mb-1"
-                                  >
-                                    الموطن الأصلي
-                                  </label>
-                                  <input
-                                    id="input-origin-region"
-                                    type="text"
-                                    value={form.originRegion || ''}
-                                    onChange={(e) =>
-                                      handleFieldChange(
-                                        'originRegion',
-                                        e.target.value
-                                      )
-                                    }
-                                    className="w-full h-9 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] px-2.5 text-xs text-[#1F1F1C] focus:outline-none focus:bg-[#FDFBF7] focus:border-[#D97757]"
-                                  />
-                                </div>
-                                <div className="grid grid-cols-2 gap-2">
-                                  <div>
-                                    <label
-                                      htmlFor="input-tribe-name"
-                                      className="block text-[11px] font-bold text-[#1F1F1C] mb-1"
-                                    >
-                                      القبيلة
-                                    </label>
-                                    <input
-                                      id="input-tribe-name"
-                                      type="text"
-                                      value={form.tribeName}
-                                      onChange={(e) =>
-                                        handleFieldChange(
-                                          'tribeName',
-                                          e.target.value
-                                        )
-                                      }
-                                      className="w-full h-9 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] px-2.5 text-xs text-[#1F1F1C] focus:outline-none focus:bg-[#FDFBF7] focus:border-[#D97757]"
-                                    />
-                                  </div>
-                                  <div>
-                                    <label
-                                      htmlFor="input-branch-name"
-                                      className="block text-[11px] font-bold text-[#1F1F1C] mb-1"
-                                    >
-                                      فرع القبيلة / فخذ القبيلة
-                                    </label>
-                                    <input
-                                      id="input-branch-name"
-                                      type="text"
-                                      value={form.branchName}
-                                      onChange={(e) =>
-                                        handleFieldChange(
-                                          'branchName',
-                                          e.target.value
-                                        )
-                                      }
-                                      className="w-full h-9 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] px-2.5 text-xs text-[#1F1F1C] focus:outline-none focus:bg-[#FDFBF7] focus:border-[#D97757]"
-                                    />
-                                  </div>
-                                </div>
-                              </motion.div>
-                            )}
-                          </AnimatePresence>
-                        </div>
-
-                        {/* Mandatory Terms & Privacy Consent (Audit Trail) */}
-                        <div className="space-y-1">
-                          <label className="flex items-start gap-2 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] px-3 py-2 cursor-pointer select-none">
-                            <input
-                              type="checkbox"
-                              checked={Boolean(form.agreedToTerms)}
-                              onChange={(e) =>
-                                handleFieldChange(
-                                  'agreedToTerms',
-                                  e.target.checked
-                                )
-                              }
-                              className="mt-0.5 w-4 h-4 rounded accent-[#D97757] shrink-0 cursor-pointer"
-                            />
-                            <span className="text-[11px] leading-relaxed text-[#1F1F1C]/85">
-                              أوافق على{' '}
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.preventDefault();
-                                  e.stopPropagation();
-                                  setActiveLegalModal('terms');
-                                }}
-                                className="font-display font-bold text-[#D97757] underline underline-offset-2 hover:text-[#C46546] cursor-pointer"
-                              >
-                                شروط الاستخدام
-                              </button>{' '}
-                              و
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.preventDefault();
-                                  e.stopPropagation();
-                                  setActiveLegalModal('privacy');
-                                }}
-                                className="font-display font-bold text-[#D97757] underline underline-offset-2 hover:text-[#C46546] cursor-pointer"
-                              >
-                                سياسة الخصوصية
-                              </button>{' '}
-                              وتوثيق موافقتي في سجل التدقيق الإلكتروني.
-                            </span>
-                          </label>
-                          {validationErrors.agreedToTerms && (
-                            <p className="text-[11px] text-[#D97757] font-semibold">
-                              {validationErrors.agreedToTerms}
-                            </p>
-                          )}
-                        </div>
-
-                        {validationErrors.general && (
-                          <div
-                            role="alert"
-                            className="rounded-xl bg-[#E8DED2] border border-[#D97757] px-3 py-2 text-[11.5px] font-bold text-[#1F1F1C]"
-                          >
-                            {validationErrors.general}
-                          </div>
-                        )}
-
-                        {/* Primary Free Account CTA */}
-                        <div className="pt-1">
-                          <button
-                            type="submit"
-                            disabled={isSubmittingFreeSignup || isSearching}
-                            className="w-full min-h-[46px] py-3 px-4 rounded-2xl bg-[#D97757] hover:bg-[#C46546] disabled:opacity-70 text-[#F5F1E8] font-display font-extrabold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer shadow-xs"
-                          >
-                            {isSubmittingFreeSignup || isSearching ? (
-                              <>
-                                <Loader2 className="w-4 h-4 animate-spin" />
-                                <span>جاري تأسيس حسابك المجاني...</span>
-                              </>
-                            ) : (
-                              <span>
-                                {SUBSCRIPTION_PLANS.free.ctaLabelAr}
-                              </span>
-                            )}
-                          </button>
-                        </div>
-                      </form>
-
-                      <div className="flex items-center gap-3">
-                        <div className="flex-1 h-px bg-[#D8C7B2]" />
-                        <span className="text-[11px] font-medium text-[#1F1F1C]/55">
-                          أو
-                        </span>
-                        <div className="flex-1 h-px bg-[#D8C7B2]" />
-                      </div>
-
-                      {/* Google One-Click Free Signup (Relocated to bottom) */}
-                      <button
-                        type="button"
-                        onClick={handleGoogleQuickStart}
-                        disabled={isGoogleLoading || isSubmittingFreeSignup}
-                        className="w-full min-h-[42px] py-2.5 px-4 rounded-xl bg-[#FAF7F2] hover:bg-[#E8DED2] border border-[#D8C7B2] text-[#1F1F1C] font-display font-bold text-xs sm:text-sm flex items-center justify-center gap-2.5 transition-colors cursor-pointer disabled:opacity-60"
-                      >
-                        {isGoogleLoading ? (
-                          <Loader2 className="w-4 h-4 animate-spin text-[#D97757]" />
-                        ) : (
-                          <svg
-                            className="w-4 h-4 shrink-0"
-                            viewBox="0 0 24 24"
-                            aria-hidden="true"
-                          >
-                            <path
-                              fill="#D97757"
-                              d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17z"
-                            />
-                            <path
-                              fill="#D97757"
-                              d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.1-6.72-4.93H1.25v3.15C3.26 21.36 7.33 24 12 24z"
-                            />
-                            <path
-                              fill="#D8C7B2"
-                              d="M5.28 14.27c-.25-.72-.38-1.49-.38-2.27s.13-1.55.38-2.27V6.58H1.25C.45 8.18 0 9.98 0 12s.45 3.82 1.25 5.42l4.03-3.15z"
-                            />
-                            <path
-                              fill="#D97757"
-                              d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.33 0 3.26 2.64 1.25 6.58l4.03 3.15c.95-2.83 3.6-4.98 6.72-4.98z"
-                            />
-                          </svg>
-                        )}
-                        <span>المتابعة السريعة بحساب Google</span>
-                      </button>
-
-                      <div className="pt-2 border-t border-[#D8C7B2]/70 text-center">
-                        <button
-                          type="button"
-                          onClick={onOpenLogin}
-                          className="text-xs font-display font-bold text-[#D97757] hover:underline cursor-pointer"
-                        >
-                          لديك حساب بالفعل؟ تسجيل الدخول الأن
-                        </button>
-                      </div>
-                    </div>
-                  </div>
+                        </motion.li>
+                      );
+                    })}
+                  </ol>
                 </div>
               </div>
             </section>
 
-            {/* C. Section 2: Core Strengths (ما هو جذوري · ركائز المنصة) */}
+            {/* ==============================================================
+                STATION 3 — BUILDING TRUST (MUSEUM PLAQUES + ARCHITECTURAL PATTERN)
+            ============================================================== */}
             <section
-              id="what-is-juthori"
-              className="scroll-mt-20 bg-[#E8DED2]/50 py-16 lg:py-20"
+              id="trust-pillars"
+              className="scroll-mt-20 relative bg-[#EFE7DA] border-y border-[#D8C7B2] py-22 sm:py-28 lg:py-36 overflow-hidden"
             >
-              <div className="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8">
-                <div className="max-w-2xl mb-12 space-y-2">
-                  <p className="text-xs font-display font-bold text-[#D97757]">
-                    ما هو جذوري · ركائز المنصة
-                  </p>
-                  <h2 className="text-2xl sm:text-3xl font-display font-extrabold text-[#1F1F1C] text-balance">
-                    منصة عربية متكاملة تجمع بناء الشجرة وصون الذاكرة وتحقيق الأنساب
-                  </h2>
-                </div>
+              {/* Soft Architectural Light Veil & Repeating Heritage Geometric/Botanical Watermark */}
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top,rgba(253,251,247,0.72)_0%,transparent_68%)]"
+              />
+              <HeritageArchitecturalWatermark />
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
-                  {CORE_STRENGTHS.map((item) => {
-                    const Icon = item.icon;
+              <div className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+                <motion.div
+                  initial={{ opacity: 0, y: 16 }}
+                  whileInView={{ opacity: 1, y: 0 }}
+                  viewport={{ once: true, amount: 0.3 }}
+                  transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
+                  className="max-w-3xl mx-auto text-center space-y-3.5 mb-14 sm:mb-18"
+                >
+                  <div
+                    aria-hidden="true"
+                    className="flex items-center justify-center gap-3 pb-1"
+                  >
+                    <span className="h-px w-10 bg-gradient-to-l from-[#D97757]/60 to-transparent" />
+                    <span className="w-2 h-2 rotate-45 bg-[#D97757]/80" />
+                    <span className="h-px w-10 bg-gradient-to-r from-[#D97757]/60 to-transparent" />
+                  </div>
+
+                  <h2 className="text-3xl sm:text-4xl lg:text-[42px] font-display font-extrabold text-[#1F1F1C] leading-tight text-balance">
+                    رحلة عائلية تحتاج إلى ما يمكن الوثوق به.
+                  </h2>
+                </motion.div>
+
+                <div className="max-w-5xl mx-auto grid grid-cols-1 md:grid-cols-2 gap-6 lg:gap-7">
+                  {TRUST_PILLARS.map((pillar, idx) => {
+                    const Icon = pillar.icon;
                     return (
-                      <article
-                        key={item.number}
-                        className="rounded-2xl bg-[#FAF7F2] border border-[#D8C7B2] p-6 flex flex-col justify-between"
+                      <motion.article
+                        key={pillar.number}
+                        initial={{ opacity: 0, y: 18 }}
+                        whileInView={{ opacity: 1, y: 0 }}
+                        viewport={{ once: true, amount: 0.25 }}
+                        transition={{
+                          duration: 0.45,
+                          delay: idx * 0.06,
+                          ease: [0.16, 1, 0.3, 1],
+                        }}
+                        className="group relative rounded-3xl bg-[#FAF7F2] border border-[#D8C7B2] p-7 sm:p-9 shadow-[0_12px_30px_-22px_rgba(31,31,28,0.12)] transition-all duration-300 hover:-translate-y-1 hover:border-[#D97757]/60 hover:shadow-[0_22px_44px_-24px_rgba(31,31,28,0.18)]"
                       >
-                        <div>
-                          <div className="flex items-center justify-between mb-5">
-                            <span className="text-sm font-mono font-bold text-[#D97757] tabular-nums">
-                              {item.number}
-                            </span>
-                            <div className="w-10 h-10 rounded-xl bg-[#E8DED2] border border-[#D8C7B2] flex items-center justify-center text-[#D97757]">
-                              <Icon className="w-5 h-5" aria-hidden="true" />
-                            </div>
+                        {/* Inner Museum Hairline Frame + Corner Flourishes */}
+                        <div
+                          aria-hidden="true"
+                          className="pointer-events-none absolute inset-2.5 rounded-[20px] border border-[#E8DED2]/90 transition-colors duration-300 group-hover:border-[#D8C7B2]"
+                        />
+                        <MuseumCornerFlourishes
+                          colorClass="border-[#D8C7B2]/80 group-hover:border-[#D97757]/55 transition-colors duration-300"
+                          insetClass="inset-4"
+                        />
+
+                        <div className="relative z-10 flex items-start gap-5 sm:gap-6">
+                          {/* Sculpted Warm-Gradient Icon Emblem */}
+                          <div className="relative w-14 h-14 sm:w-15 sm:h-15 rounded-2xl bg-gradient-to-br from-[#FDFBF7] via-[#F2E9DC] to-[#E5D6C3] border border-[#D8C7B2] text-[#D97757] flex items-center justify-center shrink-0 mt-0.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_6px_16px_-10px_rgba(31,31,28,0.2)] transition-transform duration-300 group-hover:scale-105">
+                            <span
+                              aria-hidden="true"
+                              className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rotate-45 bg-[#D97757]/45"
+                            />
+                            <Icon className="w-6 h-6 stroke-[1.9]" aria-hidden="true" />
                           </div>
-                          <h3 className="text-lg font-display font-extrabold text-[#1F1F1C] mb-2">
-                            {item.title}
-                          </h3>
-                          <p className="text-sm text-[#1F1F1C]/80 leading-relaxed">
-                            {item.description}
-                          </p>
+
+                          <div className="space-y-2.5 min-w-0 text-right">
+                            <h3 className="text-lg sm:text-xl font-display font-extrabold text-[#1F1F1C] leading-snug">
+                              {pillar.title}
+                            </h3>
+                            <p className="text-sm sm:text-base text-[#1F1F1C]/76 leading-relaxed">
+                              {pillar.description}
+                            </p>
+                          </div>
                         </div>
-                      </article>
+                      </motion.article>
                     );
                   })}
                 </div>
               </div>
             </section>
 
-            {/* E. Section 4: The 6 Platform Services */}
-            <section className="py-16 lg:py-24 max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8">
-              <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-12">
-                <div className="max-w-2xl space-y-2">
-                  <p className="text-xs font-display font-bold text-[#D97757]">
-                    منظومة خدمات جذوري المتكاملة
-                  </p>
-                  <h2 className="text-2xl sm:text-3xl font-display font-extrabold text-[#1F1F1C] text-balance">
-                    ستة أعمدة رقمية لحفظ إرث العائلة وتوثيق نسبها عبر الأجيال
-                  </h2>
-                </div>
-                <button
-                  type="button"
-                  onClick={scrollToSignupCard}
-                  className="self-start md:self-auto px-5 py-2.5 rounded-xl bg-[#D97757] hover:bg-[#C46546] text-[#F5F1E8] text-xs sm:text-sm font-display font-bold transition-colors cursor-pointer whitespace-nowrap"
+            {/* ==============================================================
+                STATION 4 — SIGNATURE HERITAGE INVITATION ("ابدأ من هنا")
+            ============================================================== */}
+            <section
+              id="start-here"
+              className="scroll-mt-20 bg-[#F5F1E8] py-22 sm:py-28 lg:py-36"
+            >
+              <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+                <motion.div
+                  initial={{ opacity: 0, y: 20 }}
+                  whileInView={{ opacity: 1, y: 0 }}
+                  viewport={{ once: true, amount: 0.3 }}
+                  transition={{ duration: 0.5, ease: [0.16, 1, 0.3, 1] }}
+                  className="relative max-w-5xl mx-auto rounded-[32px] bg-[#FAF7F2] border border-[#D8C7B2] px-6 sm:px-14 lg:px-20 py-16 sm:py-22 lg:py-24 text-center overflow-hidden shadow-[0_24px_60px_-34px_rgba(31,31,28,0.18)]"
                 >
-                  ابدأ حسابك المجاني الآن
-                </button>
-              </div>
+                  {/* Warm Ivory-to-Sand Radial Glow */}
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_center,rgba(253,251,247,0.96)_0%,rgba(245,241,232,0.82)_54%,rgba(232,222,210,0.68)_100%)]"
+                  />
+                  {/* Soft Terracotta Ambient Center Halo */}
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_50%_45%,rgba(217,119,87,0.09)_0%,transparent_58%)]"
+                  />
 
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 items-stretch">
-                {PLATFORM_SERVICES_6.map((service) => {
-                  const Icon = service.icon;
-                  return (
-                    <article
-                      key={service.number}
-                      className="rounded-2xl p-6 flex flex-col justify-between bg-[#FAF7F2] border border-[#D8C7B2] hover:border-[#D97757]/60 transition-all duration-150 hover:-translate-y-0.5"
+                  {/* Concentric Tree-Rings & Roots Heritage Watermark */}
+                  <HeritageRootsRingsWatermark />
+
+                  {/* Double Hairline Invitation Frame + Corner Flourishes */}
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-3 sm:inset-4 rounded-[24px] border border-[#D8C7B2]/75"
+                  />
+                  <MuseumCornerFlourishes
+                    colorClass="border-[#D97757]/55"
+                    insetClass="inset-5 sm:inset-7"
+                  />
+
+                  <div className="relative z-10 space-y-6">
+                    {/* Delicate Geometric Crest Divider */}
+                    <div
+                      aria-hidden="true"
+                      className="flex items-center justify-center gap-3 pb-1"
                     >
-                      <div>
-                        <div className="flex items-center justify-between mb-5">
-                          <span className="text-xs font-mono font-bold text-[#D97757] tabular-nums">
-                            {service.number}
-                          </span>
-                          <div className="w-10 h-10 rounded-xl bg-[#E8DED2] border border-[#D8C7B2] flex items-center justify-center text-[#D97757]">
-                            <Icon className="w-5 h-5" aria-hidden="true" />
-                          </div>
-                        </div>
+                      <span className="h-px w-12 bg-gradient-to-l from-[#D97757]/65 to-transparent" />
+                      <span className="w-2.5 h-2.5 rotate-45 border border-[#D97757] bg-[#FAF7F2]" />
+                      <span className="h-px w-12 bg-gradient-to-r from-[#D97757]/65 to-transparent" />
+                    </div>
 
-                        <h3 className="text-lg font-display font-extrabold text-[#1F1F1C] leading-snug mb-1">
-                          {service.title}
-                        </h3>
-                        <p className="text-xs font-display font-bold text-[#D97757] mb-3">
-                          {service.subtitle}
-                        </p>
-                        <p className="text-sm text-[#1F1F1C]/80 leading-relaxed">
-                          {service.description}
-                        </p>
-                      </div>
-                    </article>
-                  );
-                })}
-              </div>
-            </section>
+                    <h2 className="text-3xl sm:text-4xl lg:text-[46px] font-display font-extrabold text-[#1F1F1C] leading-tight text-balance">
+                      ابدأ من هنا
+                    </h2>
 
-            {/* F. Section 5: About Us & Methodology */}
-            <section
-              id="about-us"
-              className="scroll-mt-20 border-t border-[#D8C7B2] bg-[#E8DED2]/45 py-16 lg:py-20"
-            >
-              <div className="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 grid grid-cols-1 lg:grid-cols-12 gap-10 items-center">
-                <div className="lg:col-span-6 space-y-4">
-                  <p className="text-xs font-display font-bold text-[#D97757]">
-                    من نحن · منهجية الفهرسة والتحقيق
-                  </p>
-                  <h2 className="text-2xl sm:text-3xl font-display font-extrabold text-[#1F1F1C] text-balance">
-                    مشروع عربي يجمع تحقيق المخطوطات التراثية وهندسة قواعد البيانات العلائقية
-                  </h2>
-                  <p className="text-sm sm:text-base text-[#1F1F1C]/80 leading-relaxed">
-                    تأسست منصة «جذوري» لتمكين كل أسرة عربية في 22 دولة والمهجر من تأسيس شجرتها التفاعلية وحفظ وثائقها مجاناً، والارتقاء متى شاءت إلى ربط جذورها بأمهات كتب الأنساب وإطلاق بوابتها الرقمية المستقلة وفق ضوابط شرعية وقانونية تحفظ خصوصية العائلات.
-                  </p>
-                  <div className="grid grid-cols-3 gap-4 pt-4 border-t border-[#D8C7B2]">
-                    <div>
-                      <div className="text-2xl font-display font-extrabold text-[#1F1F1C] tabular-nums">
-                        +2.27M
-                      </div>
-                      <div className="text-xs text-[#1F1F1C]/70 mt-0.5">
-                        عقدة نسب مهيكلة
-                      </div>
-                    </div>
-                    <div>
-                      <div className="text-2xl font-display font-extrabold text-[#1F1F1C] tabular-nums">
-                        {SUBSCRIPTION_PLANS.free.limits.maxTreeNodes}
-                      </div>
-                      <div className="text-xs text-[#1F1F1C]/70 mt-0.5">
-                        فرد ومقتنىً مجاناً
-                      </div>
-                    </div>
-                    <div>
-                      <div className="text-2xl font-display font-extrabold text-[#D97757] tabular-nums">
-                        $0
-                      </div>
-                      <div className="text-xs text-[#1F1F1C]/70 mt-0.5">
-                        للبدء الدائم في جذوري
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="lg:col-span-6 grid grid-cols-1 sm:grid-cols-2 gap-5">
-                  <div className="rounded-2xl bg-[#FAF7F2] border border-[#D8C7B2] overflow-hidden flex flex-col">
-                    <div className="aspect-[16/10] overflow-hidden">
-                      <ResilientImage
-                        src={JUTHORI_MEDIA.manuscriptScroll}
-                        alt="منهجية الفهرسة — تحقيق المخطوطات والمشجرات"
-                        className="w-full h-full object-cover"
-                      />
-                    </div>
-                    <div className="p-5">
-                      <p className="text-xs text-[#D97757] font-display font-bold mb-1">
-                        منهجية الفهرسة · تحقيق المصادر
-                      </p>
-                      <h3 className="text-base font-display font-extrabold text-[#1F1F1C] mb-1.5">
-                        مراتب الطبقات والربط الثلاثي بالجذر
-                      </h3>
-                      <p className="text-xs text-[#1F1F1C]/75 leading-relaxed">
-                        نطابق العقدة العائلية بالفرع القبلي الموثق والقبيلة الأم صعوداً إلى الجذوم الكبرى مع إسناد صريح للمراجع المحققة.
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="rounded-2xl bg-[#FAF7F2] border border-[#D8C7B2] overflow-hidden flex flex-col">
-                    <div className="aspect-[16/10] overflow-hidden">
-                      <ResilientImage
-                        src={JUTHORI_MEDIA.memoryVault}
-                        alt="خزانة الذاكرة — صون الوثائق والصور العائلية"
-                        className="w-full h-full object-cover"
-                      />
-                    </div>
-                    <div className="p-5">
-                      <p className="text-xs text-[#D97757] font-display font-bold mb-1">
-                        خزانة الذاكرة · ميثاق أمين السجل
-                      </p>
-                      <h3 className="text-base font-display font-extrabold text-[#1F1F1C] mb-1.5">
-                        صون الوثائق ونشر البوابة المستقلة
-                      </h3>
-                      <p className="text-xs text-[#1F1F1C]/75 leading-relaxed">
-                        احفظ صورك ووثائقك بخصوصية تامة، وعندما تقرر نشر موقع عائلتك المستقل يوثق ميثاق أمين السجل دقة وأمانة السجل.
-                      </p>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </section>
-
-            {/* G. Support & Contact Center */}
-            <section
-              id="support-center"
-              className="scroll-mt-20 py-16 lg:py-20 max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8"
-            >
-              <div className="rounded-3xl bg-[#E8DED2] border border-[#D8C7B2] p-6 sm:p-10 grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-                <div className="lg:col-span-5 space-y-3">
-                  <p className="text-xs font-display font-bold text-[#D97757]">
-                    مركز التواصل والدعم
-                  </p>
-                  <h2 className="text-2xl font-display font-extrabold text-[#1F1F1C]">
-                    هل لديك مشجرة عائلية محققة أو استفسار نسبي؟
-                  </h2>
-                  <p className="text-sm text-[#1F1F1C]/80 leading-relaxed">
-                    يستقبل فريق التحقيق والأرشفة في منصة جذوري استفسارات العائلات وطلبات توثيق المشجرات الأسرية في جميع الدول العربية.
-                  </p>
-                  <div className="pt-2 text-xs text-[#1F1F1C]/75 space-y-1">
-                    <p>البريد الرسمي: info@Juthori.com</p>
-                    <p>
-                      ساعات عمل لجنة التحقيق: الأحد – الخميس (9:00 ص – 6:00 م بتوقيت مكة المكرمة)
+                    <p className="text-base sm:text-lg lg:text-xl text-[#1F1F1C]/78 leading-relaxed max-w-xl mx-auto text-balance">
+                      ما تعرفه عن عائلتك هو كل ما تحتاجه لتبدأ.
                     </p>
-                  </div>
-                  <div className="pt-2">
-                    <button
-                      type="button"
-                      onClick={() => navigatePublicPage('support-center')}
-                      className="px-4 py-2.5 rounded-xl bg-[#D97757] hover:bg-[#C46546] text-[#F5F1E8] text-xs font-display font-bold inline-flex items-center gap-2 transition-colors cursor-pointer"
-                    >
-                      <span>فتح الدليل الإرشادي والأسئلة الشائعة</span>
-                    </button>
-                  </div>
-                </div>
 
-                <div className="lg:col-span-7">
-                  {supportSent ? (
-                    <div className="rounded-2xl bg-[#FAF7F2] border border-[#D8C7B2] p-6 text-right">
-                      <h3 className="text-base font-display font-extrabold text-[#D97757] mb-1">
-                        تم استلام رسالتك بنجاح في مركز التواصل والدعم
-                      </h3>
-                      <p className="text-sm text-[#1F1F1C]/80 mb-4">
-                        سيتواصل معك فريق التحقيق وخدمة العملاء عبر بريدك الإلكتروني خلال 24 ساعة عمل.
-                      </p>
+                    <div className="pt-4 flex justify-center">
                       <button
                         type="button"
-                        onClick={() => setSupportSent(false)}
-                        className="px-4 py-2 rounded-xl bg-[#E8DED2] hover:bg-[#D8C7B2] border border-[#D8C7B2] text-[#1F1F1C] text-xs font-display font-bold cursor-pointer"
+                        onClick={() => openStartJourney(null)}
+                        className="min-h-[56px] px-12 py-4 rounded-2xl bg-[#D97757] hover:bg-[#C46546] text-[#F5F1E8] text-base sm:text-lg font-display font-extrabold transition-all duration-200 hover:-translate-y-0.5 whitespace-nowrap shrink-0 cursor-pointer shadow-[0_18px_36px_-12px_rgba(217,119,87,0.68)] hover:shadow-[0_22px_42px_-12px_rgba(217,119,87,0.78)]"
                       >
-                        إرسال رسالة أخرى
+                        ابدأ مجانًا
                       </button>
                     </div>
-                  ) : (
-                    <form
-                      onSubmit={handleSupportSubmit}
-                      className="grid grid-cols-1 sm:grid-cols-2 gap-4"
-                      noValidate
-                    >
-                      <div>
-                        <label
-                          htmlFor="support-name"
-                          className="block text-xs font-bold text-[#1F1F1C] mb-1"
-                        >
-                          الاسم الكامل
-                        </label>
-                        <input
-                          id="support-name"
-                          type="text"
-                          value={supportName}
-                          onChange={(e) => setSupportName(e.target.value)}
-                          placeholder="الاسم الثلاثي"
-                          className="w-full rounded-xl bg-[#FAF7F2] border border-[#D8C7B2] px-3.5 py-2.5 text-sm text-[#1F1F1C] focus:outline-none focus:border-[#D97757]"
-                        />
-                      </div>
-                      <div>
-                        <label
-                          htmlFor="support-email"
-                          className="block text-xs font-bold text-[#1F1F1C] mb-1"
-                        >
-                          البريد الإلكتروني
-                        </label>
-                        <input
-                          id="support-email"
-                          type="email"
-                          dir="ltr"
-                          value={supportEmail}
-                          onChange={(e) => setSupportEmail(e.target.value)}
-                          placeholder="you@domain.com"
-                          className="w-full rounded-xl bg-[#FAF7F2] border border-[#D8C7B2] px-3.5 py-2.5 text-right text-sm text-[#1F1F1C] focus:outline-none focus:border-[#D97757]"
-                        />
-                      </div>
-                      <div className="sm:col-span-2">
-                        <label
-                          htmlFor="support-message"
-                          className="block text-xs font-bold text-[#1F1F1C] mb-1"
-                        >
-                          موضوع الطلب أو اسم المشجرة
-                        </label>
-                        <textarea
-                          id="support-message"
-                          rows={3}
-                          value={supportMessage}
-                          onChange={(e) => setSupportMessage(e.target.value)}
-                          placeholder="اكتب استفسارك أو نبذة عن الوثائق المتوفرة لدى عائلتك..."
-                          className="w-full rounded-xl bg-[#FAF7F2] border border-[#D8C7B2] px-3.5 py-2.5 text-sm text-[#1F1F1C] focus:outline-none focus:border-[#D97757]"
-                        />
-                      </div>
-                      {supportError && (
-                        <p className="sm:col-span-2 text-xs text-[#D97757] font-bold">
-                          {supportError}
-                        </p>
-                      )}
-                      <div className="sm:col-span-2 flex justify-end">
-                        <button
-                          type="submit"
-                          className="px-5 py-2.5 rounded-xl bg-[#D97757] hover:bg-[#C46546] text-[#F5F1E8] text-sm font-display font-bold inline-flex items-center gap-2 transition-colors cursor-pointer"
-                        >
-                          <Send className="w-4 h-4" aria-hidden="true" />
-                          <span>إرسال إلى مركز الدعم</span>
-                        </button>
-                      </div>
-                    </form>
-                  )}
-                </div>
+                  </div>
+                </motion.div>
               </div>
             </section>
           </>
@@ -1676,7 +1168,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
       {/* Quiet Editorial Footer */}
       <footer className="border-t border-[#D8C7B2] bg-[#E8DED2]/70 py-12">
-        <div className="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="flex flex-col items-center text-center space-y-4">
             <JuthoriLogo
               size="sm"
@@ -1704,6 +1196,499 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           </div>
         </div>
       </footer>
+
+      {/* Start Journey Modal (Opens when clicking "ابدأ مجانًا") */}
+      <AnimatePresence>
+        {startJourneyModalOpen && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.18 }}
+            onClick={() => setStartJourneyModalOpen(false)}
+            className="fixed inset-0 z-50 bg-[#1F1F1C]/45 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="start-journey-modal-title"
+          >
+            <motion.div
+              initial={{ opacity: 0, y: 12, scale: 0.98 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 10, scale: 0.98 }}
+              transition={{ duration: 0.2 }}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-lg rounded-3xl bg-[#FDFBF7] border border-[#D8C7B2] p-6 sm:p-7 shadow-[0_24px_60px_-24px_rgba(31,31,28,0.28)] text-[#1F1F1C] space-y-5 my-auto relative"
+            >
+              <button
+                type="button"
+                onClick={() => setStartJourneyModalOpen(false)}
+                aria-label="إغلاق النافذة"
+                className="absolute top-5 left-5 w-9 h-9 rounded-xl bg-[#F5F1E8] hover:bg-[#E8DED2] border border-[#D8C7B2] text-[#1F1F1C] flex items-center justify-center transition-colors cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+
+              <div className="space-y-1.5 pl-10">
+                <h2
+                  id="start-journey-modal-title"
+                  className="text-xl sm:text-2xl font-display font-extrabold text-[#1F1F1C] leading-snug"
+                >
+                  لنبدأ بما تعرفه عن عائلتك
+                </h2>
+                <p className="text-xs sm:text-sm text-[#1F1F1C]/70 leading-relaxed">
+                  لا تحتاج أن تعرف كل شيء حتى تبدأ — أدخل البيانات الأساسية
+                  وسنبدأ معك فوراً.
+                </p>
+              </div>
+
+              {selectedPlanIntent && (
+                <div className="rounded-2xl bg-[#E8DED2] border border-[#D97757]/50 px-3.5 py-2.5 flex items-start justify-between gap-2 text-xs">
+                  <div className="flex items-start gap-2">
+                    <Sparkles className="w-4 h-4 text-[#D97757] shrink-0 mt-0.5" />
+                    <div className="leading-snug">
+                      <span className="font-display font-extrabold text-[#1F1F1C]">
+                        تم اختيار{' '}
+                        {SUBSCRIPTION_PLANS[selectedPlanIntent.planId].nameAr} (
+                        {formatPlanPriceUsd(
+                          getPlanPriceUsd(
+                            selectedPlanIntent.planId,
+                            selectedPlanIntent.billingCycle
+                          )
+                        )}
+                        {selectedPlanIntent.billingCycle === 'annual'
+                          ? '/سنة'
+                          : '/شهر'}
+                        )
+                      </span>
+                      <span className="block text-[11px] text-[#1F1F1C]/75 mt-0.5">
+                        أكمل بيانات البداية الآن لتنتقل مباشرة إلى تفعيل الباقة
+                        داخل مساحتك.
+                      </span>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedPlanIntent(null)}
+                    aria-label="إلغاء اختيار الباقة"
+                    className="p-1 rounded-lg hover:bg-[#F5F1E8] text-[#1F1F1C]/60 cursor-pointer shrink-0"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
+
+              <form
+                onSubmit={handleFreeSignupSubmit}
+                className="space-y-3.5"
+                noValidate
+              >
+                <div>
+                  <div className="grid grid-cols-3 gap-2.5">
+                    <div>
+                      <label
+                        htmlFor="input-first-name"
+                        className="block text-[11px] font-bold text-[#1F1F1C] mb-1 truncate"
+                      >
+                        الاسم الأول *
+                      </label>
+                      <input
+                        ref={firstNameInputRef}
+                        id="input-first-name"
+                        type="text"
+                        value={form.firstName}
+                        onChange={(e) =>
+                          handleFieldChange('firstName', e.target.value)
+                        }
+                        className="w-full h-10 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] px-3 text-sm text-[#1F1F1C] focus:outline-none focus:bg-[#FDFBF7] focus:border-[#D97757]"
+                      />
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="input-father-name"
+                        className="block text-[11px] font-bold text-[#1F1F1C] mb-1 truncate"
+                      >
+                        اسم الأب
+                      </label>
+                      <input
+                        id="input-father-name"
+                        type="text"
+                        value={form.fatherName}
+                        onChange={(e) =>
+                          handleFieldChange('fatherName', e.target.value)
+                        }
+                        className="w-full h-10 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] px-3 text-sm text-[#1F1F1C] focus:outline-none focus:bg-[#FDFBF7] focus:border-[#D97757]"
+                      />
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="input-grandfather-name"
+                        className="block text-[11px] font-bold text-[#1F1F1C] mb-1 truncate"
+                      >
+                        اسم الجد
+                      </label>
+                      <input
+                        id="input-grandfather-name"
+                        type="text"
+                        value={form.grandfatherName}
+                        onChange={(e) =>
+                          handleFieldChange('grandfatherName', e.target.value)
+                        }
+                        className="w-full h-10 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] px-3 text-sm text-[#1F1F1C] focus:outline-none focus:bg-[#FDFBF7] focus:border-[#D97757]"
+                      />
+                    </div>
+                  </div>
+                  {validationErrors.firstName && (
+                    <p className="mt-1 text-[11px] text-[#D97757] font-semibold">
+                      {validationErrors.firstName}
+                    </p>
+                  )}
+                </div>
+
+                <div>
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div>
+                      <label
+                        htmlFor="input-family-name"
+                        className="block text-[11px] font-bold text-[#1F1F1C] mb-1 truncate"
+                      >
+                        اسم العائلة *
+                      </label>
+                      <input
+                        id="input-family-name"
+                        type="text"
+                        value={form.familyName}
+                        onChange={(e) =>
+                          handleFieldChange('familyName', e.target.value)
+                        }
+                        className="w-full h-10 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] px-3 text-sm text-[#1F1F1C] focus:outline-none focus:bg-[#FDFBF7] focus:border-[#D97757]"
+                      />
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="input-origin-country"
+                        className="block text-[11px] font-bold text-[#1F1F1C] mb-1 truncate"
+                      >
+                        الدولة
+                      </label>
+                      <div className="relative">
+                        <select
+                          id="input-origin-country"
+                          value={form.originCountry}
+                          onChange={(e) => {
+                            handleFieldChange('originCountry', e.target.value);
+                            if (e.target.value) {
+                              onSelectPortalCountry(e.target.value);
+                            }
+                          }}
+                          className="w-full h-10 appearance-none rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] pr-3 pl-7 text-xs sm:text-sm text-[#1F1F1C] focus:outline-none focus:bg-[#FDFBF7] focus:border-[#D97757] cursor-pointer"
+                        >
+                          <option value="">اختر الدولة</option>
+                          {ORIGIN_COUNTRY_OPTIONS.map((country) => (
+                            <option key={country} value={country}>
+                              {country}
+                            </option>
+                          ))}
+                        </select>
+                        <ChevronDown
+                          className="w-3.5 h-3.5 text-[#1F1F1C]/65 pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2"
+                          aria-hidden="true"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                  {validationErrors.familyName && (
+                    <p className="mt-1 text-[11px] text-[#D97757] font-semibold">
+                      {validationErrors.familyName}
+                    </p>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div>
+                    <label
+                      htmlFor="input-signup-email"
+                      className="block text-[11px] font-bold text-[#1F1F1C] mb-1"
+                    >
+                      البريد الإلكتروني *
+                    </label>
+                    <div className="relative">
+                      <input
+                        id="input-signup-email"
+                        type="email"
+                        dir="ltr"
+                        value={form.email}
+                        onChange={(e) =>
+                          handleFieldChange('email', e.target.value)
+                        }
+                        placeholder="name@example.com"
+                        className="w-full h-10 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] px-3 pl-8 text-right text-xs sm:text-sm text-[#1F1F1C] placeholder:text-[#1F1F1C]/35 focus:outline-none focus:bg-[#FDFBF7] focus:border-[#D97757]"
+                      />
+                      <Mail
+                        className="w-3.5 h-3.5 text-[#D97757] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                        aria-hidden="true"
+                      />
+                    </div>
+                    {validationErrors.email && (
+                      <p className="mt-1 text-[11px] text-[#D97757] font-semibold">
+                        {validationErrors.email}
+                      </p>
+                    )}
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="input-signup-password"
+                      className="block text-[11px] font-bold text-[#1F1F1C] mb-1"
+                    >
+                      كلمة المرور *
+                    </label>
+                    <div className="relative">
+                      <input
+                        id="input-signup-password"
+                        type="password"
+                        dir="ltr"
+                        value={form.password}
+                        onChange={(e) =>
+                          handleFieldChange('password', e.target.value)
+                        }
+                        placeholder="6 أحرف فأكثر"
+                        className="w-full h-10 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] px-3 pl-8 text-right text-xs sm:text-sm text-[#1F1F1C] placeholder:text-[#1F1F1C]/35 focus:outline-none focus:bg-[#FDFBF7] focus:border-[#D97757]"
+                      />
+                      <Lock
+                        className="w-3.5 h-3.5 text-[#D97757] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                        aria-hidden="true"
+                      />
+                    </div>
+                    {validationErrors.password && (
+                      <p className="mt-1 text-[11px] text-[#D97757] font-semibold">
+                        {validationErrors.password}
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                {/* Optional Region / Tribe */}
+                <div className="rounded-xl border border-[#D8C7B2] bg-[#FAF7F2] overflow-hidden">
+                  <button
+                    type="button"
+                    aria-expanded={showOptionalDetails}
+                    onClick={() => setShowOptionalDetails((prev) => !prev)}
+                    className="w-full px-3.5 py-2.5 flex items-center justify-between text-right text-xs font-display font-bold text-[#1F1F1C] hover:bg-[#E8DED2]/60 transition-colors cursor-pointer"
+                  >
+                    <span>تفاصيل إضافية اختيارية (المنطقة أو القبيلة)</span>
+                    {showOptionalDetails ? (
+                      <ChevronUp
+                        className="w-3.5 h-3.5 text-[#D97757]"
+                        aria-hidden="true"
+                      />
+                    ) : (
+                      <ChevronDown
+                        className="w-3.5 h-3.5 text-[#D97757]"
+                        aria-hidden="true"
+                      />
+                    )}
+                  </button>
+
+                  <AnimatePresence initial={false}>
+                    {showOptionalDetails && (
+                      <motion.div
+                        initial={{ opacity: 0, y: -4 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0, y: -4 }}
+                        transition={{ duration: 0.15 }}
+                        className="px-3.5 pb-3.5 pt-2.5 border-t border-[#D8C7B2]/70 space-y-2.5"
+                      >
+                        <div>
+                          <label
+                            htmlFor="input-origin-region"
+                            className="block text-[11px] font-bold text-[#1F1F1C] mb-1"
+                          >
+                            أصل العائلة / المنطقة
+                          </label>
+                          <input
+                            id="input-origin-region"
+                            type="text"
+                            value={form.originRegion || ''}
+                            onChange={(e) =>
+                              handleFieldChange('originRegion', e.target.value)
+                            }
+                            className="w-full h-9 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] px-3 text-xs text-[#1F1F1C] focus:outline-none focus:bg-[#FDFBF7] focus:border-[#D97757]"
+                          />
+                        </div>
+                        <div className="grid grid-cols-2 gap-2.5">
+                          <div>
+                            <label
+                              htmlFor="input-tribe-name"
+                              className="block text-[11px] font-bold text-[#1F1F1C] mb-1"
+                            >
+                              القبيلة
+                            </label>
+                            <input
+                              id="input-tribe-name"
+                              type="text"
+                              value={form.tribeName}
+                              onChange={(e) =>
+                                handleFieldChange('tribeName', e.target.value)
+                              }
+                              className="w-full h-9 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] px-3 text-xs text-[#1F1F1C] focus:outline-none focus:bg-[#FDFBF7] focus:border-[#D97757]"
+                            />
+                          </div>
+                          <div>
+                            <label
+                              htmlFor="input-branch-name"
+                              className="block text-[11px] font-bold text-[#1F1F1C] mb-1"
+                            >
+                              الفرع / الفخذ
+                            </label>
+                            <input
+                              id="input-branch-name"
+                              type="text"
+                              value={form.branchName}
+                              onChange={(e) =>
+                                handleFieldChange('branchName', e.target.value)
+                              }
+                              className="w-full h-9 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] px-3 text-xs text-[#1F1F1C] focus:outline-none focus:bg-[#FDFBF7] focus:border-[#D97757]"
+                            />
+                          </div>
+                        </div>
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
+                </div>
+
+                {/* Mandatory Terms & Privacy Consent */}
+                <div className="space-y-1">
+                  <label className="flex items-start gap-2 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] px-3 py-2.5 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(form.agreedToTerms)}
+                      onChange={(e) =>
+                        handleFieldChange('agreedToTerms', e.target.checked)
+                      }
+                      className="mt-0.5 w-4 h-4 rounded accent-[#D97757] shrink-0 cursor-pointer"
+                    />
+                    <span className="text-[11px] leading-relaxed text-[#1F1F1C]/85">
+                      أوافق على{' '}
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          setActiveLegalModal('terms');
+                        }}
+                        className="font-display font-bold text-[#D97757] underline underline-offset-2 hover:text-[#C46546] cursor-pointer"
+                      >
+                        شروط الاستخدام
+                      </button>{' '}
+                      و
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          setActiveLegalModal('privacy');
+                        }}
+                        className="font-display font-bold text-[#D97757] underline underline-offset-2 hover:text-[#C46546] cursor-pointer"
+                      >
+                        سياسة الخصوصية
+                      </button>
+                      .
+                    </span>
+                  </label>
+                  {validationErrors.agreedToTerms && (
+                    <p className="text-[11px] text-[#D97757] font-semibold">
+                      {validationErrors.agreedToTerms}
+                    </p>
+                  )}
+                </div>
+
+                {validationErrors.general && (
+                  <div
+                    role="alert"
+                    className="rounded-xl bg-[#E8DED2] border border-[#D97757] px-3 py-2 text-[11.5px] font-bold text-[#1F1F1C]"
+                  >
+                    {validationErrors.general}
+                  </div>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={isSubmittingFreeSignup || isSearching}
+                  className="w-full min-h-[48px] py-3 px-4 rounded-2xl bg-[#D97757] hover:bg-[#C46546] disabled:opacity-70 text-[#F5F1E8] font-display font-extrabold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer shadow-xs"
+                >
+                  {isSubmittingFreeSignup || isSearching ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <span>جاري بدء رحلتك...</span>
+                    </>
+                  ) : (
+                    <span>ابدأ رحلتي</span>
+                  )}
+                </button>
+              </form>
+
+              <div className="flex items-center gap-3">
+                <div className="flex-1 h-px bg-[#D8C7B2]" />
+                <span className="text-[11px] font-medium text-[#1F1F1C]/55">
+                  أو
+                </span>
+                <div className="flex-1 h-px bg-[#D8C7B2]" />
+              </div>
+
+              <button
+                type="button"
+                onClick={handleGoogleQuickStart}
+                disabled={isGoogleLoading || isSubmittingFreeSignup}
+                className="w-full min-h-[44px] py-2.5 px-4 rounded-xl bg-[#FAF7F2] hover:bg-[#E8DED2] border border-[#D8C7B2] text-[#1F1F1C] font-display font-bold text-xs sm:text-sm flex items-center justify-center gap-2.5 transition-colors cursor-pointer disabled:opacity-60"
+              >
+                {isGoogleLoading ? (
+                  <Loader2 className="w-4 h-4 animate-spin text-[#D97757]" />
+                ) : (
+                  <svg
+                    className="w-4 h-4 shrink-0"
+                    viewBox="0 0 24 24"
+                    aria-hidden="true"
+                  >
+                    <path
+                      fill="#D97757"
+                      d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17z"
+                    />
+                    <path
+                      fill="#D97757"
+                      d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.1-6.72-4.93H1.25v3.15C3.26 21.36 7.33 24 12 24z"
+                    />
+                    <path
+                      fill="#D8C7B2"
+                      d="M5.28 14.27c-.25-.72-.38-1.49-.38-2.27s.13-1.55.38-2.27V6.58H1.25C.45 8.18 0 9.98 0 12s.45 3.82 1.25 5.42l4.03-3.15z"
+                    />
+                    <path
+                      fill="#D97757"
+                      d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.33 0 3.26 2.64 1.25 6.58l4.03 3.15c.95-2.83 3.6-4.98 6.72-4.98z"
+                    />
+                  </svg>
+                )}
+                <span>المتابعة السريعة بحساب Google</span>
+              </button>
+
+              <div className="pt-2 border-t border-[#D8C7B2]/70 text-center">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStartJourneyModalOpen(false);
+                    onOpenLogin();
+                  }}
+                  className="text-xs font-display font-bold text-[#D97757] hover:underline cursor-pointer"
+                >
+                  لديك حساب بالفعل؟ تسجيل الدخول الآن
+                </button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       <TermsAndPrivacyModal
         isOpen={Boolean(activeLegalModal)}
