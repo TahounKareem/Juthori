@@ -4010,6 +4010,11 @@ export function App() {
       <LoginModal
         isOpen={loginModalOpen}
         onClose={() => setLoginModalOpen(false)}
+        onStartNewJourney={() => {
+          onboardingJourneyInProgressRef.current = false;
+          setActiveView('onboarding');
+          window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
+        }}
         onLoginSuccess={handleLoginSuccess}
       />
 
