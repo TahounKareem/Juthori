@@ -8,7 +8,6 @@ import {
   ChevronUp,
   Eye,
   EyeOff,
-  GitBranch,
   Globe,
   KeyRound,
   Lock,
@@ -420,109 +419,6 @@ export const OnboardingJourneyFlow: React.FC<OnboardingJourneyFlowProps> = ({
                   </p>
                 </div>
 
-                {/* Live Lineage Crest Preview (Double Hairline Manuscript Card) */}
-                <div
-                  aria-live="polite"
-                  className="relative rounded-2xl border border-[#D8C7B2] bg-[#F5F1E8]/80 p-1.5"
-                >
-                  <div className="rounded-xl border border-[#D8C7B2]/75 bg-[#FDFBF7]/90 px-4 py-3.5 sm:px-5 sm:py-4 transition-colors duration-150">
-                    {hasLiveCrestData ? (
-                      <div className="flex flex-wrap items-center justify-between gap-3">
-                        <div className="flex items-center gap-3 min-w-0">
-                          {/* Delicate Heritage Seal Mark */}
-                          <div className="w-10 h-10 rounded-xl bg-[#E8DED2]/70 border border-[#D8C7B2] flex items-center justify-center text-[#D97757] shrink-0">
-                            <svg
-                              viewBox="0 0 24 24"
-                              fill="none"
-                              className="w-5 h-5"
-                              aria-hidden="true"
-                            >
-                              <path
-                                d="M12 20V10M12 13.5C9.5 12.7 7.6 11.2 6.5 9M12 13.5C14.5 12.7 16.4 11.2 17.5 9M12 10V5.5"
-                                stroke="currentColor"
-                                strokeWidth="1.6"
-                                strokeLinecap="round"
-                              />
-                              <circle
-                                cx="12"
-                                cy="4.2"
-                                r="1.4"
-                                fill="currentColor"
-                              />
-                              <circle
-                                cx="6.2"
-                                cy="8.2"
-                                r="1.2"
-                                fill="currentColor"
-                              />
-                              <circle
-                                cx="17.8"
-                                cy="8.2"
-                                r="1.2"
-                                fill="currentColor"
-                              />
-                            </svg>
-                          </div>
-
-                          <div className="min-w-0 space-y-1">
-                            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-                              {livePersonLine && (
-                                <span className="text-sm sm:text-base font-display font-extrabold text-[#1F1F1C]">
-                                  {livePersonLine}
-                                </span>
-                              )}
-
-                              {cleanFamilyDisplay && (
-                                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg bg-[#D97757]/12 border border-[#D97757]/35 text-xs sm:text-sm font-display font-extrabold text-[#B85232]">
-                                  <span aria-hidden="true" className="text-[10px]">
-                                    ✦
-                                  </span>
-                                  <span>عائلة {cleanFamilyDisplay}</span>
-                                </span>
-                              )}
-                            </div>
-
-                            {liveGeographicTribeMeta.length > 0 && (
-                              <div className="flex flex-wrap items-center gap-1.5 text-xs text-[#1F1F1C]/65 font-medium">
-                                {liveGeographicTribeMeta.map((part, idx) => (
-                                  <React.Fragment key={`${part}-${idx}`}>
-                                    {idx > 0 && (
-                                      <span
-                                        aria-hidden="true"
-                                        className="text-[#D97757]/70"
-                                      >
-                                        ·
-                                      </span>
-                                    )}
-                                    <span>{part}</span>
-                                  </React.Fragment>
-                                ))}
-                              </div>
-                            )}
-                          </div>
-                        </div>
-
-                        <span className="text-[11px] font-display font-bold text-[#1F1F1C]/45 shrink-0">
-                          معاينة بطاقة النسب
-                        </span>
-                      </div>
-                    ) : (
-                      <div className="flex items-center gap-3 text-[#1F1F1C]/52">
-                        <div className="w-9 h-9 rounded-xl bg-[#E8DED2]/55 border border-[#D8C7B2]/80 flex items-center justify-center text-[#D97757]/65 shrink-0">
-                          <GitBranch
-                            className="w-4 h-4"
-                            strokeWidth={1.6}
-                            aria-hidden="true"
-                          />
-                        </div>
-                        <p className="text-xs sm:text-sm font-display leading-relaxed">
-                          ستتشكل بطاقة تعريف عائلتك الأولى هنا مع بدء الكتابة...
-                        </p>
-                      </div>
-                    )}
-                  </div>
-                </div>
-
                 {errors.general && (
                   <div className="rounded-2xl bg-[#D97757]/10 border border-[#D97757]/45 px-4 py-3 text-xs sm:text-sm font-display font-bold text-[#9A3F25] leading-relaxed">
                     {errors.general}
@@ -568,8 +464,7 @@ export const OnboardingJourneyFlow: React.FC<OnboardingJourneyFlowProps> = ({
                               }));
                             }
                           }}
-                          placeholder="مثال: عبد الله"
-                          className="w-full rounded-xl bg-[#FAF7F2] border border-[#D8C7B2] hover:border-[#D8C7B2] focus:bg-[#FDFBF7] focus:border-[#D97757] focus:ring-2 focus:ring-[#D97757]/15 focus:outline-none pr-10 pl-4 py-3 text-sm text-[#1F1F1C] placeholder:text-[#1F1F1C]/38 transition-all duration-150"
+                          className="w-full rounded-xl bg-[#FAF7F2] border border-[#D8C7B2] hover:border-[#D8C7B2] focus:bg-[#FDFBF7] focus:border-[#D97757] focus:ring-2 focus:ring-[#D97757]/15 focus:outline-none pr-10 pl-4 py-3 text-sm text-[#1F1F1C] transition-all duration-150"
                         />
                       </div>
                       {errors.firstName && (
@@ -609,8 +504,7 @@ export const OnboardingJourneyFlow: React.FC<OnboardingJourneyFlowProps> = ({
                               }));
                             }
                           }}
-                          placeholder="مثال: محمد"
-                          className="w-full rounded-xl bg-[#FAF7F2] border border-[#D8C7B2] focus:bg-[#FDFBF7] focus:border-[#D97757] focus:ring-2 focus:ring-[#D97757]/15 focus:outline-none pr-10 pl-4 py-3 text-sm text-[#1F1F1C] placeholder:text-[#1F1F1C]/38 transition-all duration-150"
+                          className="w-full rounded-xl bg-[#FAF7F2] border border-[#D8C7B2] focus:bg-[#FDFBF7] focus:border-[#D97757] focus:ring-2 focus:ring-[#D97757]/15 focus:outline-none pr-10 pl-4 py-3 text-sm text-[#1F1F1C] transition-all duration-150"
                         />
                       </div>
                       {errors.fatherName && (
@@ -622,17 +516,12 @@ export const OnboardingJourneyFlow: React.FC<OnboardingJourneyFlowProps> = ({
 
                     {/* Row 2 Full-Width Spotlight Field: اسم العائلة */}
                     <div className="sm:col-span-2 rounded-2xl bg-[#F5F1E8]/90 border border-[#D97757]/40 focus-within:border-[#D97757] focus-within:ring-2 focus-within:ring-[#D97757]/15 p-4 space-y-2 transition-all duration-150">
-                      <div className="flex items-center justify-between gap-2">
-                        <label
-                          htmlFor="onboarding-family-name"
-                          className="text-xs sm:text-sm font-display font-extrabold text-[#1F1F1C]"
-                        >
-                          اسم العائلة
-                        </label>
-                        <span className="text-[11px] font-display font-bold text-[#D97757]">
-                          ✦ ركيزة البحث الأساسية
-                        </span>
-                      </div>
+                      <label
+                        htmlFor="onboarding-family-name"
+                        className="block text-xs sm:text-sm font-display font-extrabold text-[#1F1F1C]"
+                      >
+                        اسم العائلة
+                      </label>
 
                       <div className="relative">
                         {/* Delicate Heritage Family Seal / Tree Icon on Right */}
@@ -669,8 +558,7 @@ export const OnboardingJourneyFlow: React.FC<OnboardingJourneyFlowProps> = ({
                               }));
                             }
                           }}
-                          placeholder="مثال: القحطاني، السنوسي، الدوسري..."
-                          className="w-full rounded-xl bg-[#FDFBF7] border border-[#D8C7B2]/90 focus:border-[#D97757] focus:outline-none pr-11 pl-4 py-3 text-base sm:text-[17px] font-display font-bold text-[#1F1F1C] placeholder:font-normal placeholder:text-sm placeholder:text-[#1F1F1C]/38 transition-all duration-150"
+                          className="w-full rounded-xl bg-[#FDFBF7] border border-[#D8C7B2]/90 focus:border-[#D97757] focus:outline-none pr-11 pl-4 py-3 text-base sm:text-[17px] font-display font-bold text-[#1F1F1C] transition-all duration-150"
                         />
                       </div>
 
@@ -821,8 +709,7 @@ export const OnboardingJourneyFlow: React.FC<OnboardingJourneyFlowProps> = ({
                                     tribeName: e.target.value,
                                   }))
                                 }
-                                placeholder="مثال: عتيبة، قحطان، بني سليم..."
-                                className="w-full rounded-xl bg-[#FDFBF7] border border-[#D8C7B2] focus:border-[#D97757] focus:ring-2 focus:ring-[#D97757]/15 focus:outline-none px-3.5 py-2.5 text-sm text-[#1F1F1C] placeholder:text-[#1F1F1C]/38 transition-all duration-150"
+                                className="w-full rounded-xl bg-[#FDFBF7] border border-[#D8C7B2] focus:border-[#D97757] focus:ring-2 focus:ring-[#D97757]/15 focus:outline-none px-3.5 py-2.5 text-sm text-[#1F1F1C] transition-all duration-150"
                               />
                             </div>
 
@@ -843,8 +730,7 @@ export const OnboardingJourneyFlow: React.FC<OnboardingJourneyFlowProps> = ({
                                     branchName: e.target.value,
                                   }))
                                 }
-                                placeholder="اسم الفخذ أو البطن إن كان معروفاً"
-                                className="w-full rounded-xl bg-[#FDFBF7] border border-[#D8C7B2] focus:border-[#D97757] focus:ring-2 focus:ring-[#D97757]/15 focus:outline-none px-3.5 py-2.5 text-sm text-[#1F1F1C] placeholder:text-[#1F1F1C]/38 transition-all duration-150"
+                                className="w-full rounded-xl bg-[#FDFBF7] border border-[#D8C7B2] focus:border-[#D97757] focus:ring-2 focus:ring-[#D97757]/15 focus:outline-none px-3.5 py-2.5 text-sm text-[#1F1F1C] transition-all duration-150"
                               />
                             </div>
                           </div>
@@ -978,6 +864,103 @@ export const OnboardingJourneyFlow: React.FC<OnboardingJourneyFlowProps> = ({
                       </div>
                     </div>
                   </div>
+
+                  {/* Live Lineage Crest Preview — Appears at Bottom of Form Only Once Data Is Entered */}
+                  <AnimatePresence initial={false}>
+                    {hasLiveCrestData && (
+                      <motion.div
+                        key="live-lineage-crest"
+                        initial={{ opacity: 0, y: 6 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0, y: 4 }}
+                        transition={{ duration: 0.18 }}
+                        aria-live="polite"
+                        className="relative rounded-2xl border border-[#D8C7B2] bg-[#F5F1E8]/80 p-1.5"
+                      >
+                        <div className="rounded-xl border border-[#D8C7B2]/75 bg-[#FDFBF7]/90 px-4 py-3.5 sm:px-5 sm:py-4">
+                          <div className="flex flex-wrap items-center justify-between gap-3">
+                            <div className="flex items-center gap-3 min-w-0">
+                              {/* Delicate Heritage Seal Mark */}
+                              <div className="w-10 h-10 rounded-xl bg-[#E8DED2]/70 border border-[#D8C7B2] flex items-center justify-center text-[#D97757] shrink-0">
+                                <svg
+                                  viewBox="0 0 24 24"
+                                  fill="none"
+                                  className="w-5 h-5"
+                                  aria-hidden="true"
+                                >
+                                  <path
+                                    d="M12 20V10M12 13.5C9.5 12.7 7.6 11.2 6.5 9M12 13.5C14.5 12.7 16.4 11.2 17.5 9M12 10V5.5"
+                                    stroke="currentColor"
+                                    strokeWidth="1.6"
+                                    strokeLinecap="round"
+                                  />
+                                  <circle
+                                    cx="12"
+                                    cy="4.2"
+                                    r="1.4"
+                                    fill="currentColor"
+                                  />
+                                  <circle
+                                    cx="6.2"
+                                    cy="8.2"
+                                    r="1.2"
+                                    fill="currentColor"
+                                  />
+                                  <circle
+                                    cx="17.8"
+                                    cy="8.2"
+                                    r="1.2"
+                                    fill="currentColor"
+                                  />
+                                </svg>
+                              </div>
+
+                              <div className="min-w-0 space-y-1">
+                                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                                  {livePersonLine && (
+                                    <span className="text-sm sm:text-base font-display font-extrabold text-[#1F1F1C]">
+                                      {livePersonLine}
+                                    </span>
+                                  )}
+
+                                  {cleanFamilyDisplay && (
+                                    <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg bg-[#D97757]/12 border border-[#D97757]/35 text-xs sm:text-sm font-display font-extrabold text-[#B85232]">
+                                      <span aria-hidden="true" className="text-[10px]">
+                                        ✦
+                                      </span>
+                                      <span>عائلة {cleanFamilyDisplay}</span>
+                                    </span>
+                                  )}
+                                </div>
+
+                                {liveGeographicTribeMeta.length > 0 && (
+                                  <div className="flex flex-wrap items-center gap-1.5 text-xs text-[#1F1F1C]/65 font-medium">
+                                    {liveGeographicTribeMeta.map((part, idx) => (
+                                      <React.Fragment key={`${part}-${idx}`}>
+                                        {idx > 0 && (
+                                          <span
+                                            aria-hidden="true"
+                                            className="text-[#D97757]/70"
+                                          >
+                                            ·
+                                          </span>
+                                        )}
+                                        <span>{part}</span>
+                                      </React.Fragment>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+
+                            <span className="text-[11px] font-display font-bold text-[#1F1F1C]/45 shrink-0">
+                              معاينة بطاقة النسب
+                            </span>
+                          </div>
+                        </div>
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
 
                   {/* Terms & Privacy Checkbox */}
                   <div className="space-y-1.5 pt-1">
