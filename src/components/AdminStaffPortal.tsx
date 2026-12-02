@@ -2034,82 +2034,151 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
     return (
       <div
         dir="rtl"
-        className="min-h-screen bg-[#F5F1E8] text-[#1F1F1C] flex flex-col justify-between relative overflow-hidden"
+        className="min-h-screen bg-[#F5F1E8] text-[#1F1F1C] flex flex-col justify-between relative overflow-x-clip overflow-y-auto"
       >
-        <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_top,rgba(217,119,87,0.12),transparent_65%)]" />
+        {/* Serene Warm Heritage Architectural Backdrop (Andalusian Shamsa & Lineage Vine Filigree) */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none select-none absolute inset-0 overflow-hidden"
+        >
+          {/* Layered Warm Parchment Glow & Archival Micro-Dot Texture */}
+          <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_50%_18%,rgba(217,119,87,0.13)_0%,rgba(232,222,210,0.45)_46%,rgba(245,241,232,0)_78%)]" />
+          <div className="absolute inset-0 bg-[radial-gradient(circle_at_85%_78%,rgba(216,199,178,0.45)_0%,transparent_52%)]" />
+          <div className="absolute inset-0 opacity-[0.35] bg-[radial-gradient(#C8B59B_1px,transparent_1px)] [background-size:28px_28px]" />
 
-        {/* Top Bar */}
-        <header className="relative z-10 w-full max-w-7xl mx-auto flex items-center justify-between px-4 sm:px-6 lg:px-8 pt-6 py-2">
-          <div className="flex items-center gap-3">
+          {/* Architectural Gallery Hairline Inset Frame (Desktop & Tablet) */}
+          <div className="hidden sm:block absolute inset-5 lg:inset-7 rounded-[2rem] border border-[#D8C7B2]/65">
+            <span className="absolute top-3 right-3 w-4 h-4 border-t-2 border-r-2 border-[#D97757]/45 rounded-tr-md" />
+            <span className="absolute top-3 left-3 w-4 h-4 border-t-2 border-l-2 border-[#D97757]/45 rounded-tl-md" />
+            <span className="absolute bottom-3 right-3 w-4 h-4 border-b-2 border-r-2 border-[#D97757]/45 rounded-br-md" />
+            <span className="absolute bottom-3 left-3 w-4 h-4 border-b-2 border-l-2 border-[#D97757]/45 rounded-bl-md" />
+          </div>
+
+          {/* Right Flank: Andalusian 8-Pointed Shamsa & Fine Lineage Roots SVG */}
+          <svg
+            viewBox="0 0 420 420"
+            fill="none"
+            xmlns="http://www.w3.org/2000/svg"
+            className="absolute -right-28 top-14 w-[340px] h-[340px] sm:w-[440px] sm:h-[440px] opacity-[0.11] text-[#8D4925]"
+          >
+            <g stroke="currentColor" strokeWidth="1" strokeLinecap="round" strokeLinejoin="round">
+              <circle cx="210" cy="210" r="192" strokeDasharray="4 7" />
+              <circle cx="210" cy="210" r="172" />
+              <circle cx="210" cy="210" r="136" />
+              <circle cx="210" cy="210" r="92" />
+              <circle cx="210" cy="210" r="44" />
+              <rect x="92" y="92" width="236" height="236" />
+              <rect x="92" y="92" width="236" height="236" transform="rotate(45 210 210)" />
+              <rect x="142" y="142" width="136" height="136" />
+              <rect x="142" y="142" width="136" height="136" transform="rotate(45 210 210)" />
+              <path d="M210 38 L234 150 L330 90 L270 186 L382 210 L270 234 L330 330 L234 270 L210 382 L186 270 L90 330 L150 234 L38 210 L150 186 L90 90 L186 150 Z" />
+              <path d="M38 210 C12 194 4 166 16 142 M38 210 C12 226 4 254 16 278" />
+            </g>
+          </svg>
+
+          {/* Left Flank: Complementary Manuscript Rosette & Ascending Lineage Branches */}
+          <svg
+            viewBox="0 0 380 380"
+            fill="none"
+            xmlns="http://www.w3.org/2000/svg"
+            className="absolute -left-24 bottom-24 w-[280px] h-[280px] sm:w-[390px] sm:h-[390px] opacity-[0.095] text-[#D97757]"
+          >
+            <g stroke="currentColor" strokeWidth="1" strokeLinecap="round" strokeLinejoin="round">
+              <circle cx="190" cy="190" r="168" strokeDasharray="3 6" />
+              <circle cx="190" cy="190" r="140" />
+              <circle cx="190" cy="190" r="88" />
+              <rect x="96" y="96" width="188" height="188" />
+              <rect x="96" y="96" width="188" height="188" transform="rotate(45 190 190)" />
+              <path d="M190 52 L212 146 L288 92 L234 168 L328 190 L234 212 L288 288 L212 234 L190 328 L168 234 L92 288 L146 212 L52 190 L146 168 L92 92 L168 146 Z" />
+            </g>
+          </svg>
+        </div>
+
+        {/* Minimal Top Bar */}
+        <header className="relative z-10 w-full max-w-7xl mx-auto flex items-center justify-between gap-3 px-4 sm:px-8 lg:px-10 pt-6 sm:pt-8 pb-2">
+          <div className="flex items-center gap-3 min-w-0">
             <JuthoriLogo size="sm" onClick={onBackToPlatform} confirmHomeNavigation />
-            <span className="px-3 py-1 rounded-full bg-[#E8DED2] border border-[#D97757]/45 text-[#D97757] text-[11px] font-bold">
-              بوابة الإدارة الرئيسية
-            </span>
           </div>
 
           <button
             type="button"
             onClick={onBackToPlatform}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#F5F1E8] hover:bg-[#E8DED2] border border-[#D97757]/45 text-xs font-bold text-[#1F1F1C] shadow-2xs transition cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#FAF7F2]/90 hover:bg-[#E8DED2] border border-[#D8C7B2] text-xs font-display font-bold text-[#1F1F1C] shadow-2xs transition cursor-pointer whitespace-nowrap shrink-0"
           >
             <ArrowRight className="w-3.5 h-3.5 text-[#D97757]" />
             <span>العودة لواجهة المنصة</span>
           </button>
         </header>
 
-        {/* Center Login Card */}
-        <main className="relative z-10 max-w-md w-full mx-auto my-auto px-6 py-8">
-          <div className="rounded-3xl bg-[#F5F1E8] border border-[#D97757]/40 p-7 sm:p-8 shadow-xl">
-            <div className="w-12 h-12 rounded-2xl bg-[#F5F1E8] border border-[#D97757]/45 flex items-center justify-center text-[#D97757] mb-5">
-              <Lock className="w-6 h-6" />
+        {/* Center Modern Heritage Login Card */}
+        <main className="relative z-10 w-full max-w-[460px] mx-auto my-auto px-4 sm:px-6 py-10 sm:py-12">
+          <div className="relative rounded-[2rem] bg-[#FAF7F2]/92 backdrop-blur-md border border-[#D8C7B2] p-7 sm:p-9 shadow-[0_28px_72px_-28px_rgba(31,31,28,0.2)] overflow-hidden">
+            {/* Subtle Top Terracotta Accent Hairline */}
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-x-0 top-0 h-[3px] bg-gradient-to-l from-transparent via-[#D97757] to-transparent opacity-85"
+            />
+
+            {/* Header Crest & Title */}
+            <div className="flex flex-col items-center text-center space-y-3">
+              <div className="w-14 h-14 rounded-2xl bg-[#F5F1E8] border border-[#D8C7B2] shadow-2xs flex items-center justify-center text-[#D97757]">
+                <Lock className="w-6 h-6" />
+              </div>
+
+              <div className="space-y-1">
+                <h1 className="text-xl sm:text-2xl font-extrabold font-display text-[#1F1F1C] tracking-tight text-balance">
+                  تسجيل دخول فريق العمل
+                </h1>
+              </div>
             </div>
 
-            <h1 className="text-xl sm:text-2xl font-bold font-display text-[#1F1F1C]">
-              تسجيل دخول فريق العمل
-            </h1>
-            <p className="text-xs text-[#1F1F1C]/70 mt-1.5 leading-relaxed">
-              بوابة الإدارة والبحوث والتحرير
-            </p>
-
             {loginError && (
-              <div className="mt-4 p-3 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] text-[#D97757] text-xs font-bold">
+              <div className="mt-5 p-3.5 rounded-xl bg-[#F5F1E8] border border-[#D97757]/55 text-[#D97757] text-xs font-bold text-center leading-relaxed">
                 {loginError}
               </div>
             )}
 
-            <form onSubmit={handleTeamLogin} className="mt-6 space-y-4">
+            <form onSubmit={handleTeamLogin} className="mt-7 space-y-4">
               <div>
-                <label className="block text-xs font-bold text-[#1F1F1C] mb-1.5">
+                <label
+                  htmlFor="team-login-email"
+                  className="block text-xs font-display font-bold text-[#1F1F1C] mb-1.5"
+                >
                   البريد الإلكتروني الإداري
                 </label>
                 <div className="relative">
-                  <Mail className="w-4 h-4 text-[#D97757] absolute right-3.5 top-1/2 -translate-y-1/2" />
+                  <Mail className="w-4 h-4 text-[#D97757] absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
+                    id="team-login-email"
                     type="email"
                     dir="ltr"
                     required
                     value={loginEmail}
                     onChange={(e) => setLoginEmail(e.target.value)}
                     placeholder="name@adamresearchcenter.net"
-                    className="w-full pr-10 pl-3.5 py-2.5 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] text-sm text-[#1F1F1C] focus:bg-[#F5F1E8] focus:outline-none focus:border-[#D97757]"
+                    className="w-full h-11 pr-10 pl-3.5 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] text-sm text-[#1F1F1C] placeholder:text-[#1F1F1C]/40 focus:bg-[#FDFBF7] focus:outline-none focus:border-[#D97757] focus:ring-2 focus:ring-[#D97757]/15 transition"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-[#1F1F1C] mb-1.5">
+                <label
+                  htmlFor="team-login-password"
+                  className="block text-xs font-display font-bold text-[#1F1F1C] mb-1.5"
+                >
                   كلمة المرور
                 </label>
                 <div className="relative">
-                  <KeyRound className="w-4 h-4 text-[#D97757] absolute right-3.5 top-1/2 -translate-y-1/2" />
+                  <KeyRound className="w-4 h-4 text-[#D97757] absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
+                    id="team-login-password"
                     type="password"
                     dir="ltr"
                     required
                     value={loginPassword}
                     onChange={(e) => setLoginPassword(e.target.value)}
                     placeholder="••••••••"
-                    className="w-full pr-10 pl-3.5 py-2.5 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] text-sm text-[#1F1F1C] focus:bg-[#F5F1E8] focus:outline-none focus:border-[#D97757]"
+                    className="w-full h-11 pr-10 pl-3.5 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] text-sm text-[#1F1F1C] placeholder:text-[#1F1F1C]/40 focus:bg-[#FDFBF7] focus:outline-none focus:border-[#D97757] focus:ring-2 focus:ring-[#D97757]/15 transition"
                   />
                 </div>
               </div>
@@ -2117,49 +2186,20 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
               <button
                 type="submit"
                 disabled={isLoggingIn}
-                className="w-full py-3 rounded-xl bg-[#D97757] hover:bg-[#D97757]/90 text-[#F5F1E8] font-bold text-sm shadow-md transition cursor-pointer disabled:opacity-50"
+                className="w-full min-h-[46px] mt-2 py-3 px-5 rounded-xl bg-[#D97757] hover:bg-[#C46546] text-[#FAF7F2] font-display font-extrabold text-sm shadow-[0_12px_28px_-12px_rgba(217,119,87,0.65)] transition-all cursor-pointer disabled:opacity-50"
               >
-                {isLoggingIn ? 'جاري التحقق من الصلاحيات...' : 'دخول بوابة الفريق (/Team)'}
+                {isLoggingIn
+                  ? 'جاري التحقق من الصلاحيات...'
+                  : 'دخول بوابة فريق باحثين جذوري'}
               </button>
             </form>
-
-            {/* Quick Research Role Credentials Helper */}
-            <div className="mt-5 pt-4 border-t border-[#D8C7B2] space-y-2">
-              <p className="text-[11px] font-bold text-[#1F1F1C]/65 text-center">
-                اختبار سريع لأدوار هيئة البحوث (تعبئة فورية للبيانات):
-              </p>
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setLoginEmail(DEFAULT_RESEARCH_MANAGER_MEMBER.email);
-                    setLoginPassword(DEFAULT_RESEARCH_MANAGER_MEMBER.passwordHash);
-                    setLoginError(null);
-                  }}
-                  className="py-2 px-2.5 rounded-xl bg-[#FAF7F2] hover:bg-[#E8DED2] border border-[#D8C7B2] text-[11px] font-display font-bold text-[#1F1F1C] transition cursor-pointer"
-                >
-                  حساب مدير البحوث
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setLoginEmail(DEFAULT_SPECIALIST_RESEARCHER_MEMBER.email);
-                    setLoginPassword(DEFAULT_SPECIALIST_RESEARCHER_MEMBER.passwordHash);
-                    setLoginError(null);
-                  }}
-                  className="py-2 px-2.5 rounded-xl bg-[#FAF7F2] hover:bg-[#E8DED2] border border-[#D8C7B2] text-[11px] font-display font-bold text-[#1F1F1C] transition cursor-pointer"
-                >
-                  حساب باحث مختص
-                </button>
-              </div>
-            </div>
           </div>
         </main>
 
         {/* Quiet Editorial Footer (Matches Platform Homepage Footer) */}
-        <footer className="relative z-10 border-t border-[#D97757]/30 bg-[#E8DED2]/70 py-12 w-full">
+        <footer className="relative z-10 border-t border-[#D8C7B2]/80 bg-[#E8DED2]/60 backdrop-blur-xs py-10 w-full">
           <div className="w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-            <div className="flex flex-col items-center text-center space-y-3.5">
+            <div className="flex flex-col items-center text-center space-y-3">
               <JuthoriLogo
                 size="sm"
                 onClick={onBackToPlatform}
@@ -2196,10 +2236,10 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
           Unified Warm Heritage Ivory & Terracotta Visual Identity (Zero Black Backgrounds)
          ===================================================================== */}
       <header className="relative md:sticky md:top-0 z-40 bg-[#F5F1E8]/95 backdrop-blur-md text-[#1F1F1C] border-b border-[#D8C7B2] shadow-2xs">
-        <div className="w-full max-w-7xl mx-auto px-3.5 sm:px-6 lg:px-8 py-2.5 sm:py-3.5 flex flex-wrap items-center justify-between gap-2.5 sm:gap-4">
-          <div className="flex items-center gap-3">
+        <div className="w-full max-w-7xl mx-auto px-3.5 sm:px-6 lg:px-8 py-2.5 sm:py-3 flex flex-wrap items-center justify-between gap-2.5 sm:gap-4">
+          <div className="flex flex-wrap items-center gap-2.5 sm:gap-3 min-w-0">
             <JuthoriLogo size="sm" onClick={onBackToPlatform} confirmHomeNavigation />
-            <span className="hidden md:inline-block h-6 w-px bg-[#E8DED2]" />
+            <span className="hidden md:inline-block h-6 w-px bg-[#D8C7B2]/80" />
             <button
               type="button"
               data-testid="back-to-command-hub-btn"
@@ -2207,7 +2247,7 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
                 setPreviewRoleOverride(null);
                 setActiveTab('command_hub');
               }}
-              className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-extrabold shadow-xs transition cursor-pointer ${
+              className={`inline-flex items-center gap-1.5 px-3.5 sm:px-4 py-2 rounded-xl text-xs font-extrabold shadow-xs transition cursor-pointer whitespace-nowrap shrink-0 ${
                 activeTab !== 'command_hub' || previewRoleOverride !== null
                   ? 'bg-[#D97757] hover:bg-[#D97757]/90 text-[#F5F1E8]'
                   : 'bg-[#F5F1E8] hover:bg-[#E8DED2] text-[#D97757] border border-[#D97757]/50'
@@ -2215,80 +2255,47 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
             >
               <span>بوابة الإدارة الرئيسية</span>
             </button>
+
+            <span className="hidden lg:inline-block h-5 w-px bg-[#D8C7B2]/80" />
+
+            {/* Moved Member Welcome, Role & Last Login directly into Top Header */}
+            <div
+              data-testid="header-member-welcome-strip"
+              className="flex flex-wrap items-center gap-x-2.5 gap-y-1 min-w-0 text-right"
+            >
+              <span className="text-xs sm:text-sm font-extrabold font-display text-[#1F1F1C] whitespace-nowrap">
+                مرحباً بك، {loggedInMember.name}
+              </span>
+              <span
+                aria-hidden="true"
+                className="hidden sm:inline text-[#D8C7B2] select-none"
+              >
+                ·
+              </span>
+              <span className="inline-flex items-center gap-1 text-[11px] sm:text-xs font-display font-bold text-[#D97757] whitespace-nowrap">
+                <Crown className="w-3.5 h-3.5 text-[#D97757] shrink-0" />
+                <span>{roleDisplayBadgeLabel}</span>
+              </span>
+              <span
+                aria-hidden="true"
+                className="hidden sm:inline text-[#D8C7B2] select-none"
+              >
+                ·
+              </span>
+              <span
+                title={`آخر تسجيل دخول: ${lastLoginTimestamp}`}
+                className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#1F1F1C]/65 tabular-nums whitespace-nowrap"
+              >
+                <span>🕒 آخر دخول: {lastLoginTimestamp}</span>
+              </span>
+            </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
-            {allowedTabs.includes('maestro_sovereign_approval') && (
-              <button
-                type="button"
-                onClick={() => setActiveTab('maestro_sovereign_approval')}
-                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-extrabold border transition cursor-pointer ${
-                  activeTab === 'maestro_sovereign_approval'
-                    ? 'bg-[#D97757] text-[#F5F1E8] border-[#D97757]'
-                    : 'bg-[#FAF7F2] hover:bg-[#E8DED2] text-[#1F1F1C] border-[#D97757]/55'
-                }`}
-              >
-                <Crown className="w-3.5 h-3.5 shrink-0" />
-                <span>التصديق السيادي</span>
-                {pendingSovereignAdamCount > 0 && (
-                  <span
-                    className={`text-[11px] font-extrabold px-1.5 py-0.5 rounded-md ${
-                      activeTab === 'maestro_sovereign_approval'
-                        ? 'bg-[#F5F1E8]/20 text-[#F5F1E8]'
-                        : 'bg-[#D97757]/15 text-[#D97757]'
-                    }`}
-                  >
-                    {pendingSovereignAdamCount}
-                  </span>
-                )}
-              </button>
-            )}
-
-            {isMaestroOrGeneralManager && (
-              <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#E8DED2]/80 border border-[#D8C7B2] max-w-full overflow-x-auto no-scrollbar">
-                <span className="hidden sm:inline-block px-2 text-[10.5px] font-bold text-[#1F1F1C]/60 whitespace-nowrap shrink-0">
-                  معاينة:
-                </span>
-                {(
-                  [
-                    { label: 'المدير العام', role: null },
-                    { label: 'مدير البحوث', role: 'مدير البحوث' as TeamRoleType },
-                    { label: 'باحث مختص', role: 'باحث مختص' as TeamRoleType },
-                  ] as const
-                ).map((opt) => {
-                  const isActivePreview = previewRoleOverride === opt.role;
-                  return (
-                    <button
-                      key={opt.label}
-                      type="button"
-                      onClick={() => {
-                        setPreviewRoleOverride(opt.role);
-                        if (opt.role === null) {
-                          setActiveTab('command_hub');
-                        } else if (
-                          opt.role === 'مدير البحوث' ||
-                          opt.role === 'باحث مختص'
-                        ) {
-                          setActiveTab('research_studio');
-                        }
-                      }}
-                      className={`px-2.5 py-1 rounded-lg text-[11px] font-display font-bold transition cursor-pointer whitespace-nowrap shrink-0 ${
-                        isActivePreview
-                          ? 'bg-[#FAF7F2] text-[#D97757] shadow-2xs border border-[#D97757]/40'
-                          : 'text-[#1F1F1C]/70 hover:text-[#1F1F1C]'
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-
+          <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={handleTeamLogout}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#F5F1E8] hover:bg-[#D97757]/15 text-xs font-bold text-[#D97757] border border-[#D97757]/50 transition cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#F5F1E8] hover:bg-[#D97757]/15 text-xs font-bold text-[#D97757] border border-[#D97757]/50 transition cursor-pointer whitespace-nowrap shrink-0"
             >
               <LogOut className="w-3.5 h-3.5 text-[#D97757]" />
               <span>خروج</span>
@@ -2350,54 +2357,7 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
             }
           >
             {/* -----------------------------------------------------------------
-                أ) الشريط الترحيبي المدمج: الترحيب والاسم أولاً (يميناً) ← شارة الصلاحية بالتاج ← آخر دخول ← الحكمة
-               ----------------------------------------------------------------- */}
-            <div
-              data-testid="command-hub-welcome-banner"
-              className="rounded-2xl bg-gradient-to-l from-[#F5F1E8] via-[#F5F1E8] to-[#E8DED2]/70 border border-[#D8C7B2] px-3.5 py-2 sm:px-4 sm:py-2.5 text-[#1F1F1C] shadow-2xs relative overflow-hidden"
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-2 min-w-0">
-                  <h1 className="text-base sm:text-lg font-extrabold font-display text-[#1F1F1C] sm:whitespace-nowrap break-words">
-                    مرحباً بك، {loggedInMember.name}
-                  </h1>
-                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#F5F1E8] border border-[#D97757] text-[#D97757] text-[10.5px] font-extrabold whitespace-nowrap">
-                    <span>{roleDisplayBadgeLabel}</span>
-                    <Crown className="w-3 h-3 text-[#D97757]" />
-                  </span>
-                  <span
-                    title={`آخر تسجيل دخول: ${lastLoginTimestamp}`}
-                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[#F5F1E8] border border-[#D8C7B2] text-[10px] font-bold text-[#1F1F1C]/70 sm:whitespace-nowrap"
-                  >
-                    <span>🕒 آخر دخول: {lastLoginTimestamp}</span>
-                  </span>
-                </div>
-
-                <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#F5F1E8] border border-[#D97757]/60 shadow-2xs max-w-full">
-                  <p
-                    data-testid="role-motivational-audit-quote"
-                    className="text-[11px] font-extrabold text-[#D97757] leading-snug"
-                  >
-                    &ldquo;{activeWisdomQuote.quote}&rdquo;
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const nextOffset = incrementWisdomLoginCounter();
-                      setWisdomLoginOffset(nextOffset);
-                    }}
-                    title="تحديث الحكمة"
-                    aria-label="تحديث الحكمة"
-                    className="shrink-0 inline-flex items-center justify-center p-1 rounded-md bg-[#F5F1E8] hover:bg-[#E8DED2] border border-[#D8C7B2] text-[#D97757] transition cursor-pointer"
-                  >
-                    <RefreshCw className="w-3 h-3 text-[#D97757]" />
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            {/* -----------------------------------------------------------------
-                ب) لوحات التحكم المخصصة لصلاحيتكم — تنسيق فروع الشجرة (Tree-Branch Launchpad)
+                أ) لوحات التحكم المخصصة لصلاحيتكم — تنسيق فروع الشجرة (Tree-Branch Launchpad)
                ----------------------------------------------------------------- */}
             <div
               data-testid="command-hub-workspace-launchpad"
@@ -2705,6 +2665,34 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
                 </div>
               </div>
               )}
+            </div>
+
+            {/* -----------------------------------------------------------------
+                ب) القول المأثور / الحكمة (أسفل لوحات التحكم وقبل مؤشرات الجودة)
+               ----------------------------------------------------------------- */}
+            <div className="flex justify-center pt-1">
+              <div className="inline-flex items-center gap-2.5 px-4 sm:px-5 py-2.5 rounded-2xl bg-[#FAF7F2] border border-[#D8C7B2] shadow-2xs max-w-2xl text-center">
+                <p
+                  data-testid="role-motivational-audit-quote"
+                  className="text-xs sm:text-sm font-display font-bold text-[#1F1F1C] leading-relaxed"
+                >
+                  <span className="text-[#D97757] font-extrabold ml-1">&ldquo;</span>
+                  {activeWisdomQuote.quote}
+                  <span className="text-[#D97757] font-extrabold mr-1">&rdquo;</span>
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const nextOffset = incrementWisdomLoginCounter();
+                    setWisdomLoginOffset(nextOffset);
+                  }}
+                  title="تحديث الحكمة"
+                  aria-label="تحديث الحكمة"
+                  className="shrink-0 inline-flex items-center justify-center w-7 h-7 rounded-lg bg-[#F5F1E8] hover:bg-[#E8DED2] border border-[#D8C7B2] text-[#D97757] transition cursor-pointer"
+                >
+                  <RefreshCw className="w-3.5 h-3.5 text-[#D97757]" />
+                </button>
+              </div>
             </div>
 
             {/* -----------------------------------------------------------------
