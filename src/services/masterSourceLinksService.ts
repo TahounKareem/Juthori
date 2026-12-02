@@ -4,7 +4,9 @@ import { isRuntimeStaffSession } from './firestoreService';
 import { CorroboratingAlphaEvidence } from '../types/juthori';
 import {
   JUTHORI_CATALOG_STATS_URL,
+  JUTHORI_PAGE_IMAGE_URL,
   JUTHORI_RESOLVE_PDF_URL,
+  JUTHORI_SAVE_OFFSET_URL,
   fetchJuthoriWithTimeout,
   safeParseJsonResponse,
 } from '../config/juthoriApiConfig';
@@ -838,14 +840,31 @@ export interface ResolvePdfRequest {
   resource_id?: string | number | null;
   volume?: string | number | null;
   page?: string | number | null;
+  dig_id?: string | number | null;
   project_title?: string | null;
 }
 
 export interface NormalizedAvailableVolume {
+  dig_id?: string | number | null;
   volume: number | string;
   label: string;
   fileName?: string;
   totalPages?: number | null;
+}
+
+export interface NormalizedAvailableEdition {
+  resource_id: string | number;
+  title: string;
+  author?: string | null;
+  label: string;
+  volumes_count: number;
+}
+
+export interface PageHighlightBox {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
 }
 
 export interface ResolvePdfResponse {
@@ -855,14 +874,18 @@ export interface ResolvePdfResponse {
   clean_book_title?: string | null;
   author?: string | null;
   volume?: number | string | null;
+  dig_id?: string | number | null;
   matched_file_volume?: number | string | null;
+  matched_file_label?: string | null;
   matched_file_name?: string | null;
   total_pages?: number | null;
   page?: number | string | null;
+  saved_offset: number;
   inline_url?: string | null;
   inline_base_url?: string | null;
   download_url?: string | null;
   available_volumes: NormalizedAvailableVolume[];
+  available_editions: NormalizedAvailableEdition[];
   error?: string | null;
   raw?: unknown;
 }
@@ -884,29 +907,48 @@ function normalizeAvailableVolumes(raw: unknown): NormalizedAvailableVolume[] {
       const num = extractNumericVolume(item);
       const val = num ?? String(item).trim();
       if (val !== '') {
-        out.push({ volume: val, label: `ج ${val}` });
+        out.push({ volume: val, label: `المجلد ${val}` });
       }
     } else if (item && typeof item === 'object') {
       const obj = item as Record<string, unknown>;
+      const rawDigId =
+        obj.dig_id !== undefined && obj.dig_id !== null && String(obj.dig_id).trim() !== ''
+          ? (obj.dig_id as string | number)
+          : null;
       const rawVol = obj.volume ?? obj.volume_number ?? obj.part ?? obj.vol;
       const num = extractNumericVolume(rawVol as string | number | null);
-      const val = num ?? (rawVol !== undefined && rawVol !== null ? String(rawVol) : '');
-      if (val !== '') {
+      const val =
+        num ??
+        (rawVol !== undefined && rawVol !== null && String(rawVol).trim() !== ''
+          ? String(rawVol).trim()
+          : rawDigId !== null
+          ? String(rawDigId)
+          : '');
+      if (val !== '' || rawDigId !== null) {
         const totalPages =
-          typeof obj.total_pages === 'number'
+          typeof obj.total_pages === 'number' && obj.total_pages > 0
             ? obj.total_pages
-            : typeof obj.pages === 'number'
+            : typeof obj.pages === 'number' && obj.pages > 0
             ? obj.pages
             : null;
+        const rawLabel =
+          typeof obj.label === 'string' && obj.label.trim()
+            ? obj.label.trim()
+            : `المجلد ${val}`;
+        const rawFileName =
+          typeof obj.name === 'string' && obj.name.trim()
+            ? obj.name.trim()
+            : typeof obj.file_name === 'string' && obj.file_name.trim()
+            ? obj.file_name.trim()
+            : typeof obj.matched_file_name === 'string' &&
+              obj.matched_file_name.trim()
+            ? obj.matched_file_name.trim()
+            : undefined;
         out.push({
+          dig_id: rawDigId,
           volume: val,
-          label: `ج ${val}`,
-          fileName:
-            typeof obj.file_name === 'string'
-              ? obj.file_name
-              : typeof obj.matched_file_name === 'string'
-              ? obj.matched_file_name
-              : undefined,
+          label: rawLabel,
+          fileName: rawFileName,
           totalPages,
         });
       }
@@ -915,10 +957,49 @@ function normalizeAvailableVolumes(raw: unknown): NormalizedAvailableVolume[] {
   return out;
 }
 
+function normalizeAvailableEditions(raw: unknown): NormalizedAvailableEdition[] {
+  if (!Array.isArray(raw)) return [];
+  const out: NormalizedAvailableEdition[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Record<string, unknown>;
+    const rawId = obj.resource_id ?? obj.id;
+    if (rawId === undefined || rawId === null || String(rawId).trim() === '') {
+      continue;
+    }
+    const title =
+      typeof obj.title === 'string' && obj.title.trim()
+        ? obj.title.trim()
+        : typeof obj.clean_book_title === 'string' && obj.clean_book_title.trim()
+        ? obj.clean_book_title.trim()
+        : `طبعة #${String(rawId)}`;
+    const author =
+      typeof obj.author === 'string' && obj.author.trim()
+        ? obj.author.trim()
+        : null;
+    const label =
+      typeof obj.label === 'string' && obj.label.trim()
+        ? obj.label.trim()
+        : title;
+    const volumesCount =
+      typeof obj.volumes_count === 'number' && obj.volumes_count >= 0
+        ? obj.volumes_count
+        : 0;
+    out.push({
+      resource_id: rawId as string | number,
+      title,
+      author,
+      label,
+      volumes_count: volumesCount,
+    });
+  }
+  return out;
+}
+
 /**
- * Calls the same-origin proxy `POST /api/v1/juthori/sources-registry/resolve-pdf`
- * to retrieve an AWS S3 Presigned `inline_url` (#page=X) and `download_url`
- * from the unified 22,960-source catalog on the German engine.
+ * Calls `POST https://2-28-111-169.sslip.io/api/v1/juthori/sources-registry/resolve-pdf`
+ * to retrieve edition-aware metadata (`resource_id`, `dig_id`, `saved_offset`,
+ * `available_volumes`, `available_editions`, `total_pages`) for the Manuscript Lens.
  */
 export async function resolveSourcePdfFromServer(
   req: ResolvePdfRequest,
@@ -938,10 +1019,23 @@ export async function resolveSourcePdfFromServer(
   const cleanVol = extractNumericVolume(req.volume);
   if (cleanVol) {
     payload.volume = cleanVol;
+  } else if (
+    req.volume !== undefined &&
+    req.volume !== null &&
+    String(req.volume).trim() !== ''
+  ) {
+    payload.volume = String(req.volume).trim();
   }
   const cleanPage = extractNumericPage(req.page);
   if (cleanPage) {
     payload.page = cleanPage;
+  }
+  if (
+    req.dig_id !== undefined &&
+    req.dig_id !== null &&
+    String(req.dig_id).trim() !== ''
+  ) {
+    payload.dig_id = req.dig_id;
   }
   if (req.project_title && req.project_title.trim()) {
     payload.project_title = req.project_title.trim();
@@ -964,7 +1058,9 @@ export async function resolveSourcePdfFromServer(
       return {
         found: false,
         has_pdf: false,
+        saved_offset: 0,
         available_volumes: [],
+        available_editions: [],
         error:
           parsedResp.error ||
           `تعذر الاستجابة من خادم الأرشيف (HTTP ${resp.status})`,
@@ -994,10 +1090,30 @@ export async function resolveSourcePdfFromServer(
         ? buildDeepPageUrl(rawInlineUrl, resolvedPage)
         : rawInlineUrl;
 
+    const resolvedResourceId =
+      (data.resource_id as string | number | null) ?? null;
+    const resolvedDigId = (data.dig_id as string | number | null) ?? null;
+    const resolvedTotalPages =
+      typeof data.total_pages === 'number' && data.total_pages > 0
+        ? data.total_pages
+        : null;
+
+    const rawSavedOffset = Number(data.saved_offset ?? 0);
+    const savedOffset = Number.isFinite(rawSavedOffset)
+      ? Math.trunc(rawSavedOffset)
+      : 0;
+
+    const hasDigitizedLens = Boolean(
+      data.has_pdf &&
+        (resolvedResourceId !== null ||
+          resolvedDigId !== null ||
+          Boolean(finalInlineUrl))
+    );
+
     return {
       found: Boolean(data.found),
-      has_pdf: Boolean(data.has_pdf && finalInlineUrl),
-      resource_id: (data.resource_id as string | number | null) ?? null,
+      has_pdf: hasDigitizedLens,
+      resource_id: resolvedResourceId,
       clean_book_title:
         typeof data.clean_book_title === 'string' && data.clean_book_title.trim()
           ? data.clean_book_title.trim()
@@ -1007,21 +1123,25 @@ export async function resolveSourcePdfFromServer(
           ? data.author.trim()
           : null,
       volume: (data.volume as number | string | null) ?? cleanVol ?? null,
+      dig_id: resolvedDigId,
       matched_file_volume:
         (data.matched_file_volume as number | string | null) ??
         (data.volume as number | string | null) ??
         cleanVol ??
         null,
+      matched_file_label:
+        typeof data.matched_file_label === 'string' &&
+        data.matched_file_label.trim()
+          ? data.matched_file_label.trim()
+          : null,
       matched_file_name:
         typeof data.matched_file_name === 'string' &&
         data.matched_file_name.trim()
           ? data.matched_file_name.trim()
           : null,
-      total_pages:
-        typeof data.total_pages === 'number' && data.total_pages > 0
-          ? data.total_pages
-          : null,
+      total_pages: resolvedTotalPages,
       page: resolvedPage ?? null,
+      saved_offset: savedOffset,
       inline_url: finalInlineUrl,
       inline_base_url: inlineBase,
       download_url:
@@ -1029,6 +1149,7 @@ export async function resolveSourcePdfFromServer(
           ? data.download_url.trim()
           : inlineBase,
       available_volumes: normalizeAvailableVolumes(data.available_volumes),
+      available_editions: normalizeAvailableEditions(data.available_editions),
       error: typeof data.error === 'string' ? data.error : null,
       raw: data,
     };
@@ -1039,11 +1160,233 @@ export async function resolveSourcePdfFromServer(
     return {
       found: false,
       has_pdf: false,
+      saved_offset: 0,
       available_volumes: [],
+      available_editions: [],
       error:
         err instanceof Error
           ? err.message
           : 'تعذر الاتصال بخادم الأرشيف الرقمي',
+    };
+  }
+}
+
+/**
+ * Builds the direct HTTPS URL for rendering a single book page image (`thumb=0` full-res or `thumb=1` filmstrip).
+ */
+export function buildSourcePageImageUrl(params: {
+  resource_id?: string | number | null;
+  volume?: string | number | null;
+  dig_id?: string | number | null;
+  page: number;
+  thumb?: 0 | 1;
+  highlight?: string | null;
+}): string {
+  const qs = new URLSearchParams();
+  if (
+    params.resource_id !== undefined &&
+    params.resource_id !== null &&
+    String(params.resource_id).trim() !== ''
+  ) {
+    qs.set('resource_id', String(params.resource_id));
+  }
+  if (
+    params.volume !== undefined &&
+    params.volume !== null &&
+    String(params.volume).trim() !== ''
+  ) {
+    qs.set('volume', String(params.volume));
+  }
+  if (
+    params.dig_id !== undefined &&
+    params.dig_id !== null &&
+    String(params.dig_id).trim() !== ''
+  ) {
+    qs.set('dig_id', String(params.dig_id));
+  }
+  qs.set('page', String(Math.max(1, Math.round(params.page))));
+  qs.set('thumb', String(params.thumb ?? 0));
+  if (params.highlight && params.highlight.trim()) {
+    qs.set('highlight', params.highlight.trim());
+  }
+  return `${JUTHORI_PAGE_IMAGE_URL}?${qs.toString()}`;
+}
+
+export interface FetchPageImageResult {
+  ok: boolean;
+  objectUrl: string | null;
+  highlightBoxes: PageHighlightBox[];
+  error?: string | null;
+}
+
+function parseHighlightBoxesHeader(rawHeader: string | null): PageHighlightBox[] {
+  if (!rawHeader || !rawHeader.trim()) return [];
+  try {
+    const parsed = JSON.parse(rawHeader);
+    if (!Array.isArray(parsed)) return [];
+    const boxes: PageHighlightBox[] = [];
+    for (const item of parsed) {
+      if (!item || typeof item !== 'object') continue;
+      const obj = item as Record<string, unknown>;
+      const x = Number(obj.x);
+      const y = Number(obj.y);
+      const w = Number(obj.w);
+      const h = Number(obj.h);
+      if (
+        Number.isFinite(x) &&
+        Number.isFinite(y) &&
+        Number.isFinite(w) &&
+        Number.isFinite(h) &&
+        w > 0 &&
+        h > 0 &&
+        x >= 0 &&
+        y >= 0 &&
+        x <= 1 &&
+        y <= 1
+      ) {
+        boxes.push({ x, y, w, h });
+      }
+    }
+    return boxes;
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Fetches a high-resolution manuscript page image via `fetch` so we can read
+ * the `X-Highlight-Boxes` response header (relative 0..1 OCR/text-layer highlight coordinates)
+ * and convert the PNG blob into a local Object URL.
+ */
+export async function fetchSourcePageImageWithHighlights(
+  params: {
+    resource_id?: string | number | null;
+    volume?: string | number | null;
+    dig_id?: string | number | null;
+    page: number;
+    highlight?: string | null;
+  },
+  signal?: AbortSignal
+): Promise<FetchPageImageResult> {
+  const url = buildSourcePageImageUrl({
+    ...params,
+    thumb: 0,
+  });
+
+  try {
+    const resp = await fetchJuthoriWithTimeout(url, {
+      method: 'GET',
+      headers: { Accept: 'image/png,image/*,*/*' },
+      externalSignal: signal,
+      timeoutMs: 25000,
+    });
+
+    if (!resp.ok) {
+      return {
+        ok: false,
+        objectUrl: null,
+        highlightBoxes: [],
+        error: `تعذر جلب صورة الصفحة ${params.page} من الأرشيف (HTTP ${resp.status})`,
+      };
+    }
+
+    const contentType = (resp.headers.get('content-type') || '').toLowerCase();
+    if (!contentType.startsWith('image/')) {
+      return {
+        ok: false,
+        objectUrl: null,
+        highlightBoxes: [],
+        error: `لم يُرجع الخادم صورة صالحة للصفحة ${params.page}.`,
+      };
+    }
+
+    const highlightBoxes = parseHighlightBoxesHeader(
+      resp.headers.get('X-Highlight-Boxes')
+    );
+    const blob = await resp.blob();
+    const objectUrl = URL.createObjectURL(blob);
+
+    return {
+      ok: true,
+      objectUrl,
+      highlightBoxes,
+      error: null,
+    };
+  } catch (err) {
+    if ((err as Error)?.name === 'AbortError') {
+      throw err;
+    }
+    return {
+      ok: false,
+      objectUrl: null,
+      highlightBoxes: [],
+      error:
+        err instanceof Error
+          ? err.message
+          : `تعذر تحميل الصفحة ${params.page} من خادم المخطوطات.`,
+    };
+  }
+}
+
+/**
+ * Persists the calibrated page offset (`activePdfPage - printedPage`) for a specific
+ * edition (`resource_id`) and volume/file (`volume`, `dig_id`) on the German backend.
+ */
+export async function saveSourcePageOffset(params: {
+  resource_id: string | number;
+  volume?: string | number | null;
+  dig_id?: string | number | null;
+  offset: number;
+}): Promise<{ ok: boolean; saved_offset?: number; error?: string | null }> {
+  const payload: Record<string, unknown> = {
+    resource_id: params.resource_id,
+    offset: Math.trunc(params.offset),
+  };
+  if (
+    params.volume !== undefined &&
+    params.volume !== null &&
+    String(params.volume).trim() !== ''
+  ) {
+    payload.volume = params.volume;
+  }
+  if (
+    params.dig_id !== undefined &&
+    params.dig_id !== null &&
+    String(params.dig_id).trim() !== ''
+  ) {
+    payload.dig_id = params.dig_id;
+  }
+
+  try {
+    const resp = await fetchJuthoriWithTimeout(JUTHORI_SAVE_OFFSET_URL, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify(payload),
+      timeoutMs: 12000,
+    });
+    const parsed = await safeParseJsonResponse<Record<string, unknown>>(resp);
+    if (!parsed.ok) {
+      return {
+        ok: false,
+        error: parsed.error || `تعذر حفظ معايرة المجلد (HTTP ${resp.status})`,
+      };
+    }
+    const returnedOffset = Number(parsed.data?.offset ?? parsed.data?.saved_offset ?? params.offset);
+    return {
+      ok: true,
+      saved_offset: Number.isFinite(returnedOffset)
+        ? Math.trunc(returnedOffset)
+        : Math.trunc(params.offset),
+      error: null,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error:
+        err instanceof Error ? err.message : 'تعذر الاتصال بخادم حفظ المعايرة.',
     };
   }
 }

@@ -67,6 +67,8 @@ export const JUTHORI_PROXY_LINEAGE_SEARCH_URL = '/api/juthori/lineage-search';
 export const JUTHORI_CLOSE_TICKET_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/researcher/close-enrichment-ticket`;
 export const JUTHORI_RESOLVE_PDF_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/sources-registry/resolve-pdf`;
 export const JUTHORI_CATALOG_STATS_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/sources-registry/catalog-stats`;
+export const JUTHORI_PAGE_IMAGE_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/sources-registry/page-image`;
+export const JUTHORI_SAVE_OFFSET_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/sources-registry/save-offset`;
 
 export interface SafeJsonResult<T = unknown> {
   ok: boolean;

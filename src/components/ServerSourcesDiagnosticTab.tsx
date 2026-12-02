@@ -279,7 +279,23 @@ export const ServerSourcesDiagnosticTab: React.FC<
             proxyPath: '/api/v1/juthori/sources-registry/resolve-pdf',
             upstreamUrl: `${base}/api/v1/juthori/sources-registry/resolve-pdf`,
             purposeAr:
-              'الاستدعاء الحي لرابط Amazon S3 Inline PDF الموقّع بالصفحة والأجزاء المتاحة',
+              'الاستدعاء الحي لبيانات الطبعة والمجلدات الفريدة (dig_id) والطبعات المتاحة وفارق الترقيم المحفوظ',
+          },
+          {
+            id: 'sources_page_image',
+            method: 'GET',
+            proxyPath: '/api/v1/juthori/sources-registry/page-image',
+            upstreamUrl: `${base}/api/v1/juthori/sources-registry/page-image`,
+            purposeAr:
+              'تصيير صور صفحات المخطوطات والمصغرات (PNG) مع ترويسة إحداثيات التظليل X-Highlight-Boxes',
+          },
+          {
+            id: 'sources_save_offset',
+            method: 'POST',
+            proxyPath: '/api/v1/juthori/sources-registry/save-offset',
+            upstreamUrl: `${base}/api/v1/juthori/sources-registry/save-offset`,
+            purposeAr:
+              'حفظ وتثبيت معايرة فارق الترقيم (غلاف/مقدمة) لكل طبعة ومجلد (resource_id + dig_id)',
           },
           {
             id: 'sources_catalog_stats',
