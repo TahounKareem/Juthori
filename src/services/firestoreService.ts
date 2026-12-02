@@ -39,6 +39,8 @@ import {
 } from './firebase';
 import {
   DashboardStateMode,
+  KashafiDiscoveryClue,
+  KashafiDiscoveryClueType,
   LineageConfirmationStatus,
   LineageSearchResult,
   Round1InternalSnapshot,
@@ -749,6 +751,7 @@ export interface UserProfileData {
   lineageConfirmationStatus?: LineageConfirmationStatus;
   round2Answers?: Round2NarrowingAnswers;
   silentReviewRequestedAt?: string;
+  kashafiDiscoveryClues?: KashafiDiscoveryClue[];
   createdAt: string;
   updatedAt?: string;
 }
@@ -4317,21 +4320,58 @@ export async function createSilentInternalResearchTicket(params: {
     );
   }
 
+  let existingClues: KashafiDiscoveryClue[] = [];
+  if (existing?.studioPayloadJson) {
+    try {
+      const parsedExisting = JSON.parse(existing.studioPayloadJson) as {
+        silentInternalDossier?: SilentInternalResearchTicketDossier;
+      };
+      if (
+        Array.isArray(parsedExisting?.silentInternalDossier?.kashafiDiscoveryClues)
+      ) {
+        existingClues =
+          parsedExisting.silentInternalDossier.kashafiDiscoveryClues;
+      }
+    } catch {
+      existingClues = [];
+    }
+  }
+  const mergedCluesMap = new Map<string, KashafiDiscoveryClue>();
+  for (const c of existingClues) {
+    if (c?.id) mergedCluesMap.set(c.id, c);
+  }
+  for (const c of dossier.kashafiDiscoveryClues || []) {
+    if (c?.id) mergedCluesMap.set(c.id, c);
+  }
+  const mergedClues = Array.from(mergedCluesMap.values());
+  const enrichedDossier: SilentInternalResearchTicketDossier = {
+    ...dossier,
+    ...(mergedClues.length > 0 ? { kashafiDiscoveryClues: mergedClues } : {}),
+  };
+
+  if (mergedClues.length > 0) {
+    notesLines.push(
+      `خيوط الرصد المضافة من العميل عبر كشّافي (${mergedClues.length}): ${mergedClues
+        .map((c) => `[${c.clueTypeLabelAr}] ${c.content}`)
+        .join(' || ')}`
+    );
+  }
+
   const studioPayload = {
     familyName: cleanFam,
-    clientName: dossier.originalUserData.fullName,
-    originCountry: dossier.originalUserData.originCountry || '',
-    originRegion: dossier.originalUserData.originRegion || '',
+    clientName: enrichedDossier.originalUserData.fullName,
+    originCountry: enrichedDossier.originalUserData.originCountry || '',
+    originRegion: enrichedDossier.originalUserData.originRegion || '',
     rootBranchName:
-      dossier.round2Answers?.familyBranchOrSubtribe ||
-      dossier.originalUserData.branchName ||
+      enrichedDossier.round2Answers?.familyBranchOrSubtribe ||
+      enrichedDossier.originalUserData.branchName ||
       result.rootBranchName ||
       '',
     rootTribeName:
-      dossier.originalUserData.tribeName || result.rootTribeName || '',
+      enrichedDossier.originalUserData.tribeName || result.rootTribeName || '',
     matched: false,
     isSilentInternalTicket: true,
-    silentInternalDossier: dossier,
+    silentInternalDossier: enrichedDossier,
     verified_sources: result.verified_sources || [],
     corroborating_alpha_evidence_for_researcher:
       result.corroborating_alpha_evidence_for_researcher ||
@@ -4344,7 +4384,7 @@ export async function createSilentInternalResearchTicket(params: {
     adamSpineNodes: result.adamSpineNodes || [],
     full_stitched_lineage_for_researcher:
       result.full_stitched_lineage_for_researcher || [],
-    verificationChoiceLabel: dossier.caseOriginLabelAr,
+    verificationChoiceLabel: enrichedDossier.caseOriginLabelAr,
   };
 
   const nowIso = new Date().toISOString();
@@ -4353,41 +4393,41 @@ export async function createSilentInternalResearchTicket(params: {
     id: docId,
     ticketNumber,
     userId: (userId || 'usr_client').replace(/[^a-zA-Z0-9_-]/g, '_'),
-    userFullName: dossier.originalUserData.fullName || cleanFam,
+    userFullName: enrichedDossier.originalUserData.fullName || cleanFam,
     userEmail: userEmail || existing?.userEmail || '',
-    userPhone: dossier.originalUserData.phone || existing?.userPhone || '',
+    userPhone: enrichedDossier.originalUserData.phone || existing?.userPhone || '',
     familyName: cleanFam,
     targetAncestor: cleanFam,
     tribeName:
-      dossier.originalUserData.tribeName ||
+      enrichedDossier.originalUserData.tribeName ||
       result.rootTribeName ||
       existing?.tribeName ||
       '',
     familyBranch:
-      dossier.round2Answers?.familyBranchOrSubtribe ||
-      dossier.originalUserData.branchName ||
+      enrichedDossier.round2Answers?.familyBranchOrSubtribe ||
+      enrichedDossier.originalUserData.branchName ||
       result.rootBranchName ||
       existing?.familyBranch ||
       '',
     originCountry:
-      dossier.originalUserData.originCountry ||
+      enrichedDossier.originalUserData.originCountry ||
       existing?.originCountry ||
       'غير محدد',
     originRegion:
-      dossier.round2Answers?.preciseOriginLocality ||
-      dossier.originalUserData.originRegion ||
+      enrichedDossier.round2Answers?.preciseOriginLocality ||
+      enrichedDossier.originalUserData.originRegion ||
       existing?.originRegion ||
       '',
-    verificationChoiceLabel: dossier.caseOriginLabelAr,
+    verificationChoiceLabel: enrichedDossier.caseOriginLabelAr,
     additionalNotes: notesLines.join('\n'),
     ticketCategory: 'P1_CUSTOMER_SEARCH',
     adamNodeId: result.adamNodeId || existing?.adamNodeId || '',
     status: 'OPEN',
     lifecycleStage: 'OPEN',
     priorityTag:
-      dossier.caseOriginType === 'A_DISPUTED'
+      enrichedDossier.caseOriginType === 'A_DISPUTED'
         ? 'DISPUTED_CONNECTION_REVIEW'
-        : dossier.caseOriginType === 'B_UNRESOLVED'
+        : enrichedDossier.caseOriginType === 'B_UNRESOLVED'
         ? 'ROUND2_UNRESOLVED_REVIEW'
         : 'INTERNAL_REVIEW_C',
     attachments: existing?.attachments || [],
@@ -4409,6 +4449,269 @@ export async function createSilentInternalResearchTicket(params: {
     record as unknown as Record<string, unknown>
   );
   return record;
+}
+
+const KASHAFI_CLUES_LOCAL_KEY_PREFIX = 'juthori_kashafi_discovery_clues_v1_';
+
+function readKashafiCluesLocal(uidKey: string): KashafiDiscoveryClue[] {
+  try {
+    const raw = localStorage.getItem(`${KASHAFI_CLUES_LOCAL_KEY_PREFIX}${uidKey}`);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as KashafiDiscoveryClue[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeKashafiCluesLocal(
+  uidKey: string,
+  clues: KashafiDiscoveryClue[]
+): void {
+  try {
+    localStorage.setItem(
+      `${KASHAFI_CLUES_LOCAL_KEY_PREFIX}${uidKey}`,
+      JSON.stringify(clues)
+    );
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export async function fetchKashafiDiscoveryClues(
+  userId: string,
+  userEmail?: string
+): Promise<KashafiDiscoveryClue[]> {
+  const safeUid = (
+    userId ||
+    canonicalCustomerEmailUid(userEmail || '') ||
+    'usr_client'
+  ).replace(/[^a-zA-Z0-9_-]/g, '_');
+
+  const localClues = readKashafiCluesLocal(safeUid);
+  try {
+    const profile = await dualGetDoc<UserProfileData>(['users', safeUid]).catch(
+      () => null
+    );
+    const remoteClues = Array.isArray(profile?.kashafiDiscoveryClues)
+      ? profile.kashafiDiscoveryClues
+      : [];
+    const mergedMap = new Map<string, KashafiDiscoveryClue>();
+    for (const c of localClues) {
+      if (c?.id) mergedMap.set(c.id, c);
+    }
+    for (const c of remoteClues) {
+      if (c?.id) mergedMap.set(c.id, c);
+    }
+    const merged = Array.from(mergedMap.values()).sort((a, b) =>
+      (b.createdAt || '').localeCompare(a.createdAt || '')
+    );
+    writeKashafiCluesLocal(safeUid, merged);
+    return merged;
+  } catch {
+    return localClues;
+  }
+}
+
+export async function appendKashafiDiscoveryClue(params: {
+  userId: string;
+  userEmail: string;
+  result: LineageSearchResult;
+  clueType: KashafiDiscoveryClueType;
+  clueTypeLabelAr: string;
+  content: string;
+}): Promise<{ clue: KashafiDiscoveryClue; allClues: KashafiDiscoveryClue[] }> {
+  const { userId, userEmail, result, clueType, clueTypeLabelAr, content } =
+    params;
+  const trimmed = content.trim();
+  const safeUid = (
+    userId ||
+    canonicalCustomerEmailUid(userEmail || '') ||
+    'usr_client'
+  ).replace(/[^a-zA-Z0-9_-]/g, '_');
+
+  const nowIso = new Date().toISOString();
+  const newClue: KashafiDiscoveryClue = {
+    id: `clue_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`,
+    clueType,
+    clueTypeLabelAr,
+    content: trimmed,
+    createdAt: nowIso,
+  };
+
+  const existingClues = await fetchKashafiDiscoveryClues(safeUid, userEmail);
+  const allClues = [newClue, ...existingClues].slice(0, 40);
+  writeKashafiCluesLocal(safeUid, allClues);
+
+  // 1. Persist directly into customer profile (`users/{uid}.kashafiDiscoveryClues`)
+  try {
+    const existingProfile = await dualGetDoc<UserProfileData>([
+      'users',
+      safeUid,
+    ]).catch(() => null);
+    if (existingProfile) {
+      await dualSetDoc(['users', safeUid], {
+        ...existingProfile,
+        kashafiDiscoveryClues: allClues,
+        updatedAt: nowIso,
+      } as unknown as Record<string, unknown>);
+    }
+  } catch {
+    // Non-blocking; localStorage backup already saved
+  }
+
+  // 2. Sync directly into the customer's Silent Internal Research Ticket so researchers see it immediately
+  const cleanFam = (result.familyName || 'العائلة').trim();
+  const safeUserSlug = (safeUid || userEmail || 'client')
+    .replace(/[^a-zA-Z0-9_-]/g, '_')
+    .slice(0, 28);
+
+  let famHashNum = 5381;
+  for (let i = 0; i < cleanFam.length; i += 1) {
+    famHashNum = ((famHashNum << 5) + famHashNum + cleanFam.charCodeAt(i)) >>> 0;
+  }
+  const famAsciiHash = famHashNum.toString(36);
+  const docId = `tkt_${safeUserSlug}_${famAsciiHash}`
+    .replace(/[^a-zA-Z0-9_-]/g, '_')
+    .slice(0, 80);
+
+  try {
+    const existingTicket = await dualGetDoc<ResearchTicketData>([
+      'research_tickets',
+      docId,
+    ]).catch(() => null);
+
+    if (existingTicket) {
+      let parsedPayload: Record<string, unknown> = {};
+      if (existingTicket.studioPayloadJson) {
+        try {
+          parsedPayload = JSON.parse(existingTicket.studioPayloadJson);
+        } catch {
+          parsedPayload = {};
+        }
+      }
+
+      const prevDossier = parsedPayload.silentInternalDossier as
+        | SilentInternalResearchTicketDossier
+        | undefined;
+
+      const updatedDossier: SilentInternalResearchTicketDossier = prevDossier
+        ? {
+            ...prevDossier,
+            kashafiDiscoveryClues: allClues,
+          }
+        : {
+            caseOriginType: 'C_NO_RELIABLE_MATCH',
+            caseOriginLabelAr: 'ملف رصد وتوثيق — خيوط إضافية من كشّافي',
+            createdAt: existingTicket.openedAt || nowIso,
+            originalUserData: {
+              fullName: existingTicket.userFullName || result.clientName || cleanFam,
+              firstName: result.clientName || '',
+              familyName: cleanFam,
+              email: userEmail || existingTicket.userEmail || '',
+              originCountry: existingTicket.originCountry || result.originCountry || '',
+              originRegion: existingTicket.originRegion || result.originRegion || '',
+              tribeName: existingTicket.tribeName || result.rootTribeName || '',
+              branchName: existingTicket.familyBranch || result.rootBranchName || '',
+            },
+            round1Summary: {
+              outcome: result.matched ? 'verified_match' : 'no_reliable_match',
+              candidateRootTribe: result.rootTribeName || undefined,
+              candidateRootBranch: result.rootBranchName || undefined,
+              sourcesCount: result.verified_sources?.length || 0,
+            },
+            testedMatchingCriteria: ['إثراء خيوط الرصد من العميل عبر كشّافي'],
+            userTreeSummary: {
+              totalNodes: 0,
+              directLineNames: [],
+              sampleNames: [],
+            },
+            candidateRootsAndHits: [],
+            kashafiDiscoveryClues: allClues,
+          };
+
+      const nextPayload = {
+        ...parsedPayload,
+        isSilentInternalTicket: true,
+        silentInternalDossier: updatedDossier,
+      };
+
+      const clueLine = `[خيط رصد جديد من كشّافي — ${clueTypeLabelAr}]: ${trimmed}`;
+      const nextNotes = existingTicket.additionalNotes
+        ? `${existingTicket.additionalNotes}\n${clueLine}`
+        : clueLine;
+
+      await dualSetDoc(
+        ['research_tickets', docId],
+        {
+          ...existingTicket,
+          additionalNotes: nextNotes,
+          studioPayloadJson: JSON.stringify(nextPayload),
+          updatedAt: nowIso,
+        } as unknown as Record<string, unknown>
+      );
+    } else {
+      const localTree = readUserFamilyTreeFromLocal(
+        safeUid,
+        userEmail,
+        cleanFam
+      );
+      const treeNames = Array.isArray(localTree)
+        ? localTree
+            .map((n) => {
+              const node = n as { name?: string; fullName?: string; firstName?: string };
+              return (node.name || node.fullName || node.firstName || '').trim();
+            })
+            .filter(Boolean)
+            .slice(0, 12)
+        : [];
+
+      const dossier: SilentInternalResearchTicketDossier = {
+        caseOriginType: 'C_NO_RELIABLE_MATCH',
+        caseOriginLabelAr: 'ملف رصد تاريخي — خيوط مضافة من العميل عبر كشّافي',
+        createdAt: nowIso,
+        originalUserData: {
+          fullName: result.clientName || cleanFam,
+          firstName: result.clientName || '',
+          familyName: cleanFam,
+          email: userEmail || '',
+          originCountry: result.originCountry || '',
+          originRegion: result.originRegion || '',
+          tribeName: result.rootTribeName || '',
+          branchName: result.rootBranchName || '',
+        },
+        round1Summary: {
+          outcome: result.matched ? 'verified_match' : 'no_reliable_match',
+          evaluatedAt: nowIso,
+          candidateRootTribe: result.rootTribeName || undefined,
+          candidateRootBranch: result.rootBranchName || undefined,
+          sourcesCount: result.verified_sources?.length || 0,
+          summaryLabel: result.matched
+            ? 'اتصال مرجعي مسجل مع خيوط رصد تاريخي إضافية من كشّافي'
+            : 'ملف رصد تاريخي نشط مدعوم بخيوط أضافها العميل عبر كشّافي',
+        },
+        testedMatchingCriteria: ['رصد المصادر التاريخية وخيوط كشّافي المضافة من العميل'],
+        userTreeSummary: {
+          totalNodes: Array.isArray(localTree) ? localTree.length : 0,
+          directLineNames: treeNames.slice(0, 6),
+          sampleNames: treeNames,
+        },
+        candidateRootsAndHits: [],
+        kashafiDiscoveryClues: allClues,
+      };
+
+      await createSilentInternalResearchTicket({
+        userId: safeUid,
+        userEmail,
+        dossier,
+        result,
+      });
+    }
+  } catch {
+    // Non-blocking sync; profile & local storage already saved
+  }
+
+  return { clue: newClue, allClues };
 }
 
 export async function updateTicketStatus(

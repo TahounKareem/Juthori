@@ -20,7 +20,6 @@ import {
 } from '../services/priority4Service';
 import {
   FamilyCrestEmblem,
-  HeroArchitecturalBackdrop,
   TYPOGRAPHY_PAIR_OPTIONS,
 } from './FamilySiteHeritageVisuals';
 
@@ -418,22 +417,33 @@ export const SiteMiniBrowserVisual: React.FC<SiteMiniBrowserVisualProps> = ({
         </div>
       </div>
 
-      {/* Authentic live snapshot of the client's customized Hero & Crest */}
-      <div className="relative flex-1 overflow-hidden flex flex-col justify-between">
-        {/* Exact same cover image / architectural preset & overlay as PublicFamilyMicrositePage */}
-        <HeroArchitecturalBackdrop branding={branding} />
-
-        {/* Subtle theme tint harmonize layer when using preset */}
-        {branding.heroCoverMode !== 'custom_image' && (
-          <div
-            className="absolute inset-0 pointer-events-none opacity-25"
-            style={{
-              background: `linear-gradient(135deg, ${theme.swatchHero} 0%, ${theme.swatchAccent}88 100%)`,
-            }}
+      {/* Warm Heritage Ivory Mini-Portal Preview — ZERO dark backgrounds */}
+      <div className="relative flex-1 overflow-hidden flex flex-col justify-between bg-gradient-to-b from-[#FAF7F2] via-[#F5F1E8] to-[#E8DED2]">
+        {/* Delicate Heritage Arch & Filigree Linework in Warm Muted Sand */}
+        <svg
+          className="absolute inset-0 w-full h-full pointer-events-none opacity-65"
+          viewBox="0 0 260 110"
+          preserveAspectRatio="none"
+          aria-hidden="true"
+        >
+          <path
+            d="M 18 110 L 18 46 Q 18 14 50 14 L 210 14 Q 242 14 242 46 L 242 110"
+            fill="none"
+            stroke="#D8C7B2"
+            strokeWidth="1"
           />
-        )}
+          <circle
+            cx="130"
+            cy="52"
+            r="38"
+            fill="none"
+            stroke="#D97757"
+            strokeOpacity="0.16"
+            strokeDasharray="3 4"
+          />
+        </svg>
 
-        {/* Real Hero Content Snapshot matching chosen layout */}
+        {/* Warm Ivory Editorial Content Snapshot matching chosen layout */}
         <div className="relative z-10 flex-1 px-3 py-2 flex items-center justify-center">
           {branding.heroLayout === 'editorial_split' ? (
             <div className="w-full flex items-center justify-between gap-2 text-right">
@@ -444,13 +454,13 @@ export const SiteMiniBrowserVisual: React.FC<SiteMiniBrowserVisualProps> = ({
                   </div>
                 )}
                 <div
-                  className="text-[11px] font-bold text-[#F5F1E8] truncate drop-shadow-xs"
+                  className="text-[11px] font-bold text-[#1F1F1C] truncate"
                   style={{ fontFamily: typography.fontCss }}
                 >
                   {resolvedTitle}
                 </div>
               </div>
-              <div className="shrink-0 scale-[0.78] origin-left">
+              <div className="shrink-0 scale-[0.76] origin-left">
                 <FamilyCrestEmblem
                   familyName={familyName}
                   crestMode={branding.crestMode}
@@ -461,8 +471,8 @@ export const SiteMiniBrowserVisual: React.FC<SiteMiniBrowserVisualProps> = ({
               </div>
             </div>
           ) : branding.heroLayout === 'floating_glass' ? (
-            <div className="w-full rounded-lg bg-[#1F1F1C]/30 backdrop-blur-[3px] border border-[#F5F1E8]/20 px-2.5 py-1.5 flex items-center gap-2">
-              <div className="shrink-0 scale-[0.75] origin-right">
+            <div className="w-full rounded-lg bg-[#FDFBF7]/90 border border-[#D8C7B2] px-2.5 py-1.5 flex items-center gap-2 shadow-2xs">
+              <div className="shrink-0 scale-[0.74] origin-right">
                 <FamilyCrestEmblem
                   familyName={familyName}
                   crestMode={branding.crestMode}
@@ -478,7 +488,7 @@ export const SiteMiniBrowserVisual: React.FC<SiteMiniBrowserVisualProps> = ({
                   </div>
                 )}
                 <div
-                  className="text-[10.5px] font-bold text-[#F5F1E8] truncate"
+                  className="text-[10.5px] font-bold text-[#1F1F1C] truncate"
                   style={{ fontFamily: typography.fontCss }}
                 >
                   {resolvedTitle}
@@ -497,13 +507,13 @@ export const SiteMiniBrowserVisual: React.FC<SiteMiniBrowserVisualProps> = ({
                 />
               </div>
               <div
-                className="text-[11px] font-bold text-[#F5F1E8] truncate max-w-full drop-shadow-xs"
+                className="text-[11px] font-bold text-[#1F1F1C] truncate max-w-full"
                 style={{ fontFamily: typography.fontCss }}
               >
                 {resolvedTitle}
               </div>
               {resolvedEmblem && (
-                <div className="text-[8px] font-semibold text-[#D97757]/95 truncate max-w-[92%]">
+                <div className="text-[8px] font-semibold text-[#D97757] truncate max-w-[92%]">
                   {resolvedEmblem}
                 </div>
               )}
@@ -511,18 +521,18 @@ export const SiteMiniBrowserVisual: React.FC<SiteMiniBrowserVisualProps> = ({
           )}
         </div>
 
-        {/* Mini Theme Canvas Strip matching the actual public portal body */}
-        <div
-          className="relative z-10 px-2.5 py-1 flex items-center justify-between gap-2 border-t border-[#1F1F1C]/5"
-          style={{ backgroundColor: theme.swatchCanvas }}
-        >
-          <span className="inline-flex items-center gap-1 text-[8.5px] font-bold text-[#1F1F1C]/70 truncate">
+        {/* Mini Theme Canvas Strip matching the warm heritage palette */}
+        <div className="relative z-10 px-2.5 py-1 flex items-center justify-between gap-2 bg-[#FAF7F2]/95 border-t border-[#D8C7B2]/75">
+          <span className="inline-flex items-center gap-1 text-[8.5px] font-bold text-[#1F1F1C]/75 truncate">
             <JUTHORI_SERVICE_ICONS.site className="w-2.5 h-2.5 shrink-0 text-[#D97757]" />
             <span className="truncate">{theme.nameAr}</span>
           </span>
           <span
-            className="text-[8.5px] font-display font-bold px-1.5 py-0.5 rounded text-[#F5F1E8] shrink-0"
-            style={{ backgroundColor: theme.swatchAccent }}
+            className={`text-[8.5px] font-display font-bold px-1.5 py-0.5 rounded shrink-0 ${
+              isPublished
+                ? 'bg-[#D97757] text-[#F5F1E8]'
+                : 'bg-[#E8DED2] text-[#1F1F1C]/75 border border-[#D8C7B2]'
+            }`}
           >
             {isPublished ? 'منشور ✓' : 'مسودة'}
           </span>
@@ -605,37 +615,47 @@ export const KinshipOrbitVisual: React.FC<KinshipOrbitVisualProps> = ({
 // 6. WARM PARCHMENT & ANTIQUE GOLD RADAR SCENE (كشّافي)
 // =============================================================================
 interface KashafiRadarVisualProps {
-  hasActiveTicket: boolean;
+  isPremium?: boolean;
   discoveriesCount: number;
-  matchingCampaignsCount: number;
+  hasActiveTicket?: boolean;
+  matchingCampaignsCount?: number;
 }
 
 export const KashafiRadarVisual: React.FC<KashafiRadarVisualProps> = ({
-  hasActiveTicket,
+  isPremium = false,
   discoveriesCount,
-  matchingCampaignsCount,
 }) => {
+  const leftLabel = !isPremium
+    ? 'ما وراء الشجرة'
+    : discoveriesCount > 0
+    ? '✦ مرصد العائلة'
+    : '✦ الرصد التاريخي نشط';
+
+  const rightLabel = !isPremium
+    ? 'مصادر ووثائق وسير'
+    : discoveriesCount > 0
+    ? `${discoveriesCount} إضاءة موثّقة`
+    : 'متابعة مستمرة';
+
   return (
     <div
       aria-hidden="true"
-      className="h-32 rounded-xl bg-gradient-to-b from-[#F5F1E8] via-[#E8DED2] to-[#E8DED2] border border-[#D8C7B2]/75 flex items-center justify-center relative overflow-hidden"
+      className="h-32 rounded-xl bg-gradient-to-b from-[#FAF7F2] via-[#F5F1E8] to-[#E8DED2] border border-[#D8C7B2]/75 flex items-center justify-center relative overflow-hidden"
     >
-      {/* Subtle concentric antique-gold radar rings */}
-      <div className="absolute w-40 h-40 rounded-full border border-dashed border-[#D97757]/35 transition-transform duration-500 group-hover:scale-110" />
-      <div className="absolute w-28 h-28 rounded-full border border-[#D97757]/35 transition-transform duration-500 group-hover:scale-105" />
-      <div className="absolute w-16 h-16 rounded-full border border-[#D97757]/35" />
+      {/* Subtle concentric antique-terracotta radar rings */}
+      <div className="absolute w-40 h-40 rounded-full border border-dashed border-[#D97757]/30 transition-transform duration-500 group-hover:scale-110" />
+      <div className="absolute w-28 h-28 rounded-full border border-[#D97757]/30 transition-transform duration-500 group-hover:scale-105" />
+      <div className="absolute w-16 h-16 rounded-full border border-[#D97757]/30" />
 
       {/* Center warm terracotta emblem */}
-      <div className="relative z-10 w-11 h-11 rounded-full bg-[#E8DED2] text-[#D97757] flex items-center justify-center shadow-[0_6px_18px_rgba(217,119,87,0.2)] border border-[#D8C7B2] transition-transform duration-300 group-hover:scale-105">
+      <div className="relative z-10 w-11 h-11 rounded-full bg-[#FAF7F2] text-[#D97757] flex items-center justify-center shadow-[0_6px_18px_rgba(217,119,87,0.16)] border border-[#D8C7B2] transition-transform duration-300 group-hover:scale-105">
         <JUTHORI_SERVICE_ICONS.kashafi className="w-5 h-5" />
       </div>
 
-      {/* Bottom unobtrusive real status caption */}
+      {/* Bottom warm zero-free status caption */}
       <div className="absolute bottom-2 inset-x-3 flex items-center justify-between text-[10px] font-bold text-[#D97757] tabular-nums">
-        <span>{hasActiveTicket ? 'بعثة نشطة' : 'المرصد متأهب'}</span>
-        <span>
-          {discoveriesCount} رصد · {matchingCampaignsCount} خدمة
-        </span>
+        <span>{leftLabel}</span>
+        <span className="text-[#1F1F1C]/65">{rightLabel}</span>
       </div>
     </div>
   );

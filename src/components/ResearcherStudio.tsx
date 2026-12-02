@@ -12277,6 +12277,55 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                                   </div>
                                 </div>
                               </div>
+
+                              {/* 7. خيوط الرصد المضافة من العميل عبر كشّافي */}
+                              {selectedTicket.silentInternalDossier
+                                .kashafiDiscoveryClues &&
+                                selectedTicket.silentInternalDossier
+                                  .kashafiDiscoveryClues.length > 0 && (
+                                  <div className="rounded-xl bg-[#FDFBF7] border border-[#D97757]/40 p-3.5 space-y-2">
+                                    <div className="font-display font-bold text-xs text-[#D97757] flex items-center justify-between gap-2">
+                                      <span>
+                                        ✦ خيوط الرصد المضافة من العميل عبر كشّافي
+                                      </span>
+                                      <span className="font-mono text-[11px] bg-[#F5F1E8] border border-[#D8C7B2] px-2 py-0.5 rounded text-[#1F1F1C]">
+                                        {
+                                          selectedTicket.silentInternalDossier
+                                            .kashafiDiscoveryClues.length
+                                        }
+                                      </span>
+                                    </div>
+                                    <div className="space-y-1.5">
+                                      {selectedTicket.silentInternalDossier.kashafiDiscoveryClues.map(
+                                        (clue) => (
+                                          <div
+                                            key={clue.id}
+                                            className="rounded-lg bg-[#FAF7F2] border border-[#E8DED2] px-3 py-2 flex flex-wrap items-start justify-between gap-2 text-xs"
+                                          >
+                                            <div className="space-y-0.5">
+                                              <span className="text-[11px] font-display font-bold text-[#D97757]">
+                                                {clue.clueTypeLabelAr}:
+                                              </span>{' '}
+                                              <span className="text-[#1F1F1C] font-medium">
+                                                {clue.content}
+                                              </span>
+                                            </div>
+                                            {clue.createdAt && (
+                                              <span
+                                                dir="ltr"
+                                                className="text-[10px] font-mono text-[#1F1F1C]/55 shrink-0"
+                                              >
+                                                {new Date(
+                                                  clue.createdAt
+                                                ).toLocaleDateString('ar-SA')}
+                                              </span>
+                                            )}
+                                          </div>
+                                        )
+                                      )}
+                                    </div>
+                                  </div>
+                                )}
                             </div>
                           )}
 

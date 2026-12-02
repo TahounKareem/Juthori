@@ -377,6 +377,19 @@ export interface Round1InternalSnapshot {
   candidatePathsSummary?: string;
 }
 
+export type KashafiDiscoveryClueType =
+  | 'old_epithet'
+  | 'migration_town'
+  | 'oral_tradition';
+
+export interface KashafiDiscoveryClue {
+  id: string;
+  clueType: KashafiDiscoveryClueType;
+  clueTypeLabelAr: string;
+  content: string;
+  createdAt: string;
+}
+
 export interface SilentInternalResearchTicketDossier {
   caseOriginType: SilentInternalTicketCaseType;
   caseOriginLabelAr: string;
@@ -418,6 +431,7 @@ export interface SilentInternalResearchTicketDossier {
     citation?: string;
   }>;
   disputedCandidateLabel?: string;
+  kashafiDiscoveryClues?: KashafiDiscoveryClue[];
 }
 
 export type MembershipTierGovernanceKey =

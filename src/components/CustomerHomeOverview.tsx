@@ -1,10 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  AlertCircle,
   Bell,
   Check,
   CheckCircle2,
-  Clock,
   Crown,
   Route,
   ShieldCheck,
@@ -39,17 +37,11 @@ import {
   fetchOwnerMicrositeForCommunity,
   normalizePublicSiteSlug,
   normalizeVisualBranding,
-  resolveTicketLifecycleStage,
   subscribeToOwnerEnrichmentRequests,
 } from '../services/priority4Service';
 import {
-  KashafiCampaignRecord,
   KashafiItemRecord,
-  KashafiServiceOrderRecord,
-  doesCampaignMatchClient,
-  fetchActiveKashafiCampaignsForClient,
   fetchCustomerKashafiItems,
-  fetchCustomerKashafiOrders,
 } from '../services/kashafiService';
 import {
   ACTIVE_PUBLIC_SITE_DISPLAY_HOST,
@@ -105,24 +97,6 @@ interface CustomerHomeOverviewProps {
     hasAnyTicket: boolean;
     hasResearcherReplyWaiting: boolean;
   }) => void;
-}
-
-function getTicketProgressPercent(
-  ticket: ResearchTicketData
-): { percent: number; label: string } {
-  const stage = resolveTicketLifecycleStage(ticket);
-  switch (stage) {
-    case 'OPEN':
-      return { percent: 20, label: 'استلام الطلب' };
-    case 'IN_REVIEW':
-      return { percent: 45, label: 'قيد الفحص المرجعي' };
-    case 'NEEDS_INFO':
-      return { percent: 60, label: 'بانتظار توضيح منكم' };
-    case 'RESOLVED':
-      return { percent: 90, label: 'اعتماد النتيجة المرجعية' };
-    case 'CLOSED':
-      return { percent: 100, label: 'مكتملة وموثقة' };
-  }
 }
 
 function normalizeLocationToken(val?: string): string {
@@ -226,14 +200,7 @@ export const CustomerHomeOverview: React.FC<CustomerHomeOverviewProps> = ({
   const [circleMembers, setCircleMembers] = useState<KinshipCircleMember[]>([]);
   const [pendingEnrichments, setPendingEnrichments] = useState<number>(0);
 
-  const [tickets, setTickets] = useState<ResearchTicketData[]>([]);
   const [kashafiItems, setKashafiItems] = useState<KashafiItemRecord[]>([]);
-  const [kashafiCampaigns, setKashafiCampaigns] = useState<
-    KashafiCampaignRecord[]
-  >([]);
-  const [kashafiOrders, setKashafiOrders] = useState<
-    KashafiServiceOrderRecord[]
-  >([]);
 
   useEffect(() => {
     const unsub = subscribeToOwnerEnrichmentRequests(
@@ -265,8 +232,6 @@ export const CustomerHomeOverview: React.FC<CustomerHomeOverviewProps> = ({
         micrositeRes,
         ticketsRes,
         kItemsRes,
-        kCampaignsRes,
-        kOrdersRes,
       ] = await Promise.allSettled([
         fetchUserFamilyTreeFromFirebase(
           resolvedUid,
@@ -281,8 +246,6 @@ export const CustomerHomeOverview: React.FC<CustomerHomeOverviewProps> = ({
         ),
         fetchUserResearchTickets(resolvedUid, userEmail),
         fetchCustomerKashafiItems(resolvedUid, userEmail),
-        fetchActiveKashafiCampaignsForClient(),
-        fetchCustomerKashafiOrders(resolvedUid, userEmail),
       ]);
 
       if (cancelled) return;
@@ -319,11 +282,10 @@ export const CustomerHomeOverview: React.FC<CustomerHomeOverviewProps> = ({
         setOwnerMicrosite(micrositeRes.value);
       }
 
-      const realTickets =
+      const realTickets: ResearchTicketData[] =
         ticketsRes.status === 'fulfilled' && Array.isArray(ticketsRes.value)
           ? ticketsRes.value
           : [];
-      setTickets(realTickets);
 
       const waiting = realTickets.some((t) => {
         if (t.status === 'NEEDS_INFO' || t.lifecycleStage === 'NEEDS_INFO') {
@@ -340,12 +302,6 @@ export const CustomerHomeOverview: React.FC<CustomerHomeOverviewProps> = ({
 
       if (kItemsRes.status === 'fulfilled') {
         setKashafiItems(kItemsRes.value);
-      }
-      if (kCampaignsRes.status === 'fulfilled') {
-        setKashafiCampaigns(kCampaignsRes.value);
-      }
-      if (kOrdersRes.status === 'fulfilled') {
-        setKashafiOrders(kOrdersRes.value);
       }
     };
 
@@ -422,43 +378,6 @@ export const CustomerHomeOverview: React.FC<CustomerHomeOverviewProps> = ({
   ]);
 
   const relativesCount = circleMembers.length;
-
-  const activeTicket = useMemo(() => {
-    return (
-      tickets.find((t) => {
-        const st = resolveTicketLifecycleStage(t);
-        if (st === 'CLOSED') return false;
-        if (st === 'RESOLVED' && t.resolutionPayload?.appliedByCustomerAt) {
-          return false;
-        }
-        return true;
-      }) || null
-    );
-  }, [tickets]);
-
-  const matchingCampaignsCount = useMemo(
-    () =>
-      kashafiCampaigns.filter((cmp) =>
-        doesCampaignMatchClient(cmp, {
-          familyName: result.familyName,
-          isVip: caps.isVip,
-          vaultItemsCount: vaultState.itemsCount,
-          treeMembersCount,
-        })
-      ).length,
-    [
-      kashafiCampaigns,
-      result.familyName,
-      caps.isVip,
-      vaultState.itemsCount,
-      treeMembersCount,
-    ]
-  );
-
-  const activeKashafiOrder = useMemo(
-    () => kashafiOrders.find((o) => o.status !== 'CANCELLED') || null,
-    [kashafiOrders]
-  );
 
   const latestKashafiItem = kashafiItems[0] || null;
   const unreadKashafiItemsCount = kashafiItems.filter((i) => !i.isRead).length;
@@ -569,10 +488,6 @@ export const CustomerHomeOverview: React.FC<CustomerHomeOverviewProps> = ({
     () => (dashboardNotifications || []).slice(0, 3),
     [dashboardNotifications]
   );
-
-  const activeTicketProgress = activeTicket
-    ? getTicketProgressPercent(activeTicket)
-    : null;
 
   const isVerifiedConnectionVisible =
     isLineageRootRevealed &&
@@ -972,8 +887,8 @@ export const CustomerHomeOverview: React.FC<CustomerHomeOverviewProps> = ({
           </button>
         </article>
 
-        {/* 4. حزمة «كشّافي» (Row 2 — 3 Columns on XL / 6 on LG, Warm Parchment & Antique Gold Observatory Card) */}
-        <article className="group lg:col-span-6 xl:col-span-3 h-full rounded-2xl bg-gradient-to-bl from-[#F5F1E8] via-[#F5F1E8] to-[#E8DED2] border border-[#D8C7B2]/80 text-[#1F1F1C] p-5 flex flex-col justify-between gap-4 shadow-xs transition-all duration-300 hover:-translate-y-0.5 hover:shadow-md hover:border-[#D97757]">
+        {/* 4. حزمة «كشّافي» (Row 2 — 3 Columns on XL / 6 on LG, Warm Parchment Observatory Card) */}
+        <article className="group lg:col-span-6 xl:col-span-3 h-full rounded-2xl bg-gradient-to-bl from-[#FAF7F2] via-[#F5F1E8] to-[#E8DED2] border border-[#D8C7B2]/80 text-[#1F1F1C] p-5 flex flex-col justify-between gap-4 shadow-xs transition-all duration-300 hover:-translate-y-0.5 hover:shadow-md hover:border-[#D97757]">
           <div className="space-y-3.5">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2.5">
@@ -984,39 +899,53 @@ export const CustomerHomeOverview: React.FC<CustomerHomeOverviewProps> = ({
                   كشّافي
                 </h2>
               </div>
-              {unreadKashafiItemsCount > 0 ? (
+              {caps.canUseKashafi && unreadKashafiItemsCount > 0 ? (
                 <span className="text-[11px] font-display font-bold text-[#D97757] tabular-nums">
                   {unreadKashafiItemsCount} جديد
                 </span>
               ) : (
                 <span className="text-[10px] font-bold text-[#D97757]/85">
-                  الأبحاث والاكتشافات
+                  الاكتشافات التاريخية
                 </span>
               )}
             </div>
 
-            {/* Live Micro-Visual: Warm Parchment & Antique Gold Radar */}
+            {/* Live Micro-Visual: Warm Parchment & Terracotta Radar (Zero-free) */}
             <KashafiRadarVisual
-              hasActiveTicket={Boolean(activeTicket)}
+              isPremium={caps.canUseKashafi}
               discoveriesCount={kashafiItems.length}
-              matchingCampaignsCount={matchingCampaignsCount}
             />
 
-            <div className="space-y-1 text-xs text-[#1F1F1C]/70">
-              <div className="truncate">
-                التحقيق:{' '}
-                <strong className="text-[#1F1F1C]">
-                  {activeTicket
-                    ? `بعثة جارية (#${activeTicket.ticketNumber})`
-                    : 'لا توجد بعثة مفتوحة'}
-                </strong>
-              </div>
-              <div className="tabular-nums truncate">
-                المرصد:{' '}
-                <strong className="text-[#D97757]">
-                  {kashafiItems.length} اكتشاف · {matchingCampaignsCount} خدمة
-                </strong>
-              </div>
+            <div className="space-y-1 text-xs text-[#1F1F1C]/75">
+              {!caps.canUseKashafi ? (
+                <>
+                  <div className="font-display font-bold text-[#1F1F1C] truncate">
+                    اكتشف ما وراء شجرة عائلتك
+                  </div>
+                  <div className="text-[#1F1F1C]/70 truncate">
+                    مصادر ووثائق وسير تاريخية موثقة
+                  </div>
+                </>
+              ) : kashafiItems.length > 0 ? (
+                <>
+                  <div className="font-display font-bold text-[#D97757] tabular-nums truncate">
+                    {kashafiItems.length} إضاءات واكتشافات موثقة لعائلتك
+                  </div>
+                  <div className="text-[#1F1F1C]/75 truncate">
+                    {latestKashafiItem?.title ||
+                      'مصادر ووثائق تاريخية موثقة في سجلك'}
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="font-display font-bold text-[#D97757] truncate">
+                    ✦ الرصد التاريخي لعائلتك نشط
+                  </div>
+                  <div className="text-[#1F1F1C]/70 truncate">
+                    تُضاف الاكتشافات هنا فور توثيقها
+                  </div>
+                </>
+              )}
             </div>
           </div>
 
@@ -1025,7 +954,11 @@ export const CustomerHomeOverview: React.FC<CustomerHomeOverviewProps> = ({
             onClick={() => onNavigateTab(DashboardTab.MyExplorer)}
             className="w-full py-2.5 px-3.5 rounded-xl bg-[#E8DED2] hover:bg-[#D97757] text-[#D97757] hover:text-[#F5F1E8] border border-[#D8C7B2] hover:border-[#D97757] text-xs font-display font-bold inline-flex items-center justify-center transition-all duration-300 cursor-pointer shadow-xs"
           >
-            <span>استكشاف كشّافي</span>
+            <span>
+              {caps.canUseKashafi && kashafiItems.length > 0
+                ? 'استعراض الاكتشافات'
+                : 'استكشاف كشّافي'}
+            </span>
           </button>
         </article>
 
@@ -1142,199 +1075,86 @@ export const CustomerHomeOverview: React.FC<CustomerHomeOverviewProps> = ({
       </section>
 
       {/* ===================================================================
-          TIER 3 — Luxury Glassmorphic Bottom Deck (Kashafi Pulse + Telegrams)
+          TIER 3 — Balanced Full-Width Latest Updates Card (آخر المستجدات في مساحتك)
          =================================================================== */}
-      <section className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-stretch">
-        {/* Right Column: نبض كشّافي الجاري */}
-        <div
-          data-testid="home-kashafi-pulse-card"
-          className="relative overflow-hidden h-full rounded-2xl bg-[#F5F1E8]/85 backdrop-blur-md border border-[#D8C7B2]/70 shadow-xs flex flex-col justify-between transition-all duration-300 hover:border-[#D97757]/80"
-        >
-          {/* Fine gilded top hairline */}
-          <div
-            className="h-[2px] w-full bg-gradient-to-l from-[#D97757] via-[#D97757]/70 to-transparent"
-            aria-hidden="true"
-          />
-
-          <div className="p-5 sm:p-6 flex-1 flex flex-col justify-between gap-4">
-            <div className="space-y-4">
-              <div className="flex items-center justify-between gap-2 pb-3 border-b border-[#D8C7B2]">
-                <div className="flex items-center gap-2.5">
-                  <div className="w-8 h-8 rounded-full bg-[#E8DED2] border border-[#D8C7B2] text-[#D97757] flex items-center justify-center shrink-0">
-                    <JUTHORI_SERVICE_ICONS.kashafi className="w-4 h-4" />
-                  </div>
-                  <h2 className="text-sm sm:text-base font-display font-bold text-[#1F1F1C]">
-                    نبض كشّافي الجاري
-                  </h2>
-                </div>
-                {activeTicket && (
-                  <span
-                    dir="ltr"
-                    className="font-mono tabular-nums text-xs font-bold text-[#D97757]"
-                  >
-                    #{activeTicket.ticketNumber}
-                  </span>
-                )}
-              </div>
-
-              {activeTicket && activeTicketProgress ? (
-                <div className="space-y-3.5">
-                  <div className="space-y-1.5">
-                    <div className="text-sm font-display font-bold text-[#1F1F1C]">
-                      {activeTicket.targetAncestor ||
-                        `بعثة تحقيق نسب عائلة ${result.familyName}`}
-                    </div>
-                    <div className="flex items-center justify-between text-xs text-[#1F1F1C]/70">
-                      <span className="inline-flex items-center gap-1.5">
-                        {resolveTicketLifecycleStage(activeTicket) ===
-                        'NEEDS_INFO' ? (
-                          <AlertCircle className="w-3.5 h-3.5 text-[#D97757]" />
-                        ) : (
-                          <Clock className="w-3.5 h-3.5 text-[#D97757]" />
-                        )}
-                        <span>المرحلة الحالية: {activeTicketProgress.label}</span>
-                      </span>
-                      <span className="font-mono tabular-nums font-bold text-[#D97757]">
-                        {activeTicketProgress.percent}%
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* Gilded Progress Track */}
-                  <div className="h-2 rounded-full bg-[#E8DED2] overflow-hidden">
-                    <div
-                      className="h-full rounded-full bg-gradient-to-l from-[#D97757] to-[#D97757] transition-all duration-500"
-                      style={{ width: `${activeTicketProgress.percent}%` }}
-                    />
-                  </div>
-                </div>
-              ) : activeKashafiOrder ? (
-                <div className="rounded-xl bg-[#F5F1E8]/80 border border-[#D8C7B2] p-4 space-y-1.5 text-xs">
-                  <div className="text-sm font-display font-bold text-[#1F1F1C]">
-                    {activeKashafiOrder.campaignTitle}
-                  </div>
-                  <p className="text-[#1F1F1C]/70">
-                    الطلب{' '}
-                    <span dir="ltr" className="font-mono font-bold text-[#1F1F1C]">
-                      #{activeKashafiOrder.orderNumber}
-                    </span>{' '}
-                    — قيد المتابعة لدى{' '}
-                    <strong className="text-[#D97757]">
-                      {activeKashafiOrder.assignedResearcherName || 'مدير البحوث'}
-                    </strong>
-                  </p>
-                </div>
-              ) : latestKashafiItem ? (
-                <div className="rounded-xl bg-[#F5F1E8]/80 border border-[#D8C7B2] p-4 space-y-1.5 text-xs">
-                  <div className="text-sm font-display font-bold text-[#1F1F1C]">
-                    {latestKashafiItem.title}
-                  </div>
-                  <p className="text-[#1F1F1C]/70 line-clamp-2 leading-relaxed">
-                    {latestKashafiItem.summary}
-                  </p>
-                </div>
-              ) : (
-                <p className="text-xs text-[#1F1F1C]/70 leading-relaxed py-2">
-                  لا توجد بعثة تحقيق مفتوحة حالياً — يتابع مرصد البحوث سجلات عائلتكم ويعرض أي مستجدات أو بشارات مرجعية هنا تلقائياً.
-                </p>
-              )}
-            </div>
-
-            <div className="pt-3 border-t border-[#D8C7B2] flex justify-end">
-              <button
-                type="button"
-                onClick={() => onNavigateTab(DashboardTab.MyExplorer)}
-                className="px-4 py-2 rounded-xl bg-[#F5F1E8] hover:bg-[#D97757] text-[#D97757] hover:text-[#F5F1E8] border border-[#D8C7B2] hover:border-[#D97757] text-xs font-display font-bold inline-flex items-center gap-2 cursor-pointer transition-all duration-300"
-              >
-                <span>متابعة التفاصيل والمحادثة في كشّافي</span>
-              </button>
-            </div>
-          </div>
-        </div>
-
-        {/* Left Column: برقيات وتنبيهات المنصة (Authenticated Telegram Cards) */}
+      <section className="w-full">
         <div
           data-testid="home-latest-alerts-card"
-          className="relative overflow-hidden h-full rounded-2xl bg-[#F5F1E8]/85 backdrop-blur-md border border-[#D8C7B2]/70 shadow-xs flex flex-col justify-between transition-all duration-300 hover:border-[#D97757]/80"
+          className="relative overflow-hidden rounded-2xl bg-[#FAF7F2] border border-[#D8C7B2]/80 shadow-xs transition-all duration-300 hover:border-[#D97757]/75"
         >
-          {/* Fine gilded top hairline */}
+          {/* Fine terracotta top hairline */}
           <div
-            className="h-[2px] w-full bg-gradient-to-l from-[#D97757] via-[#D97757]/60 to-transparent"
+            className="h-[2px] w-full bg-gradient-to-l from-[#D97757] via-[#D97757]/55 to-transparent"
             aria-hidden="true"
           />
 
-          <div className="p-5 sm:p-6 flex-1 flex flex-col justify-between gap-4">
-            <div className="space-y-3.5">
-              <div className="flex items-center justify-between gap-2 pb-3 border-b border-[#D8C7B2]">
-                <div className="flex items-center gap-2.5">
-                  <div className="w-8 h-8 rounded-full bg-[#F5F1E8] border border-[#D8C7B2] text-[#D97757] flex items-center justify-center shrink-0">
-                    <Bell className="w-4 h-4" />
-                  </div>
-                  <h2 className="text-sm sm:text-base font-display font-bold text-[#1F1F1C]">
-                    برقيات وتنبيهات المنصة
-                  </h2>
+          <div className="p-5 sm:p-6 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[#D8C7B2]/80">
+              <div className="flex items-center gap-2.5">
+                <div className="w-8 h-8 rounded-full bg-[#F5F1E8] border border-[#D8C7B2] text-[#D97757] flex items-center justify-center shrink-0">
+                  <Bell className="w-4 h-4" />
                 </div>
+                <h2 className="text-sm sm:text-base font-display font-bold text-[#1F1F1C]">
+                  آخر المستجدات في مساحتك
+                </h2>
                 {dashboardNotifications.length > 0 && (
-                  <span className="text-[11px] font-mono tabular-nums text-[#1F1F1C]/70">
-                    {dashboardNotifications.length} برقية
+                  <span className="text-[11px] font-mono tabular-nums text-[#D97757] bg-[#F5F1E8] border border-[#D8C7B2] px-2 py-0.5 rounded-md">
+                    {dashboardNotifications.length}
                   </span>
                 )}
               </div>
 
-              {latestThreeAlerts.length === 0 ? (
-                <p className="text-xs text-[#1F1F1C]/70 leading-relaxed py-2">
-                  لا توجد برقيات أو تنبيهات واردة في السجل حالياً.
-                </p>
-              ) : (
-                <ul className="space-y-2">
-                  {latestThreeAlerts.map((alert) => (
-                    <li
-                      key={alert.id}
-                      onClick={onOpenNotificationsDrawer}
-                      className="group/item rounded-xl px-3 py-2.5 bg-[#F5F1E8]/65 hover:bg-[#E8DED2] border border-transparent hover:border-[#D8C7B2] flex items-start justify-between gap-3 transition-all duration-300 cursor-pointer"
-                    >
-                      <div className="flex items-start gap-2.5 min-w-0">
-                        <div
-                          className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 mt-0.5 ${
-                            alert.unread
-                              ? 'bg-[#D97757]/15 text-[#D97757] border border-[#D97757]/35'
-                              : 'bg-[#F5F1E8] text-[#1F1F1C]/70 border border-[#D8C7B2]'
-                          }`}
-                        >
-                          {alert.unread ? (
-                            <ShieldCheck className="w-3.5 h-3.5" />
-                          ) : (
-                            <CheckCircle2 className="w-3.5 h-3.5" />
-                          )}
-                        </div>
-                        <div className="min-w-0 space-y-0.5">
-                          <div className="text-xs font-display font-bold text-[#1F1F1C] truncate group-hover/item:text-[#D97757] transition-colors">
-                            {alert.title}
-                          </div>
-                          <p className="text-[11px] text-[#1F1F1C]/70 line-clamp-1">
-                            {alert.body}
-                          </p>
-                        </div>
-                      </div>
-
-                      <span className="text-[10px] text-[#1F1F1C]/70 whitespace-nowrap shrink-0 tabular-nums mt-0.5">
-                        {alert.timestamp}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-
-            <div className="pt-3 border-t border-[#D8C7B2] flex justify-end">
               <button
                 type="button"
                 onClick={onOpenNotificationsDrawer}
-                className="px-4 py-2 rounded-xl bg-[#FAF7F2] hover:bg-[#E8DED2] text-[#1F1F1C] hover:text-[#D97757] border border-[#D8C7B2] hover:border-[#D97757]/50 text-xs font-display font-bold inline-flex items-center gap-2 cursor-pointer transition-all duration-300"
+                className="px-3.5 py-1.5 rounded-xl bg-[#F5F1E8] hover:bg-[#E8DED2] text-[#1F1F1C] hover:text-[#D97757] border border-[#D8C7B2] hover:border-[#D97757]/50 text-xs font-display font-bold inline-flex items-center gap-1.5 cursor-pointer transition-all duration-300"
               >
-                <span>عرض سجل البرقيات الكامل</span>
+                <span>عرض جميع المستجدات</span>
               </button>
             </div>
+
+            {latestThreeAlerts.length === 0 ? (
+              <p className="text-xs text-[#1F1F1C]/70 leading-relaxed py-1">
+                لا توجد مستجدات جديدة في مساحتك حالياً — ستظهر هنا فور توثيق أي تحديث أو إضاءة تخص عائلتك.
+              </p>
+            ) : (
+              <ul className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                {latestThreeAlerts.map((alert) => (
+                  <li
+                    key={alert.id}
+                    onClick={onOpenNotificationsDrawer}
+                    className="group/item rounded-xl px-3.5 py-3 bg-[#F5F1E8]/80 hover:bg-[#E8DED2]/75 border border-[#D8C7B2]/60 hover:border-[#D97757]/50 flex items-start justify-between gap-3 transition-all duration-300 cursor-pointer"
+                  >
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      <div
+                        className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 mt-0.5 ${
+                          alert.unread
+                            ? 'bg-[#D97757]/15 text-[#D97757] border border-[#D97757]/35'
+                            : 'bg-[#FAF7F2] text-[#1F1F1C]/65 border border-[#D8C7B2]'
+                        }`}
+                      >
+                        {alert.unread ? (
+                          <ShieldCheck className="w-3.5 h-3.5" />
+                        ) : (
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                        )}
+                      </div>
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="text-xs font-display font-bold text-[#1F1F1C] truncate group-hover/item:text-[#D97757] transition-colors">
+                          {alert.title}
+                        </div>
+                        <p className="text-[11px] text-[#1F1F1C]/70 line-clamp-2 leading-relaxed">
+                          {alert.body}
+                        </p>
+                        <div className="text-[10px] text-[#1F1F1C]/55 tabular-nums pt-0.5">
+                          {alert.timestamp}
+                        </div>
+                      </div>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
         </div>
       </section>
