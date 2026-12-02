@@ -260,12 +260,21 @@ export async function fetchAllCustomerProfilesForResearch(): Promise<
   UserProfileData[]
 > {
   const targetDb = resolveStaffTargetDb();
-  try {
-    const snap = await fastTimeout(
-      getDocs(collection(targetDb, 'users')),
-      4500
+  const isStaffUserDoc = (u: UserProfileData): boolean => {
+    const uid = (u.userId || '').trim().toLowerCase();
+    const em = (u.email || '').trim().toLowerCase();
+    return (
+      uid.startsWith('team_') ||
+      uid === 'usr_maestro_kareem' ||
+      em.endsWith('@adamresearchcenter.net') ||
+      em === 'kareem@juthori.com' ||
+      em === 'admin@juthori.com' ||
+      em === 'info@juthori.com'
     );
-    const list = snap.docs
+  };
+
+  const extractList = (docs: Array<{ id: string; data: () => unknown }>): UserProfileData[] =>
+    docs
       .map((d) => {
         const data = d.data() as UserProfileData;
         return {
@@ -273,19 +282,44 @@ export async function fetchAllCustomerProfilesForResearch(): Promise<
           userId: data.userId || d.id,
         };
       })
-      .filter((u) => Boolean(u.userId && u.email));
+      .filter((u) => Boolean(u.userId && u.email) && !isStaffUserDoc(u));
 
-    return list.sort((a, b) =>
-      (b.createdAt || '').localeCompare(a.createdAt || '')
+  const merged = new Map<string, UserProfileData>();
+  try {
+    const snap = await fastTimeout(
+      getDocs(collection(targetDb, 'users')),
+      4500
     );
+    for (const u of extractList(snap.docs)) {
+      merged.set(u.userId, u);
+    }
   } catch (err) {
     try {
       handleFirestoreError(err, OperationType.LIST, 'users');
     } catch {
-      // Logged cleanly
+      // Logged cleanly; try mirrorDb fallback below
     }
-    return [];
   }
+
+  if (merged.size === 0 && isRuntimeStaffSession(mirrorAuth)) {
+    try {
+      const mirrorSnap = await fastTimeout(
+        getDocs(collection(mirrorDb, 'users')),
+        3500
+      );
+      for (const u of extractList(mirrorSnap.docs)) {
+        if (!merged.has(u.userId)) {
+          merged.set(u.userId, u);
+        }
+      }
+    } catch {
+      // Non-blocking fallback
+    }
+  }
+
+  return Array.from(merged.values()).sort((a, b) =>
+    (b.createdAt || '').localeCompare(a.createdAt || '')
+  );
 }
 
 export async function fetchCustomerTreePreviewForResearch(

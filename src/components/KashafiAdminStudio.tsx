@@ -624,7 +624,7 @@ export const KashafiAdminStudio: React.FC<KashafiAdminStudioProps> = ({
                   <option value={DashboardTab.MyTree}>شجرتي</option>
                   <option value={DashboardTab.Lineage}>عمود نسبي</option>
                   <option value={DashboardTab.MyVault}>خزانتي</option>
-                  <option value={DashboardTab.MyCommunity}>مجتمعي</option>
+                  <option value={DashboardTab.MyCommunity}>دوائري</option>
                   <option value="wallet">المحفظة والاشتراكات</option>
                 </select>
               </div>

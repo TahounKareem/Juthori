@@ -220,7 +220,7 @@ export const MySiteLinkPrivacyPanel: React.FC<MySiteLinkPrivacyPanelProps> = ({
       });
       setCircleMembers(updated.members || []);
       showTransientCircleNotice(
-        `تم تحديث صلاحية «${member.name}» ومزامنتها فوراً مع بوابة العائلة و«مجتمعي».`
+        `تم تحديث صلاحية «${member.name}» ومزامنتها فوراً مع بوابة العائلة و«دوائري».`
       );
     } catch {
       showTransientCircleNotice('تعذّر تحديث الصلاحية حالياً، يرجى إعادة المحاولة.');
@@ -521,7 +521,7 @@ export const MySiteLinkPrivacyPanel: React.FC<MySiteLinkPrivacyPanelProps> = ({
                 دائرة العائلة وصلاحيات الدخول والإثراء
               </h3>
               <p className="text-[11px] text-[#1F1F1C]/70">
-                متزامنة لحظياً مع تبويب «مجتمعي» وجرس الإشعارات — أدر الطلبات
+                متزامنة لحظياً مع تبويب «دوائري» وجرس الإشعارات — أدر الطلبات
                 والأعضاء من مكان واحد
               </p>
             </div>

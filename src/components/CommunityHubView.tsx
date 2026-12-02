@@ -1338,7 +1338,7 @@ export const CommunityHubView: React.FC<CommunityHubViewProps> = ({
       <UnifiedWorkspaceHeader
         testId="community-unified-header"
         icon={<JUTHORI_SERVICE_ICONS.community className="w-5 h-5" />}
-        title={`مجتمع عائلة ${result.familyName}`}
+        title={`دوائر عائلة ${result.familyName}`}
         actions={
           <>
             <WorkspaceIconTooltip label="بطاقة الدعوة ورمز QR">
@@ -1380,7 +1380,7 @@ export const CommunityHubView: React.FC<CommunityHubViewProps> = ({
       <div
         className="p-1.5 rounded-2xl bg-[#F5F1E8] border border-[#D8C7B2] shadow-[0_2px_10px_rgba(31,31,28,0.02)] grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-1.5"
         role="tablist"
-        aria-label="أركان مجتمعي"
+        aria-label="أركان دوائري"
       >
         <button
           type="button"

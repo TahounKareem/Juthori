@@ -96,7 +96,7 @@ export const RoyalPremiumFeatureGate: React.FC<RoyalPremiumFeatureGateProps> = (
         <div className="rounded-2xl border border-[#D8C7B2] bg-[#E8DED2]/65 px-4 py-3 text-xs text-[#1F1F1C]/80 flex items-center justify-center gap-2">
           <ShieldCheck className="w-4 h-4 text-[#D97757] shrink-0" />
           <span>
-            حسابك الحالي معزول وآمن بالكامل — يمكنك تصفح شجرة عائلتك المنضمّ إليها وإثرائها مجاناً من تبويب «مجتمعي»، أو الترقية لإنشاء دوحتك وموقعك المستقل.
+            حسابك الحالي معزول وآمن بالكامل — يمكنك تصفح شجرة عائلتك المنضمّ إليها وإثرائها مجاناً من تبويب «دوائري»، أو الترقية لإنشاء دوحتك وموقعك المستقل.
           </span>
         </div>
 

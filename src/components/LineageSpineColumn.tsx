@@ -2335,7 +2335,7 @@ export const LineageSpineColumn: React.FC<LineageSpineColumnProps> = ({
         <UnifiedLineageNameplate
           variant="direct_family"
           dataTestId="direct-family-station-card"
-          tierLabel="بيت النسب المباشر"
+          tierLabel="العائلة"
           title={cleanFamName}
           badgeText="بيت النسب"
           widthClass={widthClass}

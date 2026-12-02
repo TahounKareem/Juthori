@@ -4315,7 +4315,7 @@ export async function submitCircleJoinRequest(params: {
       requestKind === 'upgrade_permission'
         ? `طلب ترقية صلاحية من (${payload.requesterName}) ✦`
         : `طلب انضمام جديد لدائرة عائلة ${payload.familyName} 🤝`,
-    body: `${payload.requesterName} (${payload.kinshipNote}) — ${tierMeta.requestSummaryAr}. يمكنك تأكيد القبول بنقرة واحدة من جرس الإشعارات أو من «مجتمعي».`,
+    body: `${payload.requesterName} (${payload.kinshipNote}) — ${tierMeta.requestSummaryAr}. يمكنك تأكيد القبول بنقرة واحدة من جرس الإشعارات أو من «دوائري».`,
     category: 'system_notice',
     senderRole: 'system',
   }).catch(() => {});
@@ -4845,7 +4845,7 @@ export async function submitTreeEnrichmentRequest(params: {
     title: `مقترح إثراء جديد لبوابة عائلة ${params.familyName} ✦`,
     body: `قدّم (${reqDoc.requesterName}${
       reqDoc.requesterRoleLabel ? ` — ${reqDoc.requesterRoleLabel}` : ''
-    }) مقترح إثراء جديد${countSuffix} عبر بوابة موقعي بانتظار اعتمادك في تبويب «مجتمعي».`,
+    }) مقترح إثراء جديد${countSuffix} عبر بوابة موقعي بانتظار اعتمادك في تبويب «دوائري».`,
     category: 'system_notice',
     senderRole: 'system',
   }).catch(() => {});

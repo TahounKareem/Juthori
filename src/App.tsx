@@ -1524,6 +1524,87 @@ export function App() {
       verificationMethod: 'email_registration',
     }).catch(() => {});
 
+    // Automatically issue real Firestore research ticket & customer order on signup
+    const directSignupTier =
+      existingProfile?.subscriptionTier ||
+      (resolvedInitialMode === DashboardStateMode.AnnualVip
+        ? 'premium_annual'
+        : resolvedInitialMode === DashboardStateMode.State1Paid5Basic
+        ? 'basic_verified'
+        : 'free');
+    const directOutcome = classifyRound1Outcome(immediateBaseline);
+    syncClientLineageTicketToFirebase({
+      userId: safeUid,
+      userFullName: fullName || starterForm.familyName,
+      userEmail: cleanEmail,
+      userPhone: userPhone,
+      familyName: starterForm.familyName || immediateBaseline.familyName,
+      originCountry: starterForm.originCountry || selectedPortalCountry || 'السعودية',
+      originRegion: starterForm.originRegion,
+      rootBranchName: starterForm.branchName || immediateBaseline.rootBranchName,
+      rootTribeName: starterForm.tribeName || immediateBaseline.rootTribeName,
+      matched: immediateBaseline.matched,
+      isAlphaOnlyBeforeMerge: immediateBaseline.isAlphaOnlyBeforeMerge,
+      isAlphaMergedIntoAdam: immediateBaseline.isAlphaMergedIntoAdam,
+      adamNodeId: immediateBaseline.adamNodeId,
+      alphaBackgroundTicketCode: immediateBaseline.alphaBackgroundTicketCode,
+      verifiedSources: immediateBaseline.verified_sources,
+      corroboratingAlphaEvidence:
+        immediateBaseline.corroborating_alpha_evidence_for_researcher,
+      siblingBranches: immediateBaseline.sibling_branches_in_record,
+      notablesInRecord: immediateBaseline.notables_in_record,
+      enrichedLocations: immediateBaseline.enrichedLocations,
+      adamSpineNodesCount: immediateBaseline.adamSpineNodes?.length || 1,
+      adamSpineNodes: immediateBaseline.adamSpineNodes,
+      fullStitchedLineage: immediateBaseline.full_stitched_lineage_for_researcher,
+      subscriptionTier: directSignupTier,
+      round1Outcome: directOutcome,
+      allowAutoRegistrationTicket: true,
+    })
+      .then((syncedDirectTicket) => {
+        return upsertCustomerOrderInFirebase({
+          id: `ORD-${safeUid.slice(-6).toUpperCase()}`,
+          userId: safeUid,
+          fullName: fullName || starterForm.familyName,
+          firstName: starterForm.firstName || fullName.split(' ')[0] || 'عضو',
+          fatherName: starterForm.fatherName || '—',
+          grandfatherName: starterForm.grandfatherName || '—',
+          familyName: starterForm.familyName || immediateBaseline.familyName || 'العائلة',
+          originCountry: starterForm.originCountry || selectedPortalCountry || 'السعودية',
+          originRegion: starterForm.originRegion || '',
+          email: cleanEmail,
+          phone: userPhone || '—',
+          legalRole:
+            resolvedAccountType === AccountLegalType.RecordKeeper
+              ? 'record_keeper'
+              : 'individual',
+          accountStatus:
+            directSignupTier === 'premium_annual'
+              ? 'annual_vip'
+              : directSignupTier === 'basic_verified'
+              ? 'paid_5_root'
+              : 'free',
+          walletBalanceUsd: existingProfile?.walletBalance ?? 0,
+          paidRevenueUsd: existingProfile?.paidRevenueUsd ?? 0,
+          matchStatus: !immediateBaseline.matched
+            ? 'open_research_ticket'
+            : immediateBaseline.isAlphaOnlyBeforeMerge
+            ? 'staged_3_nodes'
+            : 'auto_adam_full',
+          ticketId: syncedDirectTicket?.ticketNumber || '—',
+          ticketType: !immediateBaseline.matched
+            ? 'طلب عميل P1'
+            : 'إثراء شجرة آدم P2',
+          assignedResearcher: 'فريق التحقيق النَّسبي',
+          slaStatus: 'جديدة',
+          nodesCountLabel: !immediateBaseline.matched
+            ? 'تذكرة بحث مفتوحة'
+            : `${immediateBaseline.adamSpineNodes?.length || 1} عقدة`,
+          createdAt: agreedIso,
+        });
+      })
+      .catch(() => {});
+
     clearPendingLineageHandoff();
     setInitialDashboardTab(DashboardTab.Home);
     if (selectedPlanIntent) {
@@ -1737,6 +1818,115 @@ export function App() {
         silentGeo.ip_country || starterForm.originCountry || 'السعودية',
       ipCity: silentGeo.ip_city || starterForm.originRegion || '',
       verificationMethod,
+    }).catch(() => {});
+
+    // Automatically issue a real Firestore research ticket AND customer order immediately upon account creation
+    const onboardingTier =
+      existingProfile?.subscriptionTier ||
+      (resolvedInitialMode === DashboardStateMode.AnnualVip
+        ? 'premium_annual'
+        : resolvedInitialMode === DashboardStateMode.State1Paid5Basic
+        ? 'basic_verified'
+        : 'free');
+    let onboardingTicketNumber = enrichedResult.alphaBackgroundTicketCode || '—';
+    try {
+      const syncedOnboardingTicket = await syncClientLineageTicketToFirebase({
+        userId: safeUid,
+        userFullName: fullName || starterForm.familyName,
+        userEmail: cleanEmail,
+        userPhone: userPhone,
+        familyName: starterForm.familyName || enrichedResult.familyName,
+        originCountry:
+          starterForm.originCountry ||
+          enrichedResult.originCountry ||
+          selectedPortalCountry ||
+          'السعودية',
+        originRegion: starterForm.originRegion || enrichedResult.originRegion,
+        rootBranchName: starterForm.branchName || enrichedResult.rootBranchName,
+        rootTribeName: starterForm.tribeName || enrichedResult.rootTribeName,
+        matched: enrichedResult.matched,
+        isAlphaOnlyBeforeMerge: enrichedResult.isAlphaOnlyBeforeMerge,
+        isAlphaMergedIntoAdam: enrichedResult.isAlphaMergedIntoAdam,
+        adamNodeId: enrichedResult.adamNodeId,
+        alphaBackgroundTicketCode: enrichedResult.alphaBackgroundTicketCode,
+        verifiedSources: enrichedResult.verified_sources,
+        corroboratingAlphaEvidence:
+          enrichedResult.corroborating_alpha_evidence_for_researcher,
+        siblingBranches: enrichedResult.sibling_branches_in_record,
+        notablesInRecord: enrichedResult.notables_in_record,
+        enrichedLocations: enrichedResult.enrichedLocations,
+        adamSpineNodesCount: enrichedResult.adamSpineNodes?.length || 1,
+        adamSpineNodes: enrichedResult.adamSpineNodes,
+        fullStitchedLineage: enrichedResult.full_stitched_lineage_for_researcher,
+        subscriptionTier: onboardingTier,
+        round1Outcome: outcome,
+        allowAutoRegistrationTicket: true,
+        verificationChoiceLabel:
+          outcome === 'potential_match'
+            ? 'مطابقة أولية محتملة — قيد التحقق'
+            : outcome === 'no_reliable_match'
+            ? 'حساب جديد — طلب تحرٍّ أرشيفي مباشر (P1)'
+            : 'حساب جديد — تدقيق وتوثيق العمود المرجعي',
+        additionalNotes:
+          outcome === 'no_reliable_match' || !enrichedResult.matched
+            ? `تذكرة بحث عميل تلقائية (P1) لعائلة (${starterForm.familyName || enrichedResult.familyName}) — ${starterForm.originCountry || 'السعودية'}${starterForm.originRegion ? ` / ${starterForm.originRegion}` : ''} — صادرة فور تسجيل الحساب.`
+            : outcome === 'potential_match'
+            ? `تذكرة تحقق من مطابقة أولية محتملة لعائلة (${starterForm.familyName || enrichedResult.familyName}) — ${starterForm.tribeName || enrichedResult.rootTribeName || 'غير محدد'} / ${starterForm.branchName || enrichedResult.rootBranchName || 'غير محدد'}.`
+            : undefined,
+      });
+      if (syncedOnboardingTicket?.ticketNumber) {
+        onboardingTicketNumber = syncedOnboardingTicket.ticketNumber;
+      }
+    } catch (ticketErr) {
+      console.warn('[Onboarding] Could not auto-sync research ticket:', ticketErr);
+    }
+
+    await upsertCustomerOrderInFirebase({
+      id: `ORD-${safeUid.slice(-6).toUpperCase()}`,
+      userId: safeUid,
+      fullName: fullName || starterForm.familyName,
+      firstName: starterForm.firstName || fullName.split(' ')[0] || 'عضو',
+      fatherName: starterForm.fatherName || '—',
+      grandfatherName: (starterForm.grandfatherName || '').trim() || '—',
+      familyName: starterForm.familyName || enrichedResult.familyName || 'العائلة',
+      originCountry: starterForm.originCountry || selectedPortalCountry || 'السعودية',
+      originRegion: starterForm.originRegion || '',
+      email: cleanEmail,
+      phone: userPhone || '—',
+      legalRole:
+        resolvedAccountType === AccountLegalType.RecordKeeper
+          ? 'record_keeper'
+          : 'individual',
+      accountStatus:
+        onboardingTier === 'premium_annual'
+          ? 'annual_vip'
+          : onboardingTier === 'basic_verified'
+          ? 'paid_5_root'
+          : 'free',
+      walletBalanceUsd: existingProfile?.walletBalance ?? 0,
+      paidRevenueUsd: existingProfile?.paidRevenueUsd ?? 0,
+      matchStatus:
+        !enrichedResult.matched || outcome === 'no_reliable_match'
+          ? 'open_research_ticket'
+          : enrichedResult.isAlphaOnlyBeforeMerge || outcome === 'potential_match'
+          ? 'staged_3_nodes'
+          : 'auto_adam_full',
+      ticketId: onboardingTicketNumber,
+      ticketType:
+        !enrichedResult.matched ||
+        outcome === 'no_reliable_match' ||
+        outcome === 'potential_match'
+          ? 'طلب عميل P1'
+          : 'إثراء شجرة آدم P2',
+      assignedResearcher: 'فريق التحقيق النَّسبي',
+      slaStatus: 'جديدة',
+      nodesCountLabel:
+        !enrichedResult.matched || outcome === 'no_reliable_match'
+          ? 'تذكرة بحث مفتوحة'
+          : enrichedResult.isAlphaOnlyBeforeMerge
+          ? `${enrichedResult.adamSpineNodes?.length || 1} عُقد (مشاريع ألفا)`
+          : `${enrichedResult.adamSpineNodes?.length || 1} عقدة (شجرة آدم)`,
+      createdAt: agreedIso,
     }).catch(() => {});
 
     clearPendingLineageHandoff();
@@ -2034,6 +2224,80 @@ export function App() {
       ipCity: silentGeo.ip_city || resolvedRegion || '',
       verificationMethod: 'google_oauth',
     }).catch(() => {});
+
+    const googleFinalizeTier = existingProfile?.subscriptionTier || 'free';
+    const googleFinalizeOutcome = classifyRound1Outcome(immediateBaseline);
+    syncClientLineageTicketToFirebase({
+      userId: uid,
+      userFullName: fullName || resolvedFamily,
+      userEmail: cleanEmail || 'user@juthori.com',
+      userPhone: userPhone,
+      familyName: resolvedFamily || immediateBaseline.familyName,
+      originCountry: resolvedCountry,
+      originRegion: resolvedRegion,
+      rootBranchName: resolvedBranch || immediateBaseline.rootBranchName,
+      rootTribeName: resolvedTribe || immediateBaseline.rootTribeName,
+      matched: immediateBaseline.matched,
+      isAlphaOnlyBeforeMerge: immediateBaseline.isAlphaOnlyBeforeMerge,
+      isAlphaMergedIntoAdam: immediateBaseline.isAlphaMergedIntoAdam,
+      adamNodeId: immediateBaseline.adamNodeId,
+      alphaBackgroundTicketCode: immediateBaseline.alphaBackgroundTicketCode,
+      verifiedSources: immediateBaseline.verified_sources,
+      corroboratingAlphaEvidence:
+        immediateBaseline.corroborating_alpha_evidence_for_researcher,
+      siblingBranches: immediateBaseline.sibling_branches_in_record,
+      notablesInRecord: immediateBaseline.notables_in_record,
+      enrichedLocations: immediateBaseline.enrichedLocations,
+      adamSpineNodesCount: immediateBaseline.adamSpineNodes?.length || 1,
+      adamSpineNodes: immediateBaseline.adamSpineNodes,
+      fullStitchedLineage: immediateBaseline.full_stitched_lineage_for_researcher,
+      subscriptionTier: googleFinalizeTier,
+      round1Outcome: googleFinalizeOutcome,
+      allowAutoRegistrationTicket: true,
+    })
+      .then((syncedTicket) => {
+        return upsertCustomerOrderInFirebase({
+          id: `ORD-${uid.slice(-6).toUpperCase()}`,
+          userId: uid,
+          fullName: fullName || resolvedFamily,
+          firstName: resolvedFirst || 'عضو',
+          fatherName: resolvedFather || '—',
+          grandfatherName: resolvedGrandfather || '—',
+          familyName: resolvedFamily || 'العائلة',
+          originCountry: resolvedCountry,
+          originRegion: resolvedRegion,
+          email: cleanEmail || 'user@juthori.com',
+          phone: userPhone || '—',
+          legalRole:
+            starterForm.accountType === AccountLegalType.RecordKeeper
+              ? 'record_keeper'
+              : 'individual',
+          accountStatus:
+            googleFinalizeTier === 'premium_annual'
+              ? 'annual_vip'
+              : googleFinalizeTier === 'basic_verified'
+              ? 'paid_5_root'
+              : 'free',
+          walletBalanceUsd: existingProfile?.walletBalance ?? 0,
+          paidRevenueUsd: existingProfile?.paidRevenueUsd ?? 0,
+          matchStatus: !immediateBaseline.matched
+            ? 'open_research_ticket'
+            : immediateBaseline.isAlphaOnlyBeforeMerge
+            ? 'staged_3_nodes'
+            : 'auto_adam_full',
+          ticketId: syncedTicket?.ticketNumber || '—',
+          ticketType: !immediateBaseline.matched
+            ? 'طلب عميل P1'
+            : 'إثراء شجرة آدم P2',
+          assignedResearcher: 'فريق التحقيق النَّسبي',
+          slaStatus: 'جديدة',
+          nodesCountLabel: !immediateBaseline.matched
+            ? 'تذكرة بحث مفتوحة'
+            : `${immediateBaseline.adamSpineNodes?.length || 1} عقدة`,
+          createdAt: agreedIso,
+        });
+      })
+      .catch(() => {});
 
     setPendingGoogleOnboarding(null);
     googleOnboardingInProgressRef.current = false;
@@ -2497,58 +2761,59 @@ export function App() {
 
     let createdTicketNumber =
       resolvedActiveResult.alphaBackgroundTicketCode || '—';
-    if (
-      !effectiveMatched ||
-      selectedDisambiguation === 'not_sure_ticket' ||
-      effectiveMode === DashboardStateMode.AnnualVip
-    ) {
-      try {
-        const syncedTicket = await syncClientLineageTicketToFirebase({
-          userId: safeUid,
-          userFullName: fullName || form.familyName,
-          userEmail: email,
-          userPhone: userPhone,
-          familyName: resolvedActiveResult.familyName || form.familyName,
-          originCountry:
-            resolvedActiveResult.originCountry ||
-            form.originCountry ||
-            selectedPortalCountry,
-          originRegion: resolvedActiveResult.originRegion || form.originRegion,
-          rootBranchName: resolvedActiveResult.rootBranchName || form.branchName,
-          rootTribeName: resolvedActiveResult.rootTribeName || form.tribeName,
-          matched: effectiveMatched,
-          isAlphaOnlyBeforeMerge: resolvedActiveResult.isAlphaOnlyBeforeMerge,
-          isAlphaMergedIntoAdam: resolvedActiveResult.isAlphaMergedIntoAdam,
-          adamNodeId: resolvedActiveResult.adamNodeId,
-          alphaBackgroundTicketCode:
-            resolvedActiveResult.alphaBackgroundTicketCode,
-          verifiedSources: resolvedActiveResult.verified_sources,
-          corroboratingAlphaEvidence:
-            resolvedActiveResult.corroborating_alpha_evidence_for_researcher,
-          siblingBranches: resolvedActiveResult.sibling_branches_in_record,
-          notablesInRecord: resolvedActiveResult.notables_in_record,
-          enrichedLocations: resolvedActiveResult.enrichedLocations,
-          adamSpineNodesCount: resolvedActiveResult.adamSpineNodes?.length || 1,
-          subscriptionTier:
-            effectiveMode === DashboardStateMode.AnnualVip
-              ? 'premium_annual'
-              : 'free',
-          isEscalatedDisambiguation:
-            selectedDisambiguation === 'not_sure_ticket',
-          additionalNotes:
-            selectedDisambiguation === 'not_sure_ticket'
-              ? lineageResult.disambiguationPathsSummaryForTicket ||
-                'طلب تحرٍّ أرشيفي أولي (P1) مفتوح من آلية حسم الشك الثنائية.'
-              : !effectiveMatched
-              ? `طلب تحرٍّ وبحث عميل مباشر (P1) لعائلة (${resolvedActiveResult.familyName || form.familyName}) بعد تسجيل الحساب.`
-              : undefined,
-        });
-        if (syncedTicket) {
-          createdTicketNumber = syncedTicket.ticketNumber;
-        }
-      } catch (ticketErr) {
-        console.warn('Could not auto-sync research ticket:', ticketErr);
+    try {
+      const syncedTicket = await syncClientLineageTicketToFirebase({
+        userId: safeUid,
+        userFullName: fullName || form.familyName,
+        userEmail: email,
+        userPhone: userPhone,
+        familyName: resolvedActiveResult.familyName || form.familyName,
+        originCountry:
+          resolvedActiveResult.originCountry ||
+          form.originCountry ||
+          selectedPortalCountry,
+        originRegion: resolvedActiveResult.originRegion || form.originRegion,
+        rootBranchName: resolvedActiveResult.rootBranchName || form.branchName,
+        rootTribeName: resolvedActiveResult.rootTribeName || form.tribeName,
+        matched: effectiveMatched,
+        isAlphaOnlyBeforeMerge: resolvedActiveResult.isAlphaOnlyBeforeMerge,
+        isAlphaMergedIntoAdam: resolvedActiveResult.isAlphaMergedIntoAdam,
+        adamNodeId: resolvedActiveResult.adamNodeId,
+        alphaBackgroundTicketCode:
+          resolvedActiveResult.alphaBackgroundTicketCode,
+        verifiedSources: resolvedActiveResult.verified_sources,
+        corroboratingAlphaEvidence:
+          resolvedActiveResult.corroborating_alpha_evidence_for_researcher,
+        siblingBranches: resolvedActiveResult.sibling_branches_in_record,
+        notablesInRecord: resolvedActiveResult.notables_in_record,
+        enrichedLocations: resolvedActiveResult.enrichedLocations,
+        adamSpineNodesCount: resolvedActiveResult.adamSpineNodes?.length || 1,
+        adamSpineNodes: resolvedActiveResult.adamSpineNodes,
+        fullStitchedLineage:
+          resolvedActiveResult.full_stitched_lineage_for_researcher,
+        subscriptionTier:
+          effectiveMode === DashboardStateMode.AnnualVip
+            ? 'premium_annual'
+            : effectiveMode === DashboardStateMode.State1Paid5Basic
+            ? 'basic_verified'
+            : 'free',
+        isEscalatedDisambiguation:
+          selectedDisambiguation === 'not_sure_ticket',
+        allowAutoRegistrationTicket: true,
+        round1Outcome: classifyRound1Outcome(resolvedActiveResult),
+        additionalNotes:
+          selectedDisambiguation === 'not_sure_ticket'
+            ? lineageResult.disambiguationPathsSummaryForTicket ||
+              'طلب تحرٍّ أرشيفي أولي (P1) مفتوح من آلية حسم الشك الثنائية.'
+            : !effectiveMatched
+            ? `طلب تحرٍّ وبحث عميل مباشر (P1) لعائلة (${resolvedActiveResult.familyName || form.familyName}) بعد تسجيل الحساب.`
+            : undefined,
+      });
+      if (syncedTicket) {
+        createdTicketNumber = syncedTicket.ticketNumber;
       }
+    } catch (ticketErr) {
+      console.warn('Could not auto-sync research ticket:', ticketErr);
     }
 
     // Record real customer order in Firebase (/customer_orders) for /Team Orders Management visibility
@@ -2754,47 +3019,52 @@ export function App() {
       const googleActiveResult = pendingHandoff?.result || lineageResult;
       const isGoogleDisambigTicket =
         pendingHandoff?.disambiguation_choice_id === 'not_sure_ticket';
-      if (!googleActiveResult.matched || isGoogleDisambigTicket) {
-        try {
-          const syncedGoogleTicket = await syncClientLineageTicketToFirebase({
-            userId: user.uid,
-            userFullName: fullName,
-            userEmail: user.email || '',
-            userPhone: userPhone,
-            familyName: googleActiveResult.familyName || form.familyName || 'جذوري',
-            originCountry:
-              googleActiveResult.originCountry ||
-              form.originCountry ||
-              selectedPortalCountry,
-            originRegion: googleActiveResult.originRegion || form.originRegion,
-            rootBranchName: googleActiveResult.rootBranchName || form.branchName,
-            rootTribeName: googleActiveResult.rootTribeName || form.tribeName,
-            matched: Boolean(googleActiveResult.matched && !isGoogleDisambigTicket),
-            isAlphaOnlyBeforeMerge: googleActiveResult.isAlphaOnlyBeforeMerge,
-            isAlphaMergedIntoAdam: googleActiveResult.isAlphaMergedIntoAdam,
-            adamNodeId: googleActiveResult.adamNodeId,
-            alphaBackgroundTicketCode:
-              googleActiveResult.alphaBackgroundTicketCode,
-            verifiedSources: googleActiveResult.verified_sources,
-            corroboratingAlphaEvidence:
-              googleActiveResult.corroborating_alpha_evidence_for_researcher,
-            siblingBranches: googleActiveResult.sibling_branches_in_record,
-            notablesInRecord: googleActiveResult.notables_in_record,
-            enrichedLocations: googleActiveResult.enrichedLocations,
-            adamSpineNodesCount: googleActiveResult.adamSpineNodes?.length || 1,
-            subscriptionTier: 'free',
-            isEscalatedDisambiguation: isGoogleDisambigTicket,
-            additionalNotes: isGoogleDisambigTicket
-              ? googleActiveResult.disambiguationPathsSummaryForTicket ||
-                'طلب تحرٍّ أرشيفي أولي (P1) مفتوح عبر التسجيل بحساب Google.'
-              : `طلب تحرٍّ وبحث عميل مباشر (P1) لعائلة (${googleActiveResult.familyName || form.familyName}) بعد تسجيل الحساب عبر Google.`,
-          });
-          if (syncedGoogleTicket) {
-            ticketNum = syncedGoogleTicket.ticketNumber;
-          }
-        } catch (ticketErr) {
-          console.warn('Could not auto-sync Google research ticket:', ticketErr);
+      try {
+        const syncedGoogleTicket = await syncClientLineageTicketToFirebase({
+          userId: user.uid,
+          userFullName: fullName,
+          userEmail: user.email || '',
+          userPhone: userPhone,
+          familyName: googleActiveResult.familyName || form.familyName || 'جذوري',
+          originCountry:
+            googleActiveResult.originCountry ||
+            form.originCountry ||
+            selectedPortalCountry,
+          originRegion: googleActiveResult.originRegion || form.originRegion,
+          rootBranchName: googleActiveResult.rootBranchName || form.branchName,
+          rootTribeName: googleActiveResult.rootTribeName || form.tribeName,
+          matched: Boolean(googleActiveResult.matched && !isGoogleDisambigTicket),
+          isAlphaOnlyBeforeMerge: googleActiveResult.isAlphaOnlyBeforeMerge,
+          isAlphaMergedIntoAdam: googleActiveResult.isAlphaMergedIntoAdam,
+          adamNodeId: googleActiveResult.adamNodeId,
+          alphaBackgroundTicketCode:
+            googleActiveResult.alphaBackgroundTicketCode,
+          verifiedSources: googleActiveResult.verified_sources,
+          corroboratingAlphaEvidence:
+            googleActiveResult.corroborating_alpha_evidence_for_researcher,
+          siblingBranches: googleActiveResult.sibling_branches_in_record,
+          notablesInRecord: googleActiveResult.notables_in_record,
+          enrichedLocations: googleActiveResult.enrichedLocations,
+          adamSpineNodesCount: googleActiveResult.adamSpineNodes?.length || 1,
+          adamSpineNodes: googleActiveResult.adamSpineNodes,
+          fullStitchedLineage:
+            googleActiveResult.full_stitched_lineage_for_researcher,
+          subscriptionTier: existingProfile?.subscriptionTier || 'free',
+          isEscalatedDisambiguation: isGoogleDisambigTicket,
+          allowAutoRegistrationTicket: true,
+          round1Outcome: classifyRound1Outcome(googleActiveResult),
+          additionalNotes: isGoogleDisambigTicket
+            ? googleActiveResult.disambiguationPathsSummaryForTicket ||
+              'طلب تحرٍّ أرشيفي أولي (P1) مفتوح عبر التسجيل بحساب Google.'
+            : !googleActiveResult.matched
+            ? `طلب تحرٍّ وبحث عميل مباشر (P1) لعائلة (${googleActiveResult.familyName || form.familyName}) بعد تسجيل الحساب عبر Google.`
+            : undefined,
+        });
+        if (syncedGoogleTicket) {
+          ticketNum = syncedGoogleTicket.ticketNumber;
         }
+      } catch (ticketErr) {
+        console.warn('Could not auto-sync Google research ticket:', ticketErr);
       }
 
       const googleExistingAnnual =

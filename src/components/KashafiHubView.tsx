@@ -605,9 +605,9 @@ export const KashafiHubView: React.FC<KashafiHubViewProps> = ({
             aria-hidden="true"
           />
 
-          <div className="p-6 sm:p-9 grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
+          <div className="p-6 sm:p-9">
             {/* Editorial Narrative & Single CTA */}
-            <div className="lg:col-span-6 space-y-5">
+            <div className="max-w-3xl space-y-5">
               <div className="inline-flex items-center gap-2 text-xs font-display font-bold text-[#D97757]">
                 <Compass className="w-4 h-4 shrink-0" />
                 <span>مرصد الاكتشافات التاريخية الموثّقة</span>
@@ -623,7 +623,7 @@ export const KashafiHubView: React.FC<KashafiHubViewProps> = ({
               </p>
 
               {/* Quiet Unboxed Editorial Pillars */}
-              <div className="grid grid-cols-3 gap-3 pt-1 border-t border-[#E8DED2]">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1 border-t border-[#E8DED2]">
                 <div className="pt-3 space-y-1">
                   <div className="text-xs font-display font-bold text-[#1F1F1C]">
                     مراجع تاريخية
@@ -666,61 +666,6 @@ export const KashafiHubView: React.FC<KashafiHubViewProps> = ({
                     باقتك الحالية هي الباقة الأساسية — يمكنك الترقية إلى الباقة المميزة لفتح «كشّافي» و«موقعي» معاً بسعة غير محدودة.
                   </p>
                 )}
-              </div>
-            </div>
-
-            {/* Museum Preview Card of a Sample Discovery with Warm Ivory Lower Fade/Blur */}
-            <div className="lg:col-span-6">
-              <div className="relative rounded-2xl bg-[#FDFBF7] border border-[#D8C7B2] p-5 sm:p-6 shadow-sm overflow-hidden">
-                {/* Preview Top Label */}
-                <div className="flex items-center justify-between gap-2 pb-3 mb-4 border-b border-[#E8DED2]">
-                  <span className="inline-flex items-center gap-1.5 text-[11px] font-display font-bold text-[#D97757]">
-                    <BookOpen className="w-3.5 h-3.5" />
-                    <span>نموذج إضاءة موثّقة في كشّافي</span>
-                  </span>
-                  <span className="text-[11px] font-display font-semibold text-[#1F1F1C]/60">
-                    مرجع تاريخي · وثيقة أرشيفية
-                  </span>
-                </div>
-
-                {/* Clear Upper Part */}
-                <div className="space-y-2.5">
-                  <div className="text-xs font-semibold text-[#D97757]">
-                    مقتطف من معجم الأسر والتراجم التاريخية
-                  </div>
-                  <h3 className="text-base font-display font-bold text-[#1F1F1C] leading-snug">
-                    ذكر الأسرة ومواطن استقرارها وأبرز أعلامها في القرن الثالث عشر الهجري
-                  </h3>
-                  <p className="text-xs sm:text-sm text-[#1F1F1C]/80 leading-relaxed">
-                    «...وقد اشتُهرت هذه الأسرة الكريمة بالعلم والوثيقة، وحُفظ لها ذكرٌ صريح في حوليّات البلدة وسجلات الأوقاف القديمة، حيث تفرّعت منها بيوتات معروفة...»
-                  </p>
-                </div>
-
-                {/* Softly Blurred Lower Half with Warm Ivory Editorial Mask */}
-                <div className="relative mt-3 pt-3 border-t border-[#E8DED2]/70">
-                  <div
-                    aria-hidden="true"
-                    className="space-y-2 select-none blur-[3px] opacity-65 pointer-events-none"
-                  >
-                    <p className="text-xs text-[#1F1F1C]/75 leading-relaxed">
-                      المصدر المعتمد: كتاب الأنساب والتراجم المحقق — الجزء الثاني، صفحة ٢١٤، مع مقابلة نص الوثيقة الوقفية المؤرخة في عام ١٢٨٤ هـ ومطابقتها مع الفروع المتصلة.
-                    </p>
-                    <div className="flex items-center justify-between text-[11px] text-[#1F1F1C]/65 pt-1">
-                      <span>التوثيق المرجعي: مراجع أولية متعددة</span>
-                      <span>التصنيف: سيرة وتاريخ</span>
-                    </div>
-                  </div>
-
-                  {/* Warm Ivory Gradient Veil (ZERO dark tones) */}
-                  <div
-                    className="absolute inset-0 bg-gradient-to-t from-[#FDFBF7] via-[#FAF7F2]/85 to-transparent flex items-end justify-center pb-1"
-                    aria-hidden="true"
-                  >
-                    <span className="text-[11px] font-display font-bold text-[#D97757] bg-[#F5F1E8] border border-[#D8C7B2] px-3 py-1 rounded-full">
-                      محتوى خاص بمشتركي الباقة المميزة
-                    </span>
-                  </div>
-                </div>
               </div>
             </div>
           </div>

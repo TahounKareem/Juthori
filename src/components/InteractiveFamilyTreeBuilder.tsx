@@ -4036,7 +4036,7 @@ export const InteractiveFamilyTreeBuilder: React.FC<
       >
         <UnifiedLineageNameplate
           variant="direct_family"
-          tierLabel="بيت النسب المباشر"
+          tierLabel="العائلة"
           title={cleanNaturalSpineName(result.familyName)}
           badgeText="بيت النسب"
           widthClass="w-[258px] sm:w-[288px] max-w-full mx-auto"

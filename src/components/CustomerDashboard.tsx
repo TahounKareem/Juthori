@@ -193,7 +193,7 @@ const DASHBOARD_TABS: Array<{
   { id: DashboardTab.MyVault, label: 'خزانتي', premium: false, icon: JUTHORI_SERVICE_ICONS.vault },
   { id: DashboardTab.MyExplorer, label: 'كشّافي', premium: false, icon: JUTHORI_SERVICE_ICONS.kashafi },
   { id: DashboardTab.MySite, label: 'موقعي', premium: true, icon: JUTHORI_SERVICE_ICONS.site },
-  { id: DashboardTab.MyCommunity, label: 'مجتمعي', premium: false, icon: JUTHORI_SERVICE_ICONS.community },
+  { id: DashboardTab.MyCommunity, label: 'دوائري', premium: false, icon: JUTHORI_SERVICE_ICONS.community },
 ];
 
 export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({
@@ -1586,7 +1586,7 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({
     const nextMeta = [
       {
         userId: cleanUid,
-        name: (targetName || 'عضو المجتمع').trim().slice(0, 120),
+        name: (targetName || 'عضو في دوائري').trim().slice(0, 120),
         blockedAt: nowIso,
       },
       ...blockedUsersMeta.filter((m) => m.userId !== cleanUid),
@@ -1606,7 +1606,7 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({
       }).catch(() => {});
     }
     appendActivity(
-      'حظر مستخدم في مجتمعي',
+      'حظر مستخدم في دوائري',
       `تم إخفاء منشورات وتعليقات «${targetName || cleanUid}» فوراً من واجهتك`
     );
   };
@@ -1631,8 +1631,8 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({
       }).catch(() => {});
     }
     appendActivity(
-      'فك حظر مستخدم في مجتمعي',
-      `إعادة إظهار مشاركات «${removedMeta?.name || cleanUid}» في مجتمعي`
+      'فك حظر مستخدم في دوائري',
+      `إعادة إظهار مشاركات «${removedMeta?.name || cleanUid}» في دوائري`
     );
   };
 
@@ -2293,37 +2293,69 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({
       refreshUnlockedSnapshotFromEngine();
 
       if (atomicRes.status === 'COMPLETED') {
-        upsertCustomerOrderInFirebase({
-          id: orderDocId,
+        syncClientLineageTicketToFirebase({
           userId: activeUid,
-          fullName,
-          firstName: result.clientName,
-          fatherName: result.fatherName || '—',
-          grandfatherName: result.grandfatherName || '—',
+          userFullName: fullName,
+          userEmail,
+          userPhone: editPhone,
           familyName: result.familyName,
           originCountry: result.originCountry,
-          originRegion: result.originRegion || 'غير محدد',
-          email: userEmail,
-          phone: editPhone || '—',
-          legalRole: accountType,
-          accountStatus: 'paid_5_root',
-          walletBalanceUsd: atomicRes.balanceAfter,
-          paidRevenueUsd: order.amountUsd,
-          matchStatus: !result.matched
-            ? 'open_research_ticket'
-            : result.isAlphaOnlyBeforeMerge
-            ? 'staged_3_nodes'
-            : 'auto_adam_full',
-          ticketId: result.alphaBackgroundTicketCode || '—',
-          ticketType: !result.matched
-            ? 'طلب عميل P1'
-            : result.isAlphaOnlyBeforeMerge
-            ? 'إثراء شجرة آدم P2'
-            : 'آلي مكتمل',
-          assignedResearcher: 'مفتوح بالمنصة للباحثين',
-          slaStatus: 'قيد العمل',
-          nodesCountLabel: `${result.adamSpineNodes?.length || 1} محطة موثقة`,
-        }).catch(() => {});
+          originRegion: result.originRegion,
+          rootBranchName: result.rootBranchName,
+          rootTribeName: result.rootTribeName,
+          matched: result.matched,
+          isAlphaOnlyBeforeMerge: result.isAlphaOnlyBeforeMerge,
+          isAlphaMergedIntoAdam: result.isAlphaMergedIntoAdam,
+          subscriptionTier: 'basic_verified',
+          adamNodeId: result.adamNodeId,
+          alphaBackgroundTicketCode: result.alphaBackgroundTicketCode,
+          verifiedSources: result.verified_sources,
+          corroboratingAlphaEvidence:
+            result.corroborating_alpha_evidence_for_researcher,
+          siblingBranches: result.sibling_branches_in_record,
+          notablesInRecord: result.notables_in_record,
+          enrichedLocations: result.enrichedLocations,
+          adamSpineNodesCount: result.adamSpineNodes?.length || 1,
+          adamSpineNodes: result.adamSpineNodes,
+          fullStitchedLineage: result.full_stitched_lineage_for_researcher,
+          allowAutoRegistrationTicket: true,
+        })
+          .then((created) => {
+            if (created) setHasCustomerResearchTicket(true);
+            return upsertCustomerOrderInFirebase({
+              id: orderDocId,
+              userId: activeUid,
+              fullName,
+              firstName: result.clientName,
+              fatherName: result.fatherName || '—',
+              grandfatherName: result.grandfatherName || '—',
+              familyName: result.familyName,
+              originCountry: result.originCountry,
+              originRegion: result.originRegion || 'غير محدد',
+              email: userEmail,
+              phone: editPhone || '—',
+              legalRole: accountType,
+              accountStatus: 'paid_5_root',
+              walletBalanceUsd: atomicRes.balanceAfter,
+              paidRevenueUsd: order.amountUsd,
+              matchStatus: !result.matched
+                ? 'open_research_ticket'
+                : result.isAlphaOnlyBeforeMerge
+                ? 'staged_3_nodes'
+                : 'auto_adam_full',
+              ticketId:
+                created?.ticketNumber ||
+                result.alphaBackgroundTicketCode ||
+                '—',
+              ticketType: !result.matched
+                ? 'طلب عميل P1'
+                : 'إثراء شجرة آدم P2',
+              assignedResearcher: 'مفتوح بالمنصة للباحثين',
+              slaStatus: 'قيد العمل',
+              nodesCountLabel: `${result.adamSpineNodes?.length || 1} محطة موثقة`,
+            });
+          })
+          .catch(() => {});
         appendActivity(
           `سداد ذري ناجح (${txRef}) — تفعيل الباقة الأساسية (${formatPlanPriceUsd(order.amountUsd)})`,
           `تم فتح البحث الكامل عن ربط الجذور وعمود النسب + توسيع سعة شجرتي وخزانتي وخدمة العملاء`
@@ -2341,37 +2373,6 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({
       refreshUnlockedSnapshotFromEngine();
 
       if (atomicRes.status === 'COMPLETED') {
-        upsertCustomerOrderInFirebase({
-          id: orderDocId,
-          userId: activeUid,
-          fullName,
-          firstName: result.clientName,
-          fatherName: result.fatherName || '—',
-          grandfatherName: result.grandfatherName || '—',
-          familyName: result.familyName,
-          originCountry: result.originCountry,
-          originRegion: result.originRegion || 'غير محدد',
-          email: userEmail,
-          phone: editPhone || '—',
-          legalRole: accountType,
-          accountStatus: 'annual_vip',
-          walletBalanceUsd: atomicRes.balanceAfter,
-          paidRevenueUsd: order.amountUsd,
-          matchStatus: !result.matched
-            ? 'open_research_ticket'
-            : result.isAlphaOnlyBeforeMerge
-            ? 'staged_3_nodes'
-            : 'auto_adam_full',
-          ticketId: result.alphaBackgroundTicketCode || '—',
-          ticketType: !result.matched
-            ? 'طلب عميل P1'
-            : result.isAlphaOnlyBeforeMerge
-            ? 'إثراء شجرة آدم P2'
-            : 'آلي مكتمل',
-          assignedResearcher: 'مفتوح بالمنصة للباحثين',
-          slaStatus: 'قيد العمل',
-          nodesCountLabel: `${result.adamSpineNodes?.length || 1} محطة موثقة`,
-        }).catch(() => {});
         syncClientLineageTicketToFirebase({
           userId: activeUid,
           userFullName: fullName,
@@ -2395,9 +2396,44 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({
           notablesInRecord: result.notables_in_record,
           enrichedLocations: result.enrichedLocations,
           adamSpineNodesCount: result.adamSpineNodes?.length || 1,
+          adamSpineNodes: result.adamSpineNodes,
+          fullStitchedLineage: result.full_stitched_lineage_for_researcher,
+          allowAutoRegistrationTicket: true,
         })
           .then((created) => {
             if (created) setHasCustomerResearchTicket(true);
+            return upsertCustomerOrderInFirebase({
+              id: orderDocId,
+              userId: activeUid,
+              fullName,
+              firstName: result.clientName,
+              fatherName: result.fatherName || '—',
+              grandfatherName: result.grandfatherName || '—',
+              familyName: result.familyName,
+              originCountry: result.originCountry,
+              originRegion: result.originRegion || 'غير محدد',
+              email: userEmail,
+              phone: editPhone || '—',
+              legalRole: accountType,
+              accountStatus: 'annual_vip',
+              walletBalanceUsd: atomicRes.balanceAfter,
+              paidRevenueUsd: order.amountUsd,
+              matchStatus: !result.matched
+                ? 'open_research_ticket'
+                : result.isAlphaOnlyBeforeMerge
+                ? 'staged_3_nodes'
+                : 'auto_adam_full',
+              ticketId:
+                created?.ticketNumber ||
+                result.alphaBackgroundTicketCode ||
+                '—',
+              ticketType: !result.matched
+                ? 'طلب عميل P1'
+                : 'إثراء شجرة آدم P2',
+              assignedResearcher: 'مفتوح بالمنصة للباحثين',
+              slaStatus: 'قيد العمل',
+              nodesCountLabel: `${result.adamSpineNodes?.length || 1} محطة موثقة`,
+            });
           })
           .catch(() => {});
         appendActivity(
@@ -4253,19 +4289,19 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({
                   </div>
                 </div>
 
-                {/* 5. Community Blocked Users Governance (إدارة المستخدمين المحظورين في مجتمعي) */}
+                {/* 5. Community Blocked Users Governance (إدارة المستخدمين المحظورين في دوائري) */}
                 <div className="rounded-2xl bg-[#F5F1E8] border border-[#D97757]/40 p-5 sm:p-6 space-y-3.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2 text-[#1F1F1C] font-display font-extrabold text-sm sm:text-base">
                       <ShieldCheck className="w-5 h-5 text-[#D97757]" />
-                      <span>4. إدارة المستخدمين المحظورين في «مجتمعي»</span>
+                      <span>4. إدارة المستخدمين المحظورين في «دوائري»</span>
                     </div>
                     <span className="text-xs font-semibold text-[#D97757] bg-[#F5F1E8] border border-[#D97757]/35 px-2.5 py-1 rounded-lg">
                       المحظورون حالياً: {blockedUserIds.length}
                     </span>
                   </div>
                   <p className="text-xs text-[#1F1F1C]/75 leading-relaxed">
-                    يتم إخفاء منشورات وتعليقات المستخدمين المحظورين فوراً من واجهة «مجتمعي» الخاصة بك، ويمكنك فك الحظر عن أي حساب في أي وقت.
+                    يتم إخفاء منشورات وتعليقات المستخدمين المحظورين فوراً من واجهة «دوائري» الخاصة بك، ويمكنك فك الحظر عن أي حساب في أي وقت.
                   </p>
 
                   {blockedUserIds.length === 0 ? (
@@ -4285,7 +4321,7 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({
                           >
                             <div>
                               <div className="text-xs sm:text-sm font-display font-bold text-[#1F1F1C]">
-                                {meta?.name || 'عضو في مجتمعي'}
+                                {meta?.name || 'عضو في دوائري'}
                               </div>
                               <div className="text-[11px] text-[#1F1F1C]/60 font-mono" dir="ltr">
                                 {bUid}

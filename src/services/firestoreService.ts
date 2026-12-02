@@ -3527,15 +3527,38 @@ export async function upsertCustomerOrderInFirebase(
   order: Omit<CustomerOrderRecord, 'createdAt'> & { createdAt?: string }
 ): Promise<void> {
   const safeId = order.id.replace(/[^a-zA-Z0-9_-]/g, '_');
+  const activeCustomerUid =
+    !isAnyStaffSessionActive() && auth.currentUser?.uid
+      ? auth.currentUser.uid
+      : '';
+  const effectiveUserId = (activeCustomerUid || order.userId || 'usr_client')
+    .replace(/[^a-zA-Z0-9_-]/g, '_')
+    .slice(0, 128);
+  const safeFullName = (order.fullName || order.familyName || 'عميل جذوري')
+    .trim()
+    .slice(0, 150);
+  const safeFamilyName = (order.familyName || 'العائلة').trim().slice(0, 80);
+
   try {
-    await dualSetDoc(
+    const res = await dualSetDoc(
       ['customer_orders', safeId],
       {
         ...order,
         id: safeId,
+        userId: effectiveUserId,
+        fullName: safeFullName,
+        familyName: safeFamilyName,
         createdAt: order.createdAt || new Date().toISOString(),
-      } as unknown as Record<string, unknown>
+      } as unknown as Record<string, unknown>,
+      6000
     );
+    if (!res.primaryWritten && !res.mirrorWritten) {
+      console.warn('[upsertCustomerOrderInFirebase] write skipped/failed:', {
+        safeId,
+        primaryError: res.primaryError,
+        mirrorError: res.mirrorError,
+      });
+    }
   } catch (err) {
     console.warn('[upsertCustomerOrderInFirebase] warning:', err);
   }
@@ -3871,26 +3894,17 @@ function isHardcodedOrDummyTicket(t: ResearchTicketData): boolean {
     uid === 'active-session-client' ||
     em === 'client@juthori.com' ||
     em === 'hassan.almuqit@juthori.com' ||
-    em === FOUNDING_MAESTRO_MEMBER.email.toLowerCase()
+    em === FOUNDING_MAESTRO_MEMBER.email.toLowerCase() ||
+    (em && isCorporateStaffEmail(em))
   ) {
     return true;
   }
-  // Exclude tickets whose familyName is an ASCII email prefix (e.g. 'snosi')
-  if (fam && !/[\u0600-\u06FF]/.test(fam)) {
-    return true;
-  }
-  // Never treat explicitly assigned research tickets from Boslet Al-Juthor as dummy seeds
-  if (t.ticketCategory === 'ASSIGNED_RESEARCH') {
-    return false;
-  }
-  // Exclude auto-created free-tier single-match tickets (unless P3 proactive mining, P1 customer search, or VIP P2 ticket)
-  if (
-    (t.ticketCategory === 'ALPHA_TO_ADAM_LINK' ||
-      t.ticketCategory === 'ADAM_NODE_ENRICHMENT') &&
-    !(t.ticketNumber || '').startsWith('#P3-') &&
-    !(t.additionalNotes || '').includes('الباقة السنوية')
-  ) {
-    return true;
+  // Only exclude literal ASCII email-prefix placeholder family names (e.g. 'snosi' from 'snosi@...')
+  if (fam && em && em.includes('@')) {
+    const localPart = em.split('@')[0].trim().toLowerCase();
+    if (localPart && fam.toLowerCase() === localPart && !/[\u0600-\u06FF]/.test(fam)) {
+      return true;
+    }
   }
   return false;
 }
@@ -3944,7 +3958,10 @@ export async function fetchAllResearchTicketsForStaff(): Promise<ResearchTicketD
       await ensureActiveStaffMirrorAuthSession(storedStaff);
     }
   }
-  const all = await dualGetCollection<ResearchTicketData>('research_tickets');
+  const [all, rawUsers] = await Promise.all([
+    dualGetCollection<ResearchTicketData>('research_tickets'),
+    dualGetCollection<UserProfileData & { id?: string }>('users'),
+  ]);
   const sortedAll = [...all].sort((a, b) =>
     (b.updatedAt || b.openedAt || '').localeCompare(
       a.updatedAt || a.openedAt || ''
@@ -3953,6 +3970,8 @@ export async function fetchAllResearchTicketsForStaff(): Promise<ResearchTicketD
 
   const validTickets: ResearchTicketData[] = [];
   const seenTicketKeys = new Set<string>();
+  const existingTicketUserIds = new Set<string>();
+  const existingTicketEmails = new Set<string>();
 
   for (const t of sortedAll) {
     if (isHardcodedOrDummyTicket(t)) {
@@ -3981,7 +4000,168 @@ export async function fetchAllResearchTicketsForStaff(): Promise<ResearchTicketD
 
     if (ticketNumKey) seenTicketKeys.add(ticketNumKey);
     if (docIdKey) seenTicketKeys.add(docIdKey);
+    if (t.userId) existingTicketUserIds.add(t.userId.trim());
+    if (t.userEmail) existingTicketEmails.add(t.userEmail.trim().toLowerCase());
     validTickets.push(t);
+  }
+
+  // Automatic Idempotent Reconciliation:
+  // Ensure every registered customer in `/users` who has not yet been issued a research ticket
+  // (e.g. newly created accounts whose order was recorded without a ticket) automatically gets
+  // a real, deterministic `/research_tickets` document and synced order link.
+  for (const u of rawUsers) {
+    if (!u) continue;
+    const uid = (u.userId || u.id || '').trim();
+    const emailKey = (u.email || '').trim().toLowerCase();
+    if (!uid || isTeamAccountDocInUsers(uid, u.email, u.fullName)) continue;
+    if (
+      existingTicketUserIds.has(uid) ||
+      (emailKey && existingTicketEmails.has(emailKey))
+    ) {
+      continue;
+    }
+    if (u.lineageResearchStatus === 'verified_connected') {
+      continue;
+    }
+
+    const snap = u.verifiedLineageSnapshot || u.lineageSnapshot;
+    const cleanFam = (
+      u.familyName ||
+      snap?.familyName ||
+      u.fullName ||
+      ''
+    )
+      .trim()
+      .slice(0, 80);
+    if (!cleanFam) continue;
+    if (
+      emailKey &&
+      emailKey.includes('@') &&
+      cleanFam.toLowerCase() === emailKey.split('@')[0].trim().toLowerCase() &&
+      !/[\u0600-\u06FF]/.test(cleanFam)
+    ) {
+      continue;
+    }
+
+    const safeUserSlug = uid.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 28);
+    let famHashNum = 5381;
+    for (let i = 0; i < cleanFam.length; i += 1) {
+      famHashNum = ((famHashNum << 5) + famHashNum + cleanFam.charCodeAt(i)) >>> 0;
+    }
+    const famAsciiHash = famHashNum.toString(36);
+    const docId = `tkt_${safeUserSlug}_${famAsciiHash}`
+      .replace(/[^a-zA-Z0-9_-]/g, '_')
+      .slice(0, 80);
+
+    if (seenTicketKeys.has(docId.toLowerCase())) continue;
+
+    const matched = snap ? Boolean(snap.matched) : false;
+    const isAlphaOnly = snap ? Boolean(snap.isAlphaOnlyBeforeMerge) : false;
+    const isNeedsReview =
+      !matched ||
+      u.round1Outcome === 'no_reliable_match' ||
+      u.round1Outcome === 'potential_match';
+
+    const ticketCategory: ResearchTicketData['ticketCategory'] = isNeedsReview
+      ? 'P1_CUSTOMER_SEARCH'
+      : isAlphaOnly
+      ? 'ALPHA_TO_ADAM_LINK'
+      : 'ADAM_NODE_ENRICHMENT';
+
+    const ticketNumber = isNeedsReview
+      ? `JTH-P1-${famAsciiHash.toUpperCase()}`
+      : isAlphaOnly
+      ? `ALP-ADAM-${famAsciiHash.toUpperCase()}`
+      : `JTH-VER-${famAsciiHash.toUpperCase()}`;
+
+    const fullName = (u.fullName || cleanFam).trim().slice(0, 150);
+    const originCountry = (u.originCountry || u.defaultCountry || 'السعودية').trim();
+    const originRegion = (u.originRegion || '').trim();
+    const rootTribe = (u.tribeName || snap?.rootTribeName || '').trim();
+    const rootBranch = (u.familyBranch || snap?.rootBranchName || '').trim();
+    const openedAt = u.createdAt || new Date().toISOString();
+
+    const studioPayload = {
+      familyName: cleanFam,
+      clientName: fullName,
+      originCountry,
+      originRegion,
+      rootBranchName: rootBranch,
+      rootTribeName: rootTribe,
+      matched,
+      isAlphaOnlyBeforeMerge: isAlphaOnly,
+      isAlphaMergedIntoAdam: Boolean(snap?.isAlphaMergedIntoAdam),
+      adamNodeId: snap?.adamNodeId || '',
+      verified_sources: snap?.verifiedSourceCitation
+        ? [snap.verifiedSourceCitation]
+        : [],
+      corroborating_alpha_evidence_for_researcher: [],
+      sibling_branches_in_record: [],
+      notables_in_record: [],
+      enrichedLocations: [],
+      adamSpineNodesCount: snap?.adamSpineNodes?.length || 1,
+      adamSpineNodes: snap?.adamSpineNodes || [],
+      full_stitched_lineage_for_researcher: [],
+      verificationChoiceLabel:
+        u.round1Outcome === 'potential_match'
+          ? 'مطابقة أولية محتملة — قيد التحقق'
+          : u.round1Outcome === 'no_reliable_match'
+          ? 'تذكرة تحرٍّ أرشيفي تلقائية لحساب جديد'
+          : 'تذكرة بحث وتدقيق تلقائية لحساب عميل جديد',
+    };
+
+    const reconciledTicket: ResearchTicketData = {
+      id: docId,
+      ticketNumber,
+      userId: uid.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128),
+      userFullName: fullName,
+      userEmail: u.email || '',
+      userPhone: u.phone || '',
+      familyName: cleanFam,
+      targetAncestor: cleanFam,
+      tribeName: rootTribe,
+      familyBranch: rootBranch,
+      originCountry,
+      originRegion,
+      verificationChoiceLabel: studioPayload.verificationChoiceLabel,
+      additionalNotes: isNeedsReview
+        ? `تذكرة بحث عميل تلقائية (P1) لعائلة (${cleanFam}) — ${originCountry}${originRegion ? ` / ${originRegion}` : ''} — صادرة فور تسجيل الحساب الجديد.`
+        : isAlphaOnly
+        ? `تذكرة وصل وإثراء بشجرة آدم (P2) لعائلة (${cleanFam}) ← ${rootBranch || 'الفرع'} ← ${rootTribe || 'القبيلة الأم'}.`
+        : `تذكرة تدقيق وتوثيق نسب لعميل جديد (${cleanFam}) للتحقق النهائي من اتصال العمود المرجعي.`,
+      ticketCategory,
+      adamNodeId: snap?.adamNodeId || '',
+      status: 'OPEN',
+      lifecycleStage: 'OPEN',
+      attachments: [],
+      messages: [],
+      assignedResearcherName: 'فريق التحقيق النَّسبي',
+      verifiedSources: snap?.verifiedSourceCitation || '',
+      studioPayloadJson: JSON.stringify(studioPayload),
+      clientNotified: false,
+      openedAt,
+      updatedAt: new Date().toISOString(),
+    };
+
+    seenTicketKeys.add(docId.toLowerCase());
+    seenTicketKeys.add(ticketNumber.replace(/^#/, '').toLowerCase());
+    existingTicketUserIds.add(uid);
+    if (emailKey) existingTicketEmails.add(emailKey);
+    validTickets.push(reconciledTicket);
+
+    // Persist reconciled ticket to Firestore and link ticketNumber onto customer_orders in background
+    dualSetDoc(
+      ['research_tickets', docId],
+      reconciledTicket as unknown as Record<string, unknown>,
+      6000
+    ).catch(() => {});
+
+    const orderDocId = `ORD-${uid.slice(-6).toUpperCase()}`;
+    updateCustomerOrderInFirebase(orderDocId, {
+      ticketId: ticketNumber,
+      ticketType: isNeedsReview ? 'طلب عميل P1' : 'إثراء شجرة آدم P2',
+      slaStatus: 'جديدة',
+    }).catch(() => {});
   }
 
   return validTickets.sort((a, b) =>
@@ -4073,23 +4253,50 @@ export async function syncClientLineageTicketToFirebase(params: {
   additionalNotes?: string;
   subscriptionTier?: 'free' | 'basic_verified' | 'premium_annual';
   isEscalatedDisambiguation?: boolean;
+  allowAutoRegistrationTicket?: boolean;
+  round1Outcome?: Round1MatchOutcome;
 }): Promise<ResearchTicketData | null> {
-  // Fix 3: Do NOT create an active customer ticket in research_tickets when the user has a resolved match
-  // and has NOT subscribed to the Annual VIP package (unless they escalated via "لا أعرف / طلب تحقيق")!
+  const isPaidTier =
+    params.subscriptionTier === 'premium_annual' ||
+    params.subscriptionTier === 'basic_verified';
+  const needsVerificationReview =
+    !params.matched ||
+    Boolean(params.isEscalatedDisambiguation) ||
+    Boolean(params.isAlphaOnlyBeforeMerge) ||
+    params.round1Outcome === 'no_reliable_match' ||
+    params.round1Outcome === 'potential_match' ||
+    Boolean(params.allowAutoRegistrationTicket);
+
+  if (!needsVerificationReview && !isPaidTier) {
+    return null;
+  }
+
+  const cleanFam = (params.familyName || 'العائلة').trim().slice(0, 80);
+  if (!cleanFam) {
+    return null;
+  }
+  const cleanEmail = (params.userEmail || '').trim().toLowerCase();
   if (
-    params.matched &&
-    !params.isEscalatedDisambiguation &&
-    params.subscriptionTier !== 'premium_annual'
+    cleanEmail &&
+    cleanEmail.includes('@') &&
+    cleanFam.toLowerCase() === cleanEmail.split('@')[0].trim().toLowerCase() &&
+    !/[\u0600-\u06FF]/.test(cleanFam)
   ) {
     return null;
   }
 
-  const cleanFam = (params.familyName || 'العائلة').trim();
-  if (!/[\u0600-\u06FF]/.test(cleanFam)) {
-    return null;
-  }
+  const isStaffSession = isAnyStaffSessionActive();
+  // Always align userId with authenticated customer's UID so `incoming().userId == request.auth.uid` passes Firestore rules
+  const effectiveUserId = (
+    (!isStaffSession && auth.currentUser?.uid) ||
+    params.userId ||
+    'usr_client'
+  )
+    .replace(/[^a-zA-Z0-9_-]/g, '_')
+    .slice(0, 128);
+
   const safeFamSlug = cleanFam.replace(/\s+/g, '_').replace(/[^a-zA-Z0-9\u0600-\u06FF_-]/g, '');
-  const safeUserSlug = (params.userId || params.userEmail || 'client')
+  const safeUserSlug = (effectiveUserId || params.userEmail || 'client')
     .replace(/[^a-zA-Z0-9_-]/g, '_')
     .slice(0, 28);
 
@@ -4102,20 +4309,25 @@ export async function syncClientLineageTicketToFirebase(params: {
 
   const isAlphaEnrichment =
     params.matched && (params.isAlphaOnlyBeforeMerge || params.isAlphaMergedIntoAdam);
+  const isUnmatchedOrPotential =
+    !params.matched ||
+    Boolean(params.isEscalatedDisambiguation) ||
+    params.round1Outcome === 'no_reliable_match' ||
+    params.round1Outcome === 'potential_match';
 
-  const ticketCategory: ResearchTicketData['ticketCategory'] =
-    !params.matched || params.isEscalatedDisambiguation
-      ? 'P1_CUSTOMER_SEARCH'
-      : isAlphaEnrichment
-      ? 'ALPHA_TO_ADAM_LINK'
-      : 'ADAM_NODE_ENRICHMENT';
+  const ticketCategory: ResearchTicketData['ticketCategory'] = isUnmatchedOrPotential
+    ? 'P1_CUSTOMER_SEARCH'
+    : isAlphaEnrichment
+    ? 'ALPHA_TO_ADAM_LINK'
+    : 'ADAM_NODE_ENRICHMENT';
 
-  const rawTicketNum =
-    !params.matched || params.isEscalatedDisambiguation
-      ? `JTH-P1-${famAsciiHash.toUpperCase()}`
-      : isAlphaEnrichment
-      ? params.alphaBackgroundTicketCode || `ALP-ADAM-${famAsciiHash.toUpperCase()}`
-      : `#ENR-ADAM-${params.adamNodeId || '272887'}`;
+  const rawTicketNum = isUnmatchedOrPotential
+    ? `JTH-P1-${famAsciiHash.toUpperCase()}`
+    : isAlphaEnrichment
+    ? params.alphaBackgroundTicketCode || `ALP-ADAM-${famAsciiHash.toUpperCase()}`
+    : params.subscriptionTier === 'premium_annual'
+    ? `#ENR-ADAM-${params.adamNodeId || famAsciiHash.toUpperCase()}`
+    : `JTH-VER-${famAsciiHash.toUpperCase()}`;
 
   const docId = `tkt_${safeUserSlug}_${famAsciiHash}`
     .replace(/[^a-zA-Z0-9_-]/g, '_')
@@ -4125,21 +4337,28 @@ export async function syncClientLineageTicketToFirebase(params: {
     .replace(/[^a-zA-Z0-9\u0600-\u06FF_-]/g, '_')
     .slice(0, 80);
 
-  const existingPrimary = await dualGetDoc<ResearchTicketData>(['research_tickets', docId]);
+  const existingPrimary = await dualGetDoc<ResearchTicketData>(
+    ['research_tickets', docId],
+    3500
+  ).catch(() => null);
   const existingLegacy =
     !existingPrimary && legacyDocId !== docId
-      ? await dualGetDoc<ResearchTicketData>(['research_tickets', legacyDocId])
+      ? await dualGetDoc<ResearchTicketData>(
+          ['research_tickets', legacyDocId],
+          2500
+        ).catch(() => null)
       : null;
   const existing = existingPrimary || existingLegacy;
 
   const studioPayload = {
     familyName: cleanFam,
-    clientName: params.userFullName,
-    originCountry: params.originCountry,
+    clientName: (params.userFullName || cleanFam).trim().slice(0, 150),
+    originCountry: params.originCountry || 'السعودية',
     originRegion: params.originRegion || '',
     rootBranchName: params.rootBranchName || '',
     rootTribeName: params.rootTribeName || '',
     matched: params.matched,
+    round1Outcome: params.round1Outcome,
     isAlphaOnlyBeforeMerge: Boolean(params.isAlphaOnlyBeforeMerge),
     isAlphaMergedIntoAdam: Boolean(params.isAlphaMergedIntoAdam),
     adamNodeId: params.adamNodeId || '',
@@ -4155,16 +4374,25 @@ export async function syncClientLineageTicketToFirebase(params: {
     verificationChoiceLabel: params.verificationChoiceLabel || '',
   };
 
+  // On customer update of an existing ticket, keep researcher-protected fields identical to `existing`
+  // so `isCustomerResearcherFieldsUntouched` & `isCustomerResolutionPayloadProtected` always pass.
+  const preservedVerifiedSources =
+    !isStaffSession && existing
+      ? existing.verifiedSources
+      : (params.verifiedSources && params.verifiedSources.length > 0
+          ? params.verifiedSources.join(' | ')
+          : existing?.verifiedSources) || '';
+
   const record: ResearchTicketData = {
     ...(existing || {}),
     id: docId,
     ticketNumber: existing?.ticketNumber || rawTicketNum,
-    userId: (params.userId || 'usr_client').replace(/[^a-zA-Z0-9_-]/g, '_'),
-    userFullName: params.userFullName || cleanFam,
+    userId: existing?.userId || effectiveUserId,
+    userFullName: (params.userFullName || cleanFam).trim().slice(0, 150),
     userEmail: params.userEmail || existing?.userEmail || '',
     userPhone: params.userPhone || existing?.userPhone || '',
     familyName: cleanFam,
-    targetAncestor: cleanFam,
+    targetAncestor: cleanFam.slice(0, 200),
     tribeName: params.rootTribeName || existing?.tribeName || '',
     familyBranch: params.rootBranchName || existing?.familyBranch || '',
     originCountry: params.originCountry || existing?.originCountry || 'غير محدد',
@@ -4175,10 +4403,10 @@ export async function syncClientLineageTicketToFirebase(params: {
       existing?.additionalNotes ||
       params.additionalNotes ||
       (ticketCategory === 'ALPHA_TO_ADAM_LINK'
-        ? `تذكرة إثراء ودمج شجرة آدم لمشترك الباقة السنوية: ${cleanFam} ← ${params.rootBranchName || 'الفرع'} ← ${params.rootTribeName || 'القبيلة الأم'} (${(params.corroboratingAlphaEvidence || []).length} مصدراً مرصوداً).`
+        ? `تذكرة إثراء ودمج شجرة آدم: ${cleanFam} ← ${params.rootBranchName || 'الفرع'} ← ${params.rootTribeName || 'القبيلة الأم'} (${(params.corroboratingAlphaEvidence || []).length} مصدراً مرصوداً).`
         : ticketCategory === 'ADAM_NODE_ENRICHMENT'
-        ? `تذكرة إثراء عقدة شجرة آدم لمشترك الباقة السنوية (${params.adamNodeId || '272887'}) لعائلة (${cleanFam}) بالمصادر والفروع الإضافية المرصودة في مشاريع ألفا.`
-        : `تذكرة بحث عميل مباشرة (P1) لعائلة (${cleanFam}) للتحقيق في المخطوطات والأرشيف العثماني.`),
+        ? `تذكرة تدقيق وإثراء عقدة شجرة آدم (${params.adamNodeId || 'مرجعي'}) لعائلة (${cleanFam}) للتحقق المرجعي الكامل.`
+        : `تذكرة بحث عميل مباشرة (P1) لعائلة (${cleanFam}) للتحقيق في المخطوطات والأرشيف النَّسبي.`),
     ticketCategory,
     adamNodeId: params.adamNodeId || existing?.adamNodeId || '',
     status:
@@ -4194,21 +4422,28 @@ export async function syncClientLineageTicketToFirebase(params: {
     assignedResearcherName:
       existing?.assignedResearcherName || 'فريق التحقيق النَّسبي',
     researchFindings: existing?.researchFindings,
-    verifiedSources:
-      (params.verifiedSources && params.verifiedSources.length > 0
-        ? params.verifiedSources.join(' | ')
-        : existing?.verifiedSources) || '',
+    verifiedSources: preservedVerifiedSources,
     studioPayloadJson: JSON.stringify(studioPayload),
     clientNotified: existing?.clientNotified ?? false,
     openedAt: existing?.openedAt || new Date().toISOString(),
     updatedAt: new Date().toISOString(),
   };
 
-  await dualSetDoc(
+  const writeRes = await dualSetDoc(
     ['research_tickets', docId],
-    record as unknown as Record<string, unknown>
+    record as unknown as Record<string, unknown>,
+    6000
   );
-  if (existingLegacy && legacyDocId !== docId) {
+  if (!writeRes.primaryWritten && !writeRes.mirrorWritten) {
+    console.warn('[syncClientLineageTicketToFirebase] write skipped/failed:', {
+      docId,
+      effectiveUserId,
+      authUid: auth.currentUser?.uid || null,
+      primaryError: writeRes.primaryError,
+      mirrorError: writeRes.mirrorError,
+    });
+  }
+  if (existingLegacy && legacyDocId !== docId && isStaffSession) {
     dualDeleteDoc(['research_tickets', legacyDocId]).catch(() => {});
   }
   return record;
@@ -4387,17 +4622,32 @@ export async function createSilentInternalResearchTicket(params: {
     verificationChoiceLabel: enrichedDossier.caseOriginLabelAr,
   };
 
+  const isStaffSession = isAnyStaffSessionActive();
+  const effectiveUserId = (
+    (!isStaffSession && auth.currentUser?.uid) ||
+    userId ||
+    'usr_client'
+  )
+    .replace(/[^a-zA-Z0-9_-]/g, '_')
+    .slice(0, 128);
+  const preservedVerifiedSources =
+    !isStaffSession && existing
+      ? existing.verifiedSources
+      : (result.verified_sources && result.verified_sources.length > 0
+          ? result.verified_sources.join(' | ')
+          : existing?.verifiedSources) || '';
+
   const nowIso = new Date().toISOString();
   const record: ResearchTicketData = {
     ...(existing || {}),
     id: docId,
     ticketNumber,
-    userId: (userId || 'usr_client').replace(/[^a-zA-Z0-9_-]/g, '_'),
-    userFullName: enrichedDossier.originalUserData.fullName || cleanFam,
+    userId: existing?.userId || effectiveUserId,
+    userFullName: (enrichedDossier.originalUserData.fullName || cleanFam).trim().slice(0, 150),
     userEmail: userEmail || existing?.userEmail || '',
     userPhone: enrichedDossier.originalUserData.phone || existing?.userPhone || '',
-    familyName: cleanFam,
-    targetAncestor: cleanFam,
+    familyName: cleanFam.slice(0, 80),
+    targetAncestor: cleanFam.slice(0, 200),
     tribeName:
       enrichedDossier.originalUserData.tribeName ||
       result.rootTribeName ||
@@ -4434,10 +4684,7 @@ export async function createSilentInternalResearchTicket(params: {
     messages: existing?.messages || [],
     assignedResearcherName:
       existing?.assignedResearcherName || 'فريق التحقيق النَّسبي',
-    verifiedSources:
-      (result.verified_sources && result.verified_sources.length > 0
-        ? result.verified_sources.join(' | ')
-        : existing?.verifiedSources) || '',
+    verifiedSources: preservedVerifiedSources,
     studioPayloadJson: JSON.stringify(studioPayload),
     clientNotified: false,
     openedAt: existing?.openedAt || nowIso,
@@ -4446,7 +4693,8 @@ export async function createSilentInternalResearchTicket(params: {
 
   await dualSetDoc(
     ['research_tickets', docId],
-    record as unknown as Record<string, unknown>
+    record as unknown as Record<string, unknown>,
+    6000
   );
   return record;
 }

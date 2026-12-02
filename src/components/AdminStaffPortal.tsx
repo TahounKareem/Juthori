@@ -622,14 +622,23 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
   useEffect(() => {
     if (
       loggedInMember &&
-      (activeTab === 'command_hub' || activeTab === 'orders_support')
+      (activeTab === 'command_hub' ||
+        activeTab === 'orders_support' ||
+        activeTab === 'research_manager_hub' ||
+        activeTab === 'research_studio')
     ) {
       ensureActiveStaffMirrorAuthSession(loggedInMember)
         .catch(() => false)
-        .then(() => fetchAllResearchTicketsForStaff())
-        .then((list) => {
+        .then(() =>
+          Promise.all([
+            fetchAllResearchTicketsForStaff(),
+            fetchAllCustomerOrdersFromFirebase(),
+          ])
+        )
+        .then(([list, refreshedOrders]) => {
           setResearchTicketsCount(list.length);
           setResearchTicketsList(list);
+          setOrders(refreshedOrders);
         })
         .catch(() => {});
     }
@@ -3012,7 +3021,9 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
               staffList={staffList}
               researchTickets={researchTicketsList}
               onRefreshStaffData={() => {
-                triggerToast('تمت مزامنة بيانات طابور البحوث والمشتركين.');
+                void refreshAllFirebaseData().then(() => {
+                  triggerToast('تمت مزامنة بيانات طابور البحوث والتذاكر والمشتركين من قاعدة البيانات.');
+                });
               }}
               onUpdateResearchTicket={(updated) => {
                 setResearchTicketsList((prev) =>

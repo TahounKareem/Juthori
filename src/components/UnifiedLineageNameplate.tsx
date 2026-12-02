@@ -167,7 +167,8 @@ export const UnifiedLineageNameplate: React.FC<UnifiedLineageNameplateProps> = (
     };
   } else if (isRoot) {
     surfaceStyle = {
-      background: p.rootBg,
+      backgroundColor: p.surfaceBg,
+      backgroundImage: p.rootBg,
       border: `1.5px solid ${isSelected ? p.accentHex : p.rootBorder}`,
       boxShadow: isDark
         ? `inset 0 0 0 2px ${p.goldBorderHex}28, 0 6px 20px rgba(0,0,0,0.38)`
@@ -175,7 +176,8 @@ export const UnifiedLineageNameplate: React.FC<UnifiedLineageNameplateProps> = (
     };
   } else if (isDirectFamily) {
     surfaceStyle = {
-      background: p.directFamilyBg,
+      backgroundColor: p.surfaceBg,
+      backgroundImage: p.directFamilyBg,
       border: `1.5px solid ${p.directFamilyBorder}`,
       boxShadow: isDark
         ? `inset 0 0 0 2px ${p.goldBorderHex}26, 0 6px 20px rgba(0,0,0,0.36)`
@@ -183,7 +185,8 @@ export const UnifiedLineageNameplate: React.FC<UnifiedLineageNameplateProps> = (
     };
   } else if (isRecordKeeper) {
     surfaceStyle = {
-      background: p.keeperBg,
+      backgroundColor: p.surfaceBg,
+      backgroundImage: p.keeperBg,
       border: `1.5px solid ${p.keeperBorder}`,
       boxShadow: isDark
         ? `inset 0 0 0 1.5px ${p.goldBorderHex}22, 0 4px 16px rgba(0,0,0,0.34)`

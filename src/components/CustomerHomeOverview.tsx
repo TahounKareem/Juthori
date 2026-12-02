@@ -460,7 +460,7 @@ export const CustomerHomeOverview: React.FC<CustomerHomeOverviewProps> = ({
       {
         id: 'community',
         stepNum: 5,
-        label: 'دعوة أقارب لمجتمعك',
+        label: 'دعوة أقارب لدوائري',
         completed: relativesCount > 0,
         tab: DashboardTab.MyCommunity,
       },
@@ -1024,7 +1024,7 @@ export const CustomerHomeOverview: React.FC<CustomerHomeOverviewProps> = ({
           </button>
         </article>
 
-        {/* 6. حزمة «مجتمعي» (Row 2 — 3 Columns on XL / 6 on LG, Kinship Orbit & Avatars) */}
+        {/* 6. حزمة «دوائري» (Row 2 — 3 Columns on XL / 6 on LG, Kinship Orbit & Avatars) */}
         <article className="group lg:col-span-6 xl:col-span-3 h-full rounded-2xl bg-[#F5F1E8] border border-[#D8C7B2] p-5 flex flex-col justify-between gap-4 transition-all duration-300 hover:-translate-y-0.5 hover:shadow-md hover:border-[#D97757]">
           <div className="space-y-3.5">
             <div className="flex items-center justify-between gap-2">
@@ -1033,7 +1033,7 @@ export const CustomerHomeOverview: React.FC<CustomerHomeOverviewProps> = ({
                   <JUTHORI_SERVICE_ICONS.community className="w-4 h-4" />
                 </div>
                 <h2 className="text-base font-display font-bold text-[#1F1F1C]">
-                  مجتمعي
+                  دوائري
                 </h2>
               </div>
               <span className="text-[11px] font-display font-bold text-[#D97757] tabular-nums">
@@ -1075,7 +1075,7 @@ export const CustomerHomeOverview: React.FC<CustomerHomeOverviewProps> = ({
       </section>
 
       {/* ===================================================================
-          TIER 3 — Balanced Full-Width Latest Updates Card (آخر المستجدات في مساحتك)
+          TIER 3 — Balanced Full-Width Notifications Card (الإشعارات)
          =================================================================== */}
       <section className="w-full">
         <div
@@ -1095,7 +1095,7 @@ export const CustomerHomeOverview: React.FC<CustomerHomeOverviewProps> = ({
                   <Bell className="w-4 h-4" />
                 </div>
                 <h2 className="text-sm sm:text-base font-display font-bold text-[#1F1F1C]">
-                  آخر المستجدات في مساحتك
+                  الإشعارات
                 </h2>
                 {dashboardNotifications.length > 0 && (
                   <span className="text-[11px] font-mono tabular-nums text-[#D97757] bg-[#F5F1E8] border border-[#D8C7B2] px-2 py-0.5 rounded-md">
@@ -1109,13 +1109,13 @@ export const CustomerHomeOverview: React.FC<CustomerHomeOverviewProps> = ({
                 onClick={onOpenNotificationsDrawer}
                 className="px-3.5 py-1.5 rounded-xl bg-[#F5F1E8] hover:bg-[#E8DED2] text-[#1F1F1C] hover:text-[#D97757] border border-[#D8C7B2] hover:border-[#D97757]/50 text-xs font-display font-bold inline-flex items-center gap-1.5 cursor-pointer transition-all duration-300"
               >
-                <span>عرض جميع المستجدات</span>
+                <span>عرض جميع الإشعارات</span>
               </button>
             </div>
 
             {latestThreeAlerts.length === 0 ? (
               <p className="text-xs text-[#1F1F1C]/70 leading-relaxed py-1">
-                لا توجد مستجدات جديدة في مساحتك حالياً — ستظهر هنا فور توثيق أي تحديث أو إضاءة تخص عائلتك.
+                لا توجد إشعارات جديدة في مساحتك حالياً — ستظهر هنا فور توثيق أي تحديث أو إضاءة تخص عائلتك.
               </p>
             ) : (
               <ul className="grid grid-cols-1 md:grid-cols-3 gap-3">
