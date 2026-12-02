@@ -80,7 +80,6 @@ import {
 import { JuthoriLogo } from './JuthoriLogo';
 import { ResilientImage } from './ResilientImage';
 import { ResearcherStudio } from './ResearcherStudio';
-import { ResearchManagerDashboard } from './ResearchManagerDashboard';
 import { MaestroSovereignApprovalView } from './MaestroSovereignApprovalView';
 import { KashafiAdminStudio } from './KashafiAdminStudio';
 import {
@@ -106,7 +105,6 @@ import {
 export type AdminModuleTab =
   | 'command_hub'
   | 'maestro_sovereign_approval'
-  | 'research_manager_hub'
   | 'users_rbac'
   | 'research_studio'
   | 'adam_tree_management'
@@ -326,7 +324,6 @@ function getAllowedTabsForRole(role: TeamRoleType): AdminModuleTab[] {
       return [
         'command_hub',
         'maestro_sovereign_approval',
-        'research_manager_hub',
         'direct_search_inspection',
         'research_studio',
         'adam_tree_management',
@@ -339,15 +336,14 @@ function getAllowedTabsForRole(role: TeamRoleType): AdminModuleTab[] {
     case 'مدير البحوث':
       return [
         'command_hub',
-        'research_manager_hub',
-        'direct_search_inspection',
         'research_studio',
+        'direct_search_inspection',
         'adam_tree_management',
       ];
     case 'باحث مختص':
       return [
         'command_hub',
-        'research_manager_hub',
+        'research_studio',
         'direct_search_inspection',
       ];
     case 'مدير إدارة الطلبات وخدمة العملاء':
@@ -624,7 +620,6 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
       loggedInMember &&
       (activeTab === 'command_hub' ||
         activeTab === 'orders_support' ||
-        activeTab === 'research_manager_hub' ||
         activeTab === 'research_studio')
     ) {
       ensureActiveStaffMirrorAuthSession(loggedInMember)
@@ -1030,7 +1025,12 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
       setLastLoginTimestamp(nowStr);
       setPreviewRoleOverride(null);
       setPreviewKnowledgeCenter(false);
-      setActiveTab('command_hub');
+      setActiveTab(
+        authenticatedMember.role === 'مدير البحوث' ||
+          authenticatedMember.role === 'باحث مختص'
+          ? 'research_studio'
+          : 'command_hub'
+      );
       setLoginPassword('');
       setLoggedInMember(authenticatedMember);
       if (typeof window !== 'undefined') {
@@ -1380,16 +1380,6 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
       accentBadge: 'حصري للمايسترو والمدير العام',
     },
     {
-      id: 'research_manager_hub',
-      emoji: '📜',
-      title: '📜 لوحة قيادة مدير البحوث وهيئة الأنساب',
-      description:
-        'إدارة طابور طلبات ربط الجذور (Basic & Premium)، استوديو كشّافي، رادار التحويل للمجاني، صندوق الاعتماد العلمي، وجمهرة المصادر المرجعية.',
-      liveCounterLabel: 'العمليات البحثية والاعتمادات',
-      liveCounterValue: `${researchTicketsCount} ملف · 5 أقسام تشغيلية`,
-      accentBadge: 'القيادة البحثية الموحدة',
-    },
-    {
       id: 'direct_search_inspection',
       emoji: '🧭',
       title: '🧭 بوصلة الجذور',
@@ -1405,7 +1395,7 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
       emoji: '🔬',
       title: '🔬 مرصد البحوث',
       description:
-        'غرفة عمليات التذاكر البحثية ومراسلات المشتركين وتوثيق المصادر وإثراء شجرة آدم للأجداد.',
+        'منصة العمل الموحدة للباحثين ومدير البحوث: التذاكر البحثية، إسناد المهام، إثراء كشّافي، وتوثيق المصادر وربط شجرة آدم.',
       liveCounterLabel: 'التذاكر ومراسلات العملاء',
       liveCounterValue: (() => {
         const pendingReplies = researchTicketsList.filter((t) => {
@@ -1544,9 +1534,9 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
           badgeColor: 'bg-[#F5F1E8] text-[#D97757] border-[#D97757]/60',
         },
         {
-          title: 'عُقد ألفا الموصولة ومراجع آدم برايم الموثقة',
+          title: 'السلاسل الموصولة والمراجع التاريخية الموثقة',
           value: `${researcherKpi.totalAlphaNodesBridged} عقدة · ${researcherKpi.totalAdamPrimeSourcesVerified} مرجع`,
-          subLabel: `عُقد موصولة بشجرة آدم ومراجع موثقة في آدم برايم`,
+          subLabel: `عُقد موصولة بشجرة آدم ومراجع موثقة في مرصد البحوث`,
           progressPercent: Math.min(
             100,
             Math.max(
@@ -1594,9 +1584,9 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
           badgeColor: 'bg-[#F5F1E8] text-[#D97757] border-[#D97757]/60',
         },
         {
-          title: 'عُقد ألفا الموصولة ومراجع آدم برايم',
+          title: 'السلاسل الموصولة والمراجع الموثقة',
           value: `${researcherKpi.totalAlphaNodesBridged} عقدة · ${researcherKpi.totalAdamPrimeSourcesVerified} مرجع`,
-          subLabel: 'توثيق مباشر في شجرة آدم الكبرى وسجل آدم برايم',
+          subLabel: 'توثيق مباشر في شجرة آدم الكبرى ومرصد البحوث',
           progressPercent: 92,
           badgeText: 'توثيق معتمد 🌳',
           badgeColor: 'bg-[#F5F1E8] text-[#D97757] border-[#D97757]/60',
@@ -2254,20 +2244,6 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
               </button>
             )}
 
-            {allowedTabs.includes('research_manager_hub') && (
-              <button
-                type="button"
-                onClick={() => setActiveTab('research_manager_hub')}
-                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-extrabold border transition cursor-pointer ${
-                  activeTab === 'research_manager_hub'
-                    ? 'bg-[#D97757] text-[#F5F1E8] border-[#D97757]'
-                    : 'bg-[#FAF7F2] hover:bg-[#E8DED2] text-[#1F1F1C] border-[#D8C7B2]'
-                }`}
-              >
-                <span>لوحة مدير البحوث</span>
-              </button>
-            )}
-
             {isMaestroOrGeneralManager && (
               <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#E8DED2]/80 border border-[#D8C7B2]">
                 <span className="hidden sm:inline-block px-2 text-[10.5px] font-bold text-[#1F1F1C]/60">
@@ -2293,7 +2269,7 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
                           opt.role === 'مدير البحوث' ||
                           opt.role === 'باحث مختص'
                         ) {
-                          setActiveTab('research_manager_hub');
+                          setActiveTab('research_studio');
                         }
                       }}
                       className={`px-2.5 py-1 rounded-lg text-[11px] font-display font-bold transition cursor-pointer ${
@@ -3010,46 +2986,7 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
           )}
 
         {/* =====================================================================
-            PANEL 1.5: لوحة قيادة مدير البحوث وفريق الباحثين (RBAC Phase 4)
-           ===================================================================== */}
-        {activeTab === 'research_manager_hub' &&
-          allowedTabs.includes('research_manager_hub') &&
-          loggedInMember && (
-            <ResearchManagerDashboard
-              activeMember={loggedInMember}
-              effectiveRole={effectiveHubRole}
-              staffList={staffList}
-              researchTickets={researchTicketsList}
-              onRefreshStaffData={() => {
-                void refreshAllFirebaseData().then(() => {
-                  triggerToast('تمت مزامنة بيانات طابور البحوث والتذاكر والمشتركين من قاعدة البيانات.');
-                });
-              }}
-              onUpdateResearchTicket={(updated) => {
-                setResearchTicketsList((prev) =>
-                  prev.map((t) => (t.id === updated.id ? updated : t))
-                );
-              }}
-              onUpdateStaffMember={(updated) => {
-                setStaffList((prev) =>
-                  prev.map((m) => (m.id === updated.id ? updated : m))
-                );
-              }}
-              onOpenAdamTree={
-                allowedTabs.includes('adam_tree_management')
-                  ? () => setActiveTab('adam_tree_management')
-                  : undefined
-              }
-              onOpenCompass={
-                allowedTabs.includes('direct_search_inspection')
-                  ? () => setActiveTab('direct_search_inspection')
-                  : undefined
-              }
-            />
-          )}
-
-        {/* =====================================================================
-            PANEL 2: أقسام البحوث الثلاثة (مرصد البحوث / شجرة آدم للأجداد / بوصلة الأنساب)
+            PANEL 2: أقسام البحوث الموحدة (مرصد البحوث / شجرة آدم للأجداد / بوصلة الجذور)
            ===================================================================== */}
         {(activeTab === 'research_studio' ||
           activeTab === 'adam_tree_management' ||
@@ -3070,6 +3007,12 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
                         name: loggedInMember.name,
                         role: effectiveHubRole,
                       }
+                    : undefined
+                }
+                staffList={staffList}
+                onOpenSovereignApproval={
+                  allowedTabs.includes('maestro_sovereign_approval')
+                    ? () => setActiveTab('maestro_sovereign_approval')
                     : undefined
                 }
                 initialFocusTicketId={focusedResearchTicketId}
@@ -4231,7 +4174,7 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
                           📊 منظومة تقييم إنتاجية الباحثين والمكافآت الشهرية (KPI & Incentives)
                         </span>
                         <h3 className="text-base sm:text-lg font-extrabold text-[#1F1F1C] mt-2">
-                          مؤشرات الأداء الحي لفريق التحقيق وربط شجرة آدم وسجل آدم برايم
+                          مؤشرات الأداء الحي لفريق التحقيق وربط شجرة آدم وتوثيق المصادر
                         </h3>
                       </div>
                       <div className="px-4 py-2 rounded-2xl bg-[#D97757]/15 border border-[#D97757]/35 text-[#D97757] font-mono text-sm font-extrabold">
@@ -4271,19 +4214,19 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
 
                       <div className="rounded-2xl bg-[#F5F1E8] border border-[#D8C7B2] p-4 space-y-1">
                         <div className="text-xs font-bold text-[#1F1F1C]/70">
-                          عُقد ألفا الموصولة بشجرة آدم
+                          السلاسل الموصولة بشجرة آدم
                         </div>
                         <div className="text-2xl font-mono font-extrabold text-[#1F1F1C]">
                           {liveKpi.totalAlphaNodesBridged} عقدة
                         </div>
                         <div className="text-[11px] text-[#1F1F1C]/70">
-                          موثقة ومعلّمة في Neo4j لمنع التكرار
+                          موثقة ومعلّمة لمنع التكرار
                         </div>
                       </div>
 
                       <div className="rounded-2xl bg-[#F5F1E8] border border-[#D8C7B2] p-4 space-y-1">
                         <div className="text-xs font-bold text-[#1F1F1C]/70">
-                          المصادر الإضافية الموثقة في آدم برايم
+                          المصادر الإضافية الموثقة في مرصد البحوث
                         </div>
                         <div className="text-2xl font-mono font-extrabold text-[#D97757]">
                           {liveKpi.totalAdamPrimeSourcesVerified} مرجع

@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import {
+  BookOpen,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
@@ -130,8 +131,10 @@ import {
 import {
   ADAM_STAGING_SYNC_EVENT,
   AdamStagingProposalRecord,
+  ScholarlyMacroId,
   fetchAdamStagingProposals,
   formatRelativeArabicTime,
+  generateSmartScholarlyMacro,
   getAdamStagingActionMeta,
   isMaestroSovereignRole,
   loadMaestroApprovedAdamNodes,
@@ -161,7 +164,26 @@ import {
   updateTicketLifecycleAndResolutionByStaff,
 } from '../services/priority4Service';
 import { KashafiResearcherInbox } from './KashafiResearcherInbox';
-import { fetchAllKashafiOrdersForStaff } from '../services/kashafiService';
+import {
+  createKashafiItem,
+  fetchAllKashafiOrdersForStaff,
+} from '../services/kashafiService';
+import { fetchAllCustomerProfilesForResearch } from '../services/researchManagerService';
+import {
+  MasterSourceLinkRecord,
+  fetchMasterSourceLinksMap,
+  resolveSourceDocumentUrl,
+} from '../services/masterSourceLinksService';
+import { ResearchSourceInspectorDrawer } from './ResearchSourceInspectorDrawer';
+import {
+  EmbeddedAdamTreeDiffDrawer,
+  formatArcCodeWithArabicLabel,
+} from './EmbeddedAdamTreeDiffDrawer';
+import {
+  GamifiedLineageGraftPanel,
+  SovereignCompletionCard,
+} from './GamifiedLineageGraftPanel';
+import { KashafiDiscoveryPublisherPanel } from './KashafiDiscoveryPublisherPanel';
 import {
   P3ProactiveCandidate,
   P3StrategicSelectionMeta,
@@ -299,6 +321,8 @@ interface ResearcherStudioProps {
     name: string;
     role: string;
   };
+  staffList?: TeamMemberRecord[];
+  onOpenSovereignApproval?: () => void;
   initialFocusTicketId?: string | null;
   onClearInitialFocusTicketId?: () => void;
 }
@@ -308,8 +332,7 @@ type ResearcherStudioSubTab =
   | 'ticket_inbox'
   | 'kashafi_orders'
   | 'adam_tree_explorer'
-  | 'drag_drop_linker'
-  | 'adam_prime_bridge';
+  | 'drag_drop_linker';
 
 const RESEARCHER_ARAB_COUNTRIES = [
   'السعودية',
@@ -383,6 +406,8 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
   onApproveAlphaMergeIntoAdam,
   onSwitchToClientPreview,
   activeStaffMember,
+  staffList,
+  onOpenSovereignApproval,
   initialFocusTicketId,
   onClearInitialFocusTicketId,
 }) => {
@@ -441,6 +466,107 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
   const showToast = (msg: string) => {
     setToastBanner(msg);
     setTimeout(() => setToastBanner(null), 6000);
+  };
+
+  // =========================================================================
+  // UNIFIED RBAC + AWS S3 SOURCE LINKS + CUSTOMER PLAN TIERS + DRAWER STATES
+  // =========================================================================
+  const normalizedStaffRole = (activeStaffMember?.role || '').trim();
+  const isSpecialistResearcherOnly = normalizedStaffRole === 'باحث مختص';
+  const isResearchManagerOrAdmin =
+    !isSpecialistResearcherOnly &&
+    (normalizedStaffRole === 'مدير البحوث' ||
+      normalizedStaffRole === 'مدير عام' ||
+      normalizedStaffRole === 'المايسترو' ||
+      isMaestroSovereignRole(normalizedStaffRole) ||
+      !normalizedStaffRole);
+  const canOpenSovereignRoom = isMaestroSovereignRole(normalizedStaffRole);
+
+  const [masterSourceLinksMap, setMasterSourceLinksMap] = useState<
+    Record<string, MasterSourceLinkRecord>
+  >({});
+  const [customerTierByKey, setCustomerTierByKey] = useState<
+    Record<string, 'premium_annual' | 'basic_verified' | 'free'>
+  >({});
+  const [sourceInspectorState, setSourceInspectorState] = useState<{
+    isOpen: boolean;
+    source: CorroboratingAlphaEvidence | null;
+    sourceIndex: number;
+    ticket: ResearcherStudioTicket | null;
+  }>({
+    isOpen: false,
+    source: null,
+    sourceIndex: 0,
+    ticket: null,
+  });
+  const [adamDiffDrawerState, setAdamDiffDrawerState] = useState<{
+    isOpen: boolean;
+    queriedName: string;
+    matchedNode: AdamTreeInteractiveNode | null;
+    ticket: ResearcherStudioTicket | null;
+  }>({
+    isOpen: false,
+    queriedName: '',
+    matchedNode: null,
+    ticket: null,
+  });
+  const [isSendingKashafiQuote, setIsSendingKashafiQuote] = useState(false);
+  const [kashafiPublisherPrefill, setKashafiPublisherPrefill] = useState<{
+    targetUserId?: string;
+    targetFamilyName?: string;
+    title?: string;
+    summary?: string;
+    sourceCitation?: string;
+    pageReference?: string;
+    excerptQuote?: string;
+    relatedTicketId?: string;
+  } | null>(null);
+  const [sovereignCompletionBanner, setSovereignCompletionBanner] = useState<{
+    familyName: string;
+    addedLinksCount: number;
+    nextTicketId?: string;
+  } | null>(null);
+  const [assigningTicketId, setAssigningTicketId] = useState<string | null>(
+    null
+  );
+
+  useEffect(() => {
+    let mounted = true;
+    fetchMasterSourceLinksMap()
+      .then((map) => {
+        if (mounted) setMasterSourceLinksMap(map);
+      })
+      .catch(() => {});
+    fetchAllCustomerProfilesForResearch()
+      .then((profiles) => {
+        if (!mounted) return;
+        const map: Record<string, 'premium_annual' | 'basic_verified' | 'free'> = {};
+        for (const p of profiles) {
+          if (p.userId) map[p.userId] = p.subscriptionTier;
+          if (p.email) map[p.email.trim().toLowerCase()] = p.subscriptionTier;
+        }
+        setCustomerTierByKey(map);
+      })
+      .catch(() => {});
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  const resolveCustomerPlanBadgeForTicket = (
+    t: ResearcherStudioTicket
+  ): { label: string; isPremium: boolean } | null => {
+    const isCustomer =
+      Boolean(t.userId) && t.userId !== 'system_proactive_miner';
+    if (!isCustomer) return null;
+    const tier =
+      (t.userId && customerTierByKey[t.userId]) ||
+      (t.clientEmail && customerTierByKey[t.clientEmail.trim().toLowerCase()]) ||
+      (t.priorityTag === 'PRIORITY_REGISTRAR' ? 'premium_annual' : 'basic_verified');
+    if (tier === 'premium_annual') {
+      return { label: 'الباقة المميزة', isPremium: true };
+    }
+    return { label: 'الباقة الأساسية', isPremium: false };
   };
 
   // =========================================================================
@@ -1938,7 +2064,11 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
       return 0;
     };
 
-    const sorted = [...tickets].sort((a, b) => {
+    const baseList = isSpecialistResearcherOnly
+      ? tickets.filter((t) => isAssignedToActiveStaff(t) === 1)
+      : tickets;
+
+    const sorted = [...baseList].sort((a, b) => {
       const rankDiff = priorityRankScore(a) - priorityRankScore(b);
       if (rankDiff !== 0) return rankDiff;
       const assigneeDiff =
@@ -1985,7 +2115,7 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
         resolveTicketPriorityTier(t) === 'P2_CLIENT_ADAM_BRIDGE' ||
         resolveTicketPriorityTier(t) === 'P3_PROACTIVE_ALPHA_ENRICHMENT'
     );
-  }, [tickets, inboxCategoryFilter]);
+  }, [tickets, inboxCategoryFilter, isSpecialistResearcherOnly, activeStaffMember]);
 
   const [selectedTicketId, setSelectedTicketId] = useState<string>('');
 
@@ -2442,6 +2572,8 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
       adamGraphNodes,
       contextHintNames
     );
+    const matchedTicketForDiff =
+      tickets.find((t) => t.id === ticketId) || selectedTicket || null;
     setInlineChainInspection({
       ticketId,
       sourceIdx,
@@ -2454,6 +2586,12 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
             ...localResult.ancestorsUpToAdam.map((a) => a.name),
           ]
         : [],
+    });
+    setAdamDiffDrawerState({
+      isOpen: true,
+      queriedName: nodeName,
+      matchedNode: localResult.matchedNode,
+      ticket: matchedTicketForDiff,
     });
 
     // Also query backend POST /api/v1/juthori/adam-tree/search for live Port 8090 / Neo4j verification
@@ -3904,6 +4042,39 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              {(() => {
+                const docCheck = resolveSourceDocumentUrl(
+                  ev,
+                  masterSourceLinksMap
+                );
+                return (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setSourceInspectorState({
+                        isOpen: true,
+                        source: ev,
+                        sourceIndex: idx,
+                        ticket,
+                      })
+                    }
+                    className="px-3 py-1 rounded-xl bg-[#FAF7F2] hover:bg-[#E8DED2] border border-[#D97757]/60 text-[#1F1F1C] text-[11px] font-extrabold inline-flex items-center gap-1.5 cursor-pointer transition-all shadow-2xs"
+                  >
+                    <BookOpen className="w-3.5 h-3.5 text-[#D97757]" />
+                    <span>📖 فتح ومعاينة المصدر</span>
+                    <span
+                      className={`px-1.5 py-0.5 rounded text-[9px] font-bold ${
+                        docCheck.baseUrl
+                          ? 'bg-[#EDF5F0] text-[#2E5239] border border-[#2E5239]/25'
+                          : 'bg-[#E8DED2] text-[#1F1F1C]/75'
+                      }`}
+                    >
+                      {docCheck.baseUrl ? 'PDF / S3' : 'نص مفهرس'}
+                    </span>
+                  </button>
+                );
+              })()}
+
               <label className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border border-[#D97757]/50 bg-[#F5F1E8] text-[11px] font-bold text-[#1F1F1C] cursor-pointer hover:border-[#D97757]">
                 <input
                   type="checkbox"
@@ -4095,15 +4266,16 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                       <button
                         type="button"
                         onClick={() => {
-                          if (inlineChainInspection.matchedNode) {
-                            handleOpenNodeDirectlyInAdamExplorer(
-                              inlineChainInspection.matchedNode
-                            );
-                          }
+                          setAdamDiffDrawerState({
+                            isOpen: true,
+                            queriedName: inlineChainInspection.queriedName,
+                            matchedNode: inlineChainInspection.matchedNode,
+                            ticket,
+                          });
                         }}
                         className="px-3 py-1 rounded-lg bg-[#D97757] hover:bg-[#D97757]/90 text-[#F5F1E8] text-[11px] font-bold cursor-pointer transition-all shadow-2xs"
                       >
-                        فتح السجل في شجرة آدم ↗
+                        🌳 استعراض موقع الالتقاء في شجرة آدم
                       </button>
                     )}
                 </div>
@@ -4624,12 +4796,12 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                             nodeCode: e.target.value,
                           })
                         }
-                        className="px-1.5 py-1 rounded-lg border border-[#D8C7B2] bg-[#F5F1E8] text-[#D97757] font-mono text-[11px] font-bold cursor-pointer"
-                        title="الكود الهيكلي للمحطة"
+                        className="px-2 py-1 rounded-lg border border-[#D8C7B2] bg-[#F5F1E8] text-[#D97757] text-[11px] font-bold cursor-pointer"
+                        title="المستوى الهيكلي للمحطة"
                       >
                         {ARC_CODE_OPTIONS.map((opt) => (
                           <option key={opt.value} value={opt.value}>
-                            {opt.value}
+                            {formatArcCodeWithArabicLabel(opt.value)}
                           </option>
                         ))}
                       </select>
@@ -4774,38 +4946,64 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                   </h4>
                 </div>
 
-                <button
-                  type="button"
-                  data-testid="station1-connect-adam-bridge-btn"
-                  onClick={() => {
-                    const bridgePreview =
-                      appliedAdamBridgeByTicket[ticket.id] ||
-                      ticket.suggestedAdamBridge?.adam_chain_preview ||
-                      activeBridgePreview;
-                    setAppliedAdamBridgeByTicket((prev) => ({
-                      ...prev,
-                      [ticket.id]: bridgePreview,
-                    }));
-                    showToast(
-                      `تم اعتماد ووصل أعلى السلسلة (${
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const targetName =
+                        ticket.suggestedAdamBridge?.adam_node_name ||
+                        ticket.motherTribeName ||
                         liveNodes[liveNodes.length - 1]?.name ||
-                        ticket.familyName
-                      }) بشجرة آدم بنجاح ✓`
-                    );
-                  }}
-                  className={`px-4 py-2 rounded-xl text-xs font-extrabold cursor-pointer transition-all flex items-center gap-1.5 shadow-2xs ${
-                    isBridgeConnected
-                      ? 'bg-[#D97757] text-[#F5F1E8]'
-                      : 'bg-[#D97757] hover:bg-[#D97757]/90 text-[#F5F1E8]'
-                  }`}
-                >
-                  <Sparkles className="w-4 h-4" />
-                  <span>
-                    {isBridgeConnected
-                      ? '✓ تم وصل السلسلة بشجرة آدم'
-                      : 'اعتماد ووصل السلسلة بشجرة آدم'}
-                  </span>
-                </button>
+                        ticket.familyName;
+                      const matchRes = inspectNameInAdamMasterTree(
+                        targetName,
+                        adamGraphNodes
+                      );
+                      setAdamDiffDrawerState({
+                        isOpen: true,
+                        queriedName: targetName,
+                        matchedNode: matchRes.matchedNode,
+                        ticket,
+                      });
+                    }}
+                    className="px-3.5 py-2 rounded-xl bg-[#FAF7F2] hover:bg-[#E8DED2] border border-[#D97757] text-[#D97757] text-xs font-extrabold cursor-pointer transition-all flex items-center gap-1.5"
+                  >
+                    <span>🌳 استعراض موقع الالتقاء في شجرة آدم</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    data-testid="station1-connect-adam-bridge-btn"
+                    onClick={() => {
+                      const bridgePreview =
+                        appliedAdamBridgeByTicket[ticket.id] ||
+                        ticket.suggestedAdamBridge?.adam_chain_preview ||
+                        activeBridgePreview;
+                      setAppliedAdamBridgeByTicket((prev) => ({
+                        ...prev,
+                        [ticket.id]: bridgePreview,
+                      }));
+                      showToast(
+                        `تم اعتماد ووصل أعلى السلسلة (${
+                          liveNodes[liveNodes.length - 1]?.name ||
+                          ticket.familyName
+                        }) بشجرة آدم بنجاح ✓`
+                      );
+                    }}
+                    className={`px-4 py-2 rounded-xl text-xs font-extrabold cursor-pointer transition-all flex items-center gap-1.5 shadow-2xs ${
+                      isBridgeConnected
+                        ? 'bg-[#D97757] text-[#F5F1E8]'
+                        : 'bg-[#D97757] hover:bg-[#D97757]/90 text-[#F5F1E8]'
+                    }`}
+                  >
+                    <Sparkles className="w-4 h-4" />
+                    <span>
+                      {isBridgeConnected
+                        ? '✓ تم وصل السلسلة بشجرة آدم'
+                        : 'اعتماد ووصل السلسلة بشجرة آدم'}
+                    </span>
+                  </button>
+                </div>
               </div>
 
               {ticket.suggestedAdamBridge && (
@@ -4842,6 +5040,25 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                   </strong>
                 </p>
               </div>
+
+              <GamifiedLineageGraftPanel
+                ticketFamilyName={ticket.familyName}
+                liveStations={liveNodes}
+                adamNodes={adamGraphNodes}
+                activeBridgePreview={activeBridgePreview}
+                rawUserTreeSampleNames={
+                  ticket.silentInternalDossier?.userTreeSummary?.sampleNames || []
+                }
+                onOpenAdamDiff={(nodeName) => {
+                  const res = inspectNameInAdamMasterTree(nodeName, adamGraphNodes);
+                  setAdamDiffDrawerState({
+                    isOpen: true,
+                    queriedName: nodeName,
+                    matchedNode: res.matchedNode,
+                    ticket,
+                  });
+                }}
+              />
 
               <div className="pt-2 border-t border-[#D8C7B2] flex flex-wrap items-center gap-2">
                 <input
@@ -5097,7 +5314,7 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#D8C7B2] pb-3">
                 <div>
                   <h5 className="text-sm font-extrabold font-display text-[#1F1F1C]">
-                    توثيق المصادر الإضافية في سجل آدم برايم
+                    توثيق المصادر الإضافية والهامشية
                   </h5>
                 </div>
 
@@ -5176,7 +5393,7 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                           >
                             {isVerified
                               ? `✓ موثق (${chosenId})`
-                              : `معرف آدم برايم: ${chosenId}`}
+                              : `معرّف المرجع: ${chosenId}`}
                           </span>
                         </div>
 
@@ -5191,7 +5408,7 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                                   [leadKey]: e.target.value,
                                 }))
                               }
-                              placeholder="ابحث بكلمة واحدة في آدم برايم (مثال: النويري، القلقشندي)..."
+                              placeholder="ابحث بكلمة واحدة في سجل المراجع الموحد (مثال: النويري، القلقشندي)..."
                               className="px-3 py-1 rounded-lg border border-[#D8C7B2] bg-[#F5F1E8] text-xs font-bold w-64"
                             />
                             {compactSearchMatches.map((reg) => (
@@ -5291,7 +5508,7 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                                       ? 'مجاني'
                                       : `$${currentPrice}`
                                   })`
-                                : 'توثيق في آدم برايم'}
+                                : 'اعتماد وتوثيق المرجع'}
                             </span>
                           </button>
                         </div>
@@ -5355,7 +5572,7 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
               </div>
               <div className="rounded-2xl bg-[#F5F1E8] border border-[#D8C7B2] p-3.5 space-y-1">
                 <span className="text-[#1F1F1C]/70 text-[11px] block">
-                  المصادر الهامشية (آدم برايم)
+                  المصادر الهامشية الموثقة
                 </span>
                 <span className="text-base font-extrabold text-[#D97757] font-mono">
                   {verifiedLeadsCount} من {extractedLeads.length} موثق
@@ -5363,79 +5580,69 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
               </div>
             </div>
 
-            {/* Visual Connected Spine Summary up to Adam (Warm Heritage Theme) */}
-            <div className="rounded-2xl bg-[#F5F1E8] border border-[#D8C7B2] text-[#1F1F1C] p-4 space-y-2.5 shadow-2xs">
-              <span className="text-xs font-bold text-[#D97757] block">
-                الشكل النهائي لعمود النسب المدمج حتى آدم عليه السلام:
-              </span>
-              <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                {liveNodes.map((n, i) => (
-                  <React.Fragment key={n.id || i}>
-                    <span
-                      className={`px-2.5 py-1 rounded-lg border font-bold ${
-                        i === 0
-                          ? 'bg-[#F5F1E8] border-[#D97757] text-[#D97757] font-extrabold'
-                          : 'bg-[#F5F1E8] border-[#D8C7B2] text-[#1F1F1C]'
-                      }`}
-                    >
-                      {n.name}{' '}
-                      <span className="font-mono text-[10px] text-[#D97757]">
-                        ({n.nodeCode})
-                      </span>
-                    </span>
-                    <span className="text-[#D97757] font-bold px-0.5">←</span>
-                  </React.Fragment>
-                ))}
-                <span className="px-2.5 py-1 rounded-lg bg-[#F5F1E8] border border-[#D97757] text-[#D97757] font-mono text-xs font-extrabold">
-                  🌳 {activeBridgePreview}
-                </span>
-              </div>
-            </div>
+            <GamifiedLineageGraftPanel
+              ticketFamilyName={ticket.familyName}
+              liveStations={liveNodes}
+              adamNodes={adamGraphNodes}
+              activeBridgePreview={activeBridgePreview}
+              rawUserTreeSampleNames={
+                ticket.silentInternalDossier?.userTreeSummary?.sampleNames || []
+              }
+              onOpenAdamDiff={(nodeName) => {
+                const res = inspectNameInAdamMasterTree(nodeName, adamGraphNodes);
+                setAdamDiffDrawerState({
+                  isOpen: true,
+                  queriedName: nodeName,
+                  matchedNode: res.matchedNode,
+                  ticket,
+                });
+              }}
+            />
           </div>
         </div>
 
         {/* ===================================================================
-            STICKY ACTION FOOTER (Simplified Labels & Warm Heritage Colors)
+            STICKY ACTION FOOTER (Role-Aware · Zero Technical Jargon)
         =================================================================== */}
         <div
           data-testid="sticky-ticket-action-footer"
           className="sticky bottom-2 z-20 rounded-2xl border border-[#D8C7B2] bg-[#F5F1E8]/95 backdrop-blur-md p-3.5 sm:p-4 shadow-md space-y-3"
         >
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
-            {/* ACTION 1 */}
-            <button
-              type="button"
-              onClick={() => handleActionAApproveAndLinkToAdam(ticket)}
-              className="p-3 rounded-xl bg-[#D97757] hover:bg-[#D97757]/90 text-[#F5F1E8] text-xs font-extrabold flex items-center justify-center gap-1.5 shadow-2xs transition-all cursor-pointer"
-            >
-              <span>✅ اعتماد الربط وإثراء شجرة آدم وإغلاق التذكرة</span>
-            </button>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            {isResearchManagerOrAdmin ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => handleActionAApproveAndLinkToAdam(ticket)}
+                  className="p-3 rounded-xl bg-[#D97757] hover:bg-[#C66546] text-[#F5F1E8] text-xs font-extrabold flex items-center justify-center gap-1.5 shadow-2xs transition-all cursor-pointer"
+                >
+                  <span>✓ اعتماد الربط وإثراء شجرة آدم وإغلاق التذكرة</span>
+                </button>
 
-            {/* ACTION 2 */}
-            <button
-              type="button"
-              onClick={() => handleActionBEnrichExistingAdamNode(ticket)}
-              className="p-3 rounded-xl bg-[#D97757] hover:bg-[#D97757]/90 text-[#F5F1E8] text-xs font-extrabold flex items-center justify-center gap-1.5 shadow-2xs transition-all cursor-pointer"
-            >
-              <span>✨ اعتماد إثراء المراجع والفروع فقط</span>
-            </button>
+                <button
+                  type="button"
+                  onClick={() => handleActionBEnrichExistingAdamNode(ticket)}
+                  className="p-3 rounded-xl bg-[#FAF7F2] hover:bg-[#E8DED2] text-[#D97757] border border-[#D97757] text-xs font-extrabold flex items-center justify-center gap-1.5 shadow-2xs transition-all cursor-pointer"
+                >
+                  <span>✨ اعتماد إثراء المراجع والفروع فقط</span>
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={() => handleResearcherSubmitForManagerReview(ticket)}
+                className="sm:col-span-2 p-3 rounded-xl bg-[#D97757] hover:bg-[#C66546] text-[#F5F1E8] text-xs font-extrabold flex items-center justify-center gap-1.5 shadow-2xs transition-all cursor-pointer"
+              >
+                <span>📤 رفع تجهيز الربط والمصادر لمدير البحوث للمراجعة</span>
+              </button>
+            )}
 
-            {/* ACTION 3 */}
             <button
               type="button"
               onClick={() => setShowClarificationBox((prev) => !prev)}
               className="p-3 rounded-xl bg-[#F5F1E8] hover:bg-[#E8DED2] text-[#1F1F1C] border border-[#D8C7B2] text-xs font-extrabold flex items-center justify-center gap-1.5 shadow-2xs transition-all cursor-pointer"
             >
               <span>💬 طلب إيضاح أو وثيقة من العميل</span>
-            </button>
-
-            {/* ACTION 4 */}
-            <button
-              type="button"
-              onClick={() => handleActionDEscalateToAdamPrime(ticket)}
-              className="p-3 rounded-xl bg-[#F5F1E8] hover:bg-[#E8DED2] text-[#D97757] border border-[#D97757]/50 text-xs font-extrabold flex items-center justify-center gap-1.5 shadow-2xs transition-all cursor-pointer"
-            >
-              <span>🏛️ تصعيد البحث إلى آدم برايم</span>
             </button>
           </div>
 
@@ -7514,53 +7721,46 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
       enriched_branches: [resolvedSubRoot],
     };
 
-    if (isMaestroDirectAdamWrite) {
-      setNodesById((prev) => ({
-        ...prev,
-        [newAdamNodeId]: newlyLinkedAdamNode,
-      }));
-    } else {
-      // Non-Maestro Sandbox: Stage the historical Adam Tree merge proposal for Maestro sovereign confirmation
-      await stageAdamTreeProposal({
-        actionType: 'relink_branch',
-        targetNodeId: newAdamNodeId,
-        targetNodeName: ticket.familyName,
-        parentNodeId: parentAdamNodeId,
-        parentNodeName: resolvedMotherTribe,
-        ancestralChainPreview: `${ticket.familyName} ← ${resolvedSubRoot} ← ${resolvedMotherTribe}`,
-        sourceReferenceText:
-          selectedCitations.join(' | ') ||
-          `توثيق مرصد البحوث للتذكرة ${ticket.id}`,
-        proposedNodePayload: {
-          node_id: newAdamNodeId,
-          name: ticket.familyName,
-          parent_id: parentAdamNodeId,
-          parent_name: resolvedMotherTribe,
-          arc_code: 'FE0',
-          representation: 'FAMILY',
-          relation_nature: 'DIRECT_DESCENDANT',
-          geo_footprint: ticket.inferredCountries || [ticket.locationLabel],
-          enriched_sources: selectedCitations,
-          enriched_branches: [resolvedSubRoot],
-        },
-        submittedByResearcherId:
-          activeStaffMember?.id || 'staff_research_observatory',
-        submittedByResearcherName:
-          activeStaffMember?.name ||
-          ticket.assignedResearcherName ||
-          'باحث مرصد جذوري',
-        approvedByManagerId:
-          activeStaffMember?.role === 'مدير البحوث'
-            ? activeStaffMember.id
-            : undefined,
-        approvedByManagerName:
-          activeStaffMember?.role === 'مدير البحوث'
-            ? activeStaffMember.name
-            : undefined,
-        sourceTicketId: ticket.id,
-        sourceFamilyName: ticket.familyName,
-      });
-    }
+    // Always stage historical enrichment into Adam Tree Sandbox so it appears immediately in Sovereign Approval
+    await stageAdamTreeProposal({
+      actionType: 'relink_branch',
+      targetNodeId: newAdamNodeId,
+      targetNodeName: ticket.familyName,
+      parentNodeId: parentAdamNodeId,
+      parentNodeName: resolvedMotherTribe,
+      ancestralChainPreview: `${liveNodes
+        .map((n) => n.name)
+        .join(' ← ')} ← ${resolvedMotherTribe}`,
+      sourceReferenceText:
+        selectedCitations.join(' | ') ||
+        `توثيق مرصد البحوث للتذكرة ${ticket.id}`,
+      proposedNodePayload: {
+        node_id: newAdamNodeId,
+        name: ticket.familyName,
+        parent_id: parentAdamNodeId,
+        parent_name: resolvedMotherTribe,
+        arc_code: 'FE0',
+        representation: 'FAMILY',
+        relation_nature: 'DIRECT_DESCENDANT',
+        geo_footprint: ticket.inferredCountries || [ticket.locationLabel],
+        enriched_sources: selectedCitations,
+        enriched_branches: [resolvedSubRoot],
+      },
+      submittedByResearcherId:
+        activeStaffMember?.id || 'staff_research_observatory',
+      submittedByResearcherName:
+        activeStaffMember?.name ||
+        ticket.assignedResearcherName ||
+        'باحث مرصد جذوري',
+      approvedByManagerId: isResearchManagerOrAdmin
+        ? activeStaffMember?.id || 'research_manager'
+        : undefined,
+      approvedByManagerName: isResearchManagerOrAdmin
+        ? activeStaffMember?.name || 'مدير البحوث'
+        : undefined,
+      sourceTicketId: ticket.id,
+      sourceFamilyName: ticket.familyName,
+    });
 
     // 2. Call German Engine HTTPS endpoint + mark-alpha-bridged for Neo4j deduplication
     const closePayload = {
@@ -7687,6 +7887,7 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
     // 4. Record KPI Telemetry
     recordKpiTicketCompletion(ticket, selectedCitations.length);
 
+    let nextOpenTicketId: string | undefined;
     setTickets((prev) => {
       const updated = prev.map((t) =>
         t.id === ticket.id
@@ -7694,6 +7895,7 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
               ...t,
               firestoreDocId: resolvedFirestoreDocId,
               status: 'CLOSED_AND_ENRICHED' as const,
+              lifecycleStage: 'RESOLVED' as const,
               extractedNodes: liveNodes,
               subRootName: resolvedSubRoot,
               motherTribeName: resolvedMotherTribe,
@@ -7708,9 +7910,7 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
             t.status !== 'merged_closed'
         )
         .sort((a, b) => priorityRankScore(a) - priorityRankScore(b))[0];
-      if (nextOpen) {
-        setTimeout(() => setSelectedTicketId(nextOpen.id), 150);
-      }
+      nextOpenTicketId = nextOpen?.id;
       return updated;
     });
 
@@ -7727,10 +7927,13 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
       customJunctionNodeName: customBridgeChain,
     });
 
+    setSovereignCompletionBanner({
+      familyName: ticket.familyName,
+      addedLinksCount: Math.max(1, liveNodes.length),
+      nextTicketId: nextOpenTicketId,
+    });
     showToast(
-      `✅ تم اعتماد ربط (${liveNodes
-        .map((n) => n.name)
-        .join(' ⬅️ ')}) بشجرة آدم، وتعليم العقدة في Neo4j، وتحديث عداد الإنتاجية، وسحب التذكرة التالية تلقائياً!`
+      `تم حفظ التعديلات وتوثيق الربط لعائلة (${ticket.familyName}) وإحالتها إلى غرفة التصديق السيادي بنجاح ✓`
     );
   };
 
@@ -7856,8 +8059,47 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
       }).catch(() => {});
     }
 
+    // Stage reference & branch enrichments into Adam Tree Sovereign Approval sandbox
+    await stageAdamTreeProposal({
+      actionType: 'update_reference_node',
+      targetNodeId: String(ticket.adamNodeId || `ADAM-ENR-${Date.now().toString().slice(-5)}`),
+      targetNodeName: ticket.familyName,
+      parentNodeName: ticket.motherTribeName || ticket.subRootName,
+      ancestralChainPreview: `${ticket.familyName} ← ${ticket.subRootName || ''} ← ${ticket.motherTribeName || ''}`,
+      sourceReferenceText:
+        selectedCitations.join(' | ') ||
+        `إثراء مراجع وفروع التذكرة ${ticket.id}`,
+      proposedNodePayload: {
+        node_id: String(ticket.adamNodeId || `ADAM-ENR-${Date.now().toString().slice(-5)}`),
+        name: ticket.familyName,
+        parent_id: null,
+        parent_name: ticket.motherTribeName || ticket.subRootName,
+        arc_code: 'FE0',
+        representation: 'FAMILY',
+        relation_nature: 'DIRECT_DESCENDANT',
+        geo_footprint: parsedLocations.length > 0 ? parsedLocations : [ticket.locationLabel],
+        enriched_sources: selectedCitations,
+        enriched_branches: parsedBranches,
+      },
+      submittedByResearcherId:
+        activeStaffMember?.id || 'staff_research_observatory',
+      submittedByResearcherName:
+        activeStaffMember?.name ||
+        ticket.assignedResearcherName ||
+        'باحث مرصد جذوري',
+      approvedByManagerId: isResearchManagerOrAdmin
+        ? activeStaffMember?.id || 'research_manager'
+        : undefined,
+      approvedByManagerName: isResearchManagerOrAdmin
+        ? activeStaffMember?.name || 'مدير البحوث'
+        : undefined,
+      sourceTicketId: ticket.id,
+      sourceFamilyName: ticket.familyName,
+    });
+
     recordKpiTicketCompletion(ticket, selectedCitations.length);
 
+    let nextOpenTicketIdB: string | undefined;
     setTickets((prev) => {
       const updated = prev.map((t) =>
         t.id === ticket.id
@@ -7877,9 +8119,7 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
             t.status !== 'merged_closed'
         )
         .sort((a, b) => priorityRankScore(a) - priorityRankScore(b))[0];
-      if (nextOpen) {
-        setTimeout(() => setSelectedTicketId(nextOpen.id), 150);
-      }
+      nextOpenTicketIdB = nextOpen?.id;
       return updated;
     });
 
@@ -7895,9 +8135,186 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
       addedLocations: parsedLocations,
     });
 
+    setSovereignCompletionBanner({
+      familyName: ticket.familyName,
+      addedLinksCount: Math.max(1, selectedCitations.length),
+      nextTicketId: nextOpenTicketIdB,
+    });
     showToast(
-      `✨ تم إثراء سجل (${ticket.familyName}) في شجرة آدم بالمصادر والفروع الإضافية، وتحديث عداد الإنتاجية، والانتقال للتذكرة التالية!`
+      `تم حفظ إثراء المراجع والفروع لعائلة (${ticket.familyName}) وإحالتها إلى غرفة التصديق السيادي بنجاح ✓`
     );
+  };
+
+  // Specialist Researcher Action: Prepare link & sources and escalate for Research Manager review
+  const handleResearcherSubmitForManagerReview = async (
+    ticket: ResearcherStudioTicket
+  ) => {
+    const liveNodes = getLivePreviewNodesForTicket(ticket);
+    const includedIdx = getTicketIncludedIndices(ticket);
+    const evList = ticket.corroboratingEvidence || [];
+    const selectedCitations =
+      evList.length > 0
+        ? evList
+            .filter((_, idx) => includedIdx.includes(idx))
+            .map((ev) => formatAlphaEvidenceCitation(ev))
+        : ticket.copilotSources.map((s) => s.bookCitation);
+
+    const docId = ticket.firestoreDocId || ticket.id;
+    const summaryText = `تجهيز باحث مختص (${activeStaffMember?.name || 'باحث'}): السلسلة المقترحة (${liveNodes
+      .map((n) => n.name)
+      .join(' ← ')}) مع (${selectedCitations.length}) مصادر موثقة — جاهز لاعتماد مدير البحوث.`;
+
+    try {
+      await updateResearchTicketFullInFirebase(docId, {
+        status: 'IN_REVIEW',
+        lifecycleStage: 'IN_REVIEW',
+        researchFindings: summaryText,
+        verifiedSources: selectedCitations.join(' | '),
+      });
+    } catch {
+      // keep local state synchronized
+    }
+
+    setTickets((prev) =>
+      prev.map((t) =>
+        t.id === ticket.id
+          ? {
+              ...t,
+              lifecycleStage: 'IN_REVIEW',
+              extractedNodes: liveNodes,
+            }
+          : t
+      )
+    );
+    showToast(
+      `تم رفع تجهيز الربط والمصادر لتذكرة عائلة (${ticket.familyName}) إلى مدير البحوث للمراجعة والاعتماد النهائي ✓`
+    );
+  };
+
+  // Research Manager 1-Click Researcher Assignment Handler
+  const assignableResearchers = useMemo(() => {
+    const merged = new Map<string, TeamMemberRecord>();
+    for (const m of staffList || []) {
+      if (m.status !== 'موقوف') merged.set(m.id, m);
+    }
+    for (const m of researchManagersList || []) {
+      if (m.status !== 'موقوف' && !merged.has(m.id)) merged.set(m.id, m);
+    }
+    return Array.from(merged.values()).filter(
+      (m) =>
+        m.role === 'باحث مختص' ||
+        m.role === 'مدير البحوث' ||
+        m.role === 'مدير عام' ||
+        m.role === 'المايسترو'
+    );
+  }, [staffList, researchManagersList]);
+
+  const handleQuickAssignTicketToResearcher = async (
+    ticket: ResearcherStudioTicket,
+    targetStaffId: string
+  ) => {
+    const targetMember = assignableResearchers.find(
+      (m) => m.id === targetStaffId
+    );
+    if (!targetMember) return;
+    setAssigningTicketId(ticket.id);
+    try {
+      const docId = ticket.firestoreDocId || ticket.id;
+      await updateResearchTicketFullInFirebase(docId, {
+        assignedResearcherId: targetMember.id,
+        assignedResearcherName: targetMember.name,
+        status: 'IN_REVIEW',
+        lifecycleStage: 'IN_REVIEW',
+      }).catch(() => {});
+
+      setTickets((prev) =>
+        prev.map((t) =>
+          t.id === ticket.id
+            ? {
+                ...t,
+                assignedResearcherId: targetMember.id,
+                assignedResearcherName: targetMember.name,
+                lifecycleStage:
+                  t.lifecycleStage === 'OPEN' ? 'IN_REVIEW' : t.lifecycleStage,
+              }
+            : t
+        )
+      );
+      showToast(
+        `تم إسناد تذكرة عائلة (${ticket.familyName}) إلى ${targetMember.name} بنجاح ✓`
+      );
+    } finally {
+      setAssigningTicketId(null);
+    }
+  };
+
+  // 1-Click Quote & Send Source directly into Customer's Kashafi
+  const handleQuickQuoteSourceToKashafi = async (
+    ticket: ResearcherStudioTicket,
+    source: CorroboratingAlphaEvidence,
+    excerptText: string
+  ) => {
+    const pageRef = [
+      source.volume ? `ج ${source.volume}` : '',
+      source.page ? `ص ${source.page}` : '',
+    ]
+      .filter(Boolean)
+      .join('، ');
+    const titleText = `إضاءة مرجعية لعائلة ${ticket.familyName} من كتاب ${source.source_book}`;
+    const summaryText = `ذكر موثق لعائلة ${ticket.familyName} وسلسلة نسبها في «${source.source_book}»${
+      pageRef ? ` (${pageRef})` : ''
+    }.`;
+
+    const hasRealCustomer =
+      Boolean(ticket.userId) && ticket.userId !== 'system_proactive_miner';
+
+    if (!hasRealCustomer) {
+      setKashafiPublisherPrefill({
+        targetFamilyName: ticket.familyName,
+        title: titleText,
+        summary: summaryText,
+        sourceCitation: source.source_book,
+        pageReference: pageRef,
+        excerptQuote: excerptText,
+        relatedTicketId: ticket.id,
+      });
+      setSourceInspectorState((prev) => ({ ...prev, isOpen: false }));
+      setActiveSubTab('kashafi_orders');
+      showToast(
+        'تم تجهيز الاقتباس في محرر إثراء كشّافي — اختر العميل المستهدف ثم انشر البطاقة.'
+      );
+      return;
+    }
+
+    setIsSendingKashafiQuote(true);
+    try {
+      await createKashafiItem({
+        targetUserId: ticket.userId as string,
+        targetUserEmail: ticket.clientEmail,
+        targetFamilyName: ticket.familyName,
+        type: 'lineage_discovery',
+        title: titleText,
+        summary: summaryText,
+        details: excerptText,
+        sourceCitation: source.source_book,
+        pageReference: pageRef || undefined,
+        excerptQuote: excerptText,
+        discoveryCategory: 'sources',
+        relatedTicketId: ticket.id,
+        authorName: activeStaffMember?.name || 'هيئة بحوث جذوري',
+        authorRole: activeStaffMember?.role || 'مدير البحوث',
+        approvalStatus: 'approved',
+        approvedByName: activeStaffMember?.name || 'مدير البحوث',
+        approvedAt: new Date().toISOString(),
+      });
+      showToast(
+        `✦ تم اقتباس المصدر وإرساله مباشرة إلى كشّافي العميل (${ticket.clientName || ticket.familyName}) بنجاح ✓`
+      );
+    } catch {
+      showToast('تعذر إرسال الاقتباس إلى كشّافي حالياً، يرجى إعادة المحاولة.');
+    } finally {
+      setIsSendingKashafiQuote(false);
+    }
   };
 
   // Direct Correspondence & Lifecycle Stage Actions from Research Manager / Researcher
@@ -8104,46 +8521,6 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
     setClarificationMessage('');
     showToast(
       `💬 تم تحويل التذكرة إلى «بانتظار استكمال العميل» وحفظ الاستفسار في خيط مراسلات العميل (${ticket.clientName}) ✓`
-    );
-  };
-
-  // Action D: تصعيد التذكرة إلى جسر آدم برايم (Adam Prime)
-  const handleActionDEscalateToAdamPrime = (ticket: ResearcherStudioTicket) => {
-    const newBundle: AdamPrimeCompletedBundle = {
-      taskId: `AP-${ticket.id.replace('#', '')}`,
-      title: `حزمة تحقيق معمق في آدم برايم: ${ticket.familyName} (${ticket.locationLabel})`,
-      familyName: ticket.familyName,
-      subRootName: ticket.subRootName,
-      motherTribeName: ticket.motherTribeName,
-      locationLabel: ticket.locationLabel,
-      targetAdamChain: ticket.suggestedAdamTarget.entryNodeName,
-      verifiedCitation:
-        ticket.copilotSources[0]?.bookCitation ||
-        'مشاريع ألفا للمخطوطات العربية',
-      nodes: ticket.extractedNodes,
-      imported: false,
-    };
-
-    if (ticket.firestoreDocId) {
-      updateResearchTicketFullInFirebase(ticket.firestoreDocId, {
-        status: 'exported_adam_prime',
-      }).catch(() => {});
-    }
-    setAdamPrimeBundles((prev) =>
-      prev.some((b) => b.taskId === newBundle.taskId)
-        ? prev
-        : [newBundle, ...prev]
-    );
-    setTickets((prev) =>
-      prev.map((t) =>
-        t.id === ticket.id ? { ...t, status: 'exported_adam_prime' } : t
-      )
-    );
-    setActiveSubTab('adam_prime_bridge');
-    showToast(
-      `🏛️ تم تصعيد التذكرة (${ticket.id}) بكامل رواياتها (${
-        ticket.corroboratingEvidence?.length || ticket.copilotSources.length
-      } مصادر) إلى جسر آدم برايم!`
     );
   };
 
@@ -11353,8 +11730,7 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
              "بوصلة الجذور" and "شجرة آدم للأجداد")
         =================================================================== */}
         {(activeSubTab === 'ticket_inbox' ||
-          activeSubTab === 'kashafi_orders' ||
-          activeSubTab === 'adam_prime_bridge') && (
+          activeSubTab === 'kashafi_orders') && (
           <div
             data-testid="research-observatory-identity-header"
             className="bg-gradient-to-l from-[#F5F1E8] via-[#F5F1E8] to-[#E8DED2]/80 text-[#1F1F1C] rounded-3xl p-5 border-2 border-[#D97757]/70 shadow-sm flex flex-wrap items-center justify-between gap-4 mb-6"
@@ -11372,12 +11748,17 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                   <span className="px-2.5 py-0.5 rounded-full bg-[#F5F1E8] border border-[#D97757]/60 text-[#D97757] text-[10px] font-extrabold tracking-wider">
                     كشّاف الأنساب
                   </span>
+                  {activeStaffMember?.role && (
+                    <span className="px-2.5 py-0.5 rounded-full bg-[#FAF7F2] border border-[#D8C7B2] text-[#1F1F1C] text-[10px] font-bold">
+                      {activeStaffMember.role}
+                    </span>
+                  )}
                 </div>
                 <h2 className="text-lg sm:text-xl font-extrabold font-display mt-1 text-[#1F1F1C]">
                   مرصد البحوث — غرفة عمليات الباحثين
                 </h2>
                 <p className="text-xs text-[#1F1F1C]/70 mt-0.5 font-medium">
-                  غرفة عمليات التذاكر البحثية وطلبات كشّافي المسندة وتوثيق المصادر وإثراء شجرة آدم للأجداد.
+                  منصة العمل الموحدة للباحثين ومدير البحوث: التحقيق المرجعي، إثراء كشّافي، وربط السلاسل التاريخية بشجرة آدم.
                 </p>
               </div>
             </div>
@@ -11404,7 +11785,7 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                   }`}
                 >
                   {
-                    tickets.filter(
+                    filteredInboxTickets.filter(
                       (t) =>
                         t.status !== 'CLOSED_AND_ENRICHED' &&
                         t.status !== 'merged_closed'
@@ -11430,7 +11811,7 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                       : 'text-[#D97757]'
                   }`}
                 />
-                <span>طلبات وبعثات كشّافي</span>
+                <span>طلبات وإثراء كشّافي</span>
                 {openKashafiOrdersCount > 0 && (
                   <span
                     className={`px-2 py-0.5 rounded-md text-[10px] font-mono font-extrabold ${
@@ -11440,29 +11821,6 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                     }`}
                   >
                     {openKashafiOrdersCount}
-                  </span>
-                )}
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setActiveSubTab('adam_prime_bridge')}
-                className={`px-4 py-2 rounded-xl text-xs font-extrabold transition-all flex items-center gap-2 cursor-pointer ${
-                  activeSubTab === 'adam_prime_bridge'
-                    ? 'bg-[#D97757] text-[#F5F1E8] shadow-2xs'
-                    : 'bg-[#F5F1E8] text-[#D97757] hover:bg-[#E8DED2] border border-[#D97757]/50'
-                }`}
-              >
-                <span>جسر آدم برايم</span>
-                {adamPrimeBundles.length > 0 && (
-                  <span
-                    className={`px-2 py-0.5 rounded-md text-[10px] font-mono font-extrabold ${
-                      activeSubTab === 'adam_prime_bridge'
-                        ? 'bg-[#F5F1E8]/25 text-[#F5F1E8]'
-                        : 'bg-[#F5F1E8] text-[#D97757] border border-[#D97757]/40'
-                    }`}
-                  >
-                    {adamPrimeBundles.length}
                   </span>
                 )}
               </button>
@@ -11809,6 +12167,25 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                                     {formatCleanTicketTitle(tkt.title)}
                                   </h4>
                                   <div className="flex flex-wrap items-center gap-1">
+                                    {(() => {
+                                      const planBadge =
+                                        resolveCustomerPlanBadgeForTicket(tkt);
+                                      if (!planBadge) return null;
+                                      return (
+                                        <span
+                                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-extrabold border ${
+                                            planBadge.isPremium
+                                              ? 'bg-[#FAF3EC] border-[#D97757] text-[#D97757]'
+                                              : 'bg-[#FAF7F2] border-[#D8C7B2] text-[#1F1F1C]/80'
+                                          }`}
+                                        >
+                                          <span>
+                                            {planBadge.isPremium ? '✦ ' : ''}
+                                            {planBadge.label}
+                                          </span>
+                                        </span>
+                                      );
+                                    })()}
                                     {(tier === 'ASSIGNED_RESEARCH' ||
                                       tkt.assignedResearcherName) && (
                                       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#F5F1E8] border border-[#D8C7B2] text-[#1F1F1C] text-[10px] font-extrabold">
@@ -11887,6 +12264,23 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                               <span>إظهار تذاكر البحوث</span>
                             </button>
                           )}
+                          {(() => {
+                            const headerPlan =
+                              resolveCustomerPlanBadgeForTicket(selectedTicket);
+                            if (!headerPlan) return null;
+                            return (
+                              <span
+                                className={`px-2.5 py-1 rounded-md text-xs font-extrabold border ${
+                                  headerPlan.isPremium
+                                    ? 'bg-[#FAF3EC] border-[#D97757] text-[#D97757]'
+                                    : 'bg-[#FAF7F2] border-[#D8C7B2] text-[#1F1F1C]'
+                                }`}
+                              >
+                                {headerPlan.isPremium ? '✦ ' : ''}
+                                {headerPlan.label}
+                              </span>
+                            );
+                          })()}
                           <span className="px-2.5 py-1 rounded-md bg-[#F5F1E8] border border-[#D8C7B2] text-[#1F1F1C] text-xs font-bold">
                             📍 الموطن: {selectedTicket.locationLabel}
                           </span>
@@ -11903,6 +12297,40 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                             </span>
                           )}
                         </div>
+
+                        {/* 1-Click Quick Researcher Assignment Dropdown (Research Manager / Admin) */}
+                        {isResearchManagerOrAdmin &&
+                          assignableResearchers.length > 0 && (
+                            <div className="flex items-center gap-2">
+                              <label className="text-[11px] font-bold text-[#1F1F1C]/70">
+                                إسناد سريع:
+                              </label>
+                              <select
+                                value={selectedTicket.assignedResearcherId || ''}
+                                disabled={
+                                  assigningTicketId === selectedTicket.id
+                                }
+                                onChange={(e) => {
+                                  if (e.target.value) {
+                                    handleQuickAssignTicketToResearcher(
+                                      selectedTicket,
+                                      e.target.value
+                                    );
+                                  }
+                                }}
+                                className="px-2.5 py-1.5 rounded-xl bg-[#FAF7F2] border border-[#D8C7B2] text-xs font-bold text-[#1F1F1C] focus:outline-none focus:border-[#D97757] cursor-pointer"
+                              >
+                                <option value="">
+                                  اختر باحثاً مختصاً للإسناد...
+                                </option>
+                                {assignableResearchers.map((staff) => (
+                                  <option key={staff.id} value={staff.id}>
+                                    {staff.name} ({staff.role})
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                          )}
                       </div>
 
                       <h3 className="text-base sm:text-lg font-extrabold font-display text-[#1F1F1C]">
@@ -11947,7 +12375,10 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                                         : 'px-2 py-0.5 rounded-md bg-[#F5F1E8] border border-[#D8C7B2] text-[#1F1F1C] font-bold'
                                     }
                                   >
-                                    {st.name} ({st.code})
+                                    {st.name}{' '}
+                                    <span className="text-[10px] text-[#1F1F1C]/65">
+                                      ({formatArcCodeWithArabicLabel(st.code)})
+                                    </span>
                                   </span>
                                 </React.Fragment>
                               ));
@@ -11957,6 +12388,34 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                     </div>
 
                     <div className="p-4 sm:p-6 space-y-5">
+                      {sovereignCompletionBanner && (
+                        <SovereignCompletionCard
+                          familyName={sovereignCompletionBanner.familyName}
+                          addedLinksCount={
+                            sovereignCompletionBanner.addedLinksCount
+                          }
+                          canOpenSovereignRoom={canOpenSovereignRoom}
+                          onNextTicket={() => {
+                            const nextId =
+                              sovereignCompletionBanner.nextTicketId ||
+                              filteredInboxTickets.find(
+                                (t) =>
+                                  t.id !== selectedTicket.id &&
+                                  t.status !== 'CLOSED_AND_ENRICHED' &&
+                                  t.status !== 'merged_closed'
+                              )?.id;
+                            setSovereignCompletionBanner(null);
+                            if (nextId) {
+                              setSelectedTicketId(nextId);
+                            }
+                          }}
+                          onOpenSovereignApproval={() => {
+                            setSovereignCompletionBanner(null);
+                            onOpenSovereignApproval?.();
+                          }}
+                          onDismiss={() => setSovereignCompletionBanner(null)}
+                        />
+                      )}
                       {/* ==========================================================
                           CUSTOMER CORRESPONDENCE, ATTACHMENTS & LIFECYCLE PANEL
                           (For Research Manager & Assigned Researchers)
@@ -12462,17 +12921,83 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                             )}
                           </div>
 
-                          {/* Researcher / Research Manager Reply Composer */}
-                          <div className="rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] p-3.5 space-y-2.5">
-                            <label className="block text-xs font-bold text-[#1F1F1C]">
-                              إرسال رد أو استفسار أرشيفي للعميل باسم (
-                              {activeStaffMember?.name ||
-                                selectedTicket.assignedResearcherName ||
-                                'مدير البحوث — مرصد جذوري'}
-                              ):
-                            </label>
+                          {/* Researcher / Research Manager Reply Composer + 4 Smart Scholarly Macros */}
+                          <div className="rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] p-3.5 space-y-3">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <label className="block text-xs font-bold text-[#1F1F1C]">
+                                إرسال رد أو استفسار أرشيفي للعميل باسم (
+                                {activeStaffMember?.name ||
+                                  selectedTicket.assignedResearcherName ||
+                                  'مدير البحوث — مرصد جذوري'}
+                                ):
+                              </label>
+                              <span className="text-[11px] text-[#1F1F1C]/65 font-semibold">
+                                قوالب ردود علمية سريعة:
+                              </span>
+                            </div>
+
+                            {/* 4 Smart Scholarly Macros */}
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {(
+                                [
+                                  {
+                                    id: 'verified_lineage_macro',
+                                    label: 'قالب ربط موثق',
+                                  },
+                                  {
+                                    id: 'partial_overlap_macro',
+                                    label: 'قالب تقاطع جزئي',
+                                  },
+                                  {
+                                    id: 'request_document_macro',
+                                    label: 'قالب طلب إيضاح/وثيقة',
+                                  },
+                                  {
+                                    id: 'insufficient_sources_macro',
+                                    label: 'قالب عدم كفاية المصادر',
+                                  },
+                                ] as Array<{
+                                  id: ScholarlyMacroId;
+                                  label: string;
+                                }>
+                              ).map((macro) => (
+                                <button
+                                  key={macro.id}
+                                  type="button"
+                                  onClick={() => {
+                                    const generated =
+                                      generateSmartScholarlyMacro(macro.id, {
+                                        familyName: selectedTicket.familyName,
+                                        branchName: selectedTicket.subRootName,
+                                        motherTribe:
+                                          selectedTicket.motherTribeName,
+                                        region: selectedTicket.locationLabel,
+                                        sourcesText: (
+                                          selectedTicket.corroboratingEvidence ||
+                                          []
+                                        )
+                                          .slice(0, 2)
+                                          .map((e) => e.source_book)
+                                          .filter(Boolean)
+                                          .join('، '),
+                                      });
+                                    const text =
+                                      generated.clientQuestionText ||
+                                      generated.scholarlyNotes;
+                                    setStaffReplyDraftByTicket((prev) => ({
+                                      ...prev,
+                                      [selectedTicket.id]: text,
+                                    }));
+                                  }}
+                                  className="px-2.5 py-1 rounded-lg bg-[#FAF7F2] hover:bg-[#E8DED2] border border-[#D8C7B2] text-[#1F1F1C] text-[11px] font-bold cursor-pointer transition-colors"
+                                >
+                                  ✦ {macro.label}
+                                </button>
+                              ))}
+                            </div>
+
                             <textarea
-                              rows={2}
+                              rows={3}
                               value={
                                 staffReplyDraftByTicket[selectedTicket.id] || ''
                               }
@@ -12482,8 +13007,8 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                                   [selectedTicket.id]: e.target.value,
                                 }))
                               }
-                              placeholder="اكتب ردك على استفسار العميل، أو اطلب منه تزويدك بصورة وثيقة/مشجرة من خزانته أو اسم جد وسيط..."
-                              className="w-full rounded-xl bg-[#F5F1E8] border border-[#D97757]/45 p-2.5 text-xs text-[#1F1F1C] focus:outline-none focus:border-[#D97757]"
+                              placeholder="اكتب ردك على استفسار العميل، أو اختر أحد القوالب العلمية الجاهزة أعلاه..."
+                              className="w-full rounded-xl bg-[#FAF7F2] border border-[#D97757]/45 p-2.5 text-xs text-[#1F1F1C] focus:outline-none focus:border-[#D97757]"
                             />
                             <div className="flex flex-wrap items-center justify-end gap-2">
                               <button
@@ -12503,7 +13028,7 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                                     'request_needs_info'
                                   )
                                 }
-                                className="px-3.5 py-2 rounded-xl bg-[#D97757] hover:bg-[#D97757]/90 text-[#F5F1E8] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                                className="px-3.5 py-2 rounded-xl bg-[#FAF7F2] hover:bg-[#E8DED2] border border-[#D97757] text-[#D97757] text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                               >
                                 {sendingStaffReplyTicketId ===
                                 selectedTicket.id ? (
@@ -12511,9 +13036,7 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                                 ) : (
                                   <MessageSquare className="w-3.5 h-3.5" />
                                 )}
-                                <span>
-                                  طلب استكمال بيانات/وثائق من العميل (NEEDS_INFO)
-                                </span>
+                                <span>طلب استكمال بيانات أو وثائق من العميل</span>
                               </button>
                               <button
                                 type="button"
@@ -12532,7 +13055,7 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                                     'reply_in_review'
                                   )
                                 }
-                                className="px-4 py-2 rounded-xl bg-[#D97757] hover:bg-[#C46546] text-[#F5F1E8] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                                className="px-4 py-2 rounded-xl bg-[#D97757] hover:bg-[#C46546] text-[#F5F1E8] text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                               >
                                 {sendingStaffReplyTicketId ===
                                 selectedTicket.id ? (
@@ -12540,7 +13063,7 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                                 ) : (
                                   <Send className="w-3.5 h-3.5" />
                                 )}
-                                <span>إرسال رد ومتابعة الفحص (IN_REVIEW)</span>
+                                <span>إرسال رد ومتابعة الفحص</span>
                               </button>
                             </div>
                           </div>
@@ -15472,123 +15995,111 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
         )}
 
         {/* ===================================================================
-            SUB-TAB 4B: طلبات وبعثات كشّافي المسندة لمدير البحوث
+            SUB-TAB: طلبات وإثراء كشّافي (المحرر الموحد + صندوق طلبات كشّافي)
         =================================================================== */}
         {activeSubTab === 'kashafi_orders' && (
-          <KashafiResearcherInbox
-            researcherId={activeStaffMember?.id || 'research_manager'}
-            researcherName={activeStaffMember?.name || 'مدير البحوث'}
-            onToast={showToast}
-          />
-        )}
+          <div className="space-y-6">
+            <KashafiDiscoveryPublisherPanel
+              activeStaffName={activeStaffMember?.name || 'مدير البحوث'}
+              activeStaffRole={activeStaffMember?.role || 'مدير البحوث'}
+              prefill={kashafiPublisherPrefill}
+              onPublished={(msg) => {
+                setKashafiPublisherPrefill(null);
+                showToast(msg);
+              }}
+            />
 
-        {/* ===================================================================
-            SUB-TAB 5: جسر آدم برايم
-        =================================================================== */}
-        {activeSubTab === 'adam_prime_bridge' && (
-          <div className="bg-[#F5F1E8] rounded-3xl border border-[#D8C7B2] p-6 shadow-xs space-y-6">
-            <div className="border-b border-[#D8C7B2] pb-4 flex flex-wrap items-center justify-between gap-4">
-              <div>
-                <h2 className="text-base font-bold font-display text-[#1F1F1C]">
-                  جسر آدم برايم
-                </h2>
-                <p className="text-xs text-[#1F1F1C]/70">
-                  تصدير واستيراد حزم التحقيق المعمق للبحوث المصعدة من مرصد البحوث
-                </p>
-              </div>
-            </div>
-
-            {adamPrimeBundles.length === 0 ? (
-              <div className="rounded-2xl border border-dashed border-[#D97757]/50 bg-[#F5F1E8] p-10 text-center space-y-2">
-                <Cpu className="w-8 h-8 text-[#D97757] mx-auto" />
-                <p className="text-sm font-bold text-[#1F1F1C]">
-                  لا توجد بحوث مصعدة حالياً في جسر آدم برايم
-                </p>
-                <p className="text-xs text-[#1F1F1C]/70">
-                  يمكنك تصعيد أي بحث من تبويب «التذاكر البحثية» عبر زر «🏛️ تصعيد البحث إلى آدم برايم» أو استيراد حزمة JSON أدناه.
-                </p>
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {adamPrimeBundles.map((bundle) => (
-                  <div
-                    key={bundle.taskId}
-                    className="p-5 rounded-2xl border border-[#D8C7B2] bg-[#F5F1E8] space-y-3"
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="px-2.5 py-0.5 rounded bg-[#D97757] text-[#F5F1E8] font-mono text-xs font-bold">
-                        {bundle.taskId}
-                      </span>
-                      <span className="text-xs font-bold text-[#1F1F1C]/70">
-                        {bundle.locationLabel}
-                      </span>
-                    </div>
-                    <h4 className="text-sm font-bold text-[#1F1F1C]">
-                      {bundle.title}
-                    </h4>
-                    <p className="text-xs text-[#1F1F1C]/70">
-                      السلسلة المقترحة: {bundle.familyName} ⬅️{' '}
-                      {bundle.subRootName} ⬅️ {bundle.targetAdamChain}
-                    </p>
-                    <p className="text-[11px] text-[#D97757]">
-                      المصدر المرجعي: {bundle.verifiedCitation}
-                    </p>
-                  </div>
-                ))}
-              </div>
-            )}
-
-            {/* JSON IMPORT BOX */}
-            <div className="pt-4 border-t border-[#D8C7B2] space-y-3">
-              <label className="block text-xs font-bold text-[#1F1F1C]">
-                استيراد حزمة JSON مكتملة من محرك آدم برايم:
-              </label>
-              <textarea
-                rows={3}
-                value={customJsonInput}
-                onChange={(e) => setCustomJsonInput(e.target.value)}
-                placeholder='{"familyName": "بيت جنديل", "subRootName": "البلاسم", "motherTribeName": "بني لام"}'
-                className="w-full p-3 rounded-xl border border-[#D8C7B2] bg-[#F5F1E8] text-xs font-mono"
-              />
-              <button
-                type="button"
-                onClick={() => {
-                  try {
-                    const parsed = JSON.parse(customJsonInput);
-                    if (!parsed.familyName) return;
-                    const newBundle: AdamPrimeCompletedBundle = {
-                      taskId: `AP-JSON-${Date.now().toString().slice(-4)}`,
-                      title: `حزمة مستوردة: ${parsed.familyName}`,
-                      familyName: parsed.familyName,
-                      subRootName: parsed.subRootName || 'البلاسم',
-                      motherTribeName: parsed.motherTribeName || 'بني لام',
-                      locationLabel: parsed.locationLabel || 'العراق',
-                      targetAdamChain:
-                        parsed.targetAdamChain ||
-                        'بني لام ⬅️ طيء ⬅️ كهلان ⬅️ سبأ ⬅️ قحطان ⬅️ آدم',
-                      verifiedCitation:
-                        parsed.verifiedCitation || 'حزمة آدم برايم المصدقة',
-                      nodes: [],
-                      imported: true,
-                    };
-                    setAdamPrimeBundles((prev) => [newBundle, ...prev]);
-                    setCustomJsonInput('');
-                    showToast(
-                      `تم استيراد حزمة (${parsed.familyName}) في جسر آدم برايم بنجاح ✓`
-                    );
-                  } catch {
-                    showToast('يرجى التأكد من صحة صيغة JSON المدخلة.');
-                  }
-                }}
-                className="px-4 py-2 rounded-xl bg-[#D97757] hover:bg-[#D97757]/90 text-[#F5F1E8] text-xs font-bold cursor-pointer"
-              >
-                <UploadCloud className="w-4 h-4 inline ml-1.5" />
-                استيراد الحزمة إلى الجسر
-              </button>
-            </div>
+            <KashafiResearcherInbox
+              researcherId={activeStaffMember?.id || 'research_manager'}
+              researcherName={activeStaffMember?.name || 'مدير البحوث'}
+              onToast={showToast}
+            />
           </div>
         )}
       </div>
+
+      {/* IN-PAGE HYBRID AWS S3 SOURCE READER & AUTO-HIGHLIGHTER DRAWER */}
+      <ResearchSourceInspectorDrawer
+        isOpen={sourceInspectorState.isOpen}
+        onClose={() =>
+          setSourceInspectorState((prev) => ({ ...prev, isOpen: false }))
+        }
+        source={sourceInspectorState.source}
+        sourceIndex={sourceInspectorState.sourceIndex}
+        ticketContext={{
+          ticketId: sourceInspectorState.ticket?.id || '',
+          familyName: sourceInspectorState.ticket?.familyName || '',
+          branchName: sourceInspectorState.ticket?.subRootName,
+          motherTribe: sourceInspectorState.ticket?.motherTribeName,
+          locationLabel: sourceInspectorState.ticket?.locationLabel,
+          clientName: sourceInspectorState.ticket?.clientName,
+          userId: sourceInspectorState.ticket?.userId,
+        }}
+        sourceLinksMap={masterSourceLinksMap}
+        onSourceLinkSaved={(rec) => {
+          setMasterSourceLinksMap((prev) => ({
+            ...prev,
+            [rec.normalizedTitleKey]: rec,
+          }));
+        }}
+        isManager={isResearchManagerOrAdmin}
+        activeStaffName={activeStaffMember?.name || 'مدير البحوث'}
+        isPrimarySource={
+          Boolean(sourceInspectorState.ticket) &&
+          (primarySourceIndexByTicket[sourceInspectorState.ticket!.id] ?? 0) ===
+            sourceInspectorState.sourceIndex
+        }
+        onApproveAsPrimary={() => {
+          if (sourceInspectorState.ticket && sourceInspectorState.source) {
+            handleSetPrimaryNarrativeForTicket(
+              sourceInspectorState.ticket,
+              sourceInspectorState.sourceIndex,
+              sourceInspectorState.source
+            );
+          }
+        }}
+        onQuoteToKashafi={async ({ source, excerptText }) => {
+          if (sourceInspectorState.ticket) {
+            await handleQuickQuoteSourceToKashafi(
+              sourceInspectorState.ticket,
+              source,
+              excerptText
+            );
+          }
+        }}
+        isSendingToKashafi={isSendingKashafiQuote}
+      />
+
+      {/* IN-PAGE EMBEDDED ADAM TREE RADAR & VISUAL DIFF DRAWER */}
+      <EmbeddedAdamTreeDiffDrawer
+        isOpen={adamDiffDrawerState.isOpen}
+        onClose={() =>
+          setAdamDiffDrawerState((prev) => ({ ...prev, isOpen: false }))
+        }
+        queriedName={adamDiffDrawerState.queriedName}
+        allAdamNodes={adamGraphNodes}
+        initialMatchedNode={adamDiffDrawerState.matchedNode}
+        proposedChainNames={
+          adamDiffDrawerState.ticket
+            ? getLivePreviewNodesForTicket(adamDiffDrawerState.ticket).map(
+                (n) => n.name
+              )
+            : []
+        }
+        ticketFamilyName={adamDiffDrawerState.ticket?.familyName || ''}
+        ticketLocationLabel={adamDiffDrawerState.ticket?.locationLabel}
+        onSelectJunctionNode={(node, chainPreview) => {
+          if (!adamDiffDrawerState.ticket) return;
+          const tId = adamDiffDrawerState.ticket.id;
+          setAppliedAdamBridgeByTicket((prev) => ({
+            ...prev,
+            [tId]: chainPreview,
+          }));
+          showToast(
+            `✓ تم اعتماد العقدة «${node.name}» كنقطة التقاء في شجرة آدم للتذكرة`
+          );
+        }}
+      />
     </div>
   );
 };

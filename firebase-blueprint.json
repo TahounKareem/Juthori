@@ -1446,6 +1446,21 @@
         "updatedAt": { "type": "string", "maxLength": 60 }
       },
       "required": ["id", "actionType", "status", "summaryAr", "targetNodeName", "historicalFirewallVerified", "submittedByResearcherName", "createdAt", "updatedAt"]
+    },
+    "MasterSourceLink": {
+      "title": "MasterSourceLink",
+      "description": "One-time AWS S3 reference book URL binding used by the Hybrid Source Reader in ResearcherStudio.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "bookTitle": { "type": "string", "maxLength": 260 },
+        "normalizedTitleKey": { "type": "string", "maxLength": 260 },
+        "s3Url": { "type": "string", "maxLength": 1000 },
+        "notes": { "type": "string", "maxLength": 300 },
+        "updatedByName": { "type": "string", "maxLength": 140 },
+        "updatedAt": { "type": "string", "maxLength": 60 }
+      },
+      "required": ["id", "bookTitle", "normalizedTitleKey", "s3Url", "updatedByName", "updatedAt"]
     }
   },
   "firestore": {
@@ -1556,6 +1571,10 @@
     "/adam_tree_staging_proposals/{proposalId}": {
       "schema": { "$ref": "entities/AdamTreeStagingProposal" },
       "description": "Adam Tree Sandbox staging proposals (strictly historical nodes) queued for Maestro sovereign approval."
+    },
+    "/master_source_links/{linkId}": {
+      "schema": { "$ref": "entities/MasterSourceLink" },
+      "description": "One-time AWS S3 book document URL bindings for the Hybrid Source Reader."
     }
   }
 }

@@ -846,6 +846,25 @@ service cloud.firestore {
         && (!('maestroRejectionNote' in data) || (data.maestroRejectionNote is string && data.maestroRejectionNote.size() <= 600));
     }
 
+    function isValidMasterSourceLink(data) {
+      return data.keys().hasAll([
+          'id', 'bookTitle', 'normalizedTitleKey', 's3Url',
+          'updatedByName', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'bookTitle', 'normalizedTitleKey', 's3Url',
+          'notes', 'updatedByName', 'updatedAt'
+        ])
+        && data.id is string && data.id.size() > 0 && data.id.size() <= 128
+        && data.bookTitle is string && data.bookTitle.size() > 0 && data.bookTitle.size() <= 260
+        && data.normalizedTitleKey is string && data.normalizedTitleKey.size() > 0 && data.normalizedTitleKey.size() <= 260
+        && data.s3Url is string && data.s3Url.size() >= 10 && data.s3Url.size() <= 1000
+        && data.s3Url.matches('^https?://.*')
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 300))
+        && data.updatedByName is string && data.updatedByName.size() > 0 && data.updatedByName.size() <= 140
+        && data.updatedAt is string && data.updatedAt.size() <= 60;
+    }
+
     // =========================================================================
     // MATCH 1: CUSTOMERS (/users/{userId}) & PRIVATE SUBCOLLECTIONS
     // =========================================================================
@@ -1686,6 +1705,16 @@ service cloud.firestore {
         && isSovereignMaestroOrGeneralManager()
         && isValidAdamStagingProposal(incoming());
       allow delete: if isValidId(proposalId) && isSovereignMaestroOrGeneralManager();
+    }
+
+    // Master Source Links — One-Time AWS S3 Book URL Catalog for Hybrid Source Reader
+    match /master_source_links/{linkId} {
+      allow get, list: if isStaffOrAdmin();
+      allow create, update: if isValidId(linkId)
+        && isStaffOrAdmin()
+        && isValidMasterSourceLink(incoming())
+        && incoming().id == linkId;
+      allow delete: if isValidId(linkId) && isSovereignMaestroOrGeneralManager();
     }
 
     match /test/{docId} {

@@ -184,6 +184,14 @@ export interface CorroboratingAlphaEvidence {
   data_lake_badge?: string | null;
   locality_match_status?: LocalityMatchStatus;
   locality_status_badge?: string | null;
+  url?: string;
+  source_url?: string;
+  file_url?: string;
+  s3_url?: string;
+  download_url?: string;
+  pdf_url?: string;
+  book_url?: string;
+  raw_text?: string;
 }
 
 export interface SuggestedAdamBridgeForResearcher {
