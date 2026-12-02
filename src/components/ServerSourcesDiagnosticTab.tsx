@@ -298,6 +298,22 @@ export const ServerSourcesDiagnosticTab: React.FC<
               'حفظ وتثبيت معايرة فارق الترقيم (غلاف/مقدمة) لكل طبعة ومجلد (resource_id + dig_id)',
           },
           {
+            id: 'sources_editions_candidates',
+            method: 'GET',
+            proxyPath: '/api/v1/juthori/sources-registry/editions-and-candidates',
+            upstreamUrl: `${base}/api/v1/juthori/sources-registry/editions-and-candidates`,
+            purposeAr:
+              'البحث اللحظي الحر في 22,960 مصدراً مرقمناً لاكتشاف الطبعات المتقاربة والبديلة',
+          },
+          {
+            id: 'sources_rebind_citation',
+            method: 'POST',
+            proxyPath: '/api/v1/juthori/sources-registry/rebind-citation',
+            upstreamUrl: `${base}/api/v1/juthori/sources-registry/rebind-citation`,
+            purposeAr:
+              'تصحيح التوثيق لحظياً (إحالة مفردة أو افتراضي للكتاب) وحفظه على السيرفر وفي Neo4j',
+          },
+          {
             id: 'sources_catalog_stats',
             method: 'GET',
             proxyPath: '/api/v1/juthori/sources-registry/catalog-stats',

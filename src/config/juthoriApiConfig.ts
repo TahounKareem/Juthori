@@ -69,6 +69,8 @@ export const JUTHORI_RESOLVE_PDF_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juth
 export const JUTHORI_CATALOG_STATS_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/sources-registry/catalog-stats`;
 export const JUTHORI_PAGE_IMAGE_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/sources-registry/page-image`;
 export const JUTHORI_SAVE_OFFSET_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/sources-registry/save-offset`;
+export const JUTHORI_EDITIONS_CANDIDATES_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/sources-registry/editions-and-candidates`;
+export const JUTHORI_REBIND_CITATION_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/sources-registry/rebind-citation`;
 
 export interface SafeJsonResult<T = unknown> {
   ok: boolean;

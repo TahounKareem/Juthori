@@ -4,7 +4,9 @@ import { isRuntimeStaffSession } from './firestoreService';
 import { CorroboratingAlphaEvidence } from '../types/juthori';
 import {
   JUTHORI_CATALOG_STATS_URL,
+  JUTHORI_EDITIONS_CANDIDATES_URL,
   JUTHORI_PAGE_IMAGE_URL,
+  JUTHORI_REBIND_CITATION_URL,
   JUTHORI_RESOLVE_PDF_URL,
   JUTHORI_SAVE_OFFSET_URL,
   fetchJuthoriWithTimeout,
@@ -842,6 +844,8 @@ export interface ResolvePdfRequest {
   page?: string | number | null;
   dig_id?: string | number | null;
   project_title?: string | null;
+  record_key?: string | null;
+  explicit_preview?: boolean;
 }
 
 export interface NormalizedAvailableVolume {
@@ -858,6 +862,21 @@ export interface NormalizedAvailableEdition {
   author?: string | null;
   label: string;
   volumes_count: number;
+  is_exact_same_title: boolean;
+  sample_file_name?: string | null;
+  total_pages_first_vol?: number | null;
+  short_id: string;
+}
+
+export interface AppliedCitationOverride {
+  scope?: 'single_citation' | 'book_default' | string;
+  target_resource_id?: string | number | null;
+  target_book_title?: string | null;
+  target_dig_id?: string | number | null;
+  target_volume?: string | number | null;
+  target_page?: number | string | null;
+  note?: string | null;
+  updated_at?: string | null;
 }
 
 export interface PageHighlightBox {
@@ -886,6 +905,7 @@ export interface ResolvePdfResponse {
   download_url?: string | null;
   available_volumes: NormalizedAvailableVolume[];
   available_editions: NormalizedAvailableEdition[];
+  applied_override?: AppliedCitationOverride | null;
   error?: string | null;
   raw?: unknown;
 }
@@ -897,6 +917,27 @@ export interface ServerSourcesCatalogStats {
   total_pdf_volumes: number;
   error?: string | null;
   raw?: unknown;
+}
+
+/**
+ * Builds a deterministic, unique citation `record_key` shared across `resolve-pdf`
+ * and `rebind-citation` (`${nodeId || entryName}::${origBookTitle}::${origVol}::${origPage}`).
+ */
+export function buildSourceCitationRecordKey(params: {
+  nodeId?: string | number | null;
+  entryName?: string | null;
+  bookTitle?: string | null;
+  volume?: string | number | null;
+  page?: string | number | null;
+}): string {
+  const anchor =
+    String(params.nodeId ?? '').trim() ||
+    String(params.entryName ?? '').trim() ||
+    'record';
+  const book = String(params.bookTitle ?? '').trim() || 'unknown_book';
+  const vol = String(params.volume ?? '').trim() || '0';
+  const page = String(params.page ?? '').trim() || '0';
+  return `${anchor}::${book}::${vol}::${page}`;
 }
 
 function normalizeAvailableVolumes(raw: unknown): NormalizedAvailableVolume[] {
@@ -967,12 +1008,13 @@ function normalizeAvailableEditions(raw: unknown): NormalizedAvailableEdition[] 
     if (rawId === undefined || rawId === null || String(rawId).trim() === '') {
       continue;
     }
+    const idStr = String(rawId).trim();
     const title =
       typeof obj.title === 'string' && obj.title.trim()
         ? obj.title.trim()
         : typeof obj.clean_book_title === 'string' && obj.clean_book_title.trim()
         ? obj.clean_book_title.trim()
-        : `طبعة #${String(rawId)}`;
+        : `طبعة #${idStr}`;
     const author =
       typeof obj.author === 'string' && obj.author.trim()
         ? obj.author.trim()
@@ -985,21 +1027,70 @@ function normalizeAvailableEditions(raw: unknown): NormalizedAvailableEdition[] 
       typeof obj.volumes_count === 'number' && obj.volumes_count >= 0
         ? obj.volumes_count
         : 0;
+    const isExactSameTitle = Boolean(obj.is_exact_same_title);
+    const sampleFileName =
+      typeof obj.sample_file_name === 'string' && obj.sample_file_name.trim()
+        ? obj.sample_file_name.trim()
+        : null;
+    const totalPagesFirstVol =
+      typeof obj.total_pages_first_vol === 'number' &&
+      obj.total_pages_first_vol > 0
+        ? obj.total_pages_first_vol
+        : null;
+    const shortId =
+      typeof obj.short_id === 'string' && obj.short_id.trim()
+        ? obj.short_id.trim()
+        : idStr.length > 8
+        ? idStr.slice(-6)
+        : idStr;
     out.push({
       resource_id: rawId as string | number,
       title,
       author,
       label,
       volumes_count: volumesCount,
+      is_exact_same_title: isExactSameTitle,
+      sample_file_name: sampleFileName,
+      total_pages_first_vol: totalPagesFirstVol,
+      short_id: shortId,
     });
   }
   return out;
 }
 
+function normalizeAppliedOverride(raw: unknown): AppliedCitationOverride | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  if (
+    !obj.scope &&
+    obj.target_resource_id === undefined &&
+    obj.target_book_title === undefined &&
+    obj.target_volume === undefined &&
+    obj.target_page === undefined
+  ) {
+    return null;
+  }
+  return {
+    scope: typeof obj.scope === 'string' ? obj.scope : undefined,
+    target_resource_id:
+      (obj.target_resource_id as string | number | null) ?? null,
+    target_book_title:
+      typeof obj.target_book_title === 'string' && obj.target_book_title.trim()
+        ? obj.target_book_title.trim()
+        : null,
+    target_dig_id: (obj.target_dig_id as string | number | null) ?? null,
+    target_volume: (obj.target_volume as string | number | null) ?? null,
+    target_page: (obj.target_page as number | string | null) ?? null,
+    note: typeof obj.note === 'string' && obj.note.trim() ? obj.note.trim() : null,
+    updated_at:
+      typeof obj.updated_at === 'string' ? obj.updated_at : null,
+  };
+}
+
 /**
  * Calls `POST https://2-28-111-169.sslip.io/api/v1/juthori/sources-registry/resolve-pdf`
  * to retrieve edition-aware metadata (`resource_id`, `dig_id`, `saved_offset`,
- * `available_volumes`, `available_editions`, `total_pages`) for the Manuscript Lens.
+ * `available_volumes`, `available_editions`, `applied_override`, `total_pages`) for the Manuscript Lens.
  */
 export async function resolveSourcePdfFromServer(
   req: ResolvePdfRequest,
@@ -1040,6 +1131,12 @@ export async function resolveSourcePdfFromServer(
   if (req.project_title && req.project_title.trim()) {
     payload.project_title = req.project_title.trim();
   }
+  if (req.record_key && req.record_key.trim()) {
+    payload.record_key = req.record_key.trim();
+  }
+  if (req.explicit_preview) {
+    payload.explicit_preview = true;
+  }
 
   try {
     const resp = await fetchJuthoriWithTimeout(JUTHORI_RESOLVE_PDF_URL, {
@@ -1061,6 +1158,7 @@ export async function resolveSourcePdfFromServer(
         saved_offset: 0,
         available_volumes: [],
         available_editions: [],
+        applied_override: null,
         error:
           parsedResp.error ||
           `تعذر الاستجابة من خادم الأرشيف (HTTP ${resp.status})`,
@@ -1150,6 +1248,7 @@ export async function resolveSourcePdfFromServer(
           : inlineBase,
       available_volumes: normalizeAvailableVolumes(data.available_volumes),
       available_editions: normalizeAvailableEditions(data.available_editions),
+      applied_override: normalizeAppliedOverride(data.applied_override),
       error: typeof data.error === 'string' ? data.error : null,
       raw: data,
     };
@@ -1163,10 +1262,212 @@ export async function resolveSourcePdfFromServer(
       saved_offset: 0,
       available_volumes: [],
       available_editions: [],
+      applied_override: null,
       error:
         err instanceof Error
           ? err.message
           : 'تعذر الاتصال بخادم الأرشيف الرقمي',
+    };
+  }
+}
+
+/**
+ * Searches across the 22,960 digitized sources in the German backend catalog
+ * (`GET /api/v1/juthori/sources-registry/editions-and-candidates`) so the researcher
+ * can locate any alternative edition or replacement book on the fly.
+ */
+export async function searchEditionCandidatesFromServer(
+  params: {
+    q: string;
+    current_resource_id?: string | number | null;
+    limit?: number;
+  },
+  signal?: AbortSignal
+): Promise<{
+  ok: boolean;
+  editions: NormalizedAvailableEdition[];
+  error?: string | null;
+}> {
+  const qs = new URLSearchParams();
+  qs.set('q', params.q.trim());
+  if (
+    params.current_resource_id !== undefined &&
+    params.current_resource_id !== null &&
+    String(params.current_resource_id).trim() !== ''
+  ) {
+    qs.set('current_resource_id', String(params.current_resource_id));
+  }
+  qs.set('limit', String(params.limit ?? 20));
+
+  try {
+    const resp = await fetchJuthoriWithTimeout(
+      `${JUTHORI_EDITIONS_CANDIDATES_URL}?${qs.toString()}`,
+      {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+        externalSignal: signal,
+        timeoutMs: 12000,
+      }
+    );
+    const parsed = await safeParseJsonResponse<
+      Record<string, unknown> | unknown[]
+    >(resp);
+    if (!parsed.ok || !parsed.data) {
+      return {
+        ok: false,
+        editions: [],
+        error: parsed.error || `تعذر البحث في الكتالوج (HTTP ${resp.status})`,
+      };
+    }
+
+    const rawList = Array.isArray(parsed.data)
+      ? parsed.data
+      : parsed.data.editions ??
+        parsed.data.candidates ??
+        parsed.data.results ??
+        parsed.data.items ??
+        [];
+
+    return {
+      ok: true,
+      editions: normalizeAvailableEditions(rawList),
+      error: null,
+    };
+  } catch (err) {
+    if ((err as Error)?.name === 'AbortError') {
+      throw err;
+    }
+    return {
+      ok: false,
+      editions: [],
+      error:
+        err instanceof Error
+          ? err.message
+          : 'تعذر الاتصال بمحرك البحث عن الطبعات.',
+    };
+  }
+}
+
+export interface RebindCitationRequest {
+  scope: 'single_citation' | 'book_default';
+  target_resource_id: string | number;
+  target_book_title: string;
+  target_dig_id?: string | number | null;
+  target_volume?: string | number | null;
+  target_page?: number | string | null;
+  record_key?: string | null;
+  node_id?: string | number | null;
+  orig_resource_id?: string | number | null;
+  orig_book_title?: string | null;
+  note?: string | null;
+}
+
+/**
+ * Persists a live citation correction (`single_citation`) or book-wide default edition
+ * (`book_default`) on the German backend & Neo4j via `POST /api/v1/juthori/sources-registry/rebind-citation`.
+ */
+export async function rebindSourceCitationOnServer(
+  req: RebindCitationRequest
+): Promise<{
+  ok: boolean;
+  applied_override?: AppliedCitationOverride | null;
+  error?: string | null;
+  raw?: unknown;
+}> {
+  const payload: Record<string, unknown> = {
+    scope: req.scope,
+    target_resource_id: req.target_resource_id,
+    target_book_title: req.target_book_title.trim(),
+  };
+
+  if (
+    req.target_dig_id !== undefined &&
+    req.target_dig_id !== null &&
+    String(req.target_dig_id).trim() !== ''
+  ) {
+    payload.target_dig_id = req.target_dig_id;
+  }
+  const cleanVol = extractNumericVolume(req.target_volume);
+  if (cleanVol) {
+    payload.target_volume = cleanVol;
+  } else if (
+    req.target_volume !== undefined &&
+    req.target_volume !== null &&
+    String(req.target_volume).trim() !== ''
+  ) {
+    payload.target_volume = String(req.target_volume).trim();
+  }
+  const cleanPage = extractNumericPage(req.target_page);
+  if (cleanPage) {
+    payload.target_page = cleanPage;
+  }
+  if (req.record_key && req.record_key.trim()) {
+    payload.record_key = req.record_key.trim();
+  }
+  if (
+    req.node_id !== undefined &&
+    req.node_id !== null &&
+    String(req.node_id).trim() !== ''
+  ) {
+    payload.node_id = req.node_id;
+  }
+  if (
+    req.orig_resource_id !== undefined &&
+    req.orig_resource_id !== null &&
+    String(req.orig_resource_id).trim() !== ''
+  ) {
+    payload.orig_resource_id = req.orig_resource_id;
+  }
+  if (req.orig_book_title && req.orig_book_title.trim()) {
+    payload.orig_book_title = req.orig_book_title.trim();
+  }
+  if (req.note && req.note.trim()) {
+    payload.note = req.note.trim();
+  }
+
+  try {
+    const resp = await fetchJuthoriWithTimeout(JUTHORI_REBIND_CITATION_URL, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify(payload),
+      timeoutMs: 15000,
+    });
+    const parsed = await safeParseJsonResponse<Record<string, unknown>>(resp);
+    if (!parsed.ok) {
+      return {
+        ok: false,
+        error:
+          parsed.error ||
+          `تعذر حفظ تصحيح التوثيق على الخادم (HTTP ${resp.status})`,
+      };
+    }
+    const overrideFromResp =
+      normalizeAppliedOverride(parsed.data?.applied_override) ?? {
+        scope: req.scope,
+        target_resource_id: req.target_resource_id,
+        target_book_title: req.target_book_title.trim(),
+        target_dig_id: req.target_dig_id ?? null,
+        target_volume: cleanVol ?? req.target_volume ?? null,
+        target_page: cleanPage ?? req.target_page ?? null,
+        note: req.note?.trim() || null,
+        updated_at: new Date().toISOString(),
+      };
+    return {
+      ok: true,
+      applied_override: overrideFromResp,
+      error: null,
+      raw: parsed.data,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error:
+        err instanceof Error
+          ? err.message
+          : 'تعذر الاتصال بخادم حفظ تصحيح التوثيق.',
     };
   }
 }

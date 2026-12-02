@@ -4,38 +4,57 @@ import {
   BookOpen,
   Bookmark,
   CheckCircle2,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Eye,
   FileText,
   Layers,
   Link2,
   Loader2,
+  Pencil,
   Pin,
   RefreshCw,
   RotateCcw,
   ScanLine,
+  Search,
   Sparkles,
   User,
   X,
+  Zap,
   ZoomIn,
 } from 'lucide-react';
 import { CorroboratingAlphaEvidence } from '../types/juthori';
 import {
+  AppliedCitationOverride,
   MasterSourceLinkRecord,
   NormalizedAvailableEdition,
   NormalizedAvailableVolume,
   PageHighlightBox,
   ResolvePdfResponse,
+  buildSourceCitationRecordKey,
   buildSourcePageImageUrl,
   extractNumericPage,
   extractNumericVolume,
   fetchSourcePageImageWithHighlights,
   parseAndNormalizeSourceCitation,
+  rebindSourceCitationOnServer,
   resolveSourceDocumentUrl,
   resolveSourcePdfFromServer,
   saveMasterSourceLink,
   saveSourcePageOffset,
+  searchEditionCandidatesFromServer,
 } from '../services/masterSourceLinksService';
+
+export interface CitationRebindAppliedEvent {
+  scope: 'single_citation' | 'book_default';
+  target_resource_id: string | number;
+  target_book_title: string;
+  target_dig_id?: string | number | null;
+  target_volume?: string | number | null;
+  target_page?: number | null;
+  note?: string | null;
+}
 
 interface ResearchSourceInspectorDrawerProps {
   isOpen: boolean;
@@ -53,6 +72,7 @@ interface ResearchSourceInspectorDrawerProps {
   };
   sourceLinksMap: Record<string, MasterSourceLinkRecord>;
   onSourceLinkSaved: (record: MasterSourceLinkRecord) => void;
+  onCitationRebound?: (event: CitationRebindAppliedEvent) => void;
   isManager: boolean;
   activeStaffName: string;
   isPrimarySource: boolean;
@@ -66,6 +86,7 @@ interface ResearchSourceInspectorDrawerProps {
 }
 
 type ZoomLevel = 100 | 135 | 175;
+type StudioPanelMode = 'closed' | 'editions' | 'rebind';
 
 function escapeRegex(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -175,7 +196,6 @@ const FilmstripThumbCard: React.FC<FilmstripThumbCardProps> = ({
           : 'bg-[#FAF7F2] border border-[#D8C7B2] hover:border-[#B4843F]/75 hover:bg-[#F5EFE2]'
       }`}
     >
-      {/* Printed Citation Page Anchor Bookmark */}
       {isPrintedAnchor && (
         <span
           title={`صفحة التوثيق الخام (ص ${pageNum})`}
@@ -186,7 +206,6 @@ const FilmstripThumbCard: React.FC<FilmstripThumbCardProps> = ({
         </span>
       )}
 
-      {/* Thumbnail Frame */}
       <div className="w-full h-[106px] rounded-lg overflow-hidden bg-[#F1EAE0] border border-[#E5DAC9] flex items-center justify-center relative">
         {!failed ? (
           <img
@@ -209,7 +228,6 @@ const FilmstripThumbCard: React.FC<FilmstripThumbCardProps> = ({
         )}
       </div>
 
-      {/* Page Number Footer */}
       <div
         className={`mt-1.5 text-[11px] font-mono tabular-nums font-extrabold leading-none ${
           isActive ? 'text-[#8C5E1A]' : 'text-[#1F1F1C]/75'
@@ -231,6 +249,7 @@ export const ResearchSourceInspectorDrawer: React.FC<
   ticketContext,
   sourceLinksMap,
   onSourceLinkSaved,
+  onCitationRebound,
   isManager,
   activeStaffName,
   isPrimarySource,
@@ -245,8 +264,48 @@ export const ResearchSourceInspectorDrawer: React.FC<
   const [activeResourceId, setActiveResourceId] = useState<
     string | number | null
   >(null);
+  const [origResolvedResourceId, setOrigResolvedResourceId] = useState<
+    string | number | null
+  >(null);
   const [activeVolume, setActiveVolume] = useState<number | string | null>(null);
   const [activeDigId, setActiveDigId] = useState<string | number | null>(null);
+
+  // Progressive Edition Switcher & Live Citation Rebind State
+  const [studioMode, setStudioMode] = useState<StudioPanelMode>('closed');
+  const [isPreviewingAlternativeEdition, setIsPreviewingAlternativeEdition] =
+    useState(false);
+  const [baseAvailableEditions, setBaseAvailableEditions] = useState<
+    NormalizedAvailableEdition[]
+  >([]);
+  const [appliedOverride, setAppliedOverride] =
+    useState<AppliedCitationOverride | null>(null);
+  const [liveCitationOverride, setLiveCitationOverride] = useState<{
+    bookTitle?: string;
+    volume?: string;
+    page?: number;
+    resource_id?: string | number;
+  } | null>(null);
+
+  // Catalog Candidate Search State (`editions-and-candidates`)
+  const [editionSearchQuery, setEditionSearchQuery] = useState('');
+  const [editionSearchResults, setEditionSearchResults] = useState<
+    NormalizedAvailableEdition[] | null
+  >(null);
+  const [isSearchingEditions, setIsSearchingEditions] = useState(false);
+  const [editionSearchError, setEditionSearchError] = useState<string | null>(
+    null
+  );
+
+  // Citation Rebind Form State
+  const [rebindVolumeInput, setRebindVolumeInput] = useState('');
+  const [rebindPageInput, setRebindPageInput] = useState('');
+  const [rebindNoteInput, setRebindNoteInput] = useState('');
+  const [isRebindingCitation, setIsRebindingCitation] = useState(false);
+  const [rebindFeedback, setRebindFeedback] = useState<{
+    type: 'ok' | 'err';
+    text: string;
+  } | null>(null);
+  const lastReboundKeyRef = useRef<string | null>(null);
 
   // Page & Offset Calibration State
   const [printedPage, setPrintedPage] = useState<number | null>(null);
@@ -298,6 +357,26 @@ export const ResearchSourceInspectorDrawer: React.FC<
 
   const parsedCitation = fallbackResolvedDoc.parsedCitation;
 
+  // Deterministic unique record_key for this citation (`${nodeId || entryName}::${origBookTitle}::${origVol}::${origPage}`)
+  const citationRecordKey = useMemo(() => {
+    if (!source) return '';
+    return buildSourceCitationRecordKey({
+      nodeId: source.alpha_id,
+      entryName: source.record_name || ticketContext.familyName,
+      bookTitle: parsedCitation.cleanBookTitle || source.source_book,
+      volume: parsedCitation.volumeNumber ?? parsedCitation.volume,
+      page: parsedCitation.pageNumber ?? parsedCitation.page,
+    });
+  }, [
+    source,
+    ticketContext.familyName,
+    parsedCitation.cleanBookTitle,
+    parsedCitation.volumeNumber,
+    parsedCitation.volume,
+    parsedCitation.pageNumber,
+    parsedCitation.page,
+  ]);
+
   // Target entry/family name passed to server `highlight` parameter for OCR auto-highlight
   const highlightEntryName = useMemo(() => {
     const recName = (source?.record_name || '').trim();
@@ -331,6 +410,9 @@ export const ResearchSourceInspectorDrawer: React.FC<
         overrideDigId?: string | number | null;
         overridePage?: number | null;
         preservePrintedPage?: number | null;
+        recordKey?: string | null;
+        explicitPreview?: boolean;
+        isInitialResolve?: boolean;
         signal?: AbortSignal;
       }
     ) => {
@@ -367,6 +449,8 @@ export const ResearchSourceInspectorDrawer: React.FC<
             dig_id: reqDigId ?? undefined,
             page: reqPage ?? undefined,
             project_title: targetSource.project_title ?? undefined,
+            record_key: opts?.recordKey ?? undefined,
+            explicit_preview: Boolean(opts?.explicitPreview),
           },
           opts?.signal
         );
@@ -381,8 +465,29 @@ export const ResearchSourceInspectorDrawer: React.FC<
           typeof res.saved_offset === 'number' && Number.isFinite(res.saved_offset)
             ? Math.trunc(res.saved_offset)
             : 0;
-        const rawBasePrinted =
-          citationPrinted ?? extractNumericPage(res.page) ?? 1;
+
+        // If backend applied a saved citation override on initial load, reflect its corrected page/title
+        const overridePage =
+          opts?.isInitialResolve && res.applied_override?.target_page
+            ? extractNumericPage(res.applied_override.target_page)
+            : null;
+        const effectivePrinted =
+          overridePage ?? citationPrinted ?? extractNumericPage(res.page) ?? null;
+
+        if (opts?.isInitialResolve) {
+          setOrigResolvedResourceId(resolvedResId);
+          setAppliedOverride(res.applied_override ?? null);
+          if (res.available_editions.length > 0) {
+            setBaseAvailableEditions(res.available_editions);
+          }
+          if (overridePage !== null) {
+            setPrintedPage(overridePage);
+          }
+        } else if (!opts?.explicitPreview && res.applied_override) {
+          setAppliedOverride(res.applied_override);
+        }
+
+        const rawBasePrinted = effectivePrinted ?? 1;
         const calibratedPdfPage = clampPage(
           rawBasePrinted + resolvedOffset,
           res.total_pages
@@ -394,6 +499,12 @@ export const ResearchSourceInspectorDrawer: React.FC<
         setSavedOffset(resolvedOffset);
         setActivePdfPage(calibratedPdfPage);
         setPageJumpInput(String(calibratedPdfPage));
+        setRebindVolumeInput(
+          resolvedVol !== null && resolvedVol !== '' ? String(resolvedVol) : ''
+        );
+        setRebindPageInput(
+          effectivePrinted ? String(effectivePrinted) : String(calibratedPdfPage)
+        );
       } catch (err) {
         if ((err as Error)?.name === 'AbortError') return;
         setServerPdf({
@@ -402,6 +513,7 @@ export const ResearchSourceInspectorDrawer: React.FC<
           saved_offset: 0,
           available_volumes: [],
           available_editions: [],
+          applied_override: null,
           error: 'تعذر الاتصال بخادم الأرشيف الرقمي حالياً.',
         });
       } finally {
@@ -416,6 +528,18 @@ export const ResearchSourceInspectorDrawer: React.FC<
   // Resolve metadata when drawer opens or source changes
   useEffect(() => {
     if (!isOpen || !source) return;
+
+    const currentSourceSig = `${String(source.resource_id ?? '')}::${String(
+      source.source_book ?? ''
+    )}::${String(source.volume ?? '')}::${String(source.page ?? '')}`;
+    if (
+      lastReboundKeyRef.current &&
+      lastReboundKeyRef.current === currentSourceSig
+    ) {
+      lastReboundKeyRef.current = null;
+      return;
+    }
+
     const controller = new AbortController();
 
     const parsed = parseAndNormalizeSourceCitation(source);
@@ -423,6 +547,7 @@ export const ResearchSourceInspectorDrawer: React.FC<
 
     setServerPdf(null);
     setActiveResourceId(source.resource_id ?? null);
+    setOrigResolvedResourceId(source.resource_id ?? null);
     setActiveVolume(parsed.volumeNumber ?? parsed.volume ?? null);
     setActiveDigId(null);
     setPrintedPage(initialPrinted);
@@ -430,6 +555,24 @@ export const ResearchSourceInspectorDrawer: React.FC<
     setActivePdfPage(initialPrinted ?? 1);
     setPageJumpInput(String(initialPrinted ?? 1));
     setOffsetFeedback(null);
+    setStudioMode('closed');
+    setIsPreviewingAlternativeEdition(false);
+    setBaseAvailableEditions([]);
+    setAppliedOverride(null);
+    setLiveCitationOverride(null);
+    setEditionSearchQuery('');
+    setEditionSearchResults(null);
+    setEditionSearchError(null);
+    setRebindVolumeInput(
+      parsed.volumeNumber
+        ? String(parsed.volumeNumber)
+        : parsed.volume
+        ? String(parsed.volume)
+        : ''
+    );
+    setRebindPageInput(initialPrinted ? String(initialPrinted) : '');
+    setRebindNoteInput('');
+    setRebindFeedback(null);
     setZoomLevel(100);
     setIsRulerEnabled(false);
     setRulerPosY(null);
@@ -450,6 +593,8 @@ export const ResearchSourceInspectorDrawer: React.FC<
 
     void fetchEditionMetadata(source, {
       preservePrintedPage: initialPrinted,
+      recordKey: citationRecordKey,
+      isInitialResolve: true,
       signal: controller.signal,
     });
 
@@ -466,6 +611,57 @@ export const ResearchSourceInspectorDrawer: React.FC<
     source?.resource_id,
     source?.project_title,
   ]);
+
+  // Debounced live catalog search (`GET /api/v1/juthori/sources-registry/editions-and-candidates`)
+  useEffect(() => {
+    if (!isOpen || studioMode === 'closed') return;
+    const trimmed = editionSearchQuery.trim();
+    if (!trimmed) {
+      setEditionSearchResults(null);
+      setEditionSearchError(null);
+      setIsSearchingEditions(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    setIsSearchingEditions(true);
+    setEditionSearchError(null);
+
+    const timer = setTimeout(() => {
+      void searchEditionCandidatesFromServer(
+        {
+          q: trimmed,
+          current_resource_id: activeResourceId,
+          limit: 20,
+        },
+        controller.signal
+      )
+        .then((res) => {
+          if (controller.signal.aborted) return;
+          if (res.ok) {
+            setEditionSearchResults(res.editions);
+            setEditionSearchError(null);
+          } else {
+            setEditionSearchResults([]);
+            setEditionSearchError(res.error || 'تعذر البحث في الكتالوج.');
+          }
+        })
+        .catch((err) => {
+          if ((err as Error)?.name === 'AbortError') return;
+          setEditionSearchError('تعذر الاتصال بخادم البحث.');
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) {
+            setIsSearchingEditions(false);
+          }
+        });
+    }, 280);
+
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [isOpen, studioMode, editionSearchQuery, activeResourceId]);
 
   const hasDigitizedLens = Boolean(
     serverPdf?.has_pdf &&
@@ -599,37 +795,89 @@ export const ResearchSourceInspectorDrawer: React.FC<
     ]
   );
 
+  // Merge available editions (preserve original candidate list while previewing another book)
+  const mergedAvailableEditions = useMemo<NormalizedAvailableEdition[]>(() => {
+    const serverList = serverPdf?.available_editions || [];
+    const combined =
+      isPreviewingAlternativeEdition && baseAvailableEditions.length > 0
+        ? [...baseAvailableEditions, ...serverList]
+        : serverList.length > 0
+        ? serverList
+        : baseAvailableEditions;
+    const seen = new Set<string>();
+    const deduped: NormalizedAvailableEdition[] = [];
+    for (const ed of combined) {
+      const k = String(ed.resource_id);
+      if (!seen.has(k)) {
+        seen.add(k);
+        deduped.push(ed);
+      }
+    }
+    return deduped;
+  }, [
+    serverPdf?.available_editions,
+    baseAvailableEditions,
+    isPreviewingAlternativeEdition,
+  ]);
+
   if (!isOpen || !source) return null;
 
   const displayBookTitle =
-    serverPdf?.clean_book_title || parsedCitation.cleanBookTitle;
+    liveCitationOverride?.bookTitle ||
+    serverPdf?.clean_book_title ||
+    parsedCitation.cleanBookTitle;
   const displayVolumeLabel =
     serverPdf?.matched_file_label ||
-    (activeVolume !== null && activeVolume !== ''
+    (liveCitationOverride?.volume
+      ? `المجلد ${liveCitationOverride.volume}`
+      : activeVolume !== null && activeVolume !== ''
       ? `المجلد ${String(activeVolume)}`
       : parsedCitation.volume
       ? `المجلد ${parsedCitation.volume}`
       : null);
 
-  const citedPrintedPage = printedPage ?? parsedCitation.pageNumber;
+  const citedPrintedPage =
+    liveCitationOverride?.page ?? printedPage ?? parsedCitation.pageNumber;
   const currentOffsetDelta =
     citedPrintedPage !== null ? activePdfPage - citedPrintedPage : 0;
   const hasUnsavedOffsetCalibration = Boolean(
     hasDigitizedLens &&
+      !isPreviewingAlternativeEdition &&
       activeResourceId !== null &&
       citedPrintedPage !== null &&
       currentOffsetDelta !== savedOffset
   );
   const isAlreadyCalibratedAtCurrent = Boolean(
     hasDigitizedLens &&
+      !isPreviewingAlternativeEdition &&
       savedOffset !== 0 &&
       (citedPrintedPage === null || currentOffsetDelta === savedOffset)
   );
 
-  const availableEditions: NormalizedAvailableEdition[] =
-    serverPdf?.available_editions || [];
   const availableVolumes: NormalizedAvailableVolume[] =
     serverPdf?.available_volumes || [];
+
+  const exactSameTitleCount = mergedAvailableEditions.filter(
+    (e) => e.is_exact_same_title
+  ).length;
+  const hasMultipleEditionsAlert =
+    exactSameTitleCount > 1 || mergedAvailableEditions.length > 1;
+
+  const hasSwitchedEdition = Boolean(
+    activeResourceId !== null &&
+      (isPreviewingAlternativeEdition ||
+        (origResolvedResourceId !== null &&
+          String(activeResourceId) !== String(origResolvedResourceId)))
+  );
+
+  const displayedEditionCards =
+    editionSearchQuery.trim() && editionSearchResults !== null
+      ? editionSearchResults
+      : mergedAvailableEditions;
+
+  const showRebindFormSection =
+    studioMode === 'rebind' ||
+    (studioMode === 'editions' && isPreviewingAlternativeEdition);
 
   const assembledExtractText = [
     source.raw_text?.trim(),
@@ -657,7 +905,6 @@ export const ResearchSourceInspectorDrawer: React.FC<
       citedPrintedPage + savedOffset,
       totalPages
     );
-    // If already sitting on calibrated page and savedOffset !== 0, allow jumping to raw printedPage too
     if (activePdfPage === calibratedTarget && savedOffset !== 0) {
       navigateToPdfPage(clampPage(citedPrintedPage, totalPages));
     } else {
@@ -665,23 +912,43 @@ export const ResearchSourceInspectorDrawer: React.FC<
     }
   };
 
-  const handleSwitchEdition = (nextResourceIdStr: string) => {
-    const matchedEd = availableEditions.find(
-      (ed) => String(ed.resource_id) === nextResourceIdStr
-    );
-    if (!matchedEd) return;
+  const handlePreviewEdition = (ed: NormalizedAvailableEdition) => {
+    const isDifferentFromOriginal =
+      origResolvedResourceId === null ||
+      String(ed.resource_id) !== String(origResolvedResourceId);
+    setIsPreviewingAlternativeEdition(isDifferentFromOriginal);
+    setRebindFeedback(null);
     void fetchEditionMetadata(source, {
-      overrideResourceId: matchedEd.resource_id,
-      overrideBookTitle: matchedEd.title,
+      overrideResourceId: ed.resource_id,
+      overrideBookTitle: ed.title,
       overrideVolume: activeVolume ?? undefined,
       overrideDigId: undefined,
       overridePage: citedPrintedPage ?? 1,
       preservePrintedPage: citedPrintedPage,
+      recordKey: citationRecordKey,
+      explicitPreview: true,
+    });
+  };
+
+  const handleRevertFromPreview = () => {
+    setIsPreviewingAlternativeEdition(false);
+    setRebindFeedback(null);
+    void fetchEditionMetadata(source, {
+      overrideResourceId: origResolvedResourceId ?? source.resource_id ?? undefined,
+      overrideBookTitle: parsedCitation.cleanBookTitle || source.source_book,
+      overrideVolume: parsedCitation.volumeNumber ?? parsedCitation.volume,
+      overrideDigId: undefined,
+      overridePage: parsedCitation.pageNumber ?? 1,
+      preservePrintedPage: parsedCitation.pageNumber ?? null,
+      recordKey: citationRecordKey,
+      explicitPreview: false,
+      isInitialResolve: true,
     });
   };
 
   const handleSwitchVolume = (volItem: NormalizedAvailableVolume) => {
     const cleanVol = extractNumericVolume(volItem.volume) ?? volItem.volume;
+    setRebindFeedback(null);
     void fetchEditionMetadata(source, {
       overrideResourceId: activeResourceId ?? undefined,
       overrideBookTitle: displayBookTitle,
@@ -689,7 +956,116 @@ export const ResearchSourceInspectorDrawer: React.FC<
       overrideDigId: volItem.dig_id ?? undefined,
       overridePage: citedPrintedPage ?? 1,
       preservePrintedPage: citedPrintedPage,
+      recordKey: citationRecordKey,
+      explicitPreview: isPreviewingAlternativeEdition,
     });
+  };
+
+  const handleToggleStudio = (target: 'editions' | 'rebind') => {
+    setRebindFeedback(null);
+    setStudioMode((prev) => {
+      if (prev === target) return 'closed';
+      if (target === 'rebind') {
+        setRebindVolumeInput(
+          activeVolume !== null && activeVolume !== ''
+            ? String(activeVolume)
+            : parsedCitation.volume || ''
+        );
+        setRebindPageInput(
+          String(activePdfPage || citedPrintedPage || 1)
+        );
+      }
+      return target;
+    });
+  };
+
+  const handleRebindCitation = async (
+    scope: 'single_citation' | 'book_default'
+  ) => {
+    if (activeResourceId === null) {
+      setRebindFeedback({
+        type: 'err',
+        text: 'يرجى اختيار طبعة مرقمنة أولاً قبل حفظ التصحيح.',
+      });
+      return;
+    }
+
+    const parsedTargetVol = rebindVolumeInput.trim() || activeVolume || undefined;
+    const parsedTargetPage =
+      extractNumericPage(rebindPageInput) ?? activePdfPage ?? citedPrintedPage;
+    const targetBookTitle =
+      serverPdf?.clean_book_title || displayBookTitle;
+
+    setIsRebindingCitation(true);
+    setRebindFeedback(null);
+    try {
+      const res = await rebindSourceCitationOnServer({
+        scope,
+        target_resource_id: activeResourceId,
+        target_book_title: targetBookTitle,
+        target_dig_id: activeDigId,
+        target_volume: parsedTargetVol ?? null,
+        target_page: parsedTargetPage ?? null,
+        record_key: citationRecordKey,
+        node_id: source.alpha_id ?? null,
+        orig_resource_id: origResolvedResourceId ?? source.resource_id ?? null,
+        orig_book_title: parsedCitation.cleanBookTitle || source.source_book,
+        note: rebindNoteInput.trim() || null,
+      });
+
+      if (!res.ok) {
+        setRebindFeedback({
+          type: 'err',
+          text: res.error || 'تعذر حفظ تصحيح التوثيق على السيرفر.',
+        });
+        return;
+      }
+
+      setAppliedOverride(res.applied_override ?? null);
+      setIsPreviewingAlternativeEdition(false);
+      setOrigResolvedResourceId(activeResourceId);
+
+      const newVolStr =
+        parsedTargetVol !== undefined && parsedTargetVol !== null
+          ? String(parsedTargetVol)
+          : undefined;
+      if (parsedTargetPage) {
+        setPrintedPage(parsedTargetPage);
+      }
+      setLiveCitationOverride({
+        bookTitle: targetBookTitle,
+        volume: newVolStr,
+        page: parsedTargetPage ?? undefined,
+        resource_id: activeResourceId,
+      });
+
+      const nextSig = `${String(activeResourceId)}::${targetBookTitle}::${String(
+        newVolStr ?? source.volume ?? ''
+      )}::${String(parsedTargetPage ?? source.page ?? '')}`;
+      lastReboundKeyRef.current = nextSig;
+
+      onCitationRebound?.({
+        scope,
+        target_resource_id: activeResourceId,
+        target_book_title: targetBookTitle,
+        target_dig_id: activeDigId,
+        target_volume: parsedTargetVol ?? null,
+        target_page: parsedTargetPage ?? null,
+        note: rebindNoteInput.trim() || null,
+      });
+
+      setRebindFeedback({
+        type: 'ok',
+        text:
+          scope === 'book_default'
+            ? `تم اعتماد «${targetBookTitle}» كطبعة افتراضية لجميع سجلات هذا الكتاب في قاعدة البيانات ✓`
+            : `تم حفظ التصحيح لهذه الإحالة فقط (${targetBookTitle}${
+                newVolStr ? ` · ج ${newVolStr}` : ''
+              }${parsedTargetPage ? ` · ص ${parsedTargetPage}` : ''}) ✓`,
+      });
+    } finally {
+      setIsRebindingCitation(false);
+    }
   };
 
   const handleSaveOffsetCalibration = async () => {
@@ -758,6 +1134,363 @@ export const ResearchSourceInspectorDrawer: React.FC<
     } finally {
       setIsSavingLink(false);
     }
+  };
+
+  // Collapsible Edition & Citation Studio Panel (shared smoothly across digitized & fallback views)
+  const renderCollapsibleStudio = () => {
+    if (studioMode === 'closed') return null;
+
+    return (
+      <div
+        data-testid="collapsible-edition-citation-studio"
+        className="rounded-xl bg-[#FCF9F2] border border-[#C9B38C] p-4 space-y-4 shadow-xs"
+      >
+        {/* Studio Sub-Header & Mode Switcher */}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E5DAC6] pb-2.5">
+          <div className="inline-flex items-center gap-1 p-0.5 rounded-lg bg-[#EFE7D8] border border-[#D8C7B2]">
+            <button
+              type="button"
+              onClick={() => setStudioMode('editions')}
+              className={`px-3 py-1 rounded-md text-xs font-extrabold cursor-pointer transition-colors whitespace-nowrap ${
+                studioMode === 'editions'
+                  ? 'bg-[#FAF7F2] text-[#1F1F1C] shadow-xs'
+                  : 'text-[#1F1F1C]/65 hover:text-[#1F1F1C]'
+              }`}
+            >
+              الطبعات والنسخ بالقاعدة ({mergedAvailableEditions.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setRebindVolumeInput(
+                  activeVolume !== null && activeVolume !== ''
+                    ? String(activeVolume)
+                    : parsedCitation.volume || ''
+                );
+                setRebindPageInput(
+                  String(activePdfPage || citedPrintedPage || 1)
+                );
+                setStudioMode('rebind');
+              }}
+              className={`px-3 py-1 rounded-md text-xs font-extrabold cursor-pointer transition-colors whitespace-nowrap ${
+                studioMode === 'rebind'
+                  ? 'bg-[#FAF7F2] text-[#1F1F1C] shadow-xs'
+                  : 'text-[#1F1F1C]/65 hover:text-[#1F1F1C]'
+              }`}
+            >
+              تصحيح التوثيق واعتماد التعديل
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setStudioMode('closed')}
+            aria-label="إغلاق لوحة الطبعات والتصحيح"
+            className="p-1.5 rounded-lg bg-[#F5F1E8] hover:bg-[#E8DED2] border border-[#D8C7B2] text-[#1F1F1C]/75 cursor-pointer transition-colors"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+
+        {/* PART 1: Fast Edition Switcher & Free Catalog Search */}
+        {studioMode === 'editions' && (
+          <div className="space-y-3">
+            {/* Free Live Catalog Search Input */}
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-[#9A6B2F] absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                data-testid="edition-candidates-search-input"
+                value={editionSearchQuery}
+                onChange={(e) => setEditionSearchQuery(e.target.value)}
+                placeholder="ابحث عن طبعة أخرى أو مصدر بديل في الكتالوج (22,960 مصدراً)..."
+                className="w-full rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] pr-9 pl-8 py-2 text-xs font-bold text-[#1F1F1C] placeholder:text-[#1F1F1C]/45 focus:outline-none focus:border-[#9A6B2F]"
+              />
+              {isSearchingEditions ? (
+                <Loader2 className="w-3.5 h-3.5 text-[#9A6B2F] animate-spin absolute left-3 top-1/2 -translate-y-1/2" />
+              ) : (
+                editionSearchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditionSearchQuery('');
+                      setEditionSearchResults(null);
+                    }}
+                    aria-label="مسح البحث"
+                    className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[#1F1F1C]/50 hover:text-[#1F1F1C] cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )
+              )}
+            </div>
+
+            {editionSearchError && (
+              <div className="text-xs text-[#A84327] bg-[#FDF1EE] border border-[#D97757]/35 rounded-lg px-3 py-2">
+                {editionSearchError}
+              </div>
+            )}
+
+            {/* Compact Edition Candidate Cards */}
+            {displayedEditionCards.length > 0 ? (
+              <div className="grid grid-cols-1 gap-2 max-h-[260px] overflow-y-auto pl-0.5">
+                {displayedEditionCards.map((ed) => {
+                  const isCurrentInLens =
+                    activeResourceId !== null &&
+                    String(ed.resource_id) === String(activeResourceId);
+
+                  return (
+                    <div
+                      key={String(ed.resource_id)}
+                      data-testid={`edition-candidate-${String(ed.resource_id)}`}
+                      className={`rounded-xl border px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5 transition-colors ${
+                        isCurrentInLens
+                          ? 'bg-[#FAF5E8] border-[#B4843F] ring-1 ring-[#D4AF37]/25'
+                          : 'bg-[#FAF7F2] border-[#E2D6C3] hover:border-[#B4843F]/65'
+                      }`}
+                    >
+                      <div className="space-y-1 min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-xs font-extrabold text-[#1F1F1C] leading-snug">
+                            {ed.title}
+                          </span>
+                          <span
+                            className={`px-1.5 py-0.5 rounded text-[10px] font-extrabold whitespace-nowrap ${
+                              ed.is_exact_same_title
+                                ? 'bg-[#EDF5F0] text-[#2E5239] border border-[#2E5239]/25'
+                                : 'bg-[#EFE8DB] text-[#7A6238] border border-[#D8C7B2]'
+                            }`}
+                          >
+                            {ed.is_exact_same_title ? 'نفس العنوان' : 'إصدار قريب'}
+                          </span>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[#1F1F1C]/65">
+                          {ed.author && (
+                            <>
+                              <span className="truncate max-w-[180px]">
+                                {ed.author}
+                              </span>
+                              <span aria-hidden="true">·</span>
+                            </>
+                          )}
+                          <span className="font-mono tabular-nums font-bold text-[#1F1F1C]/80">
+                            {ed.volumes_count} مجلد
+                          </span>
+                          {ed.total_pages_first_vol && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="font-mono tabular-nums">
+                                {ed.total_pages_first_vol} ص (م1)
+                              </span>
+                            </>
+                          )}
+                          <span aria-hidden="true">·</span>
+                          <span className="font-mono tabular-nums text-[#9A6B2F]">
+                            #{ed.short_id}
+                          </span>
+                          {ed.sample_file_name && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span
+                                className="font-mono text-[10px] truncate max-w-[180px]"
+                                title={ed.sample_file_name}
+                              >
+                                {ed.sample_file_name}
+                              </span>
+                            </>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="shrink-0">
+                        {isCurrentInLens ? (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#EDF5F0] border border-[#2E5239]/30 text-[#2E5239] text-[11px] font-extrabold whitespace-nowrap">
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            <span>
+                              {isPreviewingAlternativeEdition
+                                ? 'قيد المعاينة'
+                                : 'قيد العرض'}
+                            </span>
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => handlePreviewEdition(ed)}
+                            className="px-3 py-1.5 rounded-lg bg-[#FAF5E8] hover:bg-[#9A6B2F] text-[#8C5E1A] hover:text-[#FAF7F2] border border-[#B4843F]/60 text-[11px] font-extrabold inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                            <span>معاينة بالعدسة</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="rounded-xl bg-[#FAF7F2] border border-[#E5DAC6] p-3.5 text-xs text-[#1F1F1C]/65 text-center">
+                {editionSearchQuery.trim()
+                  ? `لم تُعثر على نتائج مطابقة لـ «${editionSearchQuery.trim()}» في الكتالوج.`
+                  : 'لا توجد طبعات بديلة مسجلة بنفس العنوان — يمكنك البحث في الحقل أعلاه عن أي كتاب آخر في الكتالوج.'}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* PART 2: Live Citation Rebind & Correction Section */}
+        {showRebindFormSection && (
+          <div
+            data-testid="live-citation-rebind-section"
+            className={`space-y-3 ${
+              studioMode === 'editions'
+                ? 'pt-3 border-t border-[#E5DAC6]'
+                : ''
+            }`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h5 className="text-xs font-extrabold text-[#1F1F1C]">
+                  التدارك والاعتماد اللحظي لتوثيق هذا السجل
+                </h5>
+                <p className="text-[11px] text-[#1F1F1C]/65">
+                  الكتاب المحدد حالياً بالعدسة:{' '}
+                  <strong className="text-[#1F1F1C]">{displayBookTitle}</strong>
+                  {activeResourceId !== null && (
+                    <span className="font-mono tabular-nums text-[#9A6B2F] mr-1">
+                      (#{String(activeResourceId)})
+                    </span>
+                  )}
+                </p>
+              </div>
+
+              {isPreviewingAlternativeEdition && (
+                <button
+                  type="button"
+                  onClick={handleRevertFromPreview}
+                  className="px-2.5 py-1 rounded-lg bg-[#F5F1E8] hover:bg-[#E8DED2] border border-[#D8C7B2] text-[11px] font-bold text-[#1F1F1C] inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                >
+                  <RotateCcw className="w-3 h-3 text-[#9A6B2F]" />
+                  <span>إلغاء المعاينة والعودة للأصل</span>
+                </button>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+              <div className="sm:col-span-3 space-y-1">
+                <label
+                  htmlFor="rebind-volume-input"
+                  className="text-[11px] font-bold text-[#1F1F1C]/75 block"
+                >
+                  الجزء الموثق
+                </label>
+                <input
+                  id="rebind-volume-input"
+                  type="text"
+                  value={rebindVolumeInput}
+                  onChange={(e) => setRebindVolumeInput(e.target.value)}
+                  placeholder="مثال: 2"
+                  className="w-full rounded-lg bg-[#F5F1E8] border border-[#D8C7B2] px-2.5 py-1.5 text-xs font-mono tabular-nums font-bold text-center text-[#1F1F1C] focus:outline-none focus:border-[#9A6B2F]"
+                />
+              </div>
+
+              <div className="sm:col-span-4 space-y-1">
+                <div className="flex items-center justify-between gap-1">
+                  <label
+                    htmlFor="rebind-page-input"
+                    className="text-[11px] font-bold text-[#1F1F1C]/75"
+                  >
+                    الصفحة الموثقة
+                  </label>
+                  {hasDigitizedLens && (
+                    <button
+                      type="button"
+                      onClick={() => setRebindPageInput(String(activePdfPage))}
+                      className="text-[10px] font-extrabold text-[#9A6B2F] hover:underline cursor-pointer"
+                    >
+                      استخدام ص {activePdfPage}
+                    </button>
+                  )}
+                </div>
+                <input
+                  id="rebind-page-input"
+                  type="number"
+                  min={1}
+                  value={rebindPageInput}
+                  onChange={(e) => setRebindPageInput(e.target.value)}
+                  placeholder="مثال: 463"
+                  className="w-full rounded-lg bg-[#F5F1E8] border border-[#D8C7B2] px-2.5 py-1.5 text-xs font-mono tabular-nums font-bold text-center text-[#1F1F1C] focus:outline-none focus:border-[#9A6B2F]"
+                />
+              </div>
+
+              <div className="sm:col-span-5 space-y-1">
+                <label
+                  htmlFor="rebind-note-input"
+                  className="text-[11px] font-bold text-[#1F1F1C]/75 block"
+                >
+                  ملاحظة قصيرة (اختياري)
+                </label>
+                <input
+                  id="rebind-note-input"
+                  type="text"
+                  value={rebindNoteInput}
+                  onChange={(e) => setRebindNoteInput(e.target.value)}
+                  placeholder="مثال: خطأ مطبعي بالترقيم القديم"
+                  className="w-full rounded-lg bg-[#F5F1E8] border border-[#D8C7B2] px-2.5 py-1.5 text-xs text-[#1F1F1C] focus:outline-none focus:border-[#9A6B2F]"
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              <button
+                type="button"
+                data-testid="rebind-single-citation-btn"
+                disabled={isRebindingCitation || activeResourceId === null}
+                onClick={() => void handleRebindCitation('single_citation')}
+                className="px-3.5 py-2 rounded-xl bg-[#2E5239] hover:bg-[#23402C] text-[#FAF7F2] text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer transition-colors disabled:opacity-55 whitespace-nowrap shadow-xs"
+              >
+                {isRebindingCitation ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                )}
+                <span>حفظ التصحيح لهذه الإحالة فقط</span>
+              </button>
+
+              {hasSwitchedEdition && (
+                <button
+                  type="button"
+                  data-testid="rebind-book-default-btn"
+                  disabled={isRebindingCitation || activeResourceId === null}
+                  onClick={() => void handleRebindCitation('book_default')}
+                  className="px-3.5 py-2 rounded-xl bg-[#9A6B2F] hover:bg-[#825824] text-[#FAF7F2] text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer transition-colors disabled:opacity-55 whitespace-nowrap shadow-xs"
+                >
+                  {isRebindingCitation ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Zap className="w-3.5 h-3.5" />
+                  )}
+                  <span>اعتماد هذه الطبعة كافتراضي لكل سجلات هذا الكتاب</span>
+                </button>
+              )}
+            </div>
+
+            {rebindFeedback && (
+              <div
+                data-testid="rebind-feedback-banner"
+                className={`rounded-xl px-3.5 py-2 text-xs font-bold border ${
+                  rebindFeedback.type === 'ok'
+                    ? 'bg-[#EDF5F0] border-[#2E5239]/30 text-[#2E5239]'
+                    : 'bg-[#FDF1EE] border-[#D97757]/40 text-[#A84327]'
+                }`}
+              >
+                {rebindFeedback.text}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    );
   };
 
   return (
@@ -950,6 +1683,8 @@ export const ResearchSourceInspectorDrawer: React.FC<
                         overrideDigId: activeDigId ?? undefined,
                         overridePage: citedPrintedPage ?? activePdfPage,
                         preservePrintedPage: citedPrintedPage,
+                        recordKey: citationRecordKey,
+                        explicitPreview: isPreviewingAlternativeEdition,
                       })
                     }
                     className="px-3 py-1.5 rounded-xl bg-[#FAF7F2] hover:bg-[#E8DED2] border border-[#D8C7B2] text-xs font-bold text-[#1F1F1C] inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
@@ -979,60 +1714,100 @@ export const ResearchSourceInspectorDrawer: React.FC<
               </div>
             ) : hasDigitizedLens ? (
               <div className="space-y-4">
-                {/* 2. DEDICATED EDITION & VOLUMES STRIP (Strictly separated from page navigation) */}
+                {/* 2. DEDICATED EDITION & VOLUMES STRIP (Zero Clutter + Quiet Progressive Disclosure Triggers) */}
                 <div
                   data-testid="lens-edition-volume-bar"
                   className="rounded-xl bg-[#FAF7F2] border border-[#D8C7B2] p-3.5 space-y-3"
                 >
-                  {/* Edition Line */}
-                  <div className="flex flex-wrap items-center justify-between gap-3">
+                  {/* Quiet Edition Info Row + 2 Refined Progressive Disclosure Triggers */}
+                  <div className="flex flex-wrap items-center justify-between gap-2.5">
                     <div className="flex flex-wrap items-center gap-2 min-w-0">
                       <span className="text-[11px] font-extrabold text-[#9A6B2F] whitespace-nowrap">
                         الطبعة المعتمدة:
                       </span>
-                      {availableEditions.length > 1 ? (
-                        <select
-                          aria-label="اختيار طبعة الكتاب"
-                          data-testid="lens-edition-select"
-                          value={
-                            activeResourceId !== null
-                              ? String(activeResourceId)
-                              : ''
+                      <span className="text-xs font-extrabold text-[#1F1F1C] truncate max-w-[260px] sm:max-w-xs">
+                        {serverPdf?.matched_file_label ||
+                          serverPdf?.clean_book_title ||
+                          displayBookTitle}
+                      </span>
+
+                      {appliedOverride && !isPreviewingAlternativeEdition && (
+                        <span
+                          data-testid="citation-corrected-badge"
+                          title={
+                            appliedOverride.note ||
+                            'تم تصحيح وتثبيت توثيق هذه الإحالة'
                           }
-                          onChange={(e) => handleSwitchEdition(e.target.value)}
-                          className="rounded-lg bg-[#F5F1E8] border border-[#B4843F]/55 px-3 py-1.5 text-xs font-extrabold text-[#1F1F1C] focus:outline-none focus:border-[#9A6B2F] cursor-pointer max-w-full sm:max-w-md"
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#EDF5F0] border border-[#2E5239]/30 text-[#2E5239] text-[10px] font-extrabold whitespace-nowrap"
                         >
-                          {availableEditions.map((ed) => (
-                            <option
-                              key={String(ed.resource_id)}
-                              value={String(ed.resource_id)}
-                            >
-                              {ed.label}
-                              {ed.author ? ` — ${ed.author}` : ''}
-                              {ed.volumes_count > 0
-                                ? ` (${ed.volumes_count} مجلد)`
-                                : ''}
-                            </option>
-                          ))}
-                        </select>
-                      ) : (
-                        <span className="text-xs font-extrabold text-[#1F1F1C] truncate">
-                          {serverPdf?.matched_file_label ||
-                            serverPdf?.clean_book_title ||
-                            displayBookTitle}
+                          <CheckCircle2 className="w-3 h-3" />
+                          <span>توثيق مُصحّح</span>
                         </span>
                       )}
+
+                      {isPreviewingAlternativeEdition && (
+                        <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-amber-50 border border-amber-400/70 text-amber-900 text-[10px] font-extrabold whitespace-nowrap">
+                          <Eye className="w-3 h-3" />
+                          <span>معاينة مؤقتة</span>
+                        </span>
+                      )}
+
+                      {/* Trigger A: Quiet Editions & Copies Switcher Button */}
+                      <button
+                        type="button"
+                        data-testid="toggle-editions-studio-btn"
+                        aria-expanded={studioMode === 'editions'}
+                        onClick={() => handleToggleStudio('editions')}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-extrabold inline-flex items-center gap-1 border cursor-pointer transition-colors whitespace-nowrap ${
+                          studioMode === 'editions'
+                            ? 'bg-[#9A6B2F] text-[#FAF7F2] border-[#9A6B2F]'
+                            : hasMultipleEditionsAlert
+                            ? 'bg-amber-50 hover:bg-amber-100/80 border-amber-400/70 text-amber-900'
+                            : 'bg-[#F5F1E8] hover:bg-[#EDE4D3] border-[#D8C7B2] text-[#1F1F1C]/80'
+                        }`}
+                      >
+                        <BookOpen className="w-3 h-3" />
+                        <span>
+                          الطبعات والنسخ بالقاعدة ({mergedAvailableEditions.length})
+                        </span>
+                        <ChevronDown
+                          className={`w-3 h-3 transition-transform duration-150 ${
+                            studioMode === 'editions' ? 'rotate-180' : ''
+                          }`}
+                        />
+                      </button>
+
+                      {/* Trigger B: Compact Citation Correction Icon-Text Button */}
+                      <button
+                        type="button"
+                        data-testid="toggle-rebind-studio-btn"
+                        aria-expanded={studioMode === 'rebind'}
+                        onClick={() => handleToggleStudio('rebind')}
+                        className={`px-2 py-1 rounded-lg text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap ${
+                          studioMode === 'rebind'
+                            ? 'bg-[#2E5239] text-[#FAF7F2]'
+                            : 'text-[#8C5E1A] hover:bg-[#EFE7D8]'
+                        }`}
+                      >
+                        <Pencil className="w-3 h-3" />
+                        <span>تصحيح التوثيق</span>
+                      </button>
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2 text-[11px] text-[#1F1F1C]/65 font-mono tabular-nums">
                       {serverPdf?.matched_file_name && (
-                        <span className="truncate max-w-[220px]" title={serverPdf.matched_file_name}>
+                        <span
+                          className="truncate max-w-[180px]"
+                          title={serverPdf.matched_file_name}
+                        >
                           {serverPdf.matched_file_name}
                         </span>
                       )}
                       {totalPages && (
                         <>
-                          {serverPdf?.matched_file_name && <span aria-hidden="true">·</span>}
+                          {serverPdf?.matched_file_name && (
+                            <span aria-hidden="true">·</span>
+                          )}
                           <span className="font-bold text-[#1F1F1C]">
                             {totalPages.toLocaleString('en-US')} صفحة
                           </span>
@@ -1040,6 +1815,9 @@ export const ResearchSourceInspectorDrawer: React.FC<
                       )}
                     </div>
                   </div>
+
+                  {/* Collapsible Edition & Citation Studio (Progressive Disclosure) */}
+                  {renderCollapsibleStudio()}
 
                   {/* Volumes / Copies Switcher (Keyed strictly by unique dig_id) */}
                   <div className="pt-2.5 border-t border-[#E8DED2] flex flex-wrap items-center gap-2">
@@ -1153,7 +1931,7 @@ export const ResearchSourceInspectorDrawer: React.FC<
                   </div>
                 )}
 
-                {/* 4. SMART OFFSET CALIBRATION STRIP (Shown calmly when researcher aligns cover/intro offset) */}
+                {/* 4. SMART OFFSET CALIBRATION STRIP */}
                 {hasUnsavedOffsetCalibration && (
                   <div
                     data-testid="lens-offset-calibration-bar"
@@ -1217,7 +1995,6 @@ export const ResearchSourceInspectorDrawer: React.FC<
                     data-testid="lens-page-controls-bar"
                     className="px-4 py-3 bg-[#F5F1E8] border-b border-[#D8C7B2] flex flex-wrap items-center justify-between gap-3"
                   >
-                    {/* Previous / Page Input / Quick Return / Next */}
                     <div className="flex flex-wrap items-center gap-2">
                       <button
                         type="button"
@@ -1286,9 +2063,7 @@ export const ResearchSourceInspectorDrawer: React.FC<
                       )}
                     </div>
 
-                    {/* Zoom Controls + Reading Focus Ruler Toggle */}
                     <div className="flex flex-wrap items-center gap-2">
-                      {/* Zoom Segmented Control */}
                       <div
                         className="inline-flex items-center gap-0.5 p-0.5 rounded-lg bg-[#EAE2D4] border border-[#D8C7B2]"
                         role="group"
@@ -1313,7 +2088,6 @@ export const ResearchSourceInspectorDrawer: React.FC<
                         ))}
                       </div>
 
-                      {/* Reading Focus Ruler Toggle */}
                       <button
                         type="button"
                         data-testid="toggle-reading-ruler-btn"
@@ -1394,7 +2168,6 @@ export const ResearchSourceInspectorDrawer: React.FC<
                           zoomLevel === 100 ? 'max-w-[780px]' : ''
                         } ${isRulerEnabled ? 'cursor-crosshair' : ''}`}
                       >
-                        {/* Museum Ivory Sheet Frame */}
                         <div className="relative rounded-xl overflow-hidden bg-[#FCFBF7] border border-[#D8C7B2] shadow-[0_14px_38px_rgba(31,31,28,0.12)] ring-1 ring-[#B4843F]/20 min-h-[480px] flex items-center justify-center">
                           {pageImageUrl ? (
                             <img
@@ -1468,7 +2241,7 @@ export const ResearchSourceInspectorDrawer: React.FC<
                     )}
                   </div>
 
-                  {/* Quiet Archival Caption Bar at Bottom of Stage */}
+                  {/* Quiet Archival Caption Bar */}
                   <div className="px-4 py-2.5 bg-[#F5F1E8] border-t border-[#D8C7B2] flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#1F1F1C]/65">
                     <span>
                       استخدم أسهم لوحة المفاتيح للتنقل السريع بين الصفحات (← الصفحة التالية · → الصفحة السابقة)
@@ -1481,28 +2254,41 @@ export const ResearchSourceInspectorDrawer: React.FC<
                 </div>
               </div>
             ) : (
-              /* 6. Rare Fallback (<6% when has_pdf: false on server) */
-              <div className="rounded-xl bg-[#FAF7F2] border border-[#D8C7B2] p-5 space-y-3">
+              /* 6. Rare Fallback (<6% when has_pdf: false on server — still allows searching 22,960 editions to rebind!) */
+              <div className="rounded-xl bg-[#FAF7F2] border border-[#D8C7B2] p-5 space-y-3.5">
                 <div className="text-xs text-[#1F1F1C]/80 leading-relaxed">
-                  لم يُعثر على نسخة مصوّرة مفهرسة حالياً في عدسة الأرشيف لكتاب{' '}
+                  لم يُعثر على نسخة مصوّرة مربوطة حالياً لكتاب{' '}
                   <strong className="text-[#1F1F1C]">«{displayBookTitle}»</strong>
                   {displayVolumeLabel ? ` (${displayVolumeLabel})` : ''}.
-                  يمكنك الاعتماد على المقتطف النصي المفهرس أعلاه
-                  {isManager
-                    ? '، أو تسجيل مرجع بديل للكتاب في فهرس المصادر (Firestore) ليظهر للفريق.'
-                    : '.'}
+                  يمكنك البحث في كتالوج الطبعات للعثور على نسخة بديلة وربطها مباشرةً، أو الاعتماد على المقتطف النصي المفهرس أعلاه.
                 </div>
 
-                {isManager && !showS3LinkerForm && (
+                <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => setShowS3LinkerForm(true)}
-                    className="px-3.5 py-2 rounded-xl bg-[#E8DED2] hover:bg-[#D8C7B2]/70 border border-[#D8C7B2] text-[#1F1F1C] text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                    data-testid="fallback-open-editions-btn"
+                    onClick={() => handleToggleStudio('editions')}
+                    className="px-3.5 py-2 rounded-xl bg-amber-50 hover:bg-amber-100/80 border border-amber-400/70 text-amber-900 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
                   >
-                    <Link2 className="w-3.5 h-3.5 text-[#D97757]" />
-                    <span>+ تسجيل مرجع بديل في فهرس المصادر</span>
+                    <BookOpen className="w-3.5 h-3.5" />
+                    <span>
+                      البحث عن طبعة مرقمنة بديلة ({mergedAvailableEditions.length})
+                    </span>
                   </button>
-                )}
+
+                  {isManager && !showS3LinkerForm && (
+                    <button
+                      type="button"
+                      onClick={() => setShowS3LinkerForm(true)}
+                      className="px-3.5 py-2 rounded-xl bg-[#E8DED2] hover:bg-[#D8C7B2]/70 border border-[#D8C7B2] text-[#1F1F1C] text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                    >
+                      <Link2 className="w-3.5 h-3.5 text-[#D97757]" />
+                      <span>+ تسجيل مرجع بديل في فهرس المصادر</span>
+                    </button>
+                  )}
+                </div>
+
+                {renderCollapsibleStudio()}
               </div>
             )}
 

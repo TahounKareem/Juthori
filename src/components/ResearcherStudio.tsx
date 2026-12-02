@@ -16221,6 +16221,30 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
             [rec.normalizedTitleKey]: rec,
           }));
         }}
+        onCitationRebound={(rebound) => {
+          setSourceInspectorState((prev) => {
+            if (!prev.source) return prev;
+            const updatedSource = {
+              ...prev.source,
+              resource_id: rebound.target_resource_id,
+              source_book: rebound.target_book_title,
+              volume:
+                rebound.target_volume !== undefined &&
+                rebound.target_volume !== null
+                  ? String(rebound.target_volume)
+                  : prev.source.volume,
+              page:
+                rebound.target_page !== undefined &&
+                rebound.target_page !== null
+                  ? String(rebound.target_page)
+                  : prev.source.page,
+            };
+            return {
+              ...prev,
+              source: updatedSource,
+            };
+          });
+        }}
         isManager={isResearchManagerOrAdmin}
         activeStaffName={activeStaffMember?.name || 'مدير البحوث'}
         isPrimarySource={
