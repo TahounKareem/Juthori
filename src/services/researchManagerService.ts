@@ -616,11 +616,14 @@ export async function applyApprovedLineageDecisionToCustomer(params: {
       conflictingNarrativesNote: params.scholarlyNotes || '',
       confidenceLabel: 'ربط مرجعي معتمد من مدير البحوث ✓',
       recommendedInitialState: DashboardStateMode.State1Paid5Basic,
+      round1Outcome: 'verified_match',
+      lineageConfirmationStatus: 'pending',
     };
 
     const nextSnap = buildVerifiedLineageSnapshot(verifiedResult);
     userPatch.verifiedLineageSnapshot = nextSnap;
     userPatch.lineageSnapshot = nextSnap;
+    userPatch.lineageConfirmationStatus = 'pending';
     userPatch.isRootUnlocked = true;
   }
 

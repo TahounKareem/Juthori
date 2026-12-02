@@ -930,6 +930,7 @@ export function hydrateLineageResultFromSnapshot(
       | 'familyName'
       | 'originCountry'
       | 'originRegion'
+      | 'lineageConfirmationStatus'
     >
   >
 ): LineageSearchResult | null {
@@ -999,7 +1000,9 @@ export function hydrateLineageResultFromSnapshot(
         : DashboardStateMode.State3Unmatched),
     round1Outcome: snapshot.round1Outcome,
     round1Snapshot: snapshot.round1Snapshot,
-    lineageConfirmationStatus: snapshot.lineageConfirmationStatus,
+    lineageConfirmationStatus:
+      snapshot.lineageConfirmationStatus ??
+      profileOverrides?.lineageConfirmationStatus,
     round2Answers: snapshot.round2Answers,
     silentReviewRequestedAt: snapshot.silentReviewRequestedAt,
   };

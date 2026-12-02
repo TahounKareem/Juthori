@@ -930,7 +930,9 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({
               const preparedHydrated: LineageSearchResult =
                 isManagerApproved &&
                 hydratedFromProfile.lineageConfirmationStatus !==
-                  'confirmed_by_user'
+                  'confirmed_by_user' &&
+                hydratedFromProfile.lineageConfirmationStatus !==
+                  'disputed_by_user'
                   ? {
                       ...hydratedFromProfile,
                       lineageConfirmationStatus: 'pending',
@@ -2541,7 +2543,10 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({
         activeResult.round1Outcome || classifyRound1Outcome(activeResult);
 
       if (postUpgradeOutcome === 'verified_match') {
-        if (activeResult.lineageConfirmationStatus !== 'confirmed_by_user') {
+        if (
+          activeResult.lineageConfirmationStatus !== 'confirmed_by_user' &&
+          activeResult.lineageConfirmationStatus !== 'disputed_by_user'
+        ) {
           const pendingConfirmResult: LineageSearchResult = {
             ...activeResult,
             round1Outcome: 'verified_match',

@@ -1815,9 +1815,17 @@ export const InteractiveFamilyTreeBuilder: React.FC<
     }
   };
 
+  // Hide upper verified root nodes in «شجرتي» whenever the connection is unmatched,
+  // disputed by the customer ("هذا ليس اتصالي"), or awaiting customer confirmation.
+  const isConnectionDisputedOrUnconfirmed =
+    !result.matched ||
+    result.lineageConfirmationStatus === 'disputed_by_user' ||
+    result.lineageConfirmationStatus === 'pending' ||
+    Boolean(result.requiresBlindDisambiguation);
+
   // Display Depth Selector State (محدّد مدى العرض فوق الشجرة)
   const computeDefaultSpineDepth = (): TreeSpineDepthMode => {
-    if (!result.matched) return 'family';
+    if (isConnectionDisputedOrUnconfirmed) return 'family';
     if (caps.isRootUnlocked || caps.isVip || caps.areUpperAncestorsUnlocked) {
       return 'mother_tribe';
     }
@@ -1835,6 +1843,8 @@ export const InteractiveFamilyTreeBuilder: React.FC<
     caps.isRootUnlocked,
     caps.areUpperAncestorsUnlocked,
     result.matched,
+    result.lineageConfirmationStatus,
+    result.requiresBlindDisambiguation,
     result.isAlphaOnlyBeforeMerge,
     result.isAlphaMergedIntoAdam,
   ]);
@@ -2192,7 +2202,7 @@ export const InteractiveFamilyTreeBuilder: React.FC<
   // NATURAL LINEAGE SPINE NODES & DEPTH RESOLUTION
   // ============================================================================
   const spineNodes: UpperAncestorNode[] = useMemo(() => {
-    if (result.adamSpineNodes?.length) {
+    if (!isConnectionDisputedOrUnconfirmed && result.adamSpineNodes?.length) {
       return result.adamSpineNodes;
     }
     return [
@@ -2211,14 +2221,16 @@ export const InteractiveFamilyTreeBuilder: React.FC<
           : 'adam_tree',
       },
     ];
-  }, [result]);
+  }, [result, isConnectionDisputedOrUnconfirmed]);
 
   const capsulesList: AncestorCapsule[] = useMemo(
     () =>
-      result.isAlphaOnlyBeforeMerge || result.isAlphaMergedIntoAdam
+      isConnectionDisputedOrUnconfirmed ||
+      result.isAlphaOnlyBeforeMerge ||
+      result.isAlphaMergedIntoAdam
         ? []
         : result.capsules || [],
-    [result]
+    [result, isConnectionDisputedOrUnconfirmed]
   );
 
   // Identify milestone orderNumbers in spineNodes for the 5 Depth Modes
@@ -2287,20 +2299,31 @@ export const InteractiveFamilyTreeBuilder: React.FC<
       motherTribeOrder,
       historicalStockOrder,
       maxOrder,
-      subBranchLabel: subBranchNode?.name || result.rootBranchName || 'الفرع الجامع',
-      motherTribeLabel: motherTribeNode?.name || result.rootTribeName || 'القبيلة الأم',
+      subBranchLabel: isConnectionDisputedOrUnconfirmed
+        ? 'الفرع الجامع'
+        : subBranchNode?.name || result.rootBranchName || 'الفرع الجامع',
+      motherTribeLabel: isConnectionDisputedOrUnconfirmed
+        ? 'القبيلة الأم'
+        : motherTribeNode?.name || result.rootTribeName || 'القبيلة الأم',
       historicalStockLabel:
-        historicalStockNode && historicalStockNode.orderNumber > motherTribeOrder
+        !isConnectionDisputedOrUnconfirmed &&
+        historicalStockNode &&
+        historicalStockNode.orderNumber > motherTribeOrder
           ? historicalStockNode.name
           : 'مذحج / قحطان / عدنان',
     };
-  }, [spineNodes, result.rootBranchName, result.rootTribeName]);
+  }, [
+    spineNodes,
+    result.rootBranchName,
+    result.rootTribeName,
+    isConnectionDisputedOrUnconfirmed,
+  ]);
 
   const handleSelectSpineDepth = (
     targetDepth: TreeSpineDepthMode,
     optionLabel: string
   ) => {
-    if (targetDepth === 'family') {
+    if (isConnectionDisputedOrUnconfirmed || targetDepth === 'family') {
       setSpineDepth('family');
       return;
     }
@@ -4234,11 +4257,15 @@ export const InteractiveFamilyTreeBuilder: React.FC<
   // Clean full-width collapsible follow-up ribbon matching «عمود نسبي» (rendered below the tree canvas)
   const renderTreeUpperLayersSideNote = () => {
     const showAlphaPendingMerge =
+      !isConnectionDisputedOrUnconfirmed &&
       result.matched &&
       result.isAlphaOnlyBeforeMerge &&
       !result.isAlphaMergedIntoAdam &&
       caps.isVip;
-    const showUnmatchedPendingTicket = !result.matched && caps.isVip;
+    const showUnmatchedPendingTicket =
+      (!result.matched ||
+        result.lineageConfirmationStatus === 'disputed_by_user') &&
+      caps.isVip;
 
     if (!showAlphaPendingMerge && !showUnmatchedPendingTicket) {
       return null;
@@ -4446,7 +4473,7 @@ export const InteractiveFamilyTreeBuilder: React.FC<
         {/* ZONE ABOVE DIRECT FAMILY UP TO ROOT (`فوق العائلة المباشرة وحتى الجذر`) */}
         {/* Strictly vertical chain of missing-link branches (Zero horizontal branching) */}
         {/* ================================================================ */}
-        {canAddInCurrentMode && (
+        {canAddInCurrentMode && !isConnectionDisputedOrUnconfirmed && (
           <>
             <div
               data-testid="above-direct-family-add-bar"
@@ -6946,38 +6973,47 @@ export const InteractiveFamilyTreeBuilder: React.FC<
     label: string;
     detail: string;
     locked: boolean;
-  }> = [
-    {
-      id: 'family',
-      label: 'العائلة',
-      detail: cleanNaturalSpineName(result.familyName),
-      locked: false,
-    },
-    {
-      id: 'sub_branch',
-      label: 'الفرع الجامع',
-      detail: cleanNaturalSpineName(depthMilestones.subBranchLabel),
-      locked: !caps.isRootUnlocked && !caps.isVip,
-    },
-    {
-      id: 'mother_tribe',
-      label: 'القبيلة الأم',
-      detail: cleanNaturalSpineName(depthMilestones.motherTribeLabel),
-      locked: !caps.isRootUnlocked && !caps.isVip,
-    },
-    {
-      id: 'historical_stock',
-      label: 'الجذم التاريخي',
-      detail: cleanNaturalSpineName(depthMilestones.historicalStockLabel),
-      locked: !caps.isVip && !caps.areUpperAncestorsUnlocked,
-    },
-    {
-      id: 'adam_full',
-      label: 'آدم عليه السلام',
-      detail: 'العمود الكامل',
-      locked: !caps.isVip && !caps.areUpperAncestorsUnlocked,
-    },
-  ];
+  }> = isConnectionDisputedOrUnconfirmed
+    ? [
+        {
+          id: 'family',
+          label: 'العائلة',
+          detail: cleanNaturalSpineName(result.familyName),
+          locked: false,
+        },
+      ]
+    : [
+        {
+          id: 'family',
+          label: 'العائلة',
+          detail: cleanNaturalSpineName(result.familyName),
+          locked: false,
+        },
+        {
+          id: 'sub_branch',
+          label: 'الفرع الجامع',
+          detail: cleanNaturalSpineName(depthMilestones.subBranchLabel),
+          locked: !caps.isRootUnlocked && !caps.isVip,
+        },
+        {
+          id: 'mother_tribe',
+          label: 'القبيلة الأم',
+          detail: cleanNaturalSpineName(depthMilestones.motherTribeLabel),
+          locked: !caps.isRootUnlocked && !caps.isVip,
+        },
+        {
+          id: 'historical_stock',
+          label: 'الجذم التاريخي',
+          detail: cleanNaturalSpineName(depthMilestones.historicalStockLabel),
+          locked: !caps.isVip && !caps.areUpperAncestorsUnlocked,
+        },
+        {
+          id: 'adam_full',
+          label: 'آدم عليه السلام',
+          detail: 'العمود الكامل',
+          locked: !caps.isVip && !caps.areUpperAncestorsUnlocked,
+        },
+      ];
 
   const sideNoteElement = renderTreeUpperLayersSideNote();
 
@@ -7824,7 +7860,9 @@ export const InteractiveFamilyTreeBuilder: React.FC<
 
             <p className="text-xs sm:text-sm text-[#252321]/80 leading-relaxed">
               {depthLockPrompt.requireType === 'root_5_usd'
-                ? `لإظهار امتداد شجرة عائلة ${result.familyName} ${depthLockPrompt.label} (${result.rootBranchName} · ${result.rootTribeName})، يرجى فتح نقطة الربط الموثقة.`
+                ? isConnectionDisputedOrUnconfirmed
+                  ? `لإظهار امتداد شجرة عائلة ${result.familyName} بعد توثيق وتأكيد الاتصال، يرجى فتح نقطة الربط الموثقة.`
+                  : `لإظهار امتداد شجرة عائلة ${result.familyName} ${depthLockPrompt.label} (${result.rootBranchName} · ${result.rootTribeName})، يرجى فتح نقطة الربط الموثقة.`
                 : `لإظهار امتداد عمود النسب الطبيعي فوق شجرة عائلتك ${depthLockPrompt.label}، يلزم تفعيل الباقة السنوية الشاملة.`}
             </p>
 
