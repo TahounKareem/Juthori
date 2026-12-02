@@ -966,6 +966,335 @@ async function startServer() {
     handleVerifyAndAttachSecondarySource
   );
 
+  // =========================================================================
+  // LIVE S3 PDF RESOLVER & UNIFIED CATALOG STATS PROXY (AVOIDS CORS/MIXED CONTENT)
+  // =========================================================================
+  const handleResolveSourcePdf = async (
+    req: express.Request,
+    res: express.Response
+  ) => {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), JUTHORI_API_TIMEOUT_MS);
+    const isGet = req.method === 'GET';
+    const srcParams = isGet ? req.query : req.body || {};
+
+    const payload = {
+      book_title: srcParams.book_title ? String(srcParams.book_title).trim() : '',
+      resource_id:
+        srcParams.resource_id !== undefined &&
+        srcParams.resource_id !== null &&
+        String(srcParams.resource_id).trim() !== ''
+          ? srcParams.resource_id
+          : undefined,
+      volume:
+        srcParams.volume !== undefined &&
+        srcParams.volume !== null &&
+        String(srcParams.volume).trim() !== ''
+          ? srcParams.volume
+          : undefined,
+      page:
+        srcParams.page !== undefined &&
+        srcParams.page !== null &&
+        String(srcParams.page).trim() !== ''
+          ? srcParams.page
+          : undefined,
+      project_title: srcParams.project_title
+        ? String(srcParams.project_title).trim()
+        : undefined,
+    };
+
+    const targetUrl = `${JUTHORI_ENGINE_BASE_URL}/api/v1/juthori/sources-registry/resolve-pdf`;
+
+    try {
+      const upstream = await fetch(targetUrl, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify(payload),
+        signal: controller.signal,
+      });
+      clearTimeout(timeout);
+      const rawText = await upstream.text();
+      let parsed: unknown = null;
+      try {
+        parsed = rawText ? JSON.parse(rawText) : null;
+      } catch {
+        parsed = null;
+      }
+      if (upstream.ok && parsed && typeof parsed === 'object') {
+        res.status(200).json(parsed);
+        return;
+      }
+      res.status(200).json({
+        found: false,
+        has_pdf: false,
+        upstream_status: upstream.status,
+        error: `تعذر الاستجابة من خادم الأرشيف (HTTP ${upstream.status})`,
+      });
+    } catch (err) {
+      clearTimeout(timeout);
+      res.status(200).json({
+        found: false,
+        has_pdf: false,
+        error:
+          err instanceof Error
+            ? err.message
+            : 'تعذر الاتصال بخادم الأرشيف لاستدعاء ملف PDF',
+      });
+    }
+  };
+
+  app.post('/api/v1/juthori/sources-registry/resolve-pdf', handleResolveSourcePdf);
+  app.get('/api/v1/juthori/sources-registry/resolve-pdf', handleResolveSourcePdf);
+  app.post('/api/juthori/sources-registry/resolve-pdf', handleResolveSourcePdf);
+  app.get('/api/juthori/sources-registry/resolve-pdf', handleResolveSourcePdf);
+
+  const handleSourcesCatalogStats = async (
+    _req: express.Request,
+    res: express.Response
+  ) => {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 8000);
+    const targetUrl = `${JUTHORI_ENGINE_BASE_URL}/api/v1/juthori/sources-registry/catalog-stats`;
+
+    try {
+      const upstream = await fetch(targetUrl, {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+        signal: controller.signal,
+      });
+      clearTimeout(timeout);
+      if (upstream.ok) {
+        const data = await upstream.json();
+        res.status(200).json({
+          ok: true,
+          ...data,
+        });
+        return;
+      }
+      res.status(200).json({
+        ok: false,
+        upstream_status: upstream.status,
+        error: `HTTP ${upstream.status}`,
+      });
+    } catch (err) {
+      clearTimeout(timeout);
+      res.status(200).json({
+        ok: false,
+        error:
+          err instanceof Error
+            ? err.message
+            : 'تعذر جلب إحصائيات الكتالوج من السيرفر',
+      });
+    }
+  };
+
+  app.get('/api/v1/juthori/sources-registry/catalog-stats', handleSourcesCatalogStats);
+  app.get('/api/juthori/sources-registry/catalog-stats', handleSourcesCatalogStats);
+
+  // =========================================================================
+  // LIVE GERMAN BACKEND DIAGNOSTIC INSPECTOR (ZERO MOCK FALLBACKS)
+  // =========================================================================
+  app.get('/api/juthori/diagnostics/endpoints', (_req, res) => {
+    res.json({
+      engineBaseUrl: JUTHORI_ENGINE_BASE_URL,
+      envConfigured: Boolean(process.env.VITE_JUTHORI_API_URL),
+      timeoutMs: JUTHORI_API_TIMEOUT_MS,
+      endpoints: [
+        {
+          id: 'sources_resolve_pdf',
+          method: 'POST / GET',
+          proxyPath: '/api/v1/juthori/sources-registry/resolve-pdf',
+          upstreamUrl: `${JUTHORI_ENGINE_BASE_URL}/api/v1/juthori/sources-registry/resolve-pdf`,
+          purposeAr: 'توليد رابط Amazon S3 Presigned URL مباشر (inline #page=X) وتنزيل المجلدات',
+        },
+        {
+          id: 'sources_catalog_stats',
+          method: 'GET',
+          proxyPath: '/api/v1/juthori/sources-registry/catalog-stats',
+          upstreamUrl: `${JUTHORI_ENGINE_BASE_URL}/api/v1/juthori/sources-registry/catalog-stats`,
+          purposeAr: 'إحصائيات الكتالوج الموحّد الحية (إجمالي المصادر والملفات المرقمنة على S3)',
+        },
+        {
+          id: 'lineage_search',
+          method: 'POST',
+          proxyPath: '/api/juthori/lineage-search',
+          upstreamUrl: `${JUTHORI_ENGINE_BASE_URL}/api/v1/juthori/lineage-search`,
+          purposeAr: 'محرك البحث الرئيسي في سلاسل الأنساب واسترجاع مصادر ألفا',
+        },
+        {
+          id: 'sources_registry_search',
+          method: 'GET',
+          proxyPath: '/api/v1/juthori/sources-registry/search',
+          upstreamUrl: `${JUTHORI_ENGINE_BASE_URL}/api/v1/juthori/sources-registry/search`,
+          purposeAr: 'فهرس المصادر الموحّد (آدم برايم) والبحث في الكتب المرجعية',
+        },
+        {
+          id: 'sources_registry_verify',
+          method: 'POST',
+          proxyPath: '/api/v1/juthori/sources-registry/verify-and-attach',
+          upstreamUrl: `${JUTHORI_ENGINE_BASE_URL}/api/v1/juthori/sources-registry/verify-and-attach`,
+          purposeAr: 'توثيق مصدر ثانوي وربطه بعقدة في سجل المصادر',
+        },
+        {
+          id: 'adam_tree_stats',
+          method: 'GET',
+          proxyPath: '/api/v1/juthori/adam-tree/stats',
+          upstreamUrl: `${JUTHORI_ENGINE_BASE_URL}/api/v1/juthori/adam-tree/stats`,
+          purposeAr: 'إحصائيات شجرة آدم للأجداد وجاهزية الموتور الألماني',
+        },
+        {
+          id: 'adam_tree_search',
+          method: 'POST',
+          proxyPath: '/api/v1/juthori/adam-tree/search',
+          upstreamUrl: `${JUTHORI_ENGINE_BASE_URL}/api/v1/juthori/adam-tree/search`,
+          purposeAr: 'البحث المباشر في عُقد شجرة آدم',
+        },
+        {
+          id: 'adam_tree_children',
+          method: 'GET',
+          proxyPath: '/api/v1/juthori/adam-tree/children/:id',
+          upstreamUrl: `${JUTHORI_ENGINE_BASE_URL}/api/v1/juthori/adam-tree/children/:id`,
+          purposeAr: 'جلب الفروع والأبناء المباشرين لعقدة في شجرة آدم',
+        },
+        {
+          id: 'adam_tree_update',
+          method: 'POST',
+          proxyPath: '/api/v1/juthori/adam-tree/update-node',
+          upstreamUrl: `${JUTHORI_ENGINE_BASE_URL}/api/v1/juthori/adam-tree/update-node`,
+          purposeAr: 'تحديث بيانات ومصادر عقدة داخل شجرة آدم',
+        },
+        {
+          id: 'tickets_p3',
+          method: 'GET',
+          proxyPath: '/api/v1/juthori/tickets/auto-generate-p3',
+          upstreamUrl: `${JUTHORI_ENGINE_BASE_URL}/api/v1/juthori/tickets/auto-generate-p3`,
+          purposeAr: 'توليد تذاكر التنقيب الاستباقي P3 من بحيرة ألفا',
+        },
+        {
+          id: 'tickets_mark_bridged',
+          method: 'POST',
+          proxyPath: '/api/v1/juthori/tickets/mark-alpha-bridged',
+          upstreamUrl: `${JUTHORI_ENGINE_BASE_URL}/api/v1/juthori/tickets/mark-alpha-bridged`,
+          purposeAr: 'تأشير عقدة ألفا كمربوطة بشجرة آدم',
+        },
+        {
+          id: 'close_enrichment_ticket',
+          method: 'POST',
+          proxyPath: '/api/v1/juthori/researcher/close-enrichment-ticket',
+          upstreamUrl: `${JUTHORI_ENGINE_BASE_URL}/api/v1/juthori/researcher/close-enrichment-ticket`,
+          purposeAr: 'إغلاق تذكرة الإثراء وإرسال التحديث للموتور الألماني',
+        },
+      ],
+    });
+  });
+
+  app.post('/api/juthori/diagnostics/probe', async (req, res) => {
+    const mode = String(req.body?.mode || 'lineage_search');
+    const query = String(req.body?.query || '').trim();
+    const familyName = String(req.body?.familyName || query || '').trim();
+    const country = String(req.body?.country || '').trim();
+
+    let targetUrl = '';
+    let method: 'GET' | 'POST' = 'GET';
+    let requestBody: Record<string, unknown> | undefined;
+
+    if (mode === 'sources_registry') {
+      targetUrl = `${JUTHORI_ENGINE_BASE_URL}/api/v1/juthori/sources-registry/search?q=${encodeURIComponent(
+        query
+      )}`;
+      method = 'GET';
+    } else if (mode === 'catalog_stats') {
+      targetUrl = `${JUTHORI_ENGINE_BASE_URL}/api/v1/juthori/sources-registry/catalog-stats`;
+      method = 'GET';
+    } else if (mode === 'resolve_pdf') {
+      targetUrl = `${JUTHORI_ENGINE_BASE_URL}/api/v1/juthori/sources-registry/resolve-pdf`;
+      method = 'POST';
+      requestBody = {
+        book_title: String(req.body?.book_title || query || '').trim(),
+        ...(req.body?.resource_id ? { resource_id: req.body.resource_id } : {}),
+        ...(req.body?.volume ? { volume: req.body.volume } : {}),
+        ...(req.body?.page ? { page: req.body.page } : {}),
+        ...(req.body?.project_title
+          ? { project_title: String(req.body.project_title).trim() }
+          : {}),
+      };
+    } else if (mode === 'adam_tree_stats') {
+      targetUrl = `${JUTHORI_ENGINE_BASE_URL}/api/v1/juthori/adam-tree/stats`;
+      method = 'GET';
+    } else {
+      targetUrl = `${JUTHORI_ENGINE_BASE_URL}/api/v1/juthori/lineage-search`;
+      method = 'POST';
+      requestBody = {
+        family_name: familyName,
+        tribe_name: '',
+        branch_name: '',
+        country,
+        region: '',
+        first_name: 'باحث',
+        father_name: '',
+        grandfather_name: '',
+      };
+    }
+
+    const startedAt = Date.now();
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), JUTHORI_API_TIMEOUT_MS);
+
+    try {
+      const upstream = await fetch(targetUrl, {
+        method,
+        headers: {
+          Accept: 'application/json',
+          ...(method === 'POST' ? { 'Content-Type': 'application/json' } : {}),
+        },
+        ...(requestBody ? { body: JSON.stringify(requestBody) } : {}),
+        signal: controller.signal,
+      });
+      clearTimeout(timeout);
+      const latencyMs = Date.now() - startedAt;
+      const rawText = await upstream.text();
+      let rawPayload: unknown = null;
+      try {
+        rawPayload = rawText ? JSON.parse(rawText) : null;
+      } catch {
+        rawPayload = { _nonJsonBody: rawText.slice(0, 2000) };
+      }
+
+      res.status(200).json({
+        ok: upstream.ok,
+        reachable: true,
+        httpStatus: upstream.status,
+        latencyMs,
+        targetUrl,
+        method,
+        requestBody: requestBody || null,
+        rawPayload,
+        errorMessage: upstream.ok
+          ? null
+          : `استجاب السيرفر بحالة HTTP ${upstream.status}`,
+      });
+    } catch (err) {
+      clearTimeout(timeout);
+      const latencyMs = Date.now() - startedAt;
+      const message =
+        err instanceof Error ? err.message : 'تعذر الاتصال بالسيرفر الألماني';
+      res.status(200).json({
+        ok: false,
+        reachable: false,
+        httpStatus: null,
+        latencyMs,
+        targetUrl,
+        method,
+        requestBody: requestBody || null,
+        rawPayload: null,
+        errorMessage: message,
+      });
+    }
+  });
+
   // In-Memory Sliding-Window Rate Limiter for Email Endpoints (Max 5 requests / 10 minutes per IP or user)
   const EMAIL_RATE_LIMIT_MAX = 5;
   const EMAIL_RATE_LIMIT_WINDOW_MS = 10 * 60 * 1000;

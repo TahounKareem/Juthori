@@ -853,13 +853,14 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'id', 'bookTitle', 'normalizedTitleKey', 's3Url',
-          'notes', 'updatedByName', 'updatedAt'
+          'volumeUrls', 'notes', 'updatedByName', 'updatedAt'
         ])
         && data.id is string && data.id.size() > 0 && data.id.size() <= 128
         && data.bookTitle is string && data.bookTitle.size() > 0 && data.bookTitle.size() <= 260
         && data.normalizedTitleKey is string && data.normalizedTitleKey.size() > 0 && data.normalizedTitleKey.size() <= 260
         && data.s3Url is string && data.s3Url.size() >= 10 && data.s3Url.size() <= 1000
         && data.s3Url.matches('^https?://.*')
+        && (!('volumeUrls' in data) || (data.volumeUrls is map && data.volumeUrls.size() <= 40))
         && (!('notes' in data) || (data.notes is string && data.notes.size() <= 300))
         && data.updatedByName is string && data.updatedByName.size() > 0 && data.updatedByName.size() <= 140
         && data.updatedAt is string && data.updatedAt.size() <= 60;

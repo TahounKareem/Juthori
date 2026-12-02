@@ -35,6 +35,7 @@ import {
   SUBSCRIPTION_PLANS,
   resolvePlanFromStateMode,
 } from '../config/subscriptionPlans';
+import { parseAndNormalizeSourceCitation } from '../services/masterSourceLinksService';
 
 export const GERMAN_ENGINE_BASE_URL = JUTHORI_ENGINE_BASE_URL;
 const DIRECT_ENGINE_URL = JUTHORI_LINEAGE_SEARCH_URL;
@@ -3689,64 +3690,11 @@ export function extractBookVolPageFromEvidence(
       }
     | string
 ): { book: string; volume: string; page: string } {
-  if (typeof ev === 'string') {
-    const rawStr = ev.trim();
-    const volMatch = rawStr.match(/(?:ج|جزء)\s*[:：]?\s*([0-9٠-٩]+)/);
-    const pageMatch = rawStr.match(/(?:ص|صفحة)\s*[:：]?\s*([0-9٠-٩]+(?:-[0-9٠-٩]+)?)/);
-    const cleanedBook = rawStr
-      .replace(/\(\s*(?:ج|جزء)[^)]*\)/g, '')
-      .replace(/\[[^\]]*\]/g, '')
-      .replace(/[-–—،,]\s*(?:ج|جزء)\s*[:：]?\s*[0-9٠-٩]+.*$/g, '')
-      .trim();
-    return {
-      book: cleanedBook || rawStr || 'مرجع أنساب موثق',
-      volume: volMatch?.[1] || '1',
-      page: pageMatch?.[1] || '—',
-    };
-  }
-
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const anyEv = ev as Record<string, any>;
-  const rawBook = String(
-    anyEv?.source_book ||
-      anyEv?.book_name ||
-      anyEv?.book ||
-      anyEv?.source ||
-      anyEv?.reference_name ||
-      anyEv?.title ||
-      anyEv?.canonical_title ||
-      'مرجع أنساب موثق'
-  ).trim();
-
-  const pickNonEmptyField = (val: unknown): string =>
-    val !== undefined && val !== null && String(val).trim() !== '' && String(val).trim() !== 'null'
-      ? String(val).trim()
-      : '';
-
-  const explicitVol =
-    pickNonEmptyField(anyEv?.volume_number) ||
-    pickNonEmptyField(anyEv?.volume) ||
-    pickNonEmptyField(anyEv?.part) ||
-    pickNonEmptyField(anyEv?.vol);
-
-  const explicitPage =
-    pickNonEmptyField(anyEv?.page_number) ||
-    pickNonEmptyField(anyEv?.page);
-
-  const embeddedVolMatch = rawBook.match(/(?:ج|جزء)\s*[:：]?\s*([0-9٠-٩]+)/);
-  const embeddedPageMatch = rawBook.match(
-    /(?:ص|صفحة)\s*[:：]?\s*([0-9٠-٩]+(?:-[0-9٠-٩]+)?)/
-  );
-
-  const cleanedBook = rawBook
-    .replace(/\(\s*(?:ج|جزء)[^)]*\)/g, '')
-    .replace(/[-–—،,]\s*(?:ج|جزء)\s*[:：]?\s*[0-9٠-٩]+.*$/g, '')
-    .trim();
-
+  const parsed = parseAndNormalizeSourceCitation(ev);
   return {
-    book: cleanedBook || rawBook,
-    volume: explicitVol || embeddedVolMatch?.[1] || '1',
-    page: explicitPage || embeddedPageMatch?.[1] || '—',
+    book: parsed.cleanBookTitle || 'مرجع أنساب موثق',
+    volume: parsed.volume || '1',
+    page: parsed.page || '—',
   };
 }
 
@@ -7425,6 +7373,11 @@ export function extractApiRawEvidenceItems(
         ).mergedTokens.join('؛ ')
       : null;
 
+    const pickOptionalUrl = (v: unknown): string | undefined =>
+      typeof v === 'string' && /^https?:\/\/\S+/i.test(v.trim())
+        ? v.trim()
+        : undefined;
+
     return {
       alpha_id: alphaId,
       record_name: recordName,
@@ -7443,6 +7396,36 @@ export function extractApiRawEvidenceItems(
         ? String(item.geographic_scope)
         : null,
       notables: item?.notables ? String(item.notables) : null,
+      raw_text:
+        item?.raw_text || item?.text || item?.excerpt || item?.snippet
+          ? String(item.raw_text || item.text || item.excerpt || item.snippet)
+          : undefined,
+      s3_url:
+        pickOptionalUrl(item?.s3_url) ||
+        pickOptionalUrl(item?.s3_link) ||
+        pickOptionalUrl(item?.aws_url),
+      pdf_url:
+        pickOptionalUrl(item?.pdf_url) ||
+        pickOptionalUrl(item?.pdf_link),
+      file_url:
+        pickOptionalUrl(item?.file_url) ||
+        pickOptionalUrl(item?.document_url) ||
+        pickOptionalUrl(item?.file?.url),
+      source_url: pickOptionalUrl(item?.source_url),
+      url: pickOptionalUrl(item?.url),
+      book_url: pickOptionalUrl(item?.book_url),
+      download_url: pickOptionalUrl(item?.download_url),
+      resource_id:
+        item?.resource_id !== undefined && item?.resource_id !== null
+          ? item.resource_id
+          : item?.book_id !== undefined && item?.book_id !== null
+          ? item.book_id
+          : undefined,
+      project_title: item?.project_title
+        ? String(item.project_title)
+        : item?.project_name
+        ? String(item.project_name)
+        : undefined,
       other_sources:
         mergedParsedOtherSources.length > 0 ? rawOtherSources : null,
       parsed_other_sources:

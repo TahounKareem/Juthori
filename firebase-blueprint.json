@@ -1456,6 +1456,7 @@
         "bookTitle": { "type": "string", "maxLength": 260 },
         "normalizedTitleKey": { "type": "string", "maxLength": 260 },
         "s3Url": { "type": "string", "maxLength": 1000 },
+        "volumeUrls": { "type": "object", "description": "Optional per-volume AWS S3 PDF URLs keyed by volume_1, volume_2, etc." },
         "notes": { "type": "string", "maxLength": 300 },
         "updatedByName": { "type": "string", "maxLength": 140 },
         "updatedAt": { "type": "string", "maxLength": 60 }

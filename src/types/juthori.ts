@@ -192,6 +192,8 @@ export interface CorroboratingAlphaEvidence {
   pdf_url?: string;
   book_url?: string;
   raw_text?: string;
+  resource_id?: string | number | null;
+  project_title?: string | null;
 }
 
 export interface SuggestedAdamBridgeForResearcher {

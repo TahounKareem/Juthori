@@ -172,9 +172,11 @@ import { fetchAllCustomerProfilesForResearch } from '../services/researchManager
 import {
   MasterSourceLinkRecord,
   fetchMasterSourceLinksMap,
+  parseAndNormalizeSourceCitation,
   resolveSourceDocumentUrl,
 } from '../services/masterSourceLinksService';
 import { ResearchSourceInspectorDrawer } from './ResearchSourceInspectorDrawer';
+import { ServerSourcesDiagnosticTab } from './ServerSourcesDiagnosticTab';
 import {
   EmbeddedAdamTreeDiffDrawer,
   formatArcCodeWithArabicLabel,
@@ -331,6 +333,7 @@ type ResearcherStudioSubTab =
   | 'direct_search'
   | 'ticket_inbox'
   | 'kashafi_orders'
+  | 'sources_diagnostic'
   | 'adam_tree_explorer'
   | 'drag_drop_linker';
 
@@ -493,11 +496,15 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
     source: CorroboratingAlphaEvidence | null;
     sourceIndex: number;
     ticket: ResearcherStudioTicket | null;
+    readOnlyPreviewMode?: boolean;
+    previewFamilyName?: string;
   }>({
     isOpen: false,
     source: null,
     sourceIndex: 0,
     ticket: null,
+    readOnlyPreviewMode: false,
+    previewFamilyName: '',
   });
   const [adamDiffDrawerState, setAdamDiffDrawerState] = useState<{
     isOpen: boolean;
@@ -3755,16 +3762,21 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
             ticket.corroboratingEvidence
           )
         : ticket.copilotSources.map(
-            (cs, idx): CorroboratingAlphaEvidence => ({
-              alpha_id: `alpha-fallback-${idx}`,
-              record_name: ticket.familyName,
-              source_book: cs.bookCitation,
-              page: '—',
-              volume: `${idx + 1}`,
-              lineage_ancestors: `${ticket.familyName} ⬅️ ${ticket.subRootName} ⬅️ ${ticket.motherTribeName}`,
-              priority_tier: 'PRIORITY_1_COUNTRY_BOOK',
-              is_consensus_winner: true,
-            })
+            (cs, idx): CorroboratingAlphaEvidence => {
+              const parsed = parseAndNormalizeSourceCitation(cs.bookCitation);
+              return {
+                alpha_id: `alpha-fallback-${idx}`,
+                record_name: ticket.familyName,
+                source_book: parsed.cleanBookTitle || cs.bookCitation,
+                page: parsed.page || '—',
+                volume: parsed.volume || '1',
+                project_title: cs.project || undefined,
+                raw_text: cs.extractedSnippet || undefined,
+                lineage_ancestors: `${ticket.familyName} ⬅️ ${ticket.subRootName} ⬅️ ${ticket.motherTribeName}`,
+                priority_tier: 'PRIORITY_1_COUNTRY_BOOK',
+                is_consensus_winner: true,
+              };
+            }
           );
 
     const diagnosticCtx =
@@ -3991,29 +4003,32 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
           <div className="flex flex-wrap items-start justify-between gap-3 pb-3 border-b border-[#D8C7B2]">
             <div className="space-y-1.5">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="text-xs font-bold text-[#1F1F1C]">
-                  {idx + 1}. كتاب: {ev.source_book}
-                </span>
                 {(() => {
+                  const parsedEv = parseAndNormalizeSourceCitation(ev);
                   const lakeBadge = resolveResearcherDataLakeBadge(ev);
                   return (
-                    <span
-                      className={`px-2 py-0.5 rounded text-[10px] font-extrabold border ${lakeBadge.colorClass}`}
-                    >
-                      {lakeBadge.tag}
-                    </span>
+                    <>
+                      <span className="text-xs font-bold text-[#1F1F1C]">
+                        {idx + 1}. كتاب: {parsedEv.cleanBookTitle}
+                      </span>
+                      <span
+                        className={`px-2 py-0.5 rounded text-[10px] font-extrabold border ${lakeBadge.colorClass}`}
+                      >
+                        {lakeBadge.tag}
+                      </span>
+                      {(parsedEv.volume || parsedEv.page) && (
+                        <span className="px-2 py-0.5 rounded bg-[#F5F1E8] border border-[#D97757]/40 text-[#D97757] font-mono text-[11px] font-bold">
+                          {[
+                            parsedEv.volume ? `ج ${parsedEv.volume}` : '',
+                            parsedEv.page ? `ص ${parsedEv.page}` : '',
+                          ]
+                            .filter(Boolean)
+                            .join(' / ')}
+                        </span>
+                      )}
+                    </>
                   );
                 })()}
-                {(ev.volume || ev.page) && (
-                  <span className="px-2 py-0.5 rounded bg-[#F5F1E8] border border-[#D97757]/40 text-[#D97757] font-mono text-[11px] font-bold">
-                    {[
-                      ev.volume ? `ج ${ev.volume}` : '',
-                      ev.page ? `ص ${ev.page}` : '',
-                    ]
-                      .filter(Boolean)
-                      .join(' / ')}
-                  </span>
-                )}
                 {ev.consensus_badge && (
                   <span className="px-2 py-0.5 rounded bg-[#F5F1E8] text-[#D97757] border border-[#D8C7B2] text-[10px] font-bold">
                     {ev.consensus_badge}
@@ -4069,7 +4084,7 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                           : 'bg-[#E8DED2] text-[#1F1F1C]/75'
                       }`}
                     >
-                      {docCheck.baseUrl ? 'PDF / S3' : 'نص مفهرس'}
+                      {docCheck.baseUrl ? 'PDF / S3' : 'أرشيف S3'}
                     </span>
                   </button>
                 );
@@ -4676,24 +4691,56 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                             </span>
                           </div>
 
-                          <button
-                            type="button"
-                            onClick={() =>
-                              toggleLake3RecordInclusion(
-                                ticket.id,
-                                rec.record_id
-                              )
-                            }
-                            className={`px-3 py-1 rounded-xl text-[11px] font-bold cursor-pointer transition-all ${
-                              isAttached
-                                ? 'bg-[#D97757] text-[#F5F1E8]'
-                                : 'bg-[#D97757] hover:bg-[#D97757]/90 text-[#F5F1E8]'
-                            }`}
-                          >
-                            {isAttached
-                              ? '✓ تم الإلحاق بالمصادر المعتمدة'
-                              : '+ إلحاق بالمصادر المعتمدة'}
-                          </button>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const parsedL3 = parseAndNormalizeSourceCitation(
+                                  rec.project_source
+                                );
+                                setSourceInspectorState({
+                                  isOpen: true,
+                                  source: {
+                                    alpha_id: `lake3-${rec.record_id}`,
+                                    record_name: rec.family_or_tribe_name,
+                                    source_book: parsedL3.cleanBookTitle,
+                                    volume: parsedL3.volume || undefined,
+                                    page: parsedL3.page || undefined,
+                                    project_title: rec.project_source,
+                                    locations: rec.locations || null,
+                                    raw_text: rec.snippet,
+                                    priority_tier: 'PRIORITY_2_GENERAL_BOOK',
+                                  },
+                                  sourceIndex: 0,
+                                  ticket,
+                                  readOnlyPreviewMode: false,
+                                });
+                              }}
+                              className="px-3 py-1 rounded-xl bg-[#FAF7F2] hover:bg-[#E8DED2] border border-[#D97757]/60 text-[#1F1F1C] text-[11px] font-extrabold inline-flex items-center gap-1.5 cursor-pointer transition-all"
+                            >
+                              <BookOpen className="w-3.5 h-3.5 text-[#D97757]" />
+                              <span>📖 فتح ومعاينة المصدر</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() =>
+                                toggleLake3RecordInclusion(
+                                  ticket.id,
+                                  rec.record_id
+                                )
+                              }
+                              className={`px-3 py-1 rounded-xl text-[11px] font-bold cursor-pointer transition-all ${
+                                isAttached
+                                  ? 'bg-[#D97757] text-[#F5F1E8]'
+                                  : 'bg-[#D97757] hover:bg-[#D97757]/90 text-[#F5F1E8]'
+                              }`}
+                            >
+                              {isAttached
+                                ? '✓ تم الإلحاق بالمصادر المعتمدة'
+                                : '+ إلحاق بالمصادر المعتمدة'}
+                            </button>
+                          </div>
                         </div>
                         <p className="text-xs text-[#1F1F1C] leading-relaxed">
                           {rec.snippet}
@@ -11730,7 +11777,8 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
              "بوصلة الجذور" and "شجرة آدم للأجداد")
         =================================================================== */}
         {(activeSubTab === 'ticket_inbox' ||
-          activeSubTab === 'kashafi_orders') && (
+          activeSubTab === 'kashafi_orders' ||
+          activeSubTab === 'sources_diagnostic') && (
           <div
             data-testid="research-observatory-identity-header"
             className="bg-gradient-to-l from-[#F5F1E8] via-[#F5F1E8] to-[#E8DED2]/80 text-[#1F1F1C] rounded-3xl p-5 border-2 border-[#D97757]/70 shadow-sm flex flex-wrap items-center justify-between gap-4 mb-6"
@@ -11823,6 +11871,26 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                     {openKashafiOrdersCount}
                   </span>
                 )}
+              </button>
+
+              <button
+                type="button"
+                data-testid="researcher-sources-diagnostic-subtab-btn"
+                onClick={() => setActiveSubTab('sources_diagnostic')}
+                className={`px-4 py-2 rounded-xl text-xs font-extrabold transition-all flex items-center gap-2 cursor-pointer ${
+                  activeSubTab === 'sources_diagnostic'
+                    ? 'bg-[#D97757] text-[#F5F1E8] shadow-2xs'
+                    : 'bg-[#F5F1E8] text-[#D97757] hover:bg-[#E8DED2] border border-[#D97757]/50'
+                }`}
+              >
+                <BookOpen
+                  className={`w-4 h-4 shrink-0 ${
+                    activeSubTab === 'sources_diagnostic'
+                      ? 'text-[#F5F1E8]'
+                      : 'text-[#D97757]'
+                  }`}
+                />
+                <span>📚 فهرس وفاحص مصادر السيرفر</span>
               </button>
             </div>
           </div>
@@ -15706,6 +15774,75 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                             }`}
                           />
                         </div>
+
+                        {editEnrichedSources
+                          .split('\n')
+                          .map((s) => s.trim())
+                          .filter(Boolean).length > 0 && (
+                          <div className="space-y-1.5 pt-1">
+                            <span className="block text-[11px] font-bold text-[#1F1F1C]/70">
+                              معاينة فورية للمصادر الموثقة (عارض PDF الحي):
+                            </span>
+                            <div className="flex flex-wrap gap-1.5">
+                              {editEnrichedSources
+                                .split('\n')
+                                .map((s) => s.trim())
+                                .filter(Boolean)
+                                .map((srcLine, sIdx) => {
+                                  const parsedAdamSrc =
+                                    parseAndNormalizeSourceCitation(srcLine);
+                                  return (
+                                    <button
+                                      key={`${srcLine}-${sIdx}`}
+                                      type="button"
+                                      onClick={() =>
+                                        setSourceInspectorState({
+                                          isOpen: true,
+                                          source: {
+                                            alpha_id: `adam-src-${selectedAdamNode.node_id}-${sIdx}`,
+                                            record_name: selectedAdamNode.name,
+                                            source_book:
+                                              parsedAdamSrc.cleanBookTitle,
+                                            volume:
+                                              parsedAdamSrc.volume || undefined,
+                                            page:
+                                              parsedAdamSrc.page || undefined,
+                                            raw_text: srcLine,
+                                            priority_tier:
+                                              'PRIORITY_2_GENERAL_BOOK',
+                                          },
+                                          sourceIndex: sIdx,
+                                          ticket: null,
+                                          readOnlyPreviewMode: true,
+                                          previewFamilyName:
+                                            selectedAdamNode.name,
+                                        })
+                                      }
+                                      className="px-2.5 py-1 rounded-xl bg-[#FAF7F2] hover:bg-[#E8DED2] border border-[#D97757]/55 text-[#1F1F1C] text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                                    >
+                                      <BookOpen className="w-3 h-3 text-[#D97757]" />
+                                      <span>
+                                        {parsedAdamSrc.cleanBookTitle}
+                                        {parsedAdamSrc.volume ||
+                                        parsedAdamSrc.page
+                                          ? ` (${[
+                                              parsedAdamSrc.volume
+                                                ? `ج${parsedAdamSrc.volume}`
+                                                : '',
+                                              parsedAdamSrc.page
+                                                ? `ص${parsedAdamSrc.page}`
+                                                : '',
+                                            ]
+                                              .filter(Boolean)
+                                              .join(' ')})`
+                                          : ''}
+                                      </span>
+                                    </button>
+                                  );
+                                })}
+                            </div>
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>
@@ -16016,6 +16153,44 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
             />
           </div>
         )}
+
+        {/* ===================================================================
+            SUB-TAB 3: فهرس وفاحص مصادر السيرفر وروابط AWS S3
+        =================================================================== */}
+        {activeSubTab === 'sources_diagnostic' && (
+          <ServerSourcesDiagnosticTab
+            tickets={tickets}
+            sourceLinksMap={masterSourceLinksMap}
+            onSourceLinkSaved={(rec) => {
+              setMasterSourceLinksMap((prev) => ({
+                ...prev,
+                [rec.normalizedTitleKey]: rec,
+              }));
+            }}
+            onBulkSourceLinksSaved={(records) => {
+              setMasterSourceLinksMap((prev) => {
+                const next = { ...prev };
+                for (const rec of records) {
+                  next[rec.normalizedTitleKey] = rec;
+                }
+                return next;
+              });
+              showToast(`✓ تم تحديث ${records.length} رابط مصدر في فهرس AWS S3`);
+            }}
+            onTestOpenSourceInDrawer={({ source, familyName }) => {
+              setSourceInspectorState({
+                isOpen: true,
+                source,
+                sourceIndex: 0,
+                ticket: null,
+                readOnlyPreviewMode: true,
+                previewFamilyName: familyName,
+              });
+            }}
+            isManager={isResearchManagerOrAdmin}
+            activeStaffName={activeStaffMember?.name || 'مدير البحوث'}
+          />
+        )}
       </div>
 
       {/* IN-PAGE HYBRID AWS S3 SOURCE READER & AUTO-HIGHLIGHTER DRAWER */}
@@ -16026,9 +16201,13 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
         }
         source={sourceInspectorState.source}
         sourceIndex={sourceInspectorState.sourceIndex}
+        readOnlyPreviewMode={Boolean(sourceInspectorState.readOnlyPreviewMode)}
         ticketContext={{
           ticketId: sourceInspectorState.ticket?.id || '',
-          familyName: sourceInspectorState.ticket?.familyName || '',
+          familyName:
+            sourceInspectorState.ticket?.familyName ||
+            sourceInspectorState.previewFamilyName ||
+            '',
           branchName: sourceInspectorState.ticket?.subRootName,
           motherTribe: sourceInspectorState.ticket?.motherTribeName,
           locationLabel: sourceInspectorState.ticket?.locationLabel,
