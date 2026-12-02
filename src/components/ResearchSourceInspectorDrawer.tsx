@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  AlertCircle,
   ArrowLeft,
   BookOpen,
   CheckCircle2,
@@ -143,8 +144,12 @@ export const ResearchSourceInspectorDrawer: React.FC<
   const [isResolvingPdf, setIsResolvingPdf] = useState(false);
   const [serverPdf, setServerPdf] = useState<ResolvePdfResponse | null>(null);
   const [activeVolume, setActiveVolume] = useState<number | string | null>(null);
+  const [printedPageNumber, setPrintedPageNumber] = useState<number | null>(null);
   const [activePage, setActivePage] = useState<number | null>(null);
   const [pageJumpInput, setPageJumpInput] = useState<string>('');
+  const [estimatedOffsetNotice, setEstimatedOffsetNotice] = useState<
+    number | null
+  >(null);
   const [iframeReloadSeq, setIframeReloadSeq] = useState<number>(0);
 
   // Manual Firestore Fallback Linker State (rare <6% case when has_pdf is false)
@@ -188,6 +193,7 @@ export const ResearchSourceInspectorDrawer: React.FC<
         overridePage !== undefined ? overridePage : parsed.pageNumber;
 
       setIsResolvingPdf(true);
+      setEstimatedOffsetNotice(null);
       try {
         const res = await resolveSourcePdfFromServer(
           {
@@ -203,10 +209,58 @@ export const ResearchSourceInspectorDrawer: React.FC<
         setServerPdf(res);
         const resolvedVol =
           res.matched_file_volume ?? res.volume ?? reqVolume ?? null;
-        const resolvedPg = extractNumericPage(res.page) ?? reqPage ?? null;
+        const rawResolvedPg = extractNumericPage(res.page) ?? reqPage ?? null;
+
+        // Smart multi-volume continuous pagination detection:
+        // If printed page (e.g. ص 741) exceeds this volume's total_pages (e.g. 487),
+        // estimate a valid relative PDF page within 1..total_pages.
+        let effectivePdfPage = rawResolvedPg;
+        let computedSuggestedPage: number | null = null;
+        if (
+          rawResolvedPg &&
+          res.total_pages &&
+          rawResolvedPg > res.total_pages
+        ) {
+          const currentVolNum = extractNumericVolume(resolvedVol);
+          let priorVolumesTotal = 0;
+          let hasAllPriorPages = false;
+          if (currentVolNum && currentVolNum > 1 && res.available_volumes.length > 0) {
+            const priorVols = res.available_volumes.filter((v) => {
+              const vNum = extractNumericVolume(v.volume);
+              return vNum !== null && vNum < currentVolNum;
+            });
+            if (priorVols.length > 0 && priorVols.every((v) => typeof v.totalPages === 'number' && v.totalPages > 0)) {
+              priorVolumesTotal = priorVols.reduce(
+                (acc, v) => acc + (v.totalPages || 0),
+                0
+              );
+              hasAllPriorPages = priorVolumesTotal > 0;
+            }
+          }
+
+          if (hasAllPriorPages) {
+            const relativeCandidate = rawResolvedPg - priorVolumesTotal;
+            if (relativeCandidate >= 1 && relativeCandidate <= res.total_pages) {
+              effectivePdfPage = relativeCandidate;
+              computedSuggestedPage = relativeCandidate;
+            } else {
+              effectivePdfPage = Math.max(
+                1,
+                Math.min(res.total_pages, relativeCandidate > 0 ? relativeCandidate : 1)
+              );
+              computedSuggestedPage = effectivePdfPage;
+            }
+          } else {
+            // Fallback safe clamp within this volume's page range
+            effectivePdfPage = Math.min(rawResolvedPg, res.total_pages);
+            computedSuggestedPage = effectivePdfPage;
+          }
+        }
+
         setActiveVolume(resolvedVol);
-        setActivePage(resolvedPg);
-        setPageJumpInput(resolvedPg ? String(resolvedPg) : '');
+        setActivePage(effectivePdfPage);
+        setPageJumpInput(effectivePdfPage ? String(effectivePdfPage) : '');
+        setEstimatedOffsetNotice(computedSuggestedPage);
         setIframeReloadSeq((s) => s + 1);
       } catch (err) {
         if ((err as Error)?.name === 'AbortError') return;
@@ -232,8 +286,10 @@ export const ResearchSourceInspectorDrawer: React.FC<
     const parsed = parseAndNormalizeSourceCitation(source);
     setServerPdf(null);
     setActiveVolume(parsed.volumeNumber ?? parsed.volume ?? null);
+    setPrintedPageNumber(parsed.pageNumber ?? null);
     setActivePage(parsed.pageNumber ?? null);
     setPageJumpInput(parsed.pageNumber ? String(parsed.pageNumber) : '');
+    setEstimatedOffsetNotice(null);
     setLinkFeedback(null);
     setShowS3LinkerForm(false);
     setS3UrlInput(fallbackResolvedDoc.baseUrl || '');
@@ -283,6 +339,13 @@ export const ResearchSourceInspectorDrawer: React.FC<
     ? `ص ${parsedCitation.page}`
     : '';
 
+  const citedPrintedPage = printedPageNumber ?? parsedCitation.pageNumber;
+  const isContinuousVolumePaginationMismatch = Boolean(
+    serverPdf?.total_pages &&
+      citedPrintedPage &&
+      citedPrintedPage > serverPdf.total_pages
+  );
+
   // Compute active inline & download URLs (Live S3 Presigned URL takes priority over Firestore fallback)
   const hasServerLivePdf = Boolean(
     serverPdf?.has_pdf && (serverPdf.inline_url || serverPdf.inline_base_url)
@@ -313,19 +376,31 @@ export const ResearchSourceInspectorDrawer: React.FC<
     .filter(Boolean)
     .join('\n');
 
+  const applyPdfPage = (rawTarget: number) => {
+    const maxPage = serverPdf?.total_pages || 99999;
+    const clamped = Math.max(1, Math.min(maxPage, Math.round(rawTarget)));
+    setActivePage(clamped);
+    setPageJumpInput(String(clamped));
+    setIframeReloadSeq((s) => s + 1);
+  };
+
   const handleJumpToPage = (e: React.FormEvent) => {
     e.preventDefault();
     const targetPg = extractNumericPage(pageJumpInput);
     if (!targetPg) return;
-    setActivePage(targetPg);
-    setIframeReloadSeq((s) => s + 1);
+    applyPdfPage(targetPg);
+  };
+
+  const handleStepPage = (delta: number) => {
+    const current = displayPageNumber ?? 1;
+    applyPdfPage(current + delta);
   };
 
   const handleSwitchVolume = (targetVol: number | string) => {
     if (!source) return;
     const cleanVol = extractNumericVolume(targetVol) ?? targetVol;
     setActiveVolume(cleanVol);
-    void fetchLivePdf(source, cleanVol, displayPageNumber ?? 1);
+    void fetchLivePdf(source, cleanVol, 1);
   };
 
   const handleSaveBookS3Link = async (e: React.FormEvent) => {
@@ -540,7 +615,7 @@ export const ResearchSourceInspectorDrawer: React.FC<
               <div className="space-y-3">
                 {/* 2. Researcher Control Toolbar above Viewer */}
                 <div className="rounded-xl bg-[#FAF7F2] border border-[#D8C7B2] p-3 space-y-3">
-                  {/* Top Row: File metadata + Fullscreen & Download CTAs */}
+                  {/* Top Row: File metadata + Independent Window & Download CTAs */}
                   <div className="flex flex-wrap items-center justify-between gap-2.5">
                     <div className="space-y-0.5 min-w-0">
                       <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -565,11 +640,11 @@ export const ResearchSourceInspectorDrawer: React.FC<
                         href={activeInlineUrl}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="px-3 py-1.5 rounded-xl bg-[#D97757] hover:bg-[#C66546] text-[#F5F1E8] text-xs font-extrabold inline-flex items-center gap-1.5 transition-colors"
+                        className="px-3.5 py-2 rounded-xl bg-[#D97757] hover:bg-[#C66546] text-[#F5F1E8] text-xs font-extrabold inline-flex items-center gap-1.5 shadow-2xs transition-colors"
                       >
                         <ExternalLink className="w-3.5 h-3.5" />
                         <span>
-                          ↗ فتح الكتاب بحجم الشاشة الكاملة
+                          ↗ فتح الكتاب في نافذة محاذية مستقلة
                           {displayPageNumber ? ` (ص ${displayPageNumber})` : ''}
                         </span>
                       </a>
@@ -579,7 +654,7 @@ export const ResearchSourceInspectorDrawer: React.FC<
                           download
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="px-3 py-1.5 rounded-xl bg-[#F5F1E8] hover:bg-[#E8DED2] border border-[#D8C7B2] text-[#1F1F1C] text-xs font-bold inline-flex items-center gap-1.5 transition-colors"
+                          className="px-3 py-2 rounded-xl bg-[#F5F1E8] hover:bg-[#E8DED2] border border-[#D8C7B2] text-[#1F1F1C] text-xs font-bold inline-flex items-center gap-1.5 transition-colors"
                         >
                           <Download className="w-3.5 h-3.5 text-[#D97757]" />
                           <span>⬇ تنزيل المجلد (PDF)</span>
@@ -588,7 +663,7 @@ export const ResearchSourceInspectorDrawer: React.FC<
                     </div>
                   </div>
 
-                  {/* Second Row: Quick Volume Switcher + Instant Page Jumper */}
+                  {/* Second Row: Quick Volume Switcher + Instant PDF Page Jumper & Quick Offset Steppers */}
                   <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2.5 border-t border-[#E8DED2]">
                     {/* Volume Switcher */}
                     <div className="flex flex-wrap items-center gap-1.5">
@@ -631,37 +706,101 @@ export const ResearchSourceInspectorDrawer: React.FC<
                       )}
                     </div>
 
-                    {/* Instant Page Jumper */}
-                    <form
-                      onSubmit={handleJumpToPage}
-                      className="flex items-center gap-1.5"
-                    >
-                      <label
-                        htmlFor="pdf-page-jump-input"
-                        className="text-[11px] font-bold text-[#1F1F1C]/75 whitespace-nowrap"
+                    {/* Instant PDF Page Jumper + Quick Offset Adjustment Buttons (-10, -1, +1, +10) */}
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <div className="inline-flex items-center gap-1" dir="ltr">
+                        <button
+                          type="button"
+                          onClick={() => handleStepPage(-10)}
+                          title="رجوع 10 صفحات"
+                          className="px-2 py-1 rounded-lg bg-[#F5F1E8] hover:bg-[#E8DED2] border border-[#D8C7B2] text-[11px] font-mono font-extrabold text-[#1F1F1C] cursor-pointer transition-colors"
+                        >
+                          -10
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleStepPage(-1)}
+                          title="الصفحة السابقة"
+                          className="px-2 py-1 rounded-lg bg-[#F5F1E8] hover:bg-[#E8DED2] border border-[#D8C7B2] text-[11px] font-mono font-extrabold text-[#1F1F1C] cursor-pointer transition-colors"
+                        >
+                          -1
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleStepPage(1)}
+                          title="الصفحة التالية"
+                          className="px-2 py-1 rounded-lg bg-[#F5F1E8] hover:bg-[#E8DED2] border border-[#D8C7B2] text-[11px] font-mono font-extrabold text-[#1F1F1C] cursor-pointer transition-colors"
+                        >
+                          +1
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleStepPage(10)}
+                          title="تقدم 10 صفحات"
+                          className="px-2 py-1 rounded-lg bg-[#F5F1E8] hover:bg-[#E8DED2] border border-[#D8C7B2] text-[11px] font-mono font-extrabold text-[#1F1F1C] cursor-pointer transition-colors"
+                        >
+                          +10
+                        </button>
+                      </div>
+
+                      <form
+                        onSubmit={handleJumpToPage}
+                        className="flex items-center gap-1.5"
                       >
-                        الانتقال لصفحة:
-                      </label>
-                      <input
-                        id="pdf-page-jump-input"
-                        type="number"
-                        min={1}
-                        max={serverPdf?.total_pages || 99999}
-                        value={pageJumpInput}
-                        onChange={(e) => setPageJumpInput(e.target.value)}
-                        placeholder={displayPageNumber ? String(displayPageNumber) : '1'}
-                        className="w-20 rounded-lg bg-[#F5F1E8] border border-[#D8C7B2] px-2.5 py-1 text-xs font-mono font-bold text-center text-[#1F1F1C] focus:outline-none focus:border-[#D97757]"
-                      />
-                      <button
-                        type="submit"
-                        className="px-2.5 py-1 rounded-lg bg-[#E8DED2] hover:bg-[#D97757] text-[#1F1F1C] hover:text-[#F5F1E8] border border-[#D8C7B2] text-xs font-extrabold inline-flex items-center gap-1 cursor-pointer transition-colors"
-                      >
-                        <span>انتقال</span>
-                        <ArrowLeft className="w-3 h-3" />
-                      </button>
-                    </form>
+                        <label
+                          htmlFor="pdf-page-jump-input"
+                          className="text-[11px] font-bold text-[#1F1F1C]/75 whitespace-nowrap"
+                        >
+                          صفحة الـ PDF:
+                        </label>
+                        <input
+                          id="pdf-page-jump-input"
+                          type="number"
+                          min={1}
+                          max={serverPdf?.total_pages || 99999}
+                          value={pageJumpInput}
+                          onChange={(e) => setPageJumpInput(e.target.value)}
+                          placeholder={displayPageNumber ? String(displayPageNumber) : '1'}
+                          className="w-20 rounded-lg bg-[#F5F1E8] border border-[#D8C7B2] px-2.5 py-1 text-xs font-mono font-bold text-center text-[#1F1F1C] focus:outline-none focus:border-[#D97757]"
+                        />
+                        <button
+                          type="submit"
+                          className="px-2.5 py-1 rounded-lg bg-[#E8DED2] hover:bg-[#D97757] text-[#1F1F1C] hover:text-[#F5F1E8] border border-[#D8C7B2] text-xs font-extrabold inline-flex items-center gap-1 cursor-pointer transition-colors"
+                        >
+                          <span>اذهب</span>
+                          <ArrowLeft className="w-3 h-3" />
+                        </button>
+                      </form>
+                    </div>
                   </div>
                 </div>
+
+                {/* Smart Multi-Volume Continuous Pagination Alert */}
+                {isContinuousVolumePaginationMismatch && serverPdf?.total_pages && (
+                  <div
+                    data-testid="continuous-pagination-notice"
+                    className="rounded-xl bg-[#FDF6EC] border border-[#D97757]/55 px-3.5 py-2.5 flex items-start gap-2.5 text-xs text-[#1F1F1C]"
+                  >
+                    <AlertCircle className="w-4 h-4 text-[#D97757] shrink-0 mt-0.5" />
+                    <div className="space-y-0.5 leading-relaxed">
+                      <p className="font-bold">
+                        <span className="text-[#D97757] font-extrabold">
+                          تنبيه ترقيم المجلد:
+                        </span>{' '}
+                        المرجع يشير لصفحة مطبوعة متسلسلة (ص {citedPrintedPage}) بينما هذا المجلد يضم {serverPdf.total_pages} صفحة — يمكنك تعديل رقم صفحة الـ PDF مباشرة من الحقل أعلاه.
+                      </p>
+                      {estimatedOffsetNotice && (
+                        <p className="text-[11px] text-[#1F1F1C]/75">
+                          تم ضبط العارض مبدئياً عند صفحة{' '}
+                          <span className="font-mono font-extrabold text-[#D97757]">
+                            {estimatedOffsetNotice}
+                          </span>{' '}
+                          ويمكنك ضبط الإزاحة بدقة بضغطة واحدة عبر أزرار (-10 / -1 / +1 / +10).
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                )}
 
                 {/* 3. Live Embedded Inline PDF Viewer (620px) */}
                 <iframe

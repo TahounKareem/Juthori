@@ -27,9 +27,11 @@ import {
 
 import {
   JUTHORI_API_TIMEOUT_MS,
+  JUTHORI_BACKEND_HTTPS_URL,
   JUTHORI_ENGINE_BASE_URL,
   JUTHORI_LINEAGE_SEARCH_URL,
   JUTHORI_PROXY_LINEAGE_SEARCH_URL,
+  safeParseJsonResponse,
 } from '../config/juthoriApiConfig';
 import {
   SUBSCRIPTION_PLANS,
@@ -37,7 +39,7 @@ import {
 } from '../config/subscriptionPlans';
 import { parseAndNormalizeSourceCitation } from '../services/masterSourceLinksService';
 
-export const GERMAN_ENGINE_BASE_URL = JUTHORI_ENGINE_BASE_URL;
+export const GERMAN_ENGINE_BASE_URL = JUTHORI_BACKEND_HTTPS_URL || JUTHORI_ENGINE_BASE_URL;
 const DIRECT_ENGINE_URL = JUTHORI_LINEAGE_SEARCH_URL;
 const PROXY_ENGINE_URL = JUTHORI_PROXY_LINEAGE_SEARCH_URL;
 
@@ -7778,8 +7780,8 @@ export async function searchAdamPrimeUnifiedSourcesRegistry(
 ): Promise<AdamPrimeRegistrySourceItem[]> {
   const encoded = encodeURIComponent(query.trim());
   const endpoints = [
-    `/api/v1/juthori/sources-registry/search?q=${encoded}`,
     `${GERMAN_ENGINE_BASE_URL}/api/v1/juthori/sources-registry/search?q=${encoded}`,
+    `/api/v1/juthori/sources-registry/search?q=${encoded}`,
   ];
 
   for (const url of endpoints) {
@@ -7788,21 +7790,19 @@ export async function searchAdamPrimeUnifiedSourcesRegistry(
         method: 'GET',
         headers: { Accept: 'application/json' },
       });
-      if (response.ok) {
-        const data = await response.json();
-        if (Array.isArray(data?.sources)) {
-          return data.sources.map(
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            (s: any): AdamPrimeRegistrySourceItem => ({
-              source_id: String(s?.source_id || 'APR-CORE-001'),
-              title: String(s?.title || s?.canonical_title || ''),
-              author: String(s?.author || 'غير محدد'),
-              country_scope: String(s?.country_scope || 'عام'),
-              adam_prime_synced: Boolean(s?.adam_prime_synced ?? true),
-              origin_system: String(s?.origin_system || 'ADAM_PRIME_MASTER'),
-            })
-          );
-        }
+      const parsed = await safeParseJsonResponse<{ sources?: unknown[] }>(response);
+      if (parsed.ok && parsed.data && Array.isArray(parsed.data.sources)) {
+        return parsed.data.sources.map(
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          (s: any): AdamPrimeRegistrySourceItem => ({
+            source_id: String(s?.source_id || 'APR-CORE-001'),
+            title: String(s?.title || s?.canonical_title || ''),
+            author: String(s?.author || 'غير محدد'),
+            country_scope: String(s?.country_scope || 'عام'),
+            adam_prime_synced: Boolean(s?.adam_prime_synced ?? true),
+            origin_system: String(s?.origin_system || 'ADAM_PRIME_MASTER'),
+          })
+        );
       }
     } catch {
       // try next endpoint
@@ -7847,8 +7847,8 @@ export async function verifyAndAttachSecondarySourceToAdamPrime(params: {
   };
 
   const endpoints = [
-    '/api/v1/juthori/sources-registry/verify-and-attach',
     `${GERMAN_ENGINE_BASE_URL}/api/v1/juthori/sources-registry/verify-and-attach`,
+    '/api/v1/juthori/sources-registry/verify-and-attach',
   ];
 
   for (const url of endpoints) {
@@ -7861,8 +7861,10 @@ export async function verifyAndAttachSecondarySourceToAdamPrime(params: {
         },
         body: JSON.stringify(payload),
       });
-      if (response.ok) {
-        const data = await response.json();
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const parsed = await safeParseJsonResponse<Record<string, any>>(response);
+      if (parsed.ok && parsed.data) {
+        const data = parsed.data;
         const verifiedItem: VerifiedAddonSourceItem = {
           source_id: String(
             data?.source_id ||
@@ -9263,8 +9265,8 @@ function applyDynamicClusterDisambiguation(
 }
 
 /**
- * Connects directly to POST https://yes-poems-tennessee-condo.trycloudflare.com/api/v1/juthori/lineage-search
- * (with automatic fallback to server proxy /api/juthori/lineage-search and Universal 4-Tier Engine).
+ * Connects directly to POST https://2-28-111-169.sslip.io/api/v1/juthori/lineage-search
+ * (with safe content-type JSON validation and automatic fallback to local proxy / Universal 4-Tier Engine).
  */
 export async function searchJuthoriLineage(
   form: RegistrationFormState,
@@ -9359,8 +9361,10 @@ export async function searchJuthoriLineage(
         });
         clearTimeout(timer);
         externalSignal?.removeEventListener('abort', onExternalAbort);
-        if (!res.ok) return null;
-        const json = await res.json();
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const parsed = await safeParseJsonResponse<Record<string, any>>(res);
+        if (!parsed.ok || !parsed.data) return null;
+        const json = parsed.data;
         if (isProxy && json?.source !== 'live_german_engine') return null;
         return isProxy ? json?.data : json?.data || json;
       } catch {

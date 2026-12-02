@@ -2,6 +2,12 @@ import { collection, doc, getDocs, setDoc } from 'firebase/firestore';
 import { auth, db, staffAuth, staffDb } from './firebase';
 import { isRuntimeStaffSession } from './firestoreService';
 import { CorroboratingAlphaEvidence } from '../types/juthori';
+import {
+  JUTHORI_CATALOG_STATS_URL,
+  JUTHORI_RESOLVE_PDF_URL,
+  fetchJuthoriWithTimeout,
+  safeParseJsonResponse,
+} from '../config/juthoriApiConfig';
 
 export interface MasterSourceLinkRecord {
   id: string;
@@ -942,26 +948,30 @@ export async function resolveSourcePdfFromServer(
   }
 
   try {
-    const resp = await fetch('/api/v1/juthori/sources-registry/resolve-pdf', {
+    const resp = await fetchJuthoriWithTimeout(JUTHORI_RESOLVE_PDF_URL, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         Accept: 'application/json',
       },
       body: JSON.stringify(payload),
-      signal,
+      externalSignal: signal,
+      timeoutMs: 15000,
     });
 
-    if (!resp.ok) {
+    const parsedResp = await safeParseJsonResponse<Record<string, unknown>>(resp);
+    if (!parsedResp.ok || !parsedResp.data) {
       return {
         found: false,
         has_pdf: false,
         available_volumes: [],
-        error: `تعذر الاستجابة من خادم الأرشيف (HTTP ${resp.status})`,
+        error:
+          parsedResp.error ||
+          `تعذر الاستجابة من خادم الأرشيف (HTTP ${resp.status})`,
       };
     }
 
-    const data = (await resp.json()) as Record<string, unknown>;
+    const data = parsedResp.data;
     const inlineBase =
       typeof data.inline_base_url === 'string' && data.inline_base_url.trim()
         ? data.inline_base_url.trim()
@@ -1039,25 +1049,28 @@ export async function resolveSourcePdfFromServer(
 }
 
 /**
- * Fetches live catalog statistics from `GET /api/v1/juthori/sources-registry/catalog-stats`
- * through the same-origin proxy (zero mock numbers).
+ * Fetches live catalog statistics directly from the German HTTPS backend
+ * (`GET https://2-28-111-169.sslip.io/api/v1/juthori/sources-registry/catalog-stats`)
+ * with strict content-type JSON validation (zero mock numbers).
  */
 export async function fetchServerSourcesCatalogStats(): Promise<ServerSourcesCatalogStats> {
   try {
-    const resp = await fetch('/api/v1/juthori/sources-registry/catalog-stats', {
+    const resp = await fetchJuthoriWithTimeout(JUTHORI_CATALOG_STATS_URL, {
       method: 'GET',
       headers: { Accept: 'application/json' },
+      timeoutMs: 12000,
     });
-    if (!resp.ok) {
+    const parsedResp = await safeParseJsonResponse<Record<string, unknown>>(resp);
+    if (!parsedResp.ok || !parsedResp.data) {
       return {
         ok: false,
         total_resources: 0,
         resources_with_pdf: 0,
         total_pdf_volumes: 0,
-        error: `HTTP ${resp.status}`,
+        error: parsedResp.error || `HTTP ${resp.status}`,
       };
     }
-    const data = (await resp.json()) as Record<string, unknown>;
+    const data = parsedResp.data;
     const ok = Boolean(
       data.ok !== false &&
         (typeof data.total_resources === 'number' ||

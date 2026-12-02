@@ -1,10 +1,9 @@
 /**
- * Centralized Juthori Lineage Engine API Configuration (Port 8090 / Tunnel)
- * Single source of truth for both browser client (Vite) and Express server (`server.ts`).
+ * Centralized Juthori Lineage Engine API Configuration (Official HTTPS Backend)
+ * Single source of truth for both browser client (Vite / Hostinger Static) and Express server (`server.ts`).
  */
 
-const FALLBACK_JUTHORI_ENGINE_BASE_URL =
-  'https://yes-poems-tennessee-condo.trycloudflare.com';
+const FALLBACK_JUTHORI_ENGINE_BASE_URL = 'https://2-28-111-169.sslip.io';
 
 /**
  * Normalizes any raw API URL (whether base URL or full `/api/v1/juthori/...` endpoint)
@@ -48,14 +47,99 @@ export const JUTHORI_ENGINE_BASE_URL: string = resolveJuthoriEngineBaseUrl(
 );
 
 /**
+ * Canonical direct HTTPS base URL for the German backend (`juthori_b2c_engine`).
+ * Works identically on static production hosting (Hostinger) and local development with full CORS.
+ */
+export const JUTHORI_BACKEND_HTTPS_URL: string = JUTHORI_ENGINE_BASE_URL;
+
+export function isJuthoriEnvUrlConfigured(): boolean {
+  return Boolean(readConfiguredEnvUrl().trim());
+}
+
+/**
  * Safe network timeout (12 seconds) for upstream lineage engine requests
  * so UI buttons never freeze or hang indefinitely on slow/unreachable connections.
  */
 export const JUTHORI_API_TIMEOUT_MS = 12000;
 
-export const JUTHORI_LINEAGE_SEARCH_URL = `${JUTHORI_ENGINE_BASE_URL}/api/v1/juthori/lineage-search`;
+export const JUTHORI_LINEAGE_SEARCH_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/lineage-search`;
 export const JUTHORI_PROXY_LINEAGE_SEARCH_URL = '/api/juthori/lineage-search';
-export const JUTHORI_CLOSE_TICKET_URL = `${JUTHORI_ENGINE_BASE_URL}/api/v1/juthori/researcher/close-enrichment-ticket`;
+export const JUTHORI_CLOSE_TICKET_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/researcher/close-enrichment-ticket`;
+export const JUTHORI_RESOLVE_PDF_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/sources-registry/resolve-pdf`;
+export const JUTHORI_CATALOG_STATS_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/sources-registry/catalog-stats`;
+
+export interface SafeJsonResult<T = unknown> {
+  ok: boolean;
+  status: number;
+  isJson: boolean;
+  data: T | null;
+  error?: string;
+}
+
+/**
+ * Safely parses a `fetch` response as JSON after verifying `content-type` and guarding
+ * against HTML 404/fallback pages (such as static hosting responses) so the UI never crashes.
+ */
+export async function safeParseJsonResponse<T = Record<string, unknown>>(
+  resp: Response
+): Promise<SafeJsonResult<T>> {
+  const contentType = (resp.headers.get('content-type') || '').toLowerCase();
+  let rawText = '';
+  try {
+    rawText = await resp.text();
+  } catch {
+    return {
+      ok: false,
+      status: resp.status,
+      isJson: false,
+      data: null,
+      error: `تعذر قراءة استجابة الخادم (HTTP ${resp.status})`,
+    };
+  }
+
+  const trimmed = rawText.trim();
+  const looksLikeHtml =
+    contentType.includes('text/html') ||
+    /^<!doctype\s+html/i.test(trimmed) ||
+    /^<html[\s>]/i.test(trimmed) ||
+    trimmed.startsWith('<');
+
+  if (looksLikeHtml || !trimmed) {
+    return {
+      ok: false,
+      status: resp.status,
+      isJson: false,
+      data: null,
+      error: looksLikeHtml
+        ? `استجابة غير صالحة من الخادم (HTML بدلاً من JSON · HTTP ${resp.status})`
+        : `استجابة فارغة من الخادم (HTTP ${resp.status})`,
+    };
+  }
+
+  const declaredJson =
+    contentType.includes('application/json') || contentType.includes('+json');
+
+  try {
+    const parsed = JSON.parse(trimmed) as T;
+    const validPayload =
+      declaredJson || (parsed !== null && typeof parsed === 'object');
+    return {
+      ok: resp.ok && validPayload,
+      status: resp.status,
+      isJson: validPayload,
+      data: validPayload ? parsed : null,
+      error: !resp.ok ? `HTTP ${resp.status}` : undefined,
+    };
+  } catch {
+    return {
+      ok: false,
+      status: resp.status,
+      isJson: false,
+      data: null,
+      error: `استجابة JSON غير صالحة من الخادم (HTTP ${resp.status})`,
+    };
+  }
+}
 
 /**
  * Executes a `fetch` request protected by an `AbortController` timeout (default 12s)

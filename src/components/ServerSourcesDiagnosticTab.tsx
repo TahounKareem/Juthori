@@ -35,6 +35,13 @@ import {
   GERMAN_ENGINE_BASE_URL,
   extractApiRawEvidenceItems,
 } from '../utils/lineageEngine';
+import {
+  JUTHORI_API_TIMEOUT_MS,
+  JUTHORI_BACKEND_HTTPS_URL,
+  fetchJuthoriWithTimeout,
+  isJuthoriEnvUrlConfigured,
+  safeParseJsonResponse,
+} from '../config/juthoriApiConfig';
 
 interface DiagnosticEndpointInfo {
   id: string;
@@ -260,33 +267,98 @@ export const ServerSourcesDiagnosticTab: React.FC<
   const loadEndpointsInventory = useCallback(async () => {
     setIsLoadingEndpoints(true);
     try {
-      const resp = await fetch('/api/juthori/diagnostics/endpoints', {
-        headers: { Accept: 'application/json' },
-      });
-      if (resp.ok) {
-        const data = (await resp.json()) as EndpointsInventoryResponse;
-        setEndpointsInfo(data);
-      }
-    } catch {
-      // Fallback metadata if Express diagnostic route unreachable
+      const base = JUTHORI_BACKEND_HTTPS_URL || GERMAN_ENGINE_BASE_URL;
       setEndpointsInfo({
-        engineBaseUrl: GERMAN_ENGINE_BASE_URL,
-        envConfigured: false,
-        timeoutMs: 12000,
+        engineBaseUrl: base,
+        envConfigured: isJuthoriEnvUrlConfigured(),
+        timeoutMs: JUTHORI_API_TIMEOUT_MS,
         endpoints: [
+          {
+            id: 'sources_resolve_pdf',
+            method: 'POST',
+            proxyPath: '/api/v1/juthori/sources-registry/resolve-pdf',
+            upstreamUrl: `${base}/api/v1/juthori/sources-registry/resolve-pdf`,
+            purposeAr:
+              'الاستدعاء الحي لرابط Amazon S3 Inline PDF الموقّع بالصفحة والأجزاء المتاحة',
+          },
+          {
+            id: 'sources_catalog_stats',
+            method: 'GET',
+            proxyPath: '/api/v1/juthori/sources-registry/catalog-stats',
+            upstreamUrl: `${base}/api/v1/juthori/sources-registry/catalog-stats`,
+            purposeAr:
+              'إحصائيات الكتالوج الموحّد (إجمالي المصادر + المصادر المرقمنة + مجلدات PDF)',
+          },
           {
             id: 'lineage_search',
             method: 'POST',
-            proxyPath: '/api/juthori/lineage-search',
-            upstreamUrl: `${GERMAN_ENGINE_BASE_URL}/api/v1/juthori/lineage-search`,
-            purposeAr: 'محرك البحث الرئيسي في سلاسل الأنساب واسترجاع مصادر ألفا',
+            proxyPath: '/api/v1/juthori/lineage-search',
+            upstreamUrl: `${base}/api/v1/juthori/lineage-search`,
+            purposeAr:
+              'محرك البحث الرئيسي في سلاسل الأنساب واسترجاع مصادر ألفا',
           },
           {
             id: 'sources_registry_search',
             method: 'GET',
             proxyPath: '/api/v1/juthori/sources-registry/search',
-            upstreamUrl: `${GERMAN_ENGINE_BASE_URL}/api/v1/juthori/sources-registry/search`,
+            upstreamUrl: `${base}/api/v1/juthori/sources-registry/search`,
             purposeAr: 'فهرس المصادر الموحّد (آدم برايم)',
+          },
+          {
+            id: 'sources_registry_verify',
+            method: 'POST',
+            proxyPath: '/api/v1/juthori/sources-registry/verify-and-attach',
+            upstreamUrl: `${base}/api/v1/juthori/sources-registry/verify-and-attach`,
+            purposeAr: 'توثيق وربط مصدر ثانوي بسجل آدم برايم',
+          },
+          {
+            id: 'adam_tree_stats',
+            method: 'GET',
+            proxyPath: '/api/v1/juthori/adam-tree/stats',
+            upstreamUrl: `${base}/api/v1/juthori/adam-tree/stats`,
+            purposeAr: 'إحصائيات شجرة آدم الحية وفحص جاهزية السيرفر',
+          },
+          {
+            id: 'adam_tree_search',
+            method: 'POST',
+            proxyPath: '/api/v1/juthori/adam-tree/search',
+            upstreamUrl: `${base}/api/v1/juthori/adam-tree/search`,
+            purposeAr: 'البحث الحي في عقد شجرة آدم',
+          },
+          {
+            id: 'adam_tree_children',
+            method: 'GET',
+            proxyPath: '/api/v1/juthori/adam-tree/children/:id',
+            upstreamUrl: `${base}/api/v1/juthori/adam-tree/children/:id`,
+            purposeAr: 'استعراض الأبناء والفروع المباشرة لعقدة في شجرة آدم',
+          },
+          {
+            id: 'adam_tree_update',
+            method: 'POST',
+            proxyPath: '/api/v1/juthori/adam-tree/update-node',
+            upstreamUrl: `${base}/api/v1/juthori/adam-tree/update-node`,
+            purposeAr: 'تحديث وتوثيق بيانات عقدة في شجرة آدم',
+          },
+          {
+            id: 'auto_generate_p3',
+            method: 'GET',
+            proxyPath: '/api/v1/juthori/tickets/auto-generate-p3',
+            upstreamUrl: `${base}/api/v1/juthori/tickets/auto-generate-p3`,
+            purposeAr: 'توليد تذاكر إثراء الأولوية الثالثة تلقائياً',
+          },
+          {
+            id: 'mark_alpha_bridged',
+            method: 'POST',
+            proxyPath: '/api/v1/juthori/tickets/mark-alpha-bridged',
+            upstreamUrl: `${base}/api/v1/juthori/tickets/mark-alpha-bridged`,
+            purposeAr: 'اعتماد ربط سجل ألفا بعقدة شجرة آدم',
+          },
+          {
+            id: 'close_enrichment_ticket',
+            method: 'POST',
+            proxyPath: '/api/v1/juthori/researcher/close-enrichment-ticket',
+            upstreamUrl: `${base}/api/v1/juthori/researcher/close-enrichment-ticket`,
+            purposeAr: 'إغلاق تذكرة الإثراء البحثي ومزامنتها مع الموتور',
           },
         ],
       });
@@ -303,28 +375,56 @@ export const ServerSourcesDiagnosticTab: React.FC<
       country?: string;
     }): Promise<LiveProbeResponse> => {
       const startedAt = Date.now();
+      const base = JUTHORI_BACKEND_HTTPS_URL || GERMAN_ENGINE_BASE_URL;
+
+      let targetUrl = `${base}/api/v1/juthori/adam-tree/stats`;
+      let method: 'GET' | 'POST' = 'GET';
+      let requestBody: Record<string, unknown> | null = null;
+
+      if (payload.mode === 'sources_registry') {
+        targetUrl = `${base}/api/v1/juthori/sources-registry/search?q=${encodeURIComponent(
+          String(payload.query || '').trim()
+        )}`;
+        method = 'GET';
+      } else if (payload.mode === 'lineage_search') {
+        targetUrl = `${base}/api/v1/juthori/lineage-search`;
+        method = 'POST';
+        requestBody = {
+          account_type: 'individual',
+          first_name: 'اختبار',
+          family_name: String(payload.familyName || '').trim(),
+          origin_country: String(payload.country || '').trim() || 'غير محدد',
+          subscription_tier: 'annual_vip',
+          unlock_all_capsules: true,
+        };
+      }
+
       try {
-        const resp = await fetch('/api/juthori/diagnostics/probe', {
-          method: 'POST',
+        const resp = await fetchJuthoriWithTimeout(targetUrl, {
+          method,
           headers: {
-            'Content-Type': 'application/json',
             Accept: 'application/json',
+            ...(method === 'POST' ? { 'Content-Type': 'application/json' } : {}),
           },
-          body: JSON.stringify(payload),
+          ...(method === 'POST' && requestBody
+            ? { body: JSON.stringify(requestBody) }
+            : {}),
+          timeoutMs: 14000,
         });
-        if (resp.ok) {
-          return (await resp.json()) as LiveProbeResponse;
-        }
+
+        const parsed = await safeParseJsonResponse<unknown>(resp);
         return {
-          ok: false,
-          reachable: false,
+          ok: parsed.ok,
+          reachable: true,
           httpStatus: resp.status,
           latencyMs: Date.now() - startedAt,
-          targetUrl: '/api/juthori/diagnostics/probe',
-          method: 'POST',
-          requestBody: payload,
-          rawPayload: null,
-          errorMessage: `فشل استدعاء نقطة الفحص الوسيطة (HTTP ${resp.status})`,
+          targetUrl,
+          method,
+          requestBody,
+          rawPayload: parsed.data,
+          errorMessage: parsed.ok
+            ? null
+            : parsed.error || `أرجع السيرفر حالة HTTP ${resp.status}`,
         };
       } catch (err) {
         return {
@@ -332,14 +432,14 @@ export const ServerSourcesDiagnosticTab: React.FC<
           reachable: false,
           httpStatus: null,
           latencyMs: Date.now() - startedAt,
-          targetUrl: '/api/juthori/diagnostics/probe',
-          method: 'POST',
-          requestBody: payload,
+          targetUrl,
+          method,
+          requestBody,
           rawPayload: null,
           errorMessage:
             err instanceof Error
               ? err.message
-              : 'تعذر الوصول إلى نقطة الفحص الوسيطة',
+              : 'تعذر الوصول إلى السيرفر الألماني المباشر (HTTPS)',
         };
       }
     },
