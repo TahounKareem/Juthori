@@ -857,11 +857,7 @@ export const ResearchSourceInspectorDrawer: React.FC<
   const availableVolumes: NormalizedAvailableVolume[] =
     serverPdf?.available_volumes || [];
 
-  const exactSameTitleCount = mergedAvailableEditions.filter(
-    (e) => e.is_exact_same_title
-  ).length;
-  const hasMultipleEditionsAlert =
-    exactSameTitleCount > 1 || mergedAvailableEditions.length > 1;
+  const hasMultipleMatchingEditions = mergedAvailableEditions.length > 1;
 
   const hasSwitchedEdition = Boolean(
     activeResourceId !== null &&
@@ -873,7 +869,9 @@ export const ResearchSourceInspectorDrawer: React.FC<
   const displayedEditionCards =
     editionSearchQuery.trim() && editionSearchResults !== null
       ? editionSearchResults
-      : mergedAvailableEditions;
+      : hasMultipleMatchingEditions
+      ? mergedAvailableEditions
+      : [];
 
   const showRebindFormSection =
     studioMode === 'rebind' ||
@@ -1136,209 +1134,175 @@ export const ResearchSourceInspectorDrawer: React.FC<
     }
   };
 
-  // Collapsible Edition & Citation Studio Panel (shared smoothly across digitized & fallback views)
+  // Collapsible Edition & Citation Studio Panel (Strict Progressive Disclosure — Zero Clutter)
   const renderCollapsibleStudio = () => {
     if (studioMode === 'closed') return null;
+    if (studioMode === 'editions' && !hasMultipleMatchingEditions) return null;
+
+    const showCatalogManualSearchResults =
+      Boolean(editionSearchQuery.trim()) && editionSearchResults !== null;
 
     return (
       <div
         data-testid="collapsible-edition-citation-studio"
         className="rounded-xl bg-[#FCF9F2] border border-[#C9B38C] p-4 space-y-4 shadow-xs"
       >
-        {/* Studio Sub-Header & Mode Switcher */}
+        {/* Studio Sub-Header */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E5DAC6] pb-2.5">
-          <div className="inline-flex items-center gap-1 p-0.5 rounded-lg bg-[#EFE7D8] border border-[#D8C7B2]">
-            <button
-              type="button"
-              onClick={() => setStudioMode('editions')}
-              className={`px-3 py-1 rounded-md text-xs font-extrabold cursor-pointer transition-colors whitespace-nowrap ${
-                studioMode === 'editions'
-                  ? 'bg-[#FAF7F2] text-[#1F1F1C] shadow-xs'
-                  : 'text-[#1F1F1C]/65 hover:text-[#1F1F1C]'
-              }`}
-            >
-              الطبعات والنسخ بالقاعدة ({mergedAvailableEditions.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setRebindVolumeInput(
-                  activeVolume !== null && activeVolume !== ''
-                    ? String(activeVolume)
-                    : parsedCitation.volume || ''
-                );
-                setRebindPageInput(
-                  String(activePdfPage || citedPrintedPage || 1)
-                );
-                setStudioMode('rebind');
-              }}
-              className={`px-3 py-1 rounded-md text-xs font-extrabold cursor-pointer transition-colors whitespace-nowrap ${
-                studioMode === 'rebind'
-                  ? 'bg-[#FAF7F2] text-[#1F1F1C] shadow-xs'
-                  : 'text-[#1F1F1C]/65 hover:text-[#1F1F1C]'
-              }`}
-            >
-              تصحيح التوثيق واعتماد التعديل
-            </button>
-          </div>
+          {hasMultipleMatchingEditions ? (
+            <div className="inline-flex items-center gap-1 p-0.5 rounded-lg bg-[#EFE7D8] border border-[#D8C7B2]">
+              <button
+                type="button"
+                onClick={() => setStudioMode('editions')}
+                className={`px-3 py-1 rounded-md text-xs font-extrabold cursor-pointer transition-colors whitespace-nowrap ${
+                  studioMode === 'editions'
+                    ? 'bg-[#FAF7F2] text-[#1F1F1C] shadow-xs'
+                    : 'text-[#1F1F1C]/65 hover:text-[#1F1F1C]'
+                }`}
+              >
+                طبعات/نسخ متطابقة ({mergedAvailableEditions.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setRebindVolumeInput(
+                    activeVolume !== null && activeVolume !== ''
+                      ? String(activeVolume)
+                      : parsedCitation.volume || ''
+                  );
+                  setRebindPageInput(
+                    String(activePdfPage || citedPrintedPage || 1)
+                  );
+                  setStudioMode('rebind');
+                }}
+                className={`px-3 py-1 rounded-md text-xs font-extrabold cursor-pointer transition-colors whitespace-nowrap ${
+                  studioMode === 'rebind'
+                    ? 'bg-[#FAF7F2] text-[#1F1F1C] shadow-xs'
+                    : 'text-[#1F1F1C]/65 hover:text-[#1F1F1C]'
+                }`}
+              >
+                تصحيح التوثيق
+              </button>
+            </div>
+          ) : (
+            <div className="inline-flex items-center gap-1.5 text-xs font-extrabold text-[#1F1F1C]">
+              <Pencil className="w-3.5 h-3.5 text-[#9A6B2F]" />
+              <span>تصحيح التوثيق المباشر</span>
+            </div>
+          )}
 
           <button
             type="button"
             onClick={() => setStudioMode('closed')}
-            aria-label="إغلاق لوحة الطبعات والتصحيح"
+            aria-label="إغلاق لوحة التصحيح"
             className="p-1.5 rounded-lg bg-[#F5F1E8] hover:bg-[#E8DED2] border border-[#D8C7B2] text-[#1F1F1C]/75 cursor-pointer transition-colors"
           >
             <X className="w-3.5 h-3.5" />
           </button>
         </div>
 
-        {/* PART 1: Fast Edition Switcher & Free Catalog Search */}
-        {studioMode === 'editions' && (
+        {/* PART 1: Matching Editions Switcher (Rendered ONLY when available_editions.length > 1 and user explicitly clicked it) */}
+        {studioMode === 'editions' && hasMultipleMatchingEditions && (
           <div className="space-y-3">
-            {/* Free Live Catalog Search Input */}
-            <div className="relative">
-              <Search className="w-3.5 h-3.5 text-[#9A6B2F] absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                type="text"
-                data-testid="edition-candidates-search-input"
-                value={editionSearchQuery}
-                onChange={(e) => setEditionSearchQuery(e.target.value)}
-                placeholder="ابحث عن طبعة أخرى أو مصدر بديل في الكتالوج (22,960 مصدراً)..."
-                className="w-full rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] pr-9 pl-8 py-2 text-xs font-bold text-[#1F1F1C] placeholder:text-[#1F1F1C]/45 focus:outline-none focus:border-[#9A6B2F]"
-              />
-              {isSearchingEditions ? (
-                <Loader2 className="w-3.5 h-3.5 text-[#9A6B2F] animate-spin absolute left-3 top-1/2 -translate-y-1/2" />
-              ) : (
-                editionSearchQuery && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditionSearchQuery('');
-                      setEditionSearchResults(null);
-                    }}
-                    aria-label="مسح البحث"
-                    className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[#1F1F1C]/50 hover:text-[#1F1F1C] cursor-pointer"
+            <div className="grid grid-cols-1 gap-2 max-h-[260px] overflow-y-auto pl-0.5">
+              {mergedAvailableEditions.map((ed) => {
+                const isCurrentInLens =
+                  activeResourceId !== null &&
+                  String(ed.resource_id) === String(activeResourceId);
+
+                return (
+                  <div
+                    key={String(ed.resource_id)}
+                    data-testid={`edition-candidate-${String(ed.resource_id)}`}
+                    className={`rounded-xl border px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5 transition-colors ${
+                      isCurrentInLens
+                        ? 'bg-[#FAF5E8] border-[#B4843F] ring-1 ring-[#D4AF37]/25'
+                        : 'bg-[#FAF7F2] border-[#E2D6C3] hover:border-[#B4843F]/65'
+                    }`}
                   >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                )
-              )}
-            </div>
-
-            {editionSearchError && (
-              <div className="text-xs text-[#A84327] bg-[#FDF1EE] border border-[#D97757]/35 rounded-lg px-3 py-2">
-                {editionSearchError}
-              </div>
-            )}
-
-            {/* Compact Edition Candidate Cards */}
-            {displayedEditionCards.length > 0 ? (
-              <div className="grid grid-cols-1 gap-2 max-h-[260px] overflow-y-auto pl-0.5">
-                {displayedEditionCards.map((ed) => {
-                  const isCurrentInLens =
-                    activeResourceId !== null &&
-                    String(ed.resource_id) === String(activeResourceId);
-
-                  return (
-                    <div
-                      key={String(ed.resource_id)}
-                      data-testid={`edition-candidate-${String(ed.resource_id)}`}
-                      className={`rounded-xl border px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5 transition-colors ${
-                        isCurrentInLens
-                          ? 'bg-[#FAF5E8] border-[#B4843F] ring-1 ring-[#D4AF37]/25'
-                          : 'bg-[#FAF7F2] border-[#E2D6C3] hover:border-[#B4843F]/65'
-                      }`}
-                    >
-                      <div className="space-y-1 min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="text-xs font-extrabold text-[#1F1F1C] leading-snug">
-                            {ed.title}
-                          </span>
-                          <span
-                            className={`px-1.5 py-0.5 rounded text-[10px] font-extrabold whitespace-nowrap ${
-                              ed.is_exact_same_title
-                                ? 'bg-[#EDF5F0] text-[#2E5239] border border-[#2E5239]/25'
-                                : 'bg-[#EFE8DB] text-[#7A6238] border border-[#D8C7B2]'
-                            }`}
-                          >
-                            {ed.is_exact_same_title ? 'نفس العنوان' : 'إصدار قريب'}
-                          </span>
-                        </div>
-
-                        <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[#1F1F1C]/65">
-                          {ed.author && (
-                            <>
-                              <span className="truncate max-w-[180px]">
-                                {ed.author}
-                              </span>
-                              <span aria-hidden="true">·</span>
-                            </>
-                          )}
-                          <span className="font-mono tabular-nums font-bold text-[#1F1F1C]/80">
-                            {ed.volumes_count} مجلد
-                          </span>
-                          {ed.total_pages_first_vol && (
-                            <>
-                              <span aria-hidden="true">·</span>
-                              <span className="font-mono tabular-nums">
-                                {ed.total_pages_first_vol} ص (م1)
-                              </span>
-                            </>
-                          )}
-                          <span aria-hidden="true">·</span>
-                          <span className="font-mono tabular-nums text-[#9A6B2F]">
-                            #{ed.short_id}
-                          </span>
-                          {ed.sample_file_name && (
-                            <>
-                              <span aria-hidden="true">·</span>
-                              <span
-                                className="font-mono text-[10px] truncate max-w-[180px]"
-                                title={ed.sample_file_name}
-                              >
-                                {ed.sample_file_name}
-                              </span>
-                            </>
-                          )}
-                        </div>
+                    <div className="space-y-1 min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-xs font-extrabold text-[#1F1F1C] leading-snug">
+                          {ed.title}
+                        </span>
+                        <span
+                          className={`px-1.5 py-0.5 rounded text-[10px] font-extrabold whitespace-nowrap ${
+                            ed.is_exact_same_title
+                              ? 'bg-[#EDF5F0] text-[#2E5239] border border-[#2E5239]/25'
+                              : 'bg-[#EFE8DB] text-[#7A6238] border border-[#D8C7B2]'
+                          }`}
+                        >
+                          {ed.is_exact_same_title ? 'نفس العنوان' : 'نسخة متطابقة'}
+                        </span>
                       </div>
 
-                      <div className="shrink-0">
-                        {isCurrentInLens ? (
-                          <span className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#EDF5F0] border border-[#2E5239]/30 text-[#2E5239] text-[11px] font-extrabold whitespace-nowrap">
-                            <CheckCircle2 className="w-3.5 h-3.5" />
-                            <span>
-                              {isPreviewingAlternativeEdition
-                                ? 'قيد المعاينة'
-                                : 'قيد العرض'}
+                      <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[#1F1F1C]/65">
+                        {ed.author && (
+                          <>
+                            <span className="truncate max-w-[180px]">
+                              {ed.author}
                             </span>
-                          </span>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => handlePreviewEdition(ed)}
-                            className="px-3 py-1.5 rounded-lg bg-[#FAF5E8] hover:bg-[#9A6B2F] text-[#8C5E1A] hover:text-[#FAF7F2] border border-[#B4843F]/60 text-[11px] font-extrabold inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
-                          >
-                            <Eye className="w-3.5 h-3.5" />
-                            <span>معاينة بالعدسة</span>
-                          </button>
+                            <span aria-hidden="true">·</span>
+                          </>
+                        )}
+                        <span className="font-mono tabular-nums font-bold text-[#1F1F1C]/80">
+                          {ed.volumes_count} مجلد
+                        </span>
+                        {ed.total_pages_first_vol && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="font-mono tabular-nums">
+                              {ed.total_pages_first_vol} ص (م1)
+                            </span>
+                          </>
+                        )}
+                        <span aria-hidden="true">·</span>
+                        <span className="font-mono tabular-nums text-[#9A6B2F]">
+                          #{ed.short_id}
+                        </span>
+                        {ed.sample_file_name && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span
+                              className="font-mono text-[10px] truncate max-w-[180px]"
+                              title={ed.sample_file_name}
+                            >
+                              {ed.sample_file_name}
+                            </span>
+                          </>
                         )}
                       </div>
                     </div>
-                  );
-                })}
-              </div>
-            ) : (
-              <div className="rounded-xl bg-[#FAF7F2] border border-[#E5DAC6] p-3.5 text-xs text-[#1F1F1C]/65 text-center">
-                {editionSearchQuery.trim()
-                  ? `لم تُعثر على نتائج مطابقة لـ «${editionSearchQuery.trim()}» في الكتالوج.`
-                  : 'لا توجد طبعات بديلة مسجلة بنفس العنوان — يمكنك البحث في الحقل أعلاه عن أي كتاب آخر في الكتالوج.'}
-              </div>
-            )}
+
+                    <div className="shrink-0">
+                      {isCurrentInLens ? (
+                        <span className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#EDF5F0] border border-[#2E5239]/30 text-[#2E5239] text-[11px] font-extrabold whitespace-nowrap">
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          <span>
+                            {isPreviewingAlternativeEdition
+                              ? 'قيد المعاينة'
+                              : 'قيد العرض'}
+                          </span>
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => handlePreviewEdition(ed)}
+                          className="px-3 py-1.5 rounded-lg bg-[#FAF5E8] hover:bg-[#9A6B2F] text-[#8C5E1A] hover:text-[#FAF7F2] border border-[#B4843F]/60 text-[11px] font-extrabold inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                          <span>معاينة بالعدسة</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
           </div>
         )}
 
-        {/* PART 2: Live Citation Rebind & Correction Section */}
+        {/* PART 2: Direct Citation Rebind & Correction Form (Zero unsolicited candidate lists!) */}
         {showRebindFormSection && (
           <div
             data-testid="live-citation-rebind-section"
@@ -1351,10 +1315,10 @@ export const ResearchSourceInspectorDrawer: React.FC<
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h5 className="text-xs font-extrabold text-[#1F1F1C]">
-                  التدارك والاعتماد اللحظي لتوثيق هذا السجل
+                  تعديل بيانات التوثيق لهذه الإحالة
                 </h5>
                 <p className="text-[11px] text-[#1F1F1C]/65">
-                  الكتاب المحدد حالياً بالعدسة:{' '}
+                  المصدر المحدد حالياً:{' '}
                   <strong className="text-[#1F1F1C]">{displayBookTitle}</strong>
                   {activeResourceId !== null && (
                     <span className="font-mono tabular-nums text-[#9A6B2F] mr-1">
@@ -1375,6 +1339,104 @@ export const ResearchSourceInspectorDrawer: React.FC<
                 </button>
               )}
             </div>
+
+            {/* Optional manual replacement search — ONLY renders results when researcher actively types */}
+            {studioMode === 'rebind' && (
+              <div className="space-y-2">
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-[#1F1F1C]/45 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    data-testid="edition-candidates-search-input"
+                    value={editionSearchQuery}
+                    onChange={(e) => setEditionSearchQuery(e.target.value)}
+                    placeholder="استبدال المصدر بكتاب آخر من الكتالوج (اختياري — اكتب اسم الكتاب للبحث)..."
+                    className="w-full rounded-lg bg-[#F5F1E8] border border-[#D8C7B2] pr-9 pl-8 py-1.5 text-xs text-[#1F1F1C] placeholder:text-[#1F1F1C]/45 focus:outline-none focus:border-[#9A6B2F]"
+                  />
+                  {isSearchingEditions ? (
+                    <Loader2 className="w-3.5 h-3.5 text-[#9A6B2F] animate-spin absolute left-3 top-1/2 -translate-y-1/2" />
+                  ) : (
+                    editionSearchQuery && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditionSearchQuery('');
+                          setEditionSearchResults(null);
+                        }}
+                        aria-label="مسح البحث"
+                        className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[#1F1F1C]/50 hover:text-[#1F1F1C] cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )
+                  )}
+                </div>
+
+                {editionSearchError && (
+                  <div className="text-xs text-[#A84327] bg-[#FDF1EE] border border-[#D97757]/35 rounded-lg px-3 py-1.5">
+                    {editionSearchError}
+                  </div>
+                )}
+
+                {showCatalogManualSearchResults && (
+                  displayedEditionCards.length > 0 ? (
+                    <div className="grid grid-cols-1 gap-1.5 max-h-[200px] overflow-y-auto pl-0.5">
+                      {displayedEditionCards.map((ed) => {
+                        const isCurrentInLens =
+                          activeResourceId !== null &&
+                          String(ed.resource_id) === String(activeResourceId);
+                        return (
+                          <div
+                            key={String(ed.resource_id)}
+                            data-testid={`edition-candidate-${String(ed.resource_id)}`}
+                            className={`rounded-lg border px-3 py-2 flex flex-wrap items-center justify-between gap-2 ${
+                              isCurrentInLens
+                                ? 'bg-[#FAF5E8] border-[#B4843F]'
+                                : 'bg-[#FAF7F2] border-[#E2D6C3]'
+                            }`}
+                          >
+                            <div className="min-w-0 flex-1">
+                              <div className="text-xs font-extrabold text-[#1F1F1C] truncate">
+                                {ed.title}
+                              </div>
+                              <div className="text-[11px] text-[#1F1F1C]/60 flex flex-wrap items-center gap-1.5">
+                                {ed.author && <span>{ed.author}</span>}
+                                {ed.author && <span aria-hidden="true">·</span>}
+                                <span className="font-mono tabular-nums">
+                                  {ed.volumes_count} مجلد
+                                </span>
+                                <span aria-hidden="true">·</span>
+                                <span className="font-mono tabular-nums text-[#9A6B2F]">
+                                  #{ed.short_id}
+                                </span>
+                              </div>
+                            </div>
+                            {isCurrentInLens ? (
+                              <span className="text-[11px] font-extrabold text-[#2E5239]">
+                                قيد العرض ✓
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => handlePreviewEdition(ed)}
+                                className="px-2.5 py-1 rounded-lg bg-[#FAF5E8] hover:bg-[#9A6B2F] text-[#8C5E1A] hover:text-[#FAF7F2] border border-[#B4843F]/55 text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap"
+                              >
+                                <Eye className="w-3 h-3" />
+                                <span>معاينة بالعدسة</span>
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <div className="text-[11px] text-[#1F1F1C]/60 bg-[#FAF7F2] border border-[#E5DAC6] rounded-lg px-3 py-2 text-center">
+                      لم تُعثر على نتائج مطابقة لـ «{editionSearchQuery.trim()}».
+                    </div>
+                  )
+                )}
+              </div>
+            )}
 
             <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
               <div className="sm:col-span-3 space-y-1">
@@ -1752,41 +1814,41 @@ export const ResearchSourceInspectorDrawer: React.FC<
                         </span>
                       )}
 
-                      {/* Trigger A: Quiet Editions & Copies Switcher Button */}
-                      <button
-                        type="button"
-                        data-testid="toggle-editions-studio-btn"
-                        aria-expanded={studioMode === 'editions'}
-                        onClick={() => handleToggleStudio('editions')}
-                        className={`px-2.5 py-1 rounded-lg text-[11px] font-extrabold inline-flex items-center gap-1 border cursor-pointer transition-colors whitespace-nowrap ${
-                          studioMode === 'editions'
-                            ? 'bg-[#9A6B2F] text-[#FAF7F2] border-[#9A6B2F]'
-                            : hasMultipleEditionsAlert
-                            ? 'bg-amber-50 hover:bg-amber-100/80 border-amber-400/70 text-amber-900'
-                            : 'bg-[#F5F1E8] hover:bg-[#EDE4D3] border-[#D8C7B2] text-[#1F1F1C]/80'
-                        }`}
-                      >
-                        <BookOpen className="w-3 h-3" />
-                        <span>
-                          الطبعات والنسخ بالقاعدة ({mergedAvailableEditions.length})
-                        </span>
-                        <ChevronDown
-                          className={`w-3 h-3 transition-transform duration-150 ${
-                            studioMode === 'editions' ? 'rotate-180' : ''
+                      {/* Trigger A: Shown ONLY when available_editions.length > 1 (true duplicate editions >=88%) */}
+                      {hasMultipleMatchingEditions && (
+                        <button
+                          type="button"
+                          data-testid="toggle-editions-studio-btn"
+                          aria-expanded={studioMode === 'editions'}
+                          onClick={() => handleToggleStudio('editions')}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-extrabold inline-flex items-center gap-1 border cursor-pointer transition-colors whitespace-nowrap ${
+                            studioMode === 'editions'
+                              ? 'bg-[#9A6B2F] text-[#FAF7F2] border-[#9A6B2F]'
+                              : 'bg-amber-50 hover:bg-amber-100/80 border-amber-400/70 text-amber-900'
                           }`}
-                        />
-                      </button>
+                        >
+                          <BookOpen className="w-3 h-3" />
+                          <span>
+                            طبعات/نسخ متطابقة ({mergedAvailableEditions.length})
+                          </span>
+                          <ChevronDown
+                            className={`w-3 h-3 transition-transform duration-150 ${
+                              studioMode === 'editions' ? 'rotate-180' : ''
+                            }`}
+                          />
+                        </button>
+                      )}
 
-                      {/* Trigger B: Compact Citation Correction Icon-Text Button */}
+                      {/* Trigger B: Subtle, low-key secondary citation correction link */}
                       <button
                         type="button"
                         data-testid="toggle-rebind-studio-btn"
                         aria-expanded={studioMode === 'rebind'}
                         onClick={() => handleToggleStudio('rebind')}
-                        className={`px-2 py-1 rounded-lg text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap ${
+                        className={`px-1.5 py-0.5 rounded text-[11px] inline-flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap ${
                           studioMode === 'rebind'
-                            ? 'bg-[#2E5239] text-[#FAF7F2]'
-                            : 'text-[#8C5E1A] hover:bg-[#EFE7D8]'
+                            ? 'font-bold text-[#2E5239] bg-[#EDF5F0]'
+                            : 'font-medium text-[#1F1F1C]/45 hover:text-[#8C5E1A] hover:underline'
                         }`}
                       >
                         <Pencil className="w-3 h-3" />
@@ -2263,17 +2325,29 @@ export const ResearchSourceInspectorDrawer: React.FC<
                   يمكنك البحث في كتالوج الطبعات للعثور على نسخة بديلة وربطها مباشرةً، أو الاعتماد على المقتطف النصي المفهرس أعلاه.
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2.5">
+                  {hasMultipleMatchingEditions && (
+                    <button
+                      type="button"
+                      data-testid="fallback-open-editions-btn"
+                      onClick={() => handleToggleStudio('editions')}
+                      className="px-3 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100/80 border border-amber-400/70 text-amber-900 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                    >
+                      <BookOpen className="w-3.5 h-3.5" />
+                      <span>
+                        طبعات/نسخ متطابقة ({mergedAvailableEditions.length})
+                      </span>
+                    </button>
+                  )}
+
                   <button
                     type="button"
-                    data-testid="fallback-open-editions-btn"
-                    onClick={() => handleToggleStudio('editions')}
-                    className="px-3.5 py-2 rounded-xl bg-amber-50 hover:bg-amber-100/80 border border-amber-400/70 text-amber-900 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                    data-testid="fallback-open-rebind-btn"
+                    onClick={() => handleToggleStudio('rebind')}
+                    className="px-2 py-1 rounded text-xs font-medium text-[#1F1F1C]/55 hover:text-[#8C5E1A] hover:underline inline-flex items-center gap-1 cursor-pointer transition-colors"
                   >
-                    <BookOpen className="w-3.5 h-3.5" />
-                    <span>
-                      البحث عن طبعة مرقمنة بديلة ({mergedAvailableEditions.length})
-                    </span>
+                    <Pencil className="w-3 h-3" />
+                    <span>تصحيح التوثيق</span>
                   </button>
 
                   {isManager && !showS3LinkerForm && (
