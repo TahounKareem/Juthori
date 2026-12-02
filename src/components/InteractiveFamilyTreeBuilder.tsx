@@ -7799,8 +7799,8 @@ export const InteractiveFamilyTreeBuilder: React.FC<
                 </div>
 
                 {/* Quiet Canvas Bottom Edge: Floating Glass Studio Dock (Tablet/Mobile < 1200px only) */}
-                <div className="pointer-events-none absolute inset-x-0 bottom-3 z-30 px-3 flex min-[1200px]:hidden flex-col items-center gap-2">
-                  <div className="pointer-events-auto">
+                <div className="pointer-events-none absolute inset-x-0 bottom-3 z-30 px-2.5 sm:px-3 flex min-[1200px]:hidden flex-col items-center gap-2">
+                  <div className="pointer-events-auto max-w-full">
                     <TreeFloatingStudioDock
                       zoomPercent={zoomPercent}
                       onZoomIn={handleManualZoomIn}
@@ -7834,13 +7834,13 @@ export const InteractiveFamilyTreeBuilder: React.FC<
       {/* ==================================================================== */}
       {depthLockPrompt && (
         <div
-          className="fixed inset-0 z-[90] bg-[#252321]/60 backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 z-[90] bg-[#252321]/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
           role="dialog"
           aria-modal="true"
         >
           <div
             dir="rtl"
-            className="bg-white border-2 border-[#D8755B] rounded-3xl max-w-md w-full p-6 space-y-4 text-right shadow-2xl"
+            className="bg-white border-2 border-[#D8755B] rounded-3xl max-w-md w-full max-h-[90dvh] overflow-y-auto p-5 sm:p-6 space-y-4 text-right shadow-2xl my-auto"
           >
             <div className="flex items-center justify-between border-b border-[#B98A78]/30 pb-3">
               <div className="flex items-center gap-2">
@@ -7907,13 +7907,13 @@ export const InteractiveFamilyTreeBuilder: React.FC<
       {/* ==================================================================== */}
       {quotaUpgradePrompt && (
         <div
-          className="fixed inset-0 z-[70] bg-[#1F1F1C]/45 backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 z-[70] bg-[#1F1F1C]/45 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
           role="dialog"
           aria-modal="true"
         >
           <div
             dir="rtl"
-            className="bg-[#F5F1E8] border border-[#D8C7B2] rounded-3xl max-w-lg w-full p-6 space-y-4 text-right shadow-2xl"
+            className="bg-[#F5F1E8] border border-[#D8C7B2] rounded-3xl max-w-lg w-full max-h-[90dvh] overflow-y-auto p-5 sm:p-6 space-y-4 text-right shadow-2xl my-auto"
           >
             <div className="flex items-center justify-between border-b border-[#D8C7B2] pb-3">
               <div className="flex items-center gap-2">
@@ -8043,14 +8043,14 @@ export const InteractiveFamilyTreeBuilder: React.FC<
       {/* ==================================================================== */}
       {showCapacityAddonModal && (
         <div
-          className="fixed inset-0 z-[72] bg-[#1F1F1C]/45 backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 z-[72] bg-[#1F1F1C]/45 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
           role="dialog"
           aria-modal="true"
           data-testid="tree-capacity-addon-modal"
         >
           <div
             dir="rtl"
-            className="bg-[#FDFBF7] border-2 border-[#D8C7B2] rounded-3xl max-w-lg w-full p-6 space-y-4 text-right shadow-2xl"
+            className="bg-[#FDFBF7] border-2 border-[#D8C7B2] rounded-3xl max-w-lg w-full max-h-[90dvh] overflow-y-auto p-5 sm:p-6 space-y-4 text-right shadow-2xl my-auto"
           >
             <div className="flex items-center justify-between border-b border-[#D8C7B2]/60 pb-3">
               <div className="flex items-center gap-2">
@@ -8126,13 +8126,13 @@ export const InteractiveFamilyTreeBuilder: React.FC<
       {/* ==================================================================== */}
       {showInviteFamilyModal && (
         <div
-          className="fixed inset-0 z-[65] bg-[#252321]/60 backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 z-[65] bg-[#252321]/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
           role="dialog"
           aria-modal="true"
         >
           <div
             dir="rtl"
-            className="bg-white border-2 border-[#B98A78] rounded-3xl max-w-lg w-full p-6 space-y-4 text-right shadow-2xl"
+            className="bg-white border-2 border-[#B98A78] rounded-3xl max-w-lg w-full max-h-[90dvh] overflow-y-auto p-5 sm:p-6 space-y-4 text-right shadow-2xl my-auto"
           >
             <div className="flex items-center justify-between border-b border-[#B98A78]/30 pb-3">
               <div className="flex items-center gap-2">
@@ -8488,13 +8488,13 @@ export const InteractiveFamilyTreeBuilder: React.FC<
       {/* ==================================================================== */}
       {!isPublicMirror && photoPickerNodeId && (
         <div
-          className="fixed inset-0 z-50 bg-[#252321]/60 backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-[#252321]/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
           role="dialog"
           aria-modal="true"
         >
           <div
             dir="rtl"
-            className="bg-white border-2 border-[#B98A78] rounded-3xl max-w-md w-full p-5 space-y-4 text-right shadow-xl"
+            className="bg-white border-2 border-[#B98A78] rounded-3xl max-w-md w-full max-h-[90dvh] overflow-y-auto p-5 space-y-4 text-right shadow-xl my-auto"
           >
             <div className="flex items-center justify-between border-b border-[#B98A78]/30 pb-3">
               <h4 className="text-base font-display font-extrabold text-[#252321]">
@@ -8731,13 +8731,13 @@ export const InteractiveFamilyTreeBuilder: React.FC<
       {(!isPublicMirror || isProposalSandboxMode) && pendingDeletePrompt && (
         <div
           data-testid="gentle-delete-node-modal"
-          className="fixed inset-0 z-[90] bg-[#252321]/65 backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 z-[90] bg-[#252321]/65 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
           role="dialog"
           aria-modal="true"
         >
           <div
             dir="rtl"
-            className="bg-white border-2 border-[#D8755B] rounded-3xl max-w-md w-full p-6 space-y-4 text-right shadow-2xl"
+            className="bg-white border-2 border-[#D8755B] rounded-3xl max-w-md w-full max-h-[90dvh] overflow-y-auto p-5 sm:p-6 space-y-4 text-right shadow-2xl my-auto"
           >
             <div className="flex items-center justify-between border-b border-[#B98A78]/30 pb-3">
               <h4 className="text-base font-display font-extrabold text-[#252321]">

@@ -260,14 +260,14 @@ export const TreeFloatingStudioDock: React.FC<TreeFloatingStudioDockProps> = ({
       data-testid={
         isInline ? 'tree-inline-studio-dock' : 'tree-floating-studio-dock'
       }
-      className={`inline-flex items-center transition-colors ${
+      className={`inline-flex items-center max-w-full overflow-x-auto no-scrollbar transition-colors ${
         isHeader
           ? 'h-10 gap-0.5 px-1.5 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] text-[#1F1F1C] shadow-2xs'
           : isInline
           ? 'gap-0.5 px-1.5 py-1 rounded-xl bg-[#F5F1E8]/95 border border-[#D8C7B2] text-[#1F1F1C] shadow-2xs'
           : useDarkPalette
-          ? 'gap-1 px-2 py-1.5 rounded-2xl backdrop-blur-md border shadow-lg bg-[#1F1F1C]/88 border-[#D8C7B2]/45 text-[#F5F1E8]'
-          : 'gap-1 px-2 py-1.5 rounded-2xl backdrop-blur-md border shadow-lg bg-[#F5F1E8]/92 border-[#D8C7B2] text-[#1F1F1C]'
+          ? 'gap-0.5 sm:gap-1 px-1.5 sm:px-2 py-1.5 rounded-2xl backdrop-blur-md border shadow-lg bg-[#1F1F1C]/88 border-[#D8C7B2]/45 text-[#F5F1E8]'
+          : 'gap-0.5 sm:gap-1 px-1.5 sm:px-2 py-1.5 rounded-2xl backdrop-blur-md border shadow-lg bg-[#F5F1E8]/92 border-[#D8C7B2] text-[#1F1F1C]'
       }`}
     >
       <WorkspaceIconTooltip label="تصغير العرض" placement={tooltipPlacement}>
@@ -569,7 +569,7 @@ export function TreeKinshipCalculatorModal<T extends PedigreePersonLike>({
 
   return (
     <div
-      className="fixed inset-0 z-[70] bg-[#1F1F1C]/55 backdrop-blur-xs flex items-center justify-center p-4"
+      className="fixed inset-0 z-[70] bg-[#1F1F1C]/55 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
       role="dialog"
       aria-modal="true"
       aria-label="حاسبة صلة القرابة بين فردين"
@@ -577,7 +577,7 @@ export function TreeKinshipCalculatorModal<T extends PedigreePersonLike>({
       <div
         dir="rtl"
         data-testid="kinship-calculator-modal"
-        className="bg-[#F5F1E8] border-2 border-[#D97757] rounded-3xl max-w-lg w-full p-5 sm:p-6 space-y-4 text-right shadow-2xl"
+        className="bg-[#F5F1E8] border-2 border-[#D97757] rounded-3xl max-w-lg w-full max-h-[90dvh] overflow-y-auto p-5 sm:p-6 space-y-4 text-right shadow-2xl my-auto"
       >
         <div className="flex items-center justify-between gap-3 border-b border-[#D8C7B2] pb-3">
           <div className="flex items-center gap-2.5">

@@ -433,12 +433,14 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     >
       {/* Top Navigation Bar (Warm Heritage Ivory · Clean 3-Zone Contract) */}
       <header className="sticky top-0 z-40 bg-[#F5F1E8]/95 backdrop-blur-xs border-b border-[#D8C7B2]">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 sm:h-20 flex items-center justify-between gap-4 sm:gap-8">
+        <div className="max-w-7xl mx-auto px-3.5 sm:px-6 lg:px-8 h-16 sm:h-20 flex items-center justify-between gap-2 sm:gap-4 lg:gap-8">
           {/* Zone 1: Brand Wordmark */}
-          <JuthoriLogo
-            size="md"
-            onClick={() => navigatePublicPage('home')}
-          />
+          <div className="min-w-0 shrink">
+            <JuthoriLogo
+              size="md"
+              onClick={() => navigatePublicPage('home')}
+            />
+          </div>
 
           {/* Zone 2: Clean Single-Line Nav Links */}
           <nav
@@ -479,7 +481,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   onSelectPortalCountry(nextCountry);
                   handleFieldChange('originCountry', nextCountry);
                 }}
-                className="appearance-none rounded-xl bg-[#E8DED2] border border-[#D8C7B2] pr-2.5 sm:pr-3.5 pl-7 sm:pl-8 py-1.5 sm:py-2 text-xs sm:text-sm font-semibold text-[#1F1F1C] max-w-[135px] sm:max-w-[185px] truncate focus:outline-none focus:border-[#D97757] cursor-pointer"
+                className="appearance-none rounded-xl bg-[#E8DED2] border border-[#D8C7B2] pr-2.5 sm:pr-3.5 pl-6 sm:pl-8 py-1.5 sm:py-2 text-xs sm:text-sm font-semibold text-[#1F1F1C] max-w-[104px] min-[400px]:max-w-[132px] sm:max-w-[185px] truncate focus:outline-none focus:border-[#D97757] cursor-pointer"
               >
                 {PORTAL_COUNTRY_SWITCHER_OPTIONS.map((country) => (
                   <option key={country.code} value={country.name}>
@@ -723,7 +725,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             ============================================================== */}
             <section
               id="hero-portal"
-              className="scroll-mt-20 relative w-full min-h-[72vh] sm:min-h-[82vh] flex items-center justify-center overflow-hidden py-24 sm:py-32 lg:py-36 border-b border-[#D8C7B2]"
+              className="scroll-mt-20 relative w-full min-h-[68vh] sm:min-h-[82vh] flex items-center justify-center overflow-hidden pt-16 pb-24 sm:py-32 lg:py-36 border-b border-[#D8C7B2]"
             >
               {/* Dynamic Country Heritage Photograph with Subtle Slow Cinematic Scale */}
               <div className="absolute inset-0 z-0 bg-[#3B2A1E] overflow-hidden">
@@ -772,7 +774,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   transition={{ duration: 0.55, ease: [0.16, 1, 0.3, 1] }}
                   className="max-w-3xl mx-auto text-center space-y-7"
                 >
-                  <h1 className="text-4xl sm:text-5xl lg:text-[62px] font-display font-extrabold text-[#FAF7F2] leading-[1.18] tracking-tight text-balance drop-shadow-[0_4px_20px_rgba(24,14,8,0.48)]">
+                  <h1 className="text-3xl sm:text-5xl lg:text-[62px] font-display font-extrabold text-[#FAF7F2] leading-[1.2] tracking-tight text-balance drop-shadow-[0_4px_20px_rgba(24,14,8,0.48)]">
                     اكتشف أين يبدأ نسب عائلتك.
                   </h1>
 
@@ -1217,7 +1219,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               exit={{ opacity: 0, y: 10, scale: 0.98 }}
               transition={{ duration: 0.2 }}
               onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-lg rounded-3xl bg-[#FDFBF7] border border-[#D8C7B2] p-6 sm:p-7 shadow-[0_24px_60px_-24px_rgba(31,31,28,0.28)] text-[#1F1F1C] space-y-5 my-auto relative"
+              className="w-full max-w-lg max-h-[92dvh] overflow-y-auto rounded-3xl bg-[#FDFBF7] border border-[#D8C7B2] p-5 sm:p-7 shadow-[0_24px_60px_-24px_rgba(31,31,28,0.28)] text-[#1F1F1C] space-y-5 my-auto relative"
             >
               <button
                 type="button"
@@ -1283,7 +1285,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 noValidate
               >
                 <div>
-                  <div className="grid grid-cols-3 gap-2.5">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                     <div>
                       <label
                         htmlFor="input-first-name"
@@ -1347,7 +1349,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 </div>
 
                 <div>
-                  <div className="grid grid-cols-2 gap-2.5">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     <div>
                       <label
                         htmlFor="input-family-name"

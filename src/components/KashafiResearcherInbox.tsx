@@ -382,11 +382,11 @@ export const KashafiResearcherInbox: React.FC<KashafiResearcherInboxProps> = ({
       {/* Modal 1: Complete & Deliver Service Order into Customer Kashafi */}
       {selectedOrder && (
         <div
-          className="fixed inset-0 z-[70] flex items-center justify-center bg-[#1F1F1C]/65 backdrop-blur-xs p-4"
+          className="fixed inset-0 z-[70] flex items-center justify-center bg-[#1F1F1C]/65 backdrop-blur-xs p-4 overflow-y-auto"
           role="dialog"
           aria-modal="true"
         >
-          <div className="w-full max-w-xl rounded-2xl bg-[#F5F1E8] border border-[#D97757] p-6 shadow-2xl space-y-4 text-right">
+          <div className="w-full max-w-xl max-h-[90dvh] overflow-y-auto rounded-2xl bg-[#F5F1E8] border border-[#D97757] p-5 sm:p-6 shadow-2xl space-y-4 text-right my-auto">
             <div className="flex items-start justify-between gap-3 border-b border-[#D8C7B2] pb-3">
               <div>
                 <div className="text-xs font-mono font-bold text-[#D97757]">
@@ -447,7 +447,7 @@ export const KashafiResearcherInbox: React.FC<KashafiResearcherInboxProps> = ({
                 />
               </div>
 
-              <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#D8C7B2]">
+              <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-[#D8C7B2]">
                 <button
                   type="button"
                   onClick={() => setSelectedOrder(null)}
@@ -476,11 +476,11 @@ export const KashafiResearcherInbox: React.FC<KashafiResearcherInboxProps> = ({
       {/* Modal 2: Push Private Custom Scientific Discovery to a Family */}
       {showPrivateDiscoveryModal && (
         <div
-          className="fixed inset-0 z-[70] flex items-center justify-center bg-[#1F1F1C]/65 backdrop-blur-xs p-4"
+          className="fixed inset-0 z-[70] flex items-center justify-center bg-[#1F1F1C]/65 backdrop-blur-xs p-4 overflow-y-auto"
           role="dialog"
           aria-modal="true"
         >
-          <div className="w-full max-w-xl rounded-2xl bg-[#F5F1E8] border border-[#D97757] p-6 shadow-2xl space-y-4 text-right">
+          <div className="w-full max-w-xl max-h-[90dvh] overflow-y-auto rounded-2xl bg-[#F5F1E8] border border-[#D97757] p-5 sm:p-6 shadow-2xl space-y-4 text-right my-auto">
             <div className="flex items-start justify-between gap-3 border-b border-[#D8C7B2] pb-3">
               <div>
                 <h3 className="text-base font-display font-bold text-[#1F1F1C]">

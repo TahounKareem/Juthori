@@ -478,13 +478,13 @@ export const JoinCircleRequestModal: React.FC<JoinCircleRequestModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#1F1F1C]/45 backdrop-blur-[2px] p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#1F1F1C]/45 backdrop-blur-[2px] p-4 overflow-y-auto"
       role="dialog"
       aria-modal="true"
       aria-labelledby="join-circle-modal-title"
       dir="rtl"
     >
-      <div className="w-full max-w-lg rounded-3xl bg-[#F5F1E8] border border-[#D8C7B2] shadow-2xl overflow-hidden">
+      <div className="w-full max-w-lg max-h-[90dvh] overflow-y-auto rounded-3xl bg-[#F5F1E8] border border-[#D8C7B2] shadow-2xl my-auto">
         {/* Header */}
         <div className="px-6 py-5 bg-[#FAF7F2] border-b border-[#D8C7B2] flex items-start justify-between gap-3">
           <div className="flex items-start gap-3">

@@ -1562,7 +1562,7 @@ export const FamilyMemoryVaultView: React.FC<FamilyMemoryVaultViewProps> = ({
           value={selectedPersonFilterId}
           onChange={(e) => setSelectedPersonFilterId(e.target.value)}
           aria-label="تصفية حسب أفراد شجرتي"
-          className="h-9 px-3 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] text-xs font-display font-bold text-[#1F1F1C] focus:outline-none focus:border-[#D97757] cursor-pointer max-w-[185px]"
+          className="h-9 px-3 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] text-xs font-display font-bold text-[#1F1F1C] focus:outline-none focus:border-[#D97757] cursor-pointer w-full sm:w-auto sm:max-w-[185px]"
         >
           <option value="ALL">أفراد شجرتي ({treePeople.length})</option>
           {treePeople.map((person) => (
@@ -2138,11 +2138,11 @@ export const FamilyMemoryVaultView: React.FC<FamilyMemoryVaultViewProps> = ({
       {/* =================================================================== */}
       {activeLinkingItem && (
         <div
-          className="fixed inset-0 z-50 bg-[#1F1F1C]/65 backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-[#1F1F1C]/65 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
           role="dialog"
           aria-modal="true"
         >
-          <div className="w-full max-w-lg rounded-3xl bg-[#F5F1E8] border-2 border-[#D97757] p-6 shadow-2xl space-y-4 text-right">
+          <div className="w-full max-w-lg max-h-[90dvh] overflow-y-auto rounded-3xl bg-[#F5F1E8] border-2 border-[#D97757] p-5 sm:p-6 shadow-2xl space-y-4 text-right my-auto">
             <div className="flex items-start justify-between gap-3 border-b border-[#D8C7B2] pb-3.5">
               <div className="flex items-center gap-3">
                 <div className="w-10 h-10 rounded-xl bg-[#E8DED2] border border-[#D8C7B2] text-[#D97757] flex items-center justify-center shrink-0">
@@ -2276,13 +2276,13 @@ export const FamilyMemoryVaultView: React.FC<FamilyMemoryVaultViewProps> = ({
       {/* =================================================================== */}
       {showNewFolderModal && (
         <div
-          className="fixed inset-0 z-50 bg-[#1F1F1C]/65 backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-[#1F1F1C]/65 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
           role="dialog"
           aria-modal="true"
         >
           <form
             onSubmit={handleCreateFolder}
-            className="w-full max-w-md rounded-3xl bg-[#F5F1E8] border-2 border-[#D97757] p-6 shadow-2xl space-y-4 text-right"
+            className="w-full max-w-md max-h-[90dvh] overflow-y-auto rounded-3xl bg-[#F5F1E8] border-2 border-[#D97757] p-5 sm:p-6 shadow-2xl space-y-4 text-right my-auto"
           >
             <div className="flex items-center justify-between border-b border-[#D8C7B2] pb-3">
               <h3 className="text-base font-display font-extrabold text-[#1F1F1C]">
@@ -2338,7 +2338,7 @@ export const FamilyMemoryVaultView: React.FC<FamilyMemoryVaultViewProps> = ({
               <label className="block text-xs font-bold text-[#1F1F1C]">
                 طابع اللون
               </label>
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                 {(
                   [
                     { id: 'amber', label: 'ذهبي تراثي' },
@@ -2389,17 +2389,17 @@ export const FamilyMemoryVaultView: React.FC<FamilyMemoryVaultViewProps> = ({
       {/* =================================================================== */}
       {activeLightboxItem && (
         <div
-          className="fixed inset-0 z-50 bg-[#1F1F1C]/85 backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-[#1F1F1C]/85 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto"
           role="dialog"
           aria-modal="true"
           onClick={() => setLightboxItemId(null)}
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-5xl rounded-3xl bg-[#F5F1E8] border-2 border-[#D97757] overflow-hidden shadow-2xl grid grid-cols-1 lg:grid-cols-12 max-h-[90vh]"
+            className="w-full max-w-5xl rounded-3xl bg-[#F5F1E8] border-2 border-[#D97757] overflow-y-auto lg:overflow-hidden shadow-2xl grid grid-cols-1 lg:grid-cols-12 max-h-[92dvh] my-auto"
           >
             {/* Visual Preview Column */}
-            <div className="lg:col-span-7 bg-[#E8DED2] border-l border-[#D8C7B2] flex items-center justify-center p-5 relative min-h-[280px] lg:min-h-[480px]">
+            <div className="lg:col-span-7 bg-[#E8DED2] lg:border-l border-b lg:border-b-0 border-[#D8C7B2] flex items-center justify-center p-4 sm:p-5 relative min-h-[240px] sm:min-h-[300px] lg:min-h-[480px]">
               {isRenderableImageSource(
                 activeLightboxItem.fileDataUrl,
                 activeLightboxItem.fileMimeType,

@@ -12146,7 +12146,7 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
               {!isQueueSidebarCollapsed && (
                 <div
                   data-testid="sticky-ticket-queue-sidebar"
-                  className="lg:col-span-4 bg-[#F5F1E8] rounded-3xl border border-[#D8C7B2] shadow-2xs overflow-hidden lg:sticky lg:top-4 lg:max-h-[85vh] flex flex-col"
+                  className="lg:col-span-4 bg-[#F5F1E8] rounded-3xl border border-[#D8C7B2] shadow-2xs overflow-hidden max-h-[48vh] lg:sticky lg:top-4 lg:max-h-[85vh] flex flex-col"
                 >
                   <div className="p-3.5 bg-[#F5F1E8] text-[#1F1F1C] border-b border-[#D8C7B2] flex items-center justify-between gap-2 shrink-0">
                     <h3 className="text-xs sm:text-sm font-extrabold font-display text-[#1F1F1C]">
@@ -13171,11 +13171,11 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
             {/* Lightbox Preview Modal for Customer Supporting Attachments */}
             {previewCustomerAttachment && (
               <div
-                className="fixed inset-0 z-50 bg-[#1F1F1C]/75 backdrop-blur-xs flex items-center justify-center p-4"
+                className="fixed inset-0 z-50 bg-[#1F1F1C]/75 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
                 role="dialog"
                 aria-modal="true"
               >
-                <div className="bg-[#F5F1E8] rounded-3xl border-2 border-[#D97757] max-w-2xl w-full p-5 sm:p-6 shadow-2xl space-y-4 text-right">
+                <div className="bg-[#F5F1E8] rounded-3xl border-2 border-[#D97757] max-w-2xl w-full max-h-[90dvh] overflow-y-auto p-5 sm:p-6 shadow-2xl space-y-4 text-right my-auto">
                   <div className="flex items-center justify-between border-b border-[#D8C7B2] pb-3">
                     <div>
                       <div className="text-[11px] font-bold text-[#D97757]">
@@ -13679,7 +13679,7 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                 {/* Center: Unified Studio Zoom / Fit / Cinema Mode Dock (Matches TreeFloatingStudioDock in "شجرتي") */}
                 <div
                   data-testid="adam-tree-studio-dock"
-                  className="inline-flex items-center h-10 gap-0.5 px-1.5 rounded-xl bg-[#FAF7F2] border border-[#D8C7B2] text-[#1F1F1C] shadow-2xs"
+                  className="inline-flex items-center max-w-full overflow-x-auto no-scrollbar h-10 gap-0.5 px-1.5 rounded-xl bg-[#FAF7F2] border border-[#D8C7B2] text-[#1F1F1C] shadow-2xs"
                 >
                   <WorkspaceIconTooltip label="تصغير العرض" placement="bottom">
                     <button
@@ -14120,7 +14120,7 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                       </span>
                     </div>
 
-                    <div className="inline-flex items-center gap-1 px-2 py-1 rounded-xl bg-[#FAF7F2] border border-[#D8C7B2]">
+                    <div className="inline-flex items-center max-w-full overflow-x-auto no-scrollbar gap-1 px-2 py-1 rounded-xl bg-[#FAF7F2] border border-[#D8C7B2]">
                       <button
                         type="button"
                         onClick={handleAdamZoomOut}
@@ -15444,7 +15444,7 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                     )}
 
                     {/* Compact Section Switcher */}
-                    <div className="grid grid-cols-4 gap-1 bg-[#E8DED2]/60 p-1 rounded-xl border border-[#D8C7B2]/70">
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-1 bg-[#E8DED2]/60 p-1 rounded-xl border border-[#D8C7B2]/70">
                       {(
                         [
                           { id: 'all', label: 'الكل' },
@@ -15874,9 +15874,9 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
               {showAdamSaveConfirmModal && selectedAdamNode && (
                 <div
                   data-testid="adam-save-mandatory-confirmation-modal"
-                  className="fixed inset-0 z-[95] bg-[#1F1F1C]/50 backdrop-blur-xs flex items-center justify-center p-4"
+                  className="fixed inset-0 z-[95] bg-[#1F1F1C]/50 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
                 >
-                  <div className="bg-[#F5F1E8] border-2 border-[#D8C7B2] rounded-3xl max-w-lg w-full p-6 shadow-2xl space-y-4">
+                  <div className="bg-[#F5F1E8] border-2 border-[#D8C7B2] rounded-3xl max-w-lg w-full max-h-[90dvh] overflow-y-auto p-5 sm:p-6 shadow-2xl space-y-4 my-auto">
                     <div className="space-y-1.5">
                       <span className="px-3 py-1 rounded-full bg-[#E8DED2] border border-[#D8C7B2] text-[#1F1F1C] text-[11px] font-extrabold inline-block">
                         حماية قاعدة بيانات شجرة آدم المركزية
@@ -15889,12 +15889,13 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                     </div>
 
                     {/* Diff Comparison Table */}
-                    <div className="bg-[#F5F1E8] rounded-2xl border border-[#D8C7B2] overflow-hidden">
-                      <div className="grid grid-cols-3 bg-[#E8DED2] px-3.5 py-2 text-[11px] font-extrabold text-[#1F1F1C]/70 border-b border-[#D8C7B2]">
-                        <span>الحقل</span>
-                        <span>القيمة السابقة</span>
-                        <span>القيمة الجديدة</span>
-                      </div>
+                    <div className="bg-[#F5F1E8] rounded-2xl border border-[#D8C7B2] overflow-x-auto">
+                      <div className="min-w-[360px]">
+                        <div className="grid grid-cols-3 bg-[#E8DED2] px-3.5 py-2 text-[11px] font-extrabold text-[#1F1F1C]/70 border-b border-[#D8C7B2]">
+                          <span>الحقل</span>
+                          <span>القيمة السابقة</span>
+                          <span>القيمة الجديدة</span>
+                        </div>
                       {pendingNodeChangesDiff.length === 0 ? (
                         <div className="p-4 text-xs text-[#1F1F1C]/70 text-center">
                           لم يتم تغيير أي قيمة عن البيانات المسجلة حالياً للسجل (
@@ -15920,6 +15921,7 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                           ))}
                         </div>
                       )}
+                      </div>
                     </div>
 
                     <div className="flex flex-wrap items-center justify-end gap-2.5 pt-2">

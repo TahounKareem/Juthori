@@ -308,12 +308,23 @@ export const SearchProgressScreen: React.FC<SearchProgressScreenProps> = ({
   return (
     <div
       dir="rtl"
-      className="min-h-screen bg-[#F5F1E8] text-[#1F1F1C] flex flex-col justify-between"
+      className="min-h-screen bg-[#F5F1E8] text-[#1F1F1C] flex flex-col justify-between overflow-x-clip"
     >
       {/* 1. Header with Official 3-Step Progress Indicator */}
       <header className="sticky top-0 z-30 bg-[#F5F1E8]/95 backdrop-blur-md border-b border-[#D97757]/30">
-        <div className="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 h-20 flex items-center justify-between gap-4">
+        <div className="max-w-[1360px] mx-auto px-3.5 sm:px-6 lg:px-8 h-16 sm:h-20 flex items-center justify-between gap-2 sm:gap-4">
           <JuthoriLogo size="md" onClick={onBackToEdit} />
+
+          {/* Compact Mobile Step Indicator */}
+          <div
+            aria-label="المرحلة الحالية"
+            className="flex sm:hidden items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#E8DED2] border border-[#D97757]/45 text-[11px] font-display font-bold text-[#D97757]"
+          >
+            <span className="w-4 h-4 rounded-full bg-[#D97757] text-[#F5F1E8] inline-flex items-center justify-center text-[10px]">
+              2
+            </span>
+            <span>التحقق (2/3)</span>
+          </div>
 
           {/* Stepper Center Indicator: 1. البيانات الأساسية <- 2. التحقق <- 3. النتيجة */}
           <nav
@@ -357,7 +368,7 @@ export const SearchProgressScreen: React.FC<SearchProgressScreenProps> = ({
           <button
             type="button"
             onClick={onBackToEdit}
-            className="text-xs font-semibold text-[#1F1F1C]/70 hover:text-[#D97757] border border-[#D97757]/40 px-3 py-1.5 rounded-xl hover:bg-[#E8DED2] transition-colors cursor-pointer"
+            className="text-[11px] sm:text-xs font-semibold text-[#1F1F1C]/70 hover:text-[#D97757] border border-[#D97757]/40 px-2.5 sm:px-3 py-1.5 rounded-xl hover:bg-[#E8DED2] transition-colors cursor-pointer whitespace-nowrap shrink-0"
           >
             تعديل البيانات
           </button>

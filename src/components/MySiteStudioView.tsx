@@ -1374,6 +1374,27 @@ export const MySiteStudioView: React.FC<MySiteStudioViewProps> = ({
         <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
           {/* RIGHT: 3-PILLAR INTUITIVE STUDIO CONTROLS */}
           <div className="xl:col-span-7 space-y-4">
+            {/* Mobile & Tablet Live Preview Quick Launch Bar (since xl side mini-browser is desktop-only) */}
+            <div className="xl:hidden rounded-2xl bg-[#FAF7F2] border border-[#D8C7B2] px-4 py-3 flex flex-wrap items-center justify-between gap-2.5 shadow-2xs">
+              <div className="flex items-center gap-2 min-w-0">
+                <Eye className="w-4 h-4 text-[#D97757] shrink-0" />
+                <span className="text-xs font-display font-bold text-[#1F1F1C] truncate">
+                  معاينة حية لتصميم موقع عائلة {result.familyName}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setPreviewViewport('mobile');
+                  setWorkspaceMode('fullscreen_preview');
+                }}
+                className="px-3.5 py-2 rounded-xl bg-[#D97757] hover:bg-[#C46546] text-[#F5F1E8] text-xs font-display font-bold inline-flex items-center gap-1.5 cursor-pointer shrink-0 transition-colors"
+              >
+                <Eye className="w-3.5 h-3.5" />
+                <span>فتح المعاينة الكاملة</span>
+              </button>
+            </div>
+
             {/* Sleek 3-Pillar Studio Bar */}
             <nav
               aria-label="محطات استوديو موقعي"
@@ -2401,9 +2422,9 @@ export const MySiteStudioView: React.FC<MySiteStudioViewProps> = ({
           role="dialog"
           aria-modal="true"
           aria-labelledby="mysite-launch-prerequisites-title"
-          className="fixed inset-0 z-50 bg-[#1F1F1C]/45 backdrop-blur-[2px] flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-[#1F1F1C]/45 backdrop-blur-[2px] flex items-center justify-center p-4 overflow-y-auto"
         >
-          <div className="w-full max-w-lg rounded-3xl bg-[#FDFBF7] border border-[#D8C7B2] shadow-[0_28px_64px_-24px_rgba(31,31,28,0.3)] overflow-hidden">
+          <div className="w-full max-w-lg max-h-[90dvh] overflow-y-auto rounded-3xl bg-[#FDFBF7] border border-[#D8C7B2] shadow-[0_28px_64px_-24px_rgba(31,31,28,0.3)] my-auto">
             {/* Header */}
             <div className="px-6 py-5 bg-[#FAF7F2] border-b border-[#D8C7B2] flex items-start justify-between gap-4">
               <div className="flex items-start gap-3">

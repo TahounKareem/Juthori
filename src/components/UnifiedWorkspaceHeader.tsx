@@ -71,7 +71,7 @@ export const WorkspaceIconTooltip: React.FC<{
       {children}
       <span
         role="tooltip"
-        className={`pointer-events-none select-none absolute ${posVertical} ${posHorizontal} z-[95] px-2.5 py-1 rounded-lg bg-[#FAF7F2] text-[#1F1F1C] border border-[#D8C7B2] shadow-md text-[11px] font-display font-semibold whitespace-nowrap opacity-0 group-hover/tip:opacity-100 group-focus-within/tip:opacity-100 transition-all duration-150`}
+        className={`hidden md:block pointer-events-none select-none absolute ${posVertical} ${posHorizontal} z-[95] px-2.5 py-1 rounded-lg bg-[#FAF7F2] text-[#1F1F1C] border border-[#D8C7B2] shadow-md text-[11px] font-display font-semibold whitespace-nowrap opacity-0 group-hover/tip:opacity-100 group-focus-within/tip:opacity-100 transition-all duration-150`}
       >
         <span
           aria-hidden="true"
@@ -224,7 +224,7 @@ export const UnifiedWorkspaceHeader: React.FC<UnifiedWorkspaceHeaderProps> = ({
     <header
       dir="rtl"
       data-testid={testId}
-      className={`group relative w-full bg-[#F5F1E8] border border-[#D8C7B2] rounded-2xl px-5 sm:px-6 py-4 shadow-[0_4px_18px_-6px_rgba(31,31,28,0.06)] min-h-[86px] flex flex-col lg:flex-row lg:items-center lg:justify-between min-[1200px]:flex-nowrap gap-3 xl:gap-4 text-right ${className}`}
+      className={`group relative w-full bg-[#F5F1E8] border border-[#D8C7B2] rounded-2xl px-4 sm:px-6 py-3.5 sm:py-4 shadow-[0_4px_18px_-6px_rgba(31,31,28,0.06)] min-h-[82px] sm:min-h-[86px] flex flex-col lg:flex-row lg:items-center lg:justify-between min-[1200px]:flex-nowrap gap-3 xl:gap-4 text-right ${className}`}
     >
       {/* Decorative Masked Heritage Plaque Layer (Non-interactive, cleanly clipped to rounded-2xl) */}
       <HeritagePlaqueOrnamentLayer scale="header" />
@@ -278,7 +278,7 @@ export const UnifiedWorkspaceHeader: React.FC<UnifiedWorkspaceHeaderProps> = ({
 
       {/* Left Block: Unified 40px Action Cluster (Secondary right -> Primary far left) */}
       {actions && (
-        <div className="relative z-10 flex flex-wrap min-[1200px]:flex-nowrap items-center justify-start lg:justify-end gap-2 shrink-0 whitespace-nowrap">
+        <div className="relative z-10 flex flex-wrap min-[1200px]:flex-nowrap items-center justify-start lg:justify-end gap-2 max-w-full shrink-0">
           {actions}
         </div>
       )}

@@ -1365,7 +1365,7 @@ export const ServerSourcesDiagnosticTab: React.FC<
                   <span>جارٍ جرد نقاط النهاية...</span>
                 </div>
               ) : (
-                <table className="w-full text-right text-xs border-collapse">
+                <table className="w-full min-w-[680px] text-right text-xs border-collapse">
                   <thead>
                     <tr className="bg-[#F5F1E8] border-b border-[#D8C7B2] text-[11px] text-[#1F1F1C]/70">
                       <th className="px-3 py-2 font-bold">الطريقة</th>

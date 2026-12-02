@@ -1567,7 +1567,7 @@ export const ResearchSourceInspectorDrawer: React.FC<
         className="w-full max-w-5xl h-full bg-[#FAF7F2] border-r border-[#D8C7B2] shadow-2xl flex flex-col overflow-hidden"
       >
         {/* Top Drawer Header — Archival Curatorial Style */}
-        <header className="px-6 py-4 bg-[#F5F1E8] border-b border-[#D8C7B2] flex items-start justify-between gap-4 shrink-0">
+        <header className="px-4 sm:px-6 py-3.5 sm:py-4 bg-[#F5F1E8] border-b border-[#D8C7B2] flex items-start justify-between gap-3 sm:gap-4 shrink-0">
           <div className="space-y-1 min-w-0">
             <div className="flex flex-wrap items-center gap-2 text-xs text-[#1F1F1C]/70">
               <span className="font-bold text-[#9A6B2F]">
@@ -1636,7 +1636,7 @@ export const ResearchSourceInspectorDrawer: React.FC<
         </header>
 
         {/* Scrollable Body */}
-        <div className="flex-1 overflow-y-auto px-6 py-5 space-y-6">
+        <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-4 sm:py-5 space-y-5 sm:space-y-6">
           {/* SECTION (A): Instant Highlighted Extract */}
           <section className="rounded-2xl bg-[#F5F1E8] border border-[#D8C7B2] p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#D8C7B2] pb-2.5">
@@ -2055,14 +2055,14 @@ export const ResearchSourceInspectorDrawer: React.FC<
                   {/* Top Page Navigation, Zoom & Reading Focus Ruler Controls */}
                   <div
                     data-testid="lens-page-controls-bar"
-                    className="px-4 py-3 bg-[#F5F1E8] border-b border-[#D8C7B2] flex flex-wrap items-center justify-between gap-3"
+                    className="px-3 sm:px-4 py-2.5 sm:py-3 bg-[#F5F1E8] border-b border-[#D8C7B2] flex flex-wrap items-center justify-between gap-2.5 sm:gap-3"
                   >
-                    <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
                       <button
                         type="button"
                         disabled={activePdfPage <= 1}
                         onClick={() => navigateToPdfPage(activePdfPage - 1)}
-                        className="px-3 py-1.5 rounded-lg bg-[#FAF7F2] hover:bg-[#E8DED2] border border-[#D8C7B2] text-xs font-extrabold text-[#1F1F1C] inline-flex items-center gap-1 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
+                        className="px-2.5 sm:px-3 py-1.5 rounded-lg bg-[#FAF7F2] hover:bg-[#E8DED2] border border-[#D8C7B2] text-xs font-extrabold text-[#1F1F1C] inline-flex items-center gap-1 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
                       >
                         <ChevronRight className="w-4 h-4 text-[#9A6B2F]" />
                         <span>الصفحة السابقة</span>
@@ -2203,7 +2203,7 @@ export const ResearchSourceInspectorDrawer: React.FC<
                   )}
 
                   {/* Archival Manuscript Canvas */}
-                  <div className="bg-[#EFE9DC] p-4 sm:p-6 overflow-auto max-h-[760px] flex justify-center items-start relative">
+                  <div className="bg-[#EFE9DC] p-2.5 sm:p-6 overflow-auto max-h-[75dvh] sm:max-h-[760px] flex justify-center items-start relative">
                     {pageImageError && !pageImageUrl ? (
                       <div className="w-full max-w-lg my-10 rounded-2xl bg-[#FAF7F2] border border-[#D8C7B2] p-6 text-center space-y-3">
                         <AlertCircle className="w-7 h-7 text-[#D97757] mx-auto" />

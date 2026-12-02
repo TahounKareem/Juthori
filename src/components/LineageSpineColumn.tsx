@@ -3638,7 +3638,7 @@ export const LineageSpineColumn: React.FC<LineageSpineColumnProps> = ({
             (justConfirmedConnection ? (
               <div
                 data-testid="scenario-a-confirmed-banner"
-                className="relative z-20 mt-3 rounded-2xl bg-[#FAF7F2] border border-[#D8C7B2] px-5 py-4 flex items-center justify-between gap-3 shadow-xs"
+                className="relative z-20 mt-3 rounded-2xl bg-[#FAF7F2] border border-[#D8C7B2] px-4 sm:px-5 py-3.5 sm:py-4 flex flex-wrap items-center justify-between gap-3 shadow-xs"
               >
                 <div className="flex items-center gap-3">
                   <div className="w-9 h-9 rounded-xl bg-[#D97757] text-[#F5F1E8] flex items-center justify-center shrink-0">

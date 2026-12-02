@@ -2190,13 +2190,13 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
   }
 
   return (
-    <div dir="rtl" className="min-h-screen bg-[#F5F1E8] text-[#1F1F1C] flex flex-col">
+    <div dir="rtl" className="min-h-screen bg-[#F5F1E8] text-[#1F1F1C] flex flex-col overflow-x-clip">
       {/* =====================================================================
           REQUIREMENT 1: TOP HEADER BAR (No Horizontal Section Tabs Bar)
           Unified Warm Heritage Ivory & Terracotta Visual Identity (Zero Black Backgrounds)
          ===================================================================== */}
-      <header className="sticky top-0 z-40 bg-[#F5F1E8]/95 backdrop-blur-md text-[#1F1F1C] border-b border-[#D8C7B2] shadow-2xs">
-        <div className="w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3.5 flex flex-wrap items-center justify-between gap-4">
+      <header className="relative md:sticky md:top-0 z-40 bg-[#F5F1E8]/95 backdrop-blur-md text-[#1F1F1C] border-b border-[#D8C7B2] shadow-2xs">
+        <div className="w-full max-w-7xl mx-auto px-3.5 sm:px-6 lg:px-8 py-2.5 sm:py-3.5 flex flex-wrap items-center justify-between gap-2.5 sm:gap-4">
           <div className="flex items-center gap-3">
             <JuthoriLogo size="sm" onClick={onBackToPlatform} confirmHomeNavigation />
             <span className="hidden md:inline-block h-6 w-px bg-[#E8DED2]" />
@@ -2245,8 +2245,8 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
             )}
 
             {isMaestroOrGeneralManager && (
-              <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#E8DED2]/80 border border-[#D8C7B2]">
-                <span className="hidden sm:inline-block px-2 text-[10.5px] font-bold text-[#1F1F1C]/60">
+              <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#E8DED2]/80 border border-[#D8C7B2] max-w-full overflow-x-auto no-scrollbar">
+                <span className="hidden sm:inline-block px-2 text-[10.5px] font-bold text-[#1F1F1C]/60 whitespace-nowrap shrink-0">
                   معاينة:
                 </span>
                 {(
@@ -2272,7 +2272,7 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
                           setActiveTab('research_studio');
                         }
                       }}
-                      className={`px-2.5 py-1 rounded-lg text-[11px] font-display font-bold transition cursor-pointer ${
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-display font-bold transition cursor-pointer whitespace-nowrap shrink-0 ${
                         isActivePreview
                           ? 'bg-[#FAF7F2] text-[#D97757] shadow-2xs border border-[#D97757]/40'
                           : 'text-[#1F1F1C]/70 hover:text-[#1F1F1C]'
@@ -2358,7 +2358,7 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2 min-w-0">
-                  <h1 className="text-base sm:text-lg font-extrabold font-display text-[#1F1F1C] whitespace-nowrap">
+                  <h1 className="text-base sm:text-lg font-extrabold font-display text-[#1F1F1C] sm:whitespace-nowrap break-words">
                     مرحباً بك، {loggedInMember.name}
                   </h1>
                   <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#F5F1E8] border border-[#D97757] text-[#D97757] text-[10.5px] font-extrabold whitespace-nowrap">
@@ -2367,7 +2367,7 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
                   </span>
                   <span
                     title={`آخر تسجيل دخول: ${lastLoginTimestamp}`}
-                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[#F5F1E8] border border-[#D8C7B2] text-[10px] font-bold text-[#1F1F1C]/70 whitespace-nowrap"
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[#F5F1E8] border border-[#D8C7B2] text-[10px] font-bold text-[#1F1F1C]/70 sm:whitespace-nowrap"
                   >
                     <span>🕒 آخر دخول: {lastLoginTimestamp}</span>
                   </span>
@@ -2876,7 +2876,7 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
               </div>
 
               <div className="overflow-x-auto">
-                <table className="w-full text-right border-collapse">
+                <table className="w-full min-w-[680px] text-right border-collapse">
                   <thead>
                     <tr className="bg-[#F5F1E8] border-b border-[#D8C7B2] text-[11px] font-bold text-[#1F1F1C]/70">
                       <th className="py-3 px-4">اسم العضو</th>
@@ -3115,7 +3115,7 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
                 </div>
               ) : (
                 <div className="overflow-x-auto">
-                  <table className="w-full text-right border-collapse">
+                  <table className="w-full min-w-[780px] text-right border-collapse">
                     <thead>
                       <tr className="bg-[#E8DED2] text-[#1F1F1C] border-b border-[#D97757]/35 text-[11px] font-bold">
                         <th className="py-3.5 px-4">رقم الطلب</th>
@@ -3823,7 +3823,7 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
               </div>
 
               <div className="overflow-x-auto">
-                <table className="w-full text-right border-collapse">
+                <table className="w-full min-w-[720px] text-right border-collapse">
                   <thead className="bg-[#F5F1E8] border-b border-[#D8C7B2] text-[#1F1F1C]/70 text-xs font-bold">
                     <tr>
                       <th className="p-4">العنوان</th>
@@ -4324,8 +4324,8 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
           MODAL 1: Add & Invite New Staff Member (/Team)
          ======================================================================= */}
       {showAddStaffModal && (
-        <div className="fixed inset-0 z-50 bg-[#1F1F1C]/60 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-[#F5F1E8] rounded-3xl border border-[#D97757]/50 max-w-md w-full p-6 shadow-2xl">
+        <div className="fixed inset-0 z-50 bg-[#1F1F1C]/60 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-[#F5F1E8] rounded-3xl border border-[#D97757]/50 max-w-md w-full max-h-[90dvh] overflow-y-auto p-5 sm:p-6 shadow-2xl my-auto">
             <h3 className="text-base font-bold text-[#1F1F1C] mb-1">
               إضافة عضو جديد في فريق العمل (/Team)
             </h3>
@@ -4452,8 +4452,8 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
           MODAL 2: Manage Customer Order & Subscription Override
          ======================================================================= */}
       {selectedOrderForModal && (
-        <div className="fixed inset-0 z-50 bg-[#1F1F1C]/60 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-[#F5F1E8] rounded-3xl border border-[#D97757]/50 max-w-lg w-full p-6 shadow-2xl space-y-4">
+        <div className="fixed inset-0 z-50 bg-[#1F1F1C]/60 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-[#F5F1E8] rounded-3xl border border-[#D97757]/50 max-w-lg w-full max-h-[90dvh] overflow-y-auto p-5 sm:p-6 shadow-2xl space-y-4 my-auto">
             <div className="flex items-center justify-between border-b border-[#D8C7B2] pb-3">
               <div>
                 <h3 className="text-base font-bold text-[#1F1F1C]">
@@ -5578,11 +5578,11 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
           onClick={() => {
             if (!isDeletingArticle) setPendingDeleteArticle(null);
           }}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-[#1F1F1C]/50 backdrop-blur-[2px] p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#1F1F1C]/50 backdrop-blur-[2px] p-4 overflow-y-auto"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md bg-[#F5F1E8] rounded-2xl border border-[#D8C7B2] shadow-2xl overflow-hidden text-right"
+            className="w-full max-w-md max-h-[90dvh] overflow-y-auto bg-[#F5F1E8] rounded-2xl border border-[#D8C7B2] shadow-2xl text-right my-auto"
           >
             <div className="p-5 sm:p-6 space-y-4">
               <div className="flex items-start gap-3.5">

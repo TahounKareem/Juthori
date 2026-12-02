@@ -3305,7 +3305,7 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({
                 {userDropdownOpen && (
                   <div
                     role="menu"
-                    className="absolute left-0 mt-2.5 w-[336px] sm:w-[356px] max-w-[calc(100vw-1.5rem)] rounded-2xl bg-[#F5F1E8]/98 backdrop-blur-md border border-[#D8C7B2]/35 shadow-[0_24px_56px_-16px_rgba(31,31,28,0.24)] py-2 z-50 text-right overflow-hidden"
+                    className="absolute left-0 mt-2.5 w-[336px] sm:w-[356px] max-w-[calc(100vw-1.5rem)] max-h-[calc(100dvh-5rem)] overflow-y-auto rounded-2xl bg-[#F5F1E8]/98 backdrop-blur-md border border-[#D8C7B2]/35 shadow-[0_24px_56px_-16px_rgba(31,31,28,0.24)] py-2 z-50 text-right"
                   >
                     {/* Dropdown Identity Header: Dedicated Full Name Row + Shared Royal Badge + Status Chips + Email */}
                     <div className="px-4 py-3.5 bg-gradient-to-l from-[#F5F1E8] to-[#E8DED2]/80 border-b border-[#D8C7B2]/20 space-y-2.5">
@@ -4994,12 +4994,12 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({
       {/* MODAL 1: Locked Premium Tab Prompt */}
       {lockedTabPromptName && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-[#1F1F1C]/60 backdrop-blur-xs p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#1F1F1C]/60 backdrop-blur-xs p-4 overflow-y-auto"
           role="dialog"
           aria-modal="true"
           aria-labelledby="locked-tab-modal-title"
         >
-          <div className="w-full max-w-md rounded-2xl bg-[#F5F1E8] border border-[#D97757]/50 p-6 sm:p-7 shadow-xl space-y-4">
+          <div className="w-full max-w-md max-h-[90dvh] overflow-y-auto rounded-2xl bg-[#F5F1E8] border border-[#D97757]/50 p-5 sm:p-7 shadow-xl space-y-4 my-auto">
             <div className="flex items-center justify-between">
               <div className="w-11 h-11 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] text-[#D97757] flex items-center justify-center">
                 <Lock className="w-5 h-5" aria-hidden="true" />
@@ -5193,7 +5193,7 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({
       {showLineageConfirmedToast && (
         <div
           data-testid="lineage-confirmed-global-toast"
-          className="fixed bottom-6 left-1/2 -translate-x-1/2 z-[130] rounded-2xl bg-[#FAF7F2] border border-[#D97757] shadow-[0_12px_32px_-10px_rgba(31,31,28,0.22)] px-5 py-3.5 flex items-center gap-3"
+          className="fixed bottom-6 left-1/2 -translate-x-1/2 z-[130] w-max max-w-[calc(100vw-2rem)] rounded-2xl bg-[#FAF7F2] border border-[#D97757] shadow-[0_12px_32px_-10px_rgba(31,31,28,0.22)] px-4 sm:px-5 py-3 sm:py-3.5 flex items-center gap-3"
         >
           <div className="w-8 h-8 rounded-xl bg-[#D97757] text-[#F5F1E8] flex items-center justify-center shrink-0">
             <CheckCircle2 className="w-4 h-4" />

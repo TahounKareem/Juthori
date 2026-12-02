@@ -252,7 +252,7 @@ export const SupportAndHelpCenterView: React.FC<SupportAndHelpCenterViewProps> =
       <div className={compactMode ? 'w-full space-y-8' : 'w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8'}>
         {/* Top Back Link & Quick Context Bar */}
         {onBackHome && !compactMode && (
-          <div className="flex items-center justify-between gap-4">
+          <div className="flex flex-wrap items-center justify-between gap-2.5 sm:gap-4">
             <button
               type="button"
               onClick={onBackHome}
@@ -303,7 +303,7 @@ export const SupportAndHelpCenterView: React.FC<SupportAndHelpCenterViewProps> =
             <button
               type="button"
               onClick={() => setActiveTab('guide')}
-              className={`px-5 py-2.5 rounded-xl text-xs sm:text-sm font-display font-bold inline-flex items-center gap-2 transition-all cursor-pointer whitespace-nowrap ${
+              className={`max-w-full px-3.5 sm:px-5 py-2.5 rounded-xl text-xs sm:text-sm font-display font-bold inline-flex items-center justify-center gap-2 transition-all cursor-pointer text-center ${
                 activeTab === 'guide'
                   ? 'bg-[#D97757] text-[#F5F1E8] shadow-xs'
                   : 'bg-[#E8DED2] text-[#1F1F1C] hover:bg-[#E8DED2]'
@@ -316,7 +316,7 @@ export const SupportAndHelpCenterView: React.FC<SupportAndHelpCenterViewProps> =
             <button
               type="button"
               onClick={() => setActiveTab('smart_guide')}
-              className={`px-5 py-2.5 rounded-xl text-xs sm:text-sm font-display font-bold inline-flex items-center gap-2 transition-all cursor-pointer whitespace-nowrap ${
+              className={`max-w-full px-3.5 sm:px-5 py-2.5 rounded-xl text-xs sm:text-sm font-display font-bold inline-flex items-center justify-center gap-2 transition-all cursor-pointer text-center ${
                 activeTab === 'smart_guide'
                   ? 'bg-[#D97757] text-[#F5F1E8] shadow-xs'
                   : 'bg-[#E8DED2] text-[#1F1F1C] hover:bg-[#D8C7B2]/60'
@@ -339,7 +339,7 @@ export const SupportAndHelpCenterView: React.FC<SupportAndHelpCenterViewProps> =
                 }
                 setActiveTab('contact');
               }}
-              className={`px-5 py-2.5 rounded-xl text-xs sm:text-sm font-display font-bold inline-flex items-center gap-2 transition-all cursor-pointer whitespace-nowrap ${
+              className={`max-w-full px-3.5 sm:px-5 py-2.5 rounded-xl text-xs sm:text-sm font-display font-bold inline-flex items-center justify-center gap-2 transition-all cursor-pointer text-center ${
                 activeTab === 'contact'
                   ? 'bg-[#D97757] text-[#F5F1E8] shadow-xs'
                   : 'bg-[#E8DED2] text-[#1F1F1C] hover:bg-[#D8C7B2]/60'

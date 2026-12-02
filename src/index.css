@@ -17,6 +17,12 @@
 }
 
 @layer base {
+  html,
+  body {
+    overflow-x: clip;
+    overscroll-behavior-x: none;
+  }
+
   html {
     direction: rtl;
     font-family: var(--font-sans);
@@ -35,6 +41,10 @@
 
   .tabular-nums {
     font-variant-numeric: tabular-nums;
+  }
+
+  .pb-safe {
+    padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
   }
 }
 

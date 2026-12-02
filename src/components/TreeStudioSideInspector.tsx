@@ -177,7 +177,7 @@ export const TreeStudioSideInspector: React.FC<TreeStudioSideInspectorProps> = (
         dir="rtl"
         data-testid="tree-settings-drawer"
         aria-label="إعدادات شجرتي"
-        className="fixed inset-x-0 bottom-0 z-50 max-h-[82vh] rounded-t-3xl border-t-2 border-[#D97757]/60 bg-[#F5F1E8] text-[#1F1F1C] shadow-2xl flex flex-col lg:static lg:z-20 lg:w-[370px] lg:shrink-0 lg:max-h-none lg:rounded-none lg:rounded-s-3xl lg:border-t-0 lg:border-e lg:border-[#D97757]/35 lg:shadow-none overflow-hidden"
+        className="fixed inset-x-0 bottom-0 z-50 max-h-[82dvh] pb-safe lg:pb-0 rounded-t-3xl border-t-2 border-[#D97757]/60 bg-[#F5F1E8] text-[#1F1F1C] shadow-2xl flex flex-col lg:static lg:z-20 lg:w-[370px] lg:shrink-0 lg:max-h-none lg:rounded-none lg:rounded-s-3xl lg:border-t-0 lg:border-e lg:border-[#D97757]/35 lg:shadow-none overflow-hidden"
       >
         {/* Mobile Sheet Handle */}
         <div className="flex justify-center pt-2 pb-1 lg:hidden">
@@ -227,7 +227,7 @@ export const TreeStudioSideInspector: React.FC<TreeStudioSideInspectorProps> = (
                   aria-selected={active}
                   data-testid={`tree-settings-tab-${tab.id}`}
                   onClick={() => onTabChange(tab.id)}
-                  className={`py-1.5 px-1 rounded-lg text-[10.5px] font-display font-extrabold flex flex-col items-center justify-center gap-1 transition-all cursor-pointer whitespace-nowrap ${
+                  className={`py-1.5 px-0.5 sm:px-1 rounded-lg text-[10px] sm:text-[10.5px] font-display font-extrabold flex flex-col items-center justify-center gap-1 transition-all cursor-pointer whitespace-nowrap ${
                     active
                       ? 'bg-[#F5F1E8] text-[#D97757] shadow-xs border border-[#D97757]/45'
                       : 'text-[#1F1F1C]/70 hover:text-[#D97757] border border-transparent'

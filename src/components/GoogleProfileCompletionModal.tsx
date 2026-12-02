@@ -132,7 +132,7 @@ export const GoogleProfileCompletionModal: React.FC<
       aria-labelledby="google-onboarding-title"
       className="fixed inset-0 z-[95] bg-[#1F1F1C]/45 backdrop-blur-[2px] flex items-center justify-center p-4 overflow-y-auto"
     >
-      <div className="w-full max-w-[490px] rounded-3xl bg-[#FDFBF7] border border-[#D8C7B2] p-5 sm:p-6 shadow-[0_24px_60px_-24px_rgba(31,31,28,0.28)] text-[#1F1F1C] space-y-4 my-auto">
+      <div className="w-full max-w-[490px] max-h-[92dvh] overflow-y-auto rounded-3xl bg-[#FDFBF7] border border-[#D8C7B2] p-5 sm:p-6 shadow-[0_24px_60px_-24px_rgba(31,31,28,0.28)] text-[#1F1F1C] space-y-4 my-auto">
         {/* Header */}
         <div className="flex items-start justify-between gap-3">
           <div className="space-y-1">
@@ -193,7 +193,7 @@ export const GoogleProfileCompletionModal: React.FC<
         <form onSubmit={handleFormSubmit} className="space-y-3" noValidate>
           {/* Row 1: First, Father, Grandfather */}
           <div>
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
               <div>
                 <label
                   htmlFor="google-first-name"
@@ -254,7 +254,7 @@ export const GoogleProfileCompletionModal: React.FC<
 
           {/* Row 2: Family Name & Country */}
           <div>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <div>
                 <label
                   htmlFor="google-family-name"
@@ -326,7 +326,7 @@ export const GoogleProfileCompletionModal: React.FC<
               />
             </div>
 
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <div>
                 <label
                   htmlFor="google-tribe-name"

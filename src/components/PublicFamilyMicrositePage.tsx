@@ -4058,11 +4058,11 @@ export const PublicFamilyMicrositePage: React.FC<
           className={`${
             compactPreview
               ? 'px-4 py-2.5'
-              : 'max-w-6xl mx-auto px-4 sm:px-6 py-3'
-          } flex items-center justify-between gap-4`}
+              : 'max-w-6xl mx-auto px-3.5 sm:px-6 py-2.5 sm:py-3'
+          } flex items-center justify-between gap-2 sm:gap-4`}
         >
           {/* Right: Mini Crest + Full Uncropped Diwan Family Title */}
-          <div className="flex items-center gap-2.5 shrink-0 max-w-[230px] sm:max-w-none">
+          <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 flex-1 lg:flex-initial lg:shrink-0">
             <FamilyCrestEmblem
               familyName={siteData.familyName}
               crestMode={branding.crestMode}
@@ -4169,7 +4169,7 @@ export const PublicFamilyMicrositePage: React.FC<
                       <div
                         role="menu"
                         data-testid="public-header-profile-menu"
-                        className="absolute left-0 mt-2 w-60 rounded-2xl fs-surface border shadow-xl p-1.5 z-50 text-right"
+                        className="absolute left-0 mt-2 w-60 max-w-[calc(100vw-2rem)] max-h-[75dvh] overflow-y-auto rounded-2xl fs-surface border shadow-xl p-1.5 z-50 text-right"
                         style={{
                           borderColor:
                             'color-mix(in srgb, var(--fs-gold) 45%, transparent)',
@@ -4257,6 +4257,35 @@ export const PublicFamilyMicrositePage: React.FC<
             )}
           </div>
         </div>
+
+        {/* Mobile & Tablet Horizontal Section Navigation Rail (< 1024px) */}
+        {!compactPreview && curatedNavSections.length > 0 && (
+          <nav
+            aria-label="أقسام البوابة للجوال والتابلت"
+            className="lg:hidden border-t px-3.5 sm:px-6 py-1.5 flex items-center gap-2 overflow-x-auto no-scrollbar"
+            style={{
+              borderColor: 'color-mix(in srgb, var(--fs-gold) 20%, transparent)',
+            }}
+          >
+            {curatedNavSections.map((secKey) => {
+              const isActive = activeNavSection === secKey;
+              return (
+                <button
+                  key={secKey}
+                  type="button"
+                  onClick={() => scrollToSection(secKey)}
+                  className={`px-3 py-1.5 rounded-lg text-[11.5px] font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    isActive
+                      ? 'fs-accent-bg shadow-2xs'
+                      : 'fs-surface-alt opacity-85 hover:opacity-100'
+                  }`}
+                >
+                  {SECTION_SHORT_NAV[secKey]}
+                </button>
+              );
+            })}
+          </nav>
+        )}
       </header>
 
       {/* Optional Kinship Notices (Claimed / Opt-out) */}
@@ -4860,7 +4889,7 @@ export const PublicFamilyMicrositePage: React.FC<
       {showEnrichmentModal && !compactPreview && canProposeVaultEnrichment && (
         <div
           data-testid="vault-gift-modal"
-          className="fixed inset-0 z-50 bg-[#1F1F1C]/45 backdrop-blur-[2px] flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-[#1F1F1C]/45 backdrop-blur-[2px] flex items-center justify-center p-4 overflow-y-auto"
           role="dialog"
           aria-modal="true"
         >

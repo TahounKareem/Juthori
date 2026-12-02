@@ -213,11 +213,11 @@ export const OnboardingJourneyFlow: React.FC<OnboardingJourneyFlowProps> = ({
   return (
     <div
       dir="rtl"
-      className="min-h-screen bg-[#F5F1E8] text-[#1F1F1C] flex flex-col selection:bg-[#D97757]/20 selection:text-[#1F1F1C]"
+      className="min-h-screen bg-[#F5F1E8] text-[#1F1F1C] flex flex-col overflow-x-clip selection:bg-[#D97757]/20 selection:text-[#1F1F1C]"
     >
       {/* Calm Minimal Top Header */}
       <header className="sticky top-0 z-30 bg-[#F5F1E8]/92 backdrop-blur-md border-b border-[#D8C7B2]/80">
-        <div className="max-w-4xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
+        <div className="max-w-4xl mx-auto px-3.5 sm:px-6 h-16 flex items-center justify-between gap-2 sm:gap-4">
           <JuthoriLogo
             size="sm"
             onClick={stage === 'step_1_form' ? onBackToLanding : undefined}

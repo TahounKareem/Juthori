@@ -1264,11 +1264,11 @@ export const ResearchTicketsView: React.FC<ResearchTicketsViewProps> = ({
       {/* New Research Ticket Modal */}
       {showNewTicketModal && (
         <div
-          className="fixed inset-0 z-[60] flex items-center justify-center bg-[#1F1F1C]/65 backdrop-blur-xs p-4"
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-[#1F1F1C]/65 backdrop-blur-xs p-4 overflow-y-auto"
           role="dialog"
           aria-modal="true"
         >
-          <div className="w-full max-w-lg rounded-2xl bg-[#F5F1E8] border border-[#D97757] p-6 shadow-2xl space-y-4 text-right">
+          <div className="w-full max-w-lg max-h-[90dvh] overflow-y-auto rounded-2xl bg-[#F5F1E8] border border-[#D97757] p-5 sm:p-6 shadow-2xl space-y-4 text-right my-auto">
             <div className="flex items-center justify-between border-b border-[#D8C7B2] pb-3">
               <div>
                 <h3 className="text-base font-display font-bold text-[#1F1F1C]">
@@ -1371,11 +1371,11 @@ export const ResearchTicketsView: React.FC<ResearchTicketsViewProps> = ({
       {/* Vault Quick-Picker Modal */}
       {vaultPickerContext !== null && (
         <div
-          className="fixed inset-0 z-[60] flex items-center justify-center bg-[#1F1F1C]/70 backdrop-blur-xs p-4"
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-[#1F1F1C]/70 backdrop-blur-xs p-4 overflow-y-auto"
           role="dialog"
           aria-modal="true"
         >
-          <div className="w-full max-w-lg rounded-2xl bg-[#F5F1E8] border border-[#D97757] p-5 sm:p-6 shadow-2xl space-y-4 text-right">
+          <div className="w-full max-w-lg max-h-[90dvh] overflow-y-auto rounded-2xl bg-[#F5F1E8] border border-[#D97757] p-5 sm:p-6 shadow-2xl space-y-4 text-right my-auto">
             <div className="flex items-center justify-between border-b border-[#D8C7B2] pb-3">
               <div>
                 <h3 className="text-base font-display font-bold text-[#1F1F1C]">
