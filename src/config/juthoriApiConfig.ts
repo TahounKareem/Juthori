@@ -72,13 +72,18 @@ export const JUTHORI_SAVE_OFFSET_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juth
 export const JUTHORI_EDITIONS_CANDIDATES_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/sources-registry/editions-and-candidates`;
 export const JUTHORI_REBIND_CITATION_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/sources-registry/rebind-citation`;
 
-// Central Sources Library — Bidirectional Adam Prime RDS + Unified Amazon S3 Endpoints
+// Central Sources Library — Bidirectional Adam Prime RDS + Unified Amazon S3 Endpoints (v2_full_adam_prime)
 export const JUTHORI_CENTRAL_LIBRARY_LIST_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/central-library/list`;
 export const JUTHORI_CENTRAL_LIBRARY_SYNC_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/central-library/sync`;
 export const JUTHORI_CENTRAL_LIBRARY_SAVE_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/central-library/save-resource`;
 export const JUTHORI_CENTRAL_LIBRARY_PRESIGN_PDF_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/central-library/presign-pdf-upload`;
 export const JUTHORI_CENTRAL_LIBRARY_FINALIZE_PDF_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/central-library/finalize-pdf-upload`;
 export const JUTHORI_CENTRAL_LIBRARY_RELINK_DUPLICATE_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/central-library/relink-duplicate`;
+export const JUTHORI_CENTRAL_LIBRARY_COVER_IMAGE_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/central-library/cover-image`;
+export const JUTHORI_CENTRAL_LIBRARY_PRESIGN_COVER_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/central-library/presign-cover-upload`;
+export const JUTHORI_CENTRAL_LIBRARY_FINALIZE_COVER_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/central-library/finalize-cover-upload`;
+export const JUTHORI_CENTRAL_LIBRARY_LOOKUPS_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/central-library/lookups`;
+export const JUTHORI_ADAM_TREE_SEARCH_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/adam-tree/search`;
 
 // Stage 2 — Research Compass, Zero-Cost Local OCR Extraction, Lake 3 Workbench & Sovereign Approval
 export const JUTHORI_COMPASS_RECOMMEND_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/research-compass/recommend`;

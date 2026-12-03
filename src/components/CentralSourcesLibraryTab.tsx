@@ -3,13 +3,14 @@ import {
   AlertCircle,
   BookOpen,
   Check,
-  CheckCircle2,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   ChevronUp,
+  Compass,
   Copy,
   Database,
+  ExternalLink,
   Eye,
   FileText,
   Filter,
@@ -18,19 +19,22 @@ import {
   Layers,
   Link2,
   Loader2,
+  MapPin,
   Pencil,
   Plus,
   RefreshCw,
   RotateCcw,
   Scale,
   Search,
-  Trash2,
+  ShieldCheck,
+  Tag,
   Upload,
   X,
 } from 'lucide-react';
 import { CorroboratingAlphaEvidence } from '../types/juthori';
 import {
   CentralLibraryActorRole,
+  CentralLibraryLookups,
   CentralLibraryPdfFilter,
   CentralLibraryResourceItem,
   CentralLibraryStats,
@@ -38,14 +42,17 @@ import {
   CentralLibraryUsageFilter,
   canManageCentralLibrary,
   fetchCentralLibraryList,
-  finalizeCentralLibraryPdfUpload,
-  presignCentralLibraryPdfUpload,
+  fetchCentralLibraryLookups,
   relinkDuplicateCentralResource,
   resolveCentralLibraryActorRole,
-  saveCentralLibraryResource,
   triggerCentralLibrarySync,
-  uploadPdfDirectlyToS3,
+  uploadAndFinalizeResourceCover,
 } from '../services/centralLibraryService';
+import {
+  CentralLibraryResourceModal,
+  HeritageBookCoverFrame,
+  ResourceModalTabKey,
+} from './CentralLibraryResourceModal';
 import { ResearchSourceInspectorDrawer } from './ResearchSourceInspectorDrawer';
 import { MasterSourceLinkRecord } from '../services/masterSourceLinksService';
 import { forceScrollToTop } from '../utils/scrollToTop';
@@ -62,6 +69,8 @@ const SOURCE_CATEGORIES: Array<{ value: string; label: string }> = [
   { value: 'BOOK', label: 'كتاب مرجعي (BOOK)' },
   { value: 'MANUSCRIPT', label: 'مخطوطة (MANUSCRIPT)' },
   { value: 'DOCUMENT', label: 'وثيقة (DOCUMENT)' },
+  { value: 'TREE', label: 'مشجرة نسبية (TREE)' },
+  { value: 'EPIGRAPHY', label: 'نقش أثري (EPIGRAPHY)' },
   { value: 'PERIODICAL', label: 'دورية / مجلة (PERIODICAL)' },
   { value: 'THESIS', label: 'رسالة علمية (THESIS)' },
   { value: 'ARCHIVE', label: 'أرشيف / سجل (ARCHIVE)' },
@@ -71,62 +80,31 @@ const SOURCE_TYPE_LABELS: Record<string, string> = {
   BOOK: 'كتاب',
   MANUSCRIPT: 'مخطوطة',
   DOCUMENT: 'وثيقة',
+  TREE: 'مشجرة',
+  EPIGRAPHY: 'نقش',
   PERIODICAL: 'دورية',
   THESIS: 'رسالة علمية',
   ARCHIVE: 'أرشيف',
 };
 
-interface ResourceFormState {
-  resource_id: string;
-  title: string;
-  type: string;
-  author: string;
-  edition: string;
-  edition_number: string;
-  publishers: string;
-  pub_year: string;
-  place_of_publication: string;
-  country: string;
-  notes: string;
-}
-
-const EMPTY_RESOURCE_FORM: ResourceFormState = {
-  resource_id: '',
-  title: '',
-  type: 'BOOK',
-  author: '',
-  edition: '',
-  edition_number: '',
-  publishers: '',
-  pub_year: '',
-  place_of_publication: '',
-  country: '',
-  notes: '',
+const EMPTY_LOOKUPS: CentralLibraryLookups = {
+  countries: [],
+  geo_arcs_level_1: [],
+  geo_arcs_level_2: [],
+  tags: [],
+  categories: [],
+  subtypes: [],
+  possession_formats: ['PDF', 'مطبوع ورقي', 'مخطوط مصور', 'نسخة إلكترونية'],
+  review_statuses: [
+    'قيد المراجعة',
+    'تمت المراجعة',
+    'معتمد',
+    'يحتاج استكمال بيانات',
+  ],
 };
-
-interface QueuedPdfUploadItem {
-  localId: string;
-  file: File;
-  volume: number;
-  description: string;
-  status: 'pending' | 'presigning' | 'uploading' | 'finalizing' | 'done' | 'error';
-  progressPercent: number;
-  uploadedBytes: number;
-  totalBytes: number;
-  calculatedPages?: number;
-  errorMessage?: string;
-}
 
 function formatNumber(n?: number | null): string {
   return Number(n || 0).toLocaleString('en-US');
-}
-
-function formatBytes(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return '0 MB';
-  if (bytes < 1024 * 1024) {
-    return `${(bytes / 1024).toFixed(0)} KB`;
-  }
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
 function formatSyncTimestamp(iso?: string | null): string {
@@ -146,17 +124,10 @@ function formatSyncTimestamp(iso?: string | null): string {
   }
 }
 
-function inferVolumeFromFilename(filename: string, fallbackVol: number): number {
-  const m =
-    filename.match(/(?:ج|مجلد|جزء|vol(?:ume)?|v|part|pt|j)[\s._-]*(\d{1,3})/i) ||
-    filename.match(/[_-\s](\d{1,3})\.pdf$/i);
-  if (m && m[1]) {
-    const parsed = parseInt(m[1], 10);
-    if (Number.isFinite(parsed) && parsed > 0 && parsed <= 500) {
-      return parsed;
-    }
-  }
-  return fallbackVol;
+function formatTriBoolAr(val?: boolean | string | null): string {
+  if (val === true || val === 'true') return 'نعم';
+  if (val === false || val === 'false') return 'لا';
+  return 'غير محدد';
 }
 
 function buildPaginationPages(
@@ -176,7 +147,9 @@ function buildPaginationPages(
   return out;
 }
 
-function toLensEvidence(item: CentralLibraryResourceItem): CorroboratingAlphaEvidence {
+function toLensEvidence(
+  item: CentralLibraryResourceItem
+): CorroboratingAlphaEvidence {
   const firstFile = item.files[0];
   const firstVol =
     firstFile?.volume !== undefined && firstFile?.volume !== null
@@ -192,15 +165,15 @@ function toLensEvidence(item: CentralLibraryResourceItem): CorroboratingAlphaEvi
     priority_tier: 'PRIORITY_1_COUNTRY_BOOK',
     source_lake: item.adam_projects[0] || 'مكتبة المصادر المركزية',
     project_title: item.adam_projects[0] || undefined,
-    data_lake_badge: item.author ? `المؤلف: ${item.author}` : 'مكتبة جذوري المركزية',
+    data_lake_badge: item.author
+      ? `المؤلف: ${item.author}`
+      : 'مكتبة جذوري المركزية',
   };
 }
 
-export const CentralSourcesLibraryTab: React.FC<CentralSourcesLibraryTabProps> = ({
-  activeStaffRole,
-  activeStaffName,
-  onToast,
-}) => {
+export const CentralSourcesLibraryTab: React.FC<
+  CentralSourcesLibraryTabProps
+> = ({ activeStaffRole, activeStaffName, onToast }) => {
   const actorRole: CentralLibraryActorRole = useMemo(
     () => resolveCentralLibraryActorRole(activeStaffRole),
     [activeStaffRole]
@@ -210,12 +183,20 @@ export const CentralSourcesLibraryTab: React.FC<CentralSourcesLibraryTabProps> =
     [activeStaffRole]
   );
 
+  // Lookups Dictionary (Countries, Geo Arcs, Tags, Categories, Possession Formats)
+  const [lookups, setLookups] = useState<CentralLibraryLookups>(EMPTY_LOOKUPS);
+
   // Query & Filter State
   const [searchInput, setSearchInput] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
   const [pdfFilter, setPdfFilter] = useState<CentralLibraryPdfFilter>('all');
-  const [usageFilter, setUsageFilter] = useState<CentralLibraryUsageFilter>('all');
+  const [usageFilter, setUsageFilter] =
+    useState<CentralLibraryUsageFilter>('all');
   const [category, setCategory] = useState<string>('ALL');
+  const [tagFilterInput, setTagFilterInput] = useState<string>('');
+  const [debouncedTagFilter, setDebouncedTagFilter] = useState<string>('');
+  const [geoFilterInput, setGeoFilterInput] = useState<string>('');
+  const [debouncedGeoFilter, setDebouncedGeoFilter] = useState<string>('');
   const [page, setPage] = useState<number>(1);
   const [pageSize, setPageSize] = useState<number>(25);
 
@@ -231,6 +212,7 @@ export const CentralSourcesLibraryTab: React.FC<CentralSourcesLibraryTabProps> =
     linked_alpha: 0,
     linked_adam_projects: 0,
     unindexed_gems: 0,
+    uncoded_gems: 0,
     duplicate_editions: 0,
     calibrated: 0,
   });
@@ -238,7 +220,20 @@ export const CentralSourcesLibraryTab: React.FC<CentralSourcesLibraryTabProps> =
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
-  const [expandedResourceIds, setExpandedResourceIds] = useState<Record<string, boolean>>({});
+
+  // Card Expansion & Cover State
+  const [expandedVolumesIds, setExpandedVolumesIds] = useState<
+    Record<string, boolean>
+  >({});
+  const [expandedFullCardIds, setExpandedFullCardIds] = useState<
+    Record<string, boolean>
+  >({});
+  const [coverBustByResource, setCoverBustByResource] = useState<
+    Record<string, number>
+  >({});
+  const [uploadingCoverResourceId, setUploadingCoverResourceId] = useState<
+    string | null
+  >(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [inlineBanner, setInlineBanner] = useState<{
     type: 'success' | 'error';
@@ -246,35 +241,30 @@ export const CentralSourcesLibraryTab: React.FC<CentralSourcesLibraryTabProps> =
   } | null>(null);
 
   // Lens Inspector State
-  const [lensSource, setLensSource] = useState<CorroboratingAlphaEvidence | null>(null);
+  const [lensSource, setLensSource] =
+    useState<CorroboratingAlphaEvidence | null>(null);
   const [lensSourceLinksMap, setLensSourceLinksMap] = useState<
     Record<string, MasterSourceLinkRecord>
   >({});
 
-  // Modal 1 & 2: Add / Edit Resource & Direct S3 Multi-Volume Upload Studio
+  // 5-Tab Add / Edit Comprehensive Modal State
   const [resourceModalOpen, setResourceModalOpen] = useState<boolean>(false);
-  const [resourceModalMode, setResourceModalMode] = useState<'create' | 'edit' | 'upload_only'>('create');
-  const [resourceModalStep, setResourceModalStep] = useState<1 | 2>(1);
-  const [resourceForm, setResourceForm] = useState<ResourceFormState>(EMPTY_RESOURCE_FORM);
-  const [activeUploadResource, setActiveUploadResource] = useState<{
-    resource_id: string;
-    short_id?: string | null;
-    title: string;
-    existingVolumes: CentralLibraryResourceItem['files'];
-  } | null>(null);
-  const [isSavingResource, setIsSavingResource] = useState<boolean>(false);
-  const [resourceFormError, setResourceFormError] = useState<string | null>(null);
-  const [uploadQueue, setUploadQueue] = useState<QueuedPdfUploadItem[]>([]);
-  const [isUploadingBatch, setIsUploadingBatch] = useState<boolean>(false);
-  const [isDraggingFiles, setIsDraggingFiles] = useState<boolean>(false);
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [editingItem, setEditingItem] =
+    useState<CentralLibraryResourceItem | null>(null);
+  const [modalInitialTab, setModalInitialTab] =
+    useState<ResourceModalTabKey>('identity');
 
-  // Modal 3: Duplicate Relink Modal
-  const [relinkSourceItem, setRelinkSourceItem] = useState<CentralLibraryResourceItem | null>(null);
+  // Duplicate Relink Modal State
+  const [relinkSourceItem, setRelinkSourceItem] =
+    useState<CentralLibraryResourceItem | null>(null);
   const [relinkSearchQuery, setRelinkSearchQuery] = useState<string>('');
-  const [relinkCandidates, setRelinkCandidates] = useState<CentralLibraryResourceItem[]>([]);
-  const [isLoadingRelinkCandidates, setIsLoadingRelinkCandidates] = useState<boolean>(false);
-  const [selectedTargetResourceId, setSelectedTargetResourceId] = useState<string>('');
+  const [relinkCandidates, setRelinkCandidates] = useState<
+    CentralLibraryResourceItem[]
+  >([]);
+  const [isLoadingRelinkCandidates, setIsLoadingRelinkCandidates] =
+    useState<boolean>(false);
+  const [selectedTargetResourceId, setSelectedTargetResourceId] =
+    useState<string>('');
   const [relinkMoveProjects, setRelinkMoveProjects] = useState<boolean>(true);
   const [isSubmittingRelink, setIsSubmittingRelink] = useState<boolean>(false);
   const [relinkError, setRelinkError] = useState<string | null>(null);
@@ -292,7 +282,18 @@ export const CentralSourcesLibraryTab: React.FC<CentralSourcesLibraryTabProps> =
     [onToast]
   );
 
-  // Debounce search input
+  // Load Adam Prime lookups dictionary on mount
+  useEffect(() => {
+    const controller = new AbortController();
+    fetchCentralLibraryLookups(undefined, controller.signal).then((res) => {
+      if (!controller.signal.aborted) {
+        setLookups(res);
+      }
+    });
+    return () => controller.abort();
+  }, []);
+
+  // Debounce search, tag filter, and geo filter
   useEffect(() => {
     const timer = window.setTimeout(() => {
       setDebouncedQuery(searchInput.trim());
@@ -300,6 +301,22 @@ export const CentralSourcesLibraryTab: React.FC<CentralSourcesLibraryTabProps> =
     }, 320);
     return () => window.clearTimeout(timer);
   }, [searchInput]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedTagFilter(tagFilterInput.trim());
+      setPage(1);
+    }, 320);
+    return () => window.clearTimeout(timer);
+  }, [tagFilterInput]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedGeoFilter(geoFilterInput.trim());
+      setPage(1);
+    }, 320);
+    return () => window.clearTimeout(timer);
+  }, [geoFilterInput]);
 
   // Fetch central library list
   const fetchCounterRef = useRef(0);
@@ -318,6 +335,8 @@ export const CentralSourcesLibraryTab: React.FC<CentralSourcesLibraryTabProps> =
           pdf_filter: pdfFilter,
           usage_filter: usageFilter,
           category,
+          tag_filter: debouncedTagFilter,
+          geo_filter: debouncedGeoFilter,
           page,
           page_size: pageSize,
         },
@@ -327,7 +346,9 @@ export const CentralSourcesLibraryTab: React.FC<CentralSourcesLibraryTabProps> =
       if (reqId !== fetchCounterRef.current) return;
 
       if (!res.ok) {
-        setErrorMessage(res.error || 'تعذر تحميل بيانات مكتبة المصادر المركزية.');
+        setErrorMessage(
+          res.error || 'تعذر تحميل بيانات مكتبة المصادر المركزية.'
+        );
         setIsLoading(false);
         return;
       }
@@ -339,7 +360,16 @@ export const CentralSourcesLibraryTab: React.FC<CentralSourcesLibraryTabProps> =
       setSyncMeta(res.sync_meta || {});
       setIsLoading(false);
     },
-    [debouncedQuery, pdfFilter, usageFilter, category, page, pageSize]
+    [
+      debouncedQuery,
+      pdfFilter,
+      usageFilter,
+      category,
+      debouncedTagFilter,
+      debouncedGeoFilter,
+      page,
+      pageSize,
+    ]
   );
 
   useEffect(() => {
@@ -360,37 +390,69 @@ export const CentralSourcesLibraryTab: React.FC<CentralSourcesLibraryTabProps> =
     if (res.sync_meta) {
       setSyncMeta(res.sync_meta);
     }
-    notify(res.message || 'تمت المزامنة الفورية مع قاعدة بيانات آدم برايم بنجاح ✓');
-    await loadCatalog({ silent: true });
+    notify(
+      res.message || 'تمت المزامنة التفاضلية مع قاعدة بيانات آدم برايم بنجاح.'
+    );
+    void loadCatalog({ silent: true });
   };
 
-  // KPI Card Quick Filters
-  const applyKpiFilter = (
-    target: 'all' | 'with_pdf' | 'linked_any' | 'unindexed_gems' | 'duplicate_editions'
+  // Direct S3 Cover Upload from Catalog Card Hover Button
+  const handleQuickCoverUpload = async (
+    item: CentralLibraryResourceItem,
+    file: File
   ) => {
-    setPage(1);
-    if (target === 'all') {
-      setPdfFilter('all');
-      setUsageFilter('all');
-      setCategory('ALL');
-      setSearchInput('');
-      setDebouncedQuery('');
+    if (!canManage) return;
+    setUploadingCoverResourceId(item.resource_id);
+    const res = await uploadAndFinalizeResourceCover({
+      actorRole,
+      resourceId: item.resource_id,
+      file,
+    });
+    setUploadingCoverResourceId(null);
+
+    if (!res.ok) {
+      notify(res.error || 'تعذر تحديث صورة الغلاف.', 'error');
       return;
     }
-    if (target === 'with_pdf') {
-      setPdfFilter(pdfFilter === 'with_pdf' ? 'all' : 'with_pdf');
-      setUsageFilter('all');
-      return;
-    }
-    setPdfFilter('all');
-    setUsageFilter(usageFilter === target ? 'all' : target);
+
+    const nowTick = Date.now();
+    setCoverBustByResource((prev) => ({
+      ...prev,
+      [item.resource_id]: nowTick,
+    }));
+    setItems((prev) =>
+      prev.map((row) =>
+        row.resource_id === item.resource_id
+          ? {
+              ...row,
+              has_custom_cover: true,
+              has_any_cover: true,
+              media_key: res.media_key || row.media_key,
+            }
+          : row
+      )
+    );
+    notify(`🖼️ تم تحديث غلاف «${item.title}» ثنائياً في S3 وآدم برايم بنجاح.`);
   };
 
-  const hasActiveFilters =
-    Boolean(debouncedQuery) ||
-    pdfFilter !== 'all' ||
-    usageFilter !== 'all' ||
-    category !== 'ALL';
+  const handleCopyResourceId = async (id: string) => {
+    try {
+      await navigator.clipboard.writeText(id);
+      setCopiedId(id);
+      window.setTimeout(() => {
+        setCopiedId((prev) => (prev === id ? null : prev));
+      }, 1800);
+    } catch {
+      // Ignore clipboard failure
+    }
+  };
+
+  const handlePageChange = (nextPage: number) => {
+    const clamped = Math.max(1, Math.min(totalPages, nextPage));
+    if (clamped === page) return;
+    setPage(clamped);
+    forceScrollToTop();
+  };
 
   const resetAllFilters = () => {
     setSearchInput('');
@@ -398,684 +460,464 @@ export const CentralSourcesLibraryTab: React.FC<CentralSourcesLibraryTabProps> =
     setPdfFilter('all');
     setUsageFilter('all');
     setCategory('ALL');
+    setTagFilterInput('');
+    setDebouncedTagFilter('');
+    setGeoFilterInput('');
+    setDebouncedGeoFilter('');
     setPage(1);
   };
 
-  const handleCopyResourceId = (id: string) => {
-    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-      navigator.clipboard.writeText(id).catch(() => {});
-    }
-    setCopiedId(id);
-    window.setTimeout(() => {
-      setCopiedId((cur) => (cur === id ? null : cur));
-    }, 1800);
-  };
-
-  // Open Create / Edit / Upload Modals
-  const openCreateModal = () => {
-    if (!canManage) return;
-    setResourceModalMode('create');
-    setResourceModalStep(1);
-    setResourceForm(EMPTY_RESOURCE_FORM);
-    setActiveUploadResource(null);
-    setUploadQueue([]);
-    setResourceFormError(null);
-    setResourceModalOpen(true);
-  };
-
-  const openEditModal = (item: CentralLibraryResourceItem) => {
-    if (!canManage) return;
-    setResourceModalMode('edit');
-    setResourceModalStep(1);
-    setResourceForm({
-      resource_id: item.resource_id,
-      title: item.title || '',
-      type: item.type || 'BOOK',
-      author: item.author || '',
-      edition: item.edition || '',
-      edition_number: item.edition_number ? String(item.edition_number) : '',
-      publishers: item.publishers || '',
-      pub_year: item.pub_year ? String(item.pub_year) : '',
-      place_of_publication: item.place_of_publication || '',
-      country: item.country || '',
-      notes: item.notes || '',
-    });
-    setActiveUploadResource({
-      resource_id: item.resource_id,
-      short_id: item.short_id,
-      title: item.title,
-      existingVolumes: item.files || [],
-    });
-    setUploadQueue([]);
-    setResourceFormError(null);
-    setResourceModalOpen(true);
-  };
-
-  const openQuickUploadModal = (item: CentralLibraryResourceItem) => {
-    if (!canManage) return;
-    setResourceModalMode('upload_only');
-    setResourceModalStep(2);
-    setActiveUploadResource({
-      resource_id: item.resource_id,
-      short_id: item.short_id,
-      title: item.title,
-      existingVolumes: item.files || [],
-    });
-    setUploadQueue([]);
-    setResourceFormError(null);
-    setResourceModalOpen(true);
-  };
-
-  const handleSaveResourceStep = async (proceedToUpload: boolean) => {
-    if (!canManage) return;
-    const cleanTitle = resourceForm.title.trim();
-    if (!cleanTitle) {
-      setResourceFormError('يرجى إدخال عنوان المصدر المرجعي أولاً.');
-      return;
-    }
-
-    setIsSavingResource(true);
-    setResourceFormError(null);
-
-    const res = await saveCentralLibraryResource({
-      actor_role: actorRole,
-      resource_id: resourceForm.resource_id || undefined,
-      title: cleanTitle,
-      type: resourceForm.type || 'BOOK',
-      author: resourceForm.author,
-      edition: resourceForm.edition,
-      edition_number: resourceForm.edition_number,
-      publishers: resourceForm.publishers,
-      pub_year: resourceForm.pub_year,
-      place_of_publication: resourceForm.place_of_publication,
-      country: resourceForm.country,
-      notes: resourceForm.notes,
-    });
-
-    setIsSavingResource(false);
-
-    if (!res.ok || !res.resource_id) {
-      setResourceFormError(
-        res.error || 'تعذر حفظ المصدر في قاعدة بيانات آدم برايم وجذوري.'
-      );
-      return;
-    }
-
-    const savedId = res.resource_id;
-    setResourceForm((prev) => ({ ...prev, resource_id: savedId }));
-    setActiveUploadResource((prev) => ({
-      resource_id: savedId,
-      short_id: res.short_id || prev?.short_id,
-      title: cleanTitle,
-      existingVolumes: res.item?.files || prev?.existingVolumes || [],
-    }));
-
-    notify(
-      resourceModalMode === 'edit'
-        ? `تم تحديث بيانات المصدر «${cleanTitle}» ثنائياً في آدم برايم وجذوري ✓`
-        : `تم تسجيل المصدر «${cleanTitle}» ثنائياً في آدم برايم وجذوري ✓`
-    );
-    void loadCatalog({ silent: true });
-
-    if (proceedToUpload) {
-      setResourceModalStep(2);
-    } else {
-      setResourceModalOpen(false);
-    }
-  };
-
-  // Add PDF files to upload queue
-  const appendPdfFilesToQueue = (fileList: FileList | File[]) => {
-    const incoming = Array.from(fileList).filter(
-      (f) =>
-        f.type === 'application/pdf' ||
-        f.name.toLowerCase().endsWith('.pdf')
-    );
-    if (incoming.length === 0) {
-      setResourceFormError('يرجى اختيار ملفات بصيغة PDF فقط.');
-      return;
-    }
-    setResourceFormError(null);
-
-    const existingCount = activeUploadResource?.existingVolumes.length || 0;
-    setUploadQueue((prev) => {
-      const startVol = existingCount + prev.length + 1;
-      const added: QueuedPdfUploadItem[] = incoming.map((file, idx) => ({
-        localId: `pdf_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 7)}`,
-        file,
-        volume: inferVolumeFromFilename(file.name, startVol + idx),
-        description: '',
-        status: 'pending',
-        progressPercent: 0,
-        uploadedBytes: 0,
-        totalBytes: file.size,
-      }));
-      return [...prev, ...added];
-    });
-  };
-
-  const updateQueuedItem = (
-    localId: string,
-    patch: Partial<QueuedPdfUploadItem>
-  ) => {
-    setUploadQueue((prev) =>
-      prev.map((q) => (q.localId === localId ? { ...q, ...patch } : q))
-    );
-  };
-
-  const removeQueuedItem = (localId: string) => {
-    setUploadQueue((prev) => prev.filter((q) => q.localId !== localId));
-  };
-
-  // Execute 2-Step Direct S3 Upload + Server Finalize for all pending files
-  const handleStartBatchUpload = async () => {
-    if (!canManage || !activeUploadResource?.resource_id || isUploadingBatch) return;
-    const targets = uploadQueue.filter(
-      (item) => item.status === 'pending' || item.status === 'error'
-    );
-    if (targets.length === 0) return;
-
-    setIsUploadingBatch(true);
-    setResourceFormError(null);
-    let completedCount = 0;
-
-    for (const item of targets) {
-      const vol = Math.max(1, Number(item.volume) || 1);
-      updateQueuedItem(item.localId, {
-        status: 'presigning',
-        progressPercent: 0,
-        errorMessage: undefined,
-      });
-
-      // Step 1: Presign S3 Upload URL
-      const presign = await presignCentralLibraryPdfUpload({
-        actor_role: actorRole,
-        resource_id: activeUploadResource.resource_id,
-        filename: item.file.name,
-        volume: vol,
-      });
-
-      if (!presign.ok || !presign.upload_url || !presign.s3_key) {
-        updateQueuedItem(item.localId, {
-          status: 'error',
-          errorMessage: presign.error || 'فشل تجهيز رابط الرفع إلى S3.',
-        });
-        continue;
-      }
-
-      // Step 2: Direct PUT to Amazon S3 via XMLHttpRequest with live progress
-      updateQueuedItem(item.localId, { status: 'uploading', progressPercent: 1 });
-      const putRes = await uploadPdfDirectlyToS3(
-        presign.upload_url,
-        item.file,
-        ({ percent, loaded, total }) => {
-          updateQueuedItem(item.localId, {
-            status: 'uploading',
-            progressPercent: percent,
-            uploadedBytes: loaded,
-            totalBytes: total,
-          });
-        }
-      );
-
-      if (!putRes.ok) {
-        updateQueuedItem(item.localId, {
-          status: 'error',
-          errorMessage: putRes.error || 'فشل رفع الملف إلى Amazon S3.',
-        });
-        continue;
-      }
-
-      // Step 3: Finalize in Adam Prime RDS & Juthori Index (automatic page counting)
-      updateQueuedItem(item.localId, {
-        status: 'finalizing',
-        progressPercent: 100,
-      });
-      const finRes = await finalizeCentralLibraryPdfUpload({
-        actor_role: actorRole,
-        resource_id: activeUploadResource.resource_id,
-        s3_key: presign.s3_key,
-        filename: item.file.name,
-        volume: presign.volume || vol,
-        description: item.description.trim() || undefined,
-      });
-
-      if (!finRes.ok) {
-        updateQueuedItem(item.localId, {
-          status: 'error',
-          errorMessage: finRes.error || 'فشل تسجيل الملف وحساب صفحاته في آدم برايم.',
-        });
-        continue;
-      }
-
-      completedCount += 1;
-      const pages = finRes.total_pages || finRes.pages || 0;
-      updateQueuedItem(item.localId, {
-        status: 'done',
-        progressPercent: 100,
-        calculatedPages: pages,
-      });
-      setActiveUploadResource((prev) =>
-        prev
-          ? {
-              ...prev,
-              existingVolumes: [
-                ...prev.existingVolumes,
-                {
-                  dig_id: finRes.dig_id ?? null,
-                  volume: finRes.volume ?? vol,
-                  name: item.file.name,
-                  pages,
-                },
-              ],
-            }
-          : prev
-      );
-    }
-
-    setIsUploadingBatch(false);
-    if (completedCount > 0) {
-      notify(
-        `تم رفع وتسجيل ${completedCount} مجلد PDF في Amazon S3 وآدم برايم بنجاح ✓`
-      );
-      await loadCatalog({ silent: true });
-    }
-  };
-
-  // Duplicate Relink Modal Logic
-  const loadRelinkCandidates = useCallback(
-    async (queryText: string, excludeId: string) => {
-      setIsLoadingRelinkCandidates(true);
-      setRelinkError(null);
-      const res = await fetchCentralLibraryList({
-        q: queryText,
-        pdf_filter: 'with_pdf',
-        page: 1,
-        page_size: 20,
-      });
-      setIsLoadingRelinkCandidates(false);
-      if (!res.ok) {
-        setRelinkError(res.error || 'تعذر البحث عن الطبعات المرقمنة المطابقة.');
-        setRelinkCandidates([]);
-        return;
-      }
-      const filtered = res.items.filter(
-        (candidate) => candidate.resource_id !== excludeId && candidate.has_pdf
-      );
-      setRelinkCandidates(filtered);
-      if (filtered.length > 0) {
-        setSelectedTargetResourceId((prev) =>
-          filtered.some((c) => c.resource_id === prev)
-            ? prev
-            : filtered[0].resource_id
-        );
-      } else {
-        setSelectedTargetResourceId('');
-      }
-    },
-    []
+  const hasActiveFilters = Boolean(
+    debouncedQuery ||
+      pdfFilter !== 'all' ||
+      usageFilter !== 'all' ||
+      category !== 'ALL' ||
+      debouncedTagFilter ||
+      debouncedGeoFilter
   );
 
+  // Modal Open Helpers
+  const openCreateModal = () => {
+    setEditingItem(null);
+    setModalInitialTab('identity');
+    setResourceModalOpen(true);
+  };
+
+  const openEditModal = (
+    item: CentralLibraryResourceItem,
+    tab: ResourceModalTabKey = 'identity'
+  ) => {
+    setEditingItem(item);
+    setModalInitialTab(tab);
+    setResourceModalOpen(true);
+  };
+
+  // Duplicate Relink Modal Helpers
   const openRelinkModal = (item: CentralLibraryResourceItem) => {
-    if (!canManage) return;
     setRelinkSourceItem(item);
     setRelinkSearchQuery(item.title);
     setSelectedTargetResourceId('');
     setRelinkMoveProjects(true);
     setRelinkError(null);
-    void loadRelinkCandidates(item.title, item.resource_id);
   };
 
-  const handleConfirmRelinkDuplicate = async () => {
-    if (!canManage || !relinkSourceItem || !selectedTargetResourceId) return;
+  useEffect(() => {
+    if (!relinkSourceItem) return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      setIsLoadingRelinkCandidates(true);
+      const res = await fetchCentralLibraryList(
+        {
+          q: relinkSearchQuery.trim() || relinkSourceItem.title,
+          pdf_filter: 'with_pdf',
+          page: 1,
+          page_size: 20,
+        },
+        controller.signal
+      );
+      if (!controller.signal.aborted) {
+        setRelinkCandidates(
+          res.ok
+            ? res.items.filter(
+                (cand) => cand.resource_id !== relinkSourceItem.resource_id
+              )
+            : []
+        );
+        setIsLoadingRelinkCandidates(false);
+      }
+    }, 280);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [relinkSourceItem, relinkSearchQuery]);
+
+  const handleConfirmRelink = async () => {
+    if (!relinkSourceItem || !selectedTargetResourceId || isSubmittingRelink) {
+      return;
+    }
     setIsSubmittingRelink(true);
     setRelinkError(null);
-
     const res = await relinkDuplicateCentralResource({
       actor_role: actorRole,
       empty_resource_id: relinkSourceItem.resource_id,
       target_resource_id: selectedTargetResourceId,
       move_projects: relinkMoveProjects,
     });
-
     setIsSubmittingRelink(false);
-
     if (!res.ok) {
       setRelinkError(res.error || 'تعذر تنفيذ معالجة الازدواجية.');
       return;
     }
-
     notify(
       res.message ||
-        `تم تحويل مشاريع وإحالات «${relinkSourceItem.title}» إلى الطبعة المرقمنة بنجاح ✓`
+        '✓ تم تحويل المشاريع والإحالات إلى الطبعة المرقمنة بنجاح.'
     );
     setRelinkSourceItem(null);
-    await loadCatalog({ silent: true });
+    void loadCatalog({ silent: true });
   };
 
-  const handlePageChange = (nextPage: number) => {
-    const safe = Math.max(1, Math.min(totalPages, nextPage));
-    if (safe === page) return;
-    setPage(safe);
-    forceScrollToTop();
-  };
-
-  const pendingUploadCount = uploadQueue.filter(
-    (u) => u.status === 'pending' || u.status === 'error'
-  ).length;
+  const geoDatalistOptions = useMemo(() => {
+    const names = new Set<string>();
+    for (const g of lookups.geo_arcs_level_1) names.add(g.name);
+    for (const g of lookups.geo_arcs_level_2) {
+      names.add(g.name);
+      if (g.full_path) names.add(g.full_path);
+    }
+    for (const c of lookups.countries) names.add(c.name);
+    return Array.from(names).slice(0, 120);
+  }, [lookups]);
 
   return (
-    <div dir="rtl" className="space-y-6 w-full max-w-full">
+    <div dir="rtl" className="w-full max-w-7xl mx-auto space-y-5 text-right">
       {/* =====================================================================
-          1. SOVEREIGN WORKSPACE HEADER & PRIMARY ACTIONS
+          1. SOVEREIGN HEADER & BIDIRECTIONAL SYNC CONTROLS
          ===================================================================== */}
-      <section className="rounded-3xl bg-[#FAF7F2] border border-[#D8C7B2] p-5 sm:p-6 shadow-xs">
-        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+      <section className="rounded-3xl bg-[#FAF7F2] border border-[#D8C7B2] p-5 sm:p-6 space-y-5">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="space-y-1.5 min-w-0">
-            <div className="flex flex-wrap items-center gap-2.5">
-              <div className="w-11 h-11 rounded-2xl bg-[#F5F1E8] border border-[#D97757]/55 flex items-center justify-center text-xl shrink-0">
-                🏛️
-              </div>
-              <div className="min-w-0">
-                <h1 className="text-xl sm:text-2xl font-extrabold font-display text-[#1F1F1C] leading-snug text-balance">
-                  مكتبة المصادر المركزية
-                </h1>
-                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[#1F1F1C]/70 mt-0.5">
-                  <span>الربط الثنائي المباشر مع قاعدة بيانات آدم برايم وأرشيف Amazon S3</span>
-                  <span aria-hidden="true">·</span>
-                  <span className="tabular-nums">
-                    آخر مزامنة: {formatSyncTimestamp(syncMeta.last_synced_at)}
-                  </span>
-                </div>
-              </div>
+            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-[#1F1F1C]/65">
+              <span className="font-display font-bold text-[#9A6B2F]">
+                مكتبة المصادر المركزية · الإصدار الشامل آدم برايم
+              </span>
+              <span aria-hidden="true">·</span>
+              <span>مزامنة ثنائية PostgreSQL RDS + Amazon S3</span>
+              <span aria-hidden="true">·</span>
+              <span className="tabular-nums">
+                آخر مزامنة: {formatSyncTimestamp(syncMeta.last_synced_at)}
+              </span>
             </div>
+            <h1 className="text-xl sm:text-2xl font-display font-extrabold text-[#1F1F1C] tracking-tight">
+              🏛️ مكتبة المصادر المركزية الموحدة
+            </h1>
+            <p className="text-xs sm:text-[13px] text-[#1F1F1C]/70 max-w-3xl leading-relaxed">
+              كتالوج شامل يغطي 100% من جداول «آدم برايم» بأغلفة الكتب الأصلية،
+              والنطاقات الجغرافية، والوسوم، وترميز القبائل والعائلات لتغذية بوصلة
+              الاستقصاء العميق، مع رفع مباشر للـ PDF والأغلفة إلى Amazon S3.
+            </p>
           </div>
 
-          {/* Admin-Exclusive Primary Actions (maestro / general_manager / librarian) */}
-          {canManage ? (
+          {canManage && (
             <div className="flex flex-wrap items-center gap-2.5 shrink-0">
               <button
                 type="button"
-                onClick={handleSyncWithAdamPrime}
                 disabled={isSyncing}
-                className="min-h-[44px] px-4 py-2.5 rounded-xl bg-[#F5F1E8] hover:bg-[#E8DED2] border border-[#D8C7B2] text-[#1F1F1C] text-xs sm:text-sm font-display font-bold inline-flex items-center gap-2 transition cursor-pointer disabled:opacity-60 whitespace-nowrap shrink-0"
+                onClick={handleSyncWithAdamPrime}
+                className="min-h-[42px] px-4 py-2 rounded-xl bg-[#F5F1E8] hover:bg-[#E8DED2] border border-[#D8C7B2] text-[#1F1F1C] text-xs font-display font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors disabled:opacity-55 whitespace-nowrap"
               >
                 <RefreshCw
-                  className={`w-4 h-4 text-[#D97757] ${isSyncing ? 'animate-spin' : ''}`}
+                  className={`w-3.5 h-3.5 text-[#9A6B2F] ${
+                    isSyncing ? 'animate-spin' : ''
+                  }`}
                 />
                 <span>
-                  {isSyncing ? 'جاري المزامنة مع آدم برايم...' : '🔄 مزامنة فورية مع آدم برايم'}
+                  {isSyncing
+                    ? 'جارٍ المزامنة مع آدم برايم...'
+                    : '🔄 مزامنة فورية مع آدم برايم'}
                 </span>
               </button>
 
               <button
                 type="button"
                 onClick={openCreateModal}
-                className="min-h-[44px] px-4 sm:px-5 py-2.5 rounded-xl bg-[#D97757] hover:bg-[#C46546] text-[#FAF7F2] text-xs sm:text-sm font-display font-extrabold inline-flex items-center gap-2 shadow-xs transition cursor-pointer whitespace-nowrap shrink-0"
+                className="min-h-[42px] px-4 py-2 rounded-xl bg-[#D97757] hover:bg-[#C46546] text-[#FAF7F2] text-xs font-display font-extrabold inline-flex items-center gap-1.5 cursor-pointer transition-colors shadow-xs whitespace-nowrap"
               >
                 <Plus className="w-4 h-4" />
                 <span>➕ إضافة مصدر جديد ورفع PDF</span>
               </button>
             </div>
-          ) : (
-            <div className="text-xs font-semibold text-[#1F1F1C]/70 bg-[#F5F1E8] border border-[#D8C7B2] rounded-xl px-3.5 py-2.5">
-              وضع الاستعراض والبحث المرجعي — تعديل الكتالوج ورفع الملفات حصري لأمين المكتبة والإدارة العليا
-            </div>
           )}
         </div>
 
-        {/* Live Action Feedback Banner */}
+        {/* Inline Feedback Banner */}
         {inlineBanner && (
           <div
-            role="status"
-            className={`mt-4 px-4 py-3 rounded-xl border text-xs sm:text-sm font-bold flex items-center justify-between gap-3 ${
-              inlineBanner.type === 'error'
-                ? 'bg-[#FDF3EF] border-[#D97757] text-[#9E3F21]'
-                : 'bg-[#F5F1E8] border-[#D97757]/55 text-[#1F1F1C]'
+            className={`rounded-xl px-4 py-2.5 text-xs font-bold border flex items-center justify-between gap-3 ${
+              inlineBanner.type === 'success'
+                ? 'bg-[#EDF5F0] border-[#2E5239]/35 text-[#2E5239]'
+                : 'bg-[#FDF1EE] border-[#D97757]/45 text-[#A84327]'
             }`}
           >
-            <div className="flex items-center gap-2 min-w-0">
-              {inlineBanner.type === 'error' ? (
-                <AlertCircle className="w-4 h-4 text-[#D97757] shrink-0" />
-              ) : (
-                <CheckCircle2 className="w-4 h-4 text-[#D97757] shrink-0" />
-              )}
-              <span>{inlineBanner.text}</span>
-            </div>
+            <span>{inlineBanner.text}</span>
             <button
               type="button"
               onClick={() => setInlineBanner(null)}
-              className="p-1 rounded-lg hover:bg-[#E8DED2] text-[#1F1F1C]/70 cursor-pointer shrink-0"
-              aria-label="إغلاق التنبيه"
+              aria-label="إغلاق"
+              className="p-0.5 cursor-pointer opacity-70 hover:opacity-100"
             >
               <X className="w-3.5 h-3.5" />
             </button>
           </div>
         )}
+
+        {/* ===================================================================
+            2. CLICKABLE SOVEREIGN KPI CARDS (6 BALANCED METRICS)
+           =================================================================== */}
+        <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-2.5">
+          {/* KPI 1: Total Catalog */}
+          <button
+            type="button"
+            onClick={resetAllFilters}
+            className={`rounded-2xl p-3.5 text-right border transition-colors cursor-pointer ${
+              !hasActiveFilters
+                ? 'bg-[#FAF5E8] border-[#9A6B2F]'
+                : 'bg-[#F5F1E8] hover:bg-[#EFE7DA] border-[#D8C7B2]'
+            }`}
+          >
+            <div className="text-[11px] font-display font-bold text-[#1F1F1C]/65 flex items-center justify-between gap-1">
+              <span>إجمالي الكتالوج</span>
+              <Database className="w-3.5 h-3.5 text-[#9A6B2F]" />
+            </div>
+            <div className="text-xl font-mono font-extrabold tabular-nums text-[#1F1F1C] mt-1">
+              {formatNumber(stats.total_resources)}
+            </div>
+            <div className="text-[10.5px] text-[#1F1F1C]/55 mt-0.5 tabular-nums">
+              {stats.with_custom_cover
+                ? `${formatNumber(stats.with_custom_cover)} غلاف رسمي`
+                : 'آدم برايم + جذوري'}
+            </div>
+          </button>
+
+          {/* KPI 2: Digitized PDF */}
+          <button
+            type="button"
+            onClick={() => {
+              setPdfFilter('with_pdf');
+              setUsageFilter('all');
+              setPage(1);
+            }}
+            className={`rounded-2xl p-3.5 text-right border transition-colors cursor-pointer ${
+              pdfFilter === 'with_pdf' && usageFilter === 'all'
+                ? 'bg-[#EDF5F0] border-[#2E5239]'
+                : 'bg-[#F5F1E8] hover:bg-[#EFE7DA] border-[#D8C7B2]'
+            }`}
+          >
+            <div className="text-[11px] font-display font-bold text-[#1F1F1C]/65 flex items-center justify-between gap-1">
+              <span>مصادر مرقمنة PDF</span>
+              <FileText className="w-3.5 h-3.5 text-[#2E5239]" />
+            </div>
+            <div className="text-xl font-mono font-extrabold tabular-nums text-[#2E5239] mt-1">
+              {formatNumber(stats.with_pdf)}
+            </div>
+            <div className="text-[10.5px] text-[#1F1F1C]/55 mt-0.5 tabular-nums">
+              بدون PDF: {formatNumber(stats.without_pdf)}
+            </div>
+          </button>
+
+          {/* KPI 3: Linked Alpha + Adam Projects */}
+          <button
+            type="button"
+            onClick={() => {
+              setPdfFilter('all');
+              setUsageFilter('linked_any');
+              setPage(1);
+            }}
+            className={`rounded-2xl p-3.5 text-right border transition-colors cursor-pointer ${
+              usageFilter === 'linked_any'
+                ? 'bg-[#FAF5E8] border-[#D97757]'
+                : 'bg-[#F5F1E8] hover:bg-[#EFE7DA] border-[#D8C7B2]'
+            }`}
+          >
+            <div className="text-[11px] font-display font-bold text-[#1F1F1C]/65 flex items-center justify-between gap-1">
+              <span>مرتبطة بالبحيرات</span>
+              <FolderGit2 className="w-3.5 h-3.5 text-[#D97757]" />
+            </div>
+            <div className="text-xl font-mono font-extrabold tabular-nums text-[#1F1F1C] mt-1">
+              {formatNumber(stats.linked_any)}
+            </div>
+            <div className="text-[10.5px] text-[#1F1F1C]/55 mt-0.5 tabular-nums">
+              ألفا {formatNumber(stats.linked_alpha)} · مشاريع{' '}
+              {formatNumber(stats.linked_adam_projects)}
+            </div>
+          </button>
+
+          {/* KPI 4: Unindexed Digitized Gems */}
+          <button
+            type="button"
+            onClick={() => {
+              setPdfFilter('all');
+              setUsageFilter('unindexed_gems');
+              setPage(1);
+            }}
+            className={`rounded-2xl p-3.5 text-right border transition-colors cursor-pointer ${
+              usageFilter === 'unindexed_gems'
+                ? 'bg-[#FAF5E8] border-[#9A6B2F]'
+                : 'bg-[#F5F1E8] hover:bg-[#EFE7DA] border-[#D8C7B2]'
+            }`}
+          >
+            <div className="text-[11px] font-display font-bold text-[#1F1F1C]/65 flex items-center justify-between gap-1">
+              <span>💎 كنوز غير مفرغة</span>
+              <Gem className="w-3.5 h-3.5 text-[#9A6B2F]" />
+            </div>
+            <div className="text-xl font-mono font-extrabold tabular-nums text-[#9A6B2F] mt-1">
+              {formatNumber(stats.unindexed_gems)}
+            </div>
+            <div className="text-[10.5px] text-[#1F1F1C]/55 mt-0.5">
+              مرقمنة ولم تُفرّغ بعد
+            </div>
+          </button>
+
+          {/* KPI 5: Uncoded Gems Needing Compass Coding */}
+          <button
+            type="button"
+            onClick={() => {
+              setPdfFilter('all');
+              setUsageFilter('uncoded_gems');
+              setPage(1);
+            }}
+            className={`rounded-2xl p-3.5 text-right border transition-colors cursor-pointer ${
+              usageFilter === 'uncoded_gems'
+                ? 'bg-[#FAF5E8] border-[#D97757]'
+                : 'bg-[#F5F1E8] hover:bg-[#EFE7DA] border-[#D8C7B2]'
+            }`}
+          >
+            <div className="text-[11px] font-display font-bold text-[#1F1F1C]/65 flex items-center justify-between gap-1">
+              <span>🧭 تحتاج ترميزاً للبوصلة</span>
+              <Compass className="w-3.5 h-3.5 text-[#D97757]" />
+            </div>
+            <div className="text-xl font-mono font-extrabold tabular-nums text-[#D97757] mt-1">
+              {stats.uncoded_gems !== undefined
+                ? formatNumber(stats.uncoded_gems)
+                : 'عرض'}
+            </div>
+            <div className="text-[10.5px] text-[#1F1F1C]/55 mt-0.5">
+              مرقمنة بلا وسوم أو قبائل
+            </div>
+          </button>
+
+          {/* KPI 6: Duplicate Editions Radar */}
+          <button
+            type="button"
+            onClick={() => {
+              setPdfFilter('all');
+              setUsageFilter('duplicate_editions');
+              setPage(1);
+            }}
+            className={`rounded-2xl p-3.5 text-right border transition-colors cursor-pointer ${
+              usageFilter === 'duplicate_editions'
+                ? 'bg-[#FDF3EF] border-[#D97757]'
+                : 'bg-[#F5F1E8] hover:bg-[#EFE7DA] border-[#D8C7B2]'
+            }`}
+          >
+            <div className="text-[11px] font-display font-bold text-[#1F1F1C]/65 flex items-center justify-between gap-1">
+              <span>⚖️ رادار الطبعات المكررة</span>
+              <Scale className="w-3.5 h-3.5 text-[#9E3F21]" />
+            </div>
+            <div className="text-xl font-mono font-extrabold tabular-nums text-[#9E3F21] mt-1">
+              {formatNumber(stats.duplicate_editions)}
+            </div>
+            <div className="text-[10.5px] text-[#1F1F1C]/55 mt-0.5">
+              لمعالجة ازدواجية الربط
+            </div>
+          </button>
+        </div>
       </section>
 
       {/* =====================================================================
-          2. SOVEREIGN KPI CARDS (CLICKABLE QUICK FILTERS)
+          3. ADVANCED SEARCH & MULTI-FACET FILTER BAR (INCLUDING TAG & GEO)
          ===================================================================== */}
-      <section
-        aria-label="مؤشرات مكتبة المصادر المركزية"
-        className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5"
-      >
-        {/* KPI 1: Total Catalog */}
-        <button
-          type="button"
-          onClick={() => applyKpiFilter('all')}
-          className={`text-right rounded-2xl p-4 border transition cursor-pointer flex flex-col justify-between gap-2 ${
-            !hasActiveFilters
-              ? 'bg-[#FAF7F2] border-[#D97757] ring-1 ring-[#D97757]/25'
-              : 'bg-[#FAF7F2] border-[#D8C7B2] hover:border-[#D97757]/70'
-          }`}
-        >
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-display font-bold text-[#1F1F1C]/75">
-              إجمالي المصادر بالكتالوج
-            </span>
-            <Database className="w-4 h-4 text-[#D97757] shrink-0" />
-          </div>
-          <div className="text-2xl font-extrabold font-mono tabular-nums text-[#1F1F1C]">
-            {formatNumber(stats.total_resources)}
-          </div>
-          <div className="text-[11px] text-[#1F1F1C]/65 tabular-nums">
-            {stats.total_pdf_files
-              ? `${formatNumber(stats.total_pdf_files)} ملف PDF على S3`
-              : `بدون ملف PDF: ${formatNumber(stats.without_pdf)}`}
-          </div>
-        </button>
-
-        {/* KPI 2: Digitized PDF */}
-        <button
-          type="button"
-          onClick={() => applyKpiFilter('with_pdf')}
-          className={`text-right rounded-2xl p-4 border transition cursor-pointer flex flex-col justify-between gap-2 ${
-            pdfFilter === 'with_pdf' && usageFilter === 'all'
-              ? 'bg-[#FAF7F2] border-[#D97757] ring-1 ring-[#D97757]/25'
-              : 'bg-[#FAF7F2] border-[#D8C7B2] hover:border-[#D97757]/70'
-          }`}
-        >
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-display font-bold text-[#1F1F1C]/75">
-              مصادر مرقمنة بملفات PDF
-            </span>
-            <FileText className="w-4 h-4 text-[#D97757] shrink-0" />
-          </div>
-          <div className="text-2xl font-extrabold font-mono tabular-nums text-[#D97757]">
-            {formatNumber(stats.with_pdf)}
-          </div>
-          <div className="text-[11px] text-[#1F1F1C]/65 tabular-nums">
-            مُعاير الغلاف بالعدسة: {formatNumber(stats.calibrated)}
-          </div>
-        </button>
-
-        {/* KPI 3: Linked to Alpha & Adam Prime Projects */}
-        <button
-          type="button"
-          onClick={() => applyKpiFilter('linked_any')}
-          className={`text-right rounded-2xl p-4 border transition cursor-pointer flex flex-col justify-between gap-2 ${
-            usageFilter === 'linked_any'
-              ? 'bg-[#FAF7F2] border-[#D97757] ring-1 ring-[#D97757]/25'
-              : 'bg-[#FAF7F2] border-[#D8C7B2] hover:border-[#D97757]/70'
-          }`}
-        >
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-display font-bold text-[#1F1F1C]/75">
-              مرتبطة بألفا ومشاريع آدم
-            </span>
-            <FolderGit2 className="w-4 h-4 text-[#D97757] shrink-0" />
-          </div>
-          <div className="text-2xl font-extrabold font-mono tabular-nums text-[#1F1F1C]">
-            {formatNumber(stats.linked_any)}
-          </div>
-          <div className="text-[11px] text-[#1F1F1C]/65 tabular-nums">
-            ألفا: {formatNumber(stats.linked_alpha)} · مشاريع آدم: {formatNumber(stats.linked_adam_projects)}
-          </div>
-        </button>
-
-        {/* KPI 4: Unindexed Digitized Gems */}
-        <button
-          type="button"
-          onClick={() => applyKpiFilter('unindexed_gems')}
-          className={`text-right rounded-2xl p-4 border transition cursor-pointer flex flex-col justify-between gap-2 ${
-            usageFilter === 'unindexed_gems'
-              ? 'bg-[#FAF7F2] border-[#D97757] ring-1 ring-[#D97757]/25'
-              : 'bg-[#FAF7F2] border-[#D8C7B2] hover:border-[#D97757]/70'
-          }`}
-        >
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-display font-bold text-[#1F1F1C]/75">
-              💎 كنوز مرقمنة غير مستثمرة
-            </span>
-            <Gem className="w-4 h-4 text-[#D97757] shrink-0" />
-          </div>
-          <div className="text-2xl font-extrabold font-mono tabular-nums text-[#1F1F1C]">
-            {formatNumber(stats.unindexed_gems)}
-          </div>
-          <div className="text-[11px] text-[#1F1F1C]/65">
-            كتب لها PDF على S3 ولم تُفرّغ بمشاريع بعد
-          </div>
-        </button>
-
-        {/* KPI 5: Duplicate Editions Radar */}
-        <button
-          type="button"
-          onClick={() => applyKpiFilter('duplicate_editions')}
-          className={`text-right rounded-2xl p-4 border transition cursor-pointer flex flex-col justify-between gap-2 ${
-            usageFilter === 'duplicate_editions'
-              ? 'bg-[#FAF7F2] border-[#D97757] ring-1 ring-[#D97757]/25'
-              : 'bg-[#FAF7F2] border-[#D8C7B2] hover:border-[#D97757]/70'
-          }`}
-        >
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-display font-bold text-[#1F1F1C]/75">
-              ⚖️ رادار الطبعات والازدواجية
-            </span>
-            <Scale className="w-4 h-4 text-[#D97757] shrink-0" />
-          </div>
-          <div className="text-2xl font-extrabold font-mono tabular-nums text-[#1F1F1C]">
-            {formatNumber(stats.duplicate_editions)}
-          </div>
-          <div className="text-[11px] text-[#1F1F1C]/65">
-            عناوين متعددة الطبعات لمراجعتها وربطها بدقة
-          </div>
-        </button>
-      </section>
-
-      {/* =====================================================================
-          3. ADVANCED SEARCH & MULTI-FACET FILTER TOOLBAR
-         ===================================================================== */}
-      <section className="rounded-2xl bg-[#FAF7F2] border border-[#D8C7B2] p-4 sm:p-5 space-y-4">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
-          {/* Instant Search Input */}
+      <section className="rounded-2xl bg-[#FAF7F2] border border-[#D8C7B2] p-4 space-y-3">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-2.5">
+          {/* Primary Search */}
           <div className="lg:col-span-5 relative">
-            <label htmlFor="central-lib-search" className="sr-only">
-              بحث في مكتبة المصادر المركزية
-            </label>
-            <Search className="w-4 h-4 text-[#D97757] absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <Search className="w-4 h-4 text-[#1F1F1C]/45 absolute right-3.5 top-1/2 -translate-y-1/2" />
             <input
-              id="central-lib-search"
               type="text"
               value={searchInput}
               onChange={(e) => setSearchInput(e.target.value)}
-              placeholder="ابحث بالعنوان، المؤلف، دار النشر، الطبعة، اسم المشروع، أو UUID..."
-              className="w-full h-11 pr-10 pl-9 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] text-base sm:text-sm text-[#1F1F1C] placeholder:text-[#1F1F1C]/45 focus:bg-[#FDFBF7] focus:outline-none focus:border-[#D97757] transition"
+              placeholder="ابحث بعنوان الكتاب، المؤلف، المحقق، الناشر، ISBN أو المعرّف..."
+              className="w-full min-h-[42px] rounded-xl bg-[#FDFBF7] border border-[#D8C7B2] pr-10 pl-3 text-xs text-[#1F1F1C] focus:outline-none focus:border-[#9A6B2F]"
             />
-            {searchInput && (
-              <button
-                type="button"
-                onClick={() => {
-                  setSearchInput('');
-                  setDebouncedQuery('');
-                  setPage(1);
-                }}
-                aria-label="مسح البحث"
-                className="absolute left-2.5 top-1/2 -translate-y-1/2 p-1 rounded-lg hover:bg-[#E8DED2] text-[#1F1F1C]/60 cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            )}
           </div>
 
-          {/* PDF Status Filter */}
-          <div className="lg:col-span-2">
-            <label htmlFor="central-lib-pdf-filter" className="sr-only">
-              حالة ملفات PDF
-            </label>
+          {/* Tag Quick Filter */}
+          <div className="lg:col-span-3 relative">
+            <Tag className="w-3.5 h-3.5 text-[#9A6B2F] absolute right-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              list="central-lib-filter-tags"
+              value={tagFilterInput}
+              onChange={(e) => setTagFilterInput(e.target.value)}
+              placeholder="تصفية بالوسم (مثال: أنساب، نجد)..."
+              className="w-full min-h-[42px] rounded-xl bg-[#FDFBF7] border border-[#D8C7B2] pr-9 pl-3 text-xs text-[#1F1F1C] focus:outline-none focus:border-[#9A6B2F]"
+            />
+            <datalist id="central-lib-filter-tags">
+              {lookups.tags.slice(0, 80).map((t) => (
+                <option key={t.name} value={t.name} />
+              ))}
+            </datalist>
+          </div>
+
+          {/* Geo Quick Filter */}
+          <div className="lg:col-span-4 relative">
+            <MapPin className="w-3.5 h-3.5 text-[#9A6B2F] absolute right-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              list="central-lib-filter-geos"
+              value={geoFilterInput}
+              onChange={(e) => setGeoFilterInput(e.target.value)}
+              placeholder="تصفية بالنطاق الجغرافي أو الدولة (Arc Group)..."
+              className="w-full min-h-[42px] rounded-xl bg-[#FDFBF7] border border-[#D8C7B2] pr-9 pl-3 text-xs text-[#1F1F1C] focus:outline-none focus:border-[#9A6B2F]"
+            />
+            <datalist id="central-lib-filter-geos">
+              {geoDatalistOptions.map((g) => (
+                <option key={g} value={g} />
+              ))}
+            </datalist>
+          </div>
+        </div>
+
+        {/* Second Row: PDF Filter, Usage Filter (with uncoded_gems), Category, Page Size */}
+        <div className="flex flex-wrap items-center justify-between gap-2.5 pt-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[11px] font-bold text-[#1F1F1C]/60 inline-flex items-center gap-1">
+              <Filter className="w-3.5 h-3.5 text-[#9A6B2F]" />
+              <span>تصفية:</span>
+            </span>
+
             <select
-              id="central-lib-pdf-filter"
+              aria-label="حالة الرقمنة PDF"
               value={pdfFilter}
               onChange={(e) => {
                 setPdfFilter(e.target.value as CentralLibraryPdfFilter);
                 setPage(1);
               }}
-              className="w-full h-11 px-3 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] text-base sm:text-xs font-bold text-[#1F1F1C] focus:outline-none focus:border-[#D97757] cursor-pointer"
+              className="min-h-[38px] rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] px-3 py-1.5 text-xs font-bold text-[#1F1F1C] focus:outline-none focus:border-[#9A6B2F] cursor-pointer"
             >
-              <option value="all">حالة PDF: الكل</option>
-              <option value="with_pdf">بملفات PDF جاهزة</option>
-              <option value="without_pdf">بدون ملفات PDF</option>
+              <option value="all">الكل (مرقمن وغير مرقمن)</option>
+              <option value="with_pdf">مرقمن (يوجد PDF)</option>
+              <option value="without_pdf">غير مرقمن (بدون PDF)</option>
             </select>
-          </div>
 
-          {/* Usage & Linkage Filter */}
-          <div className="lg:col-span-3">
-            <label htmlFor="central-lib-usage-filter" className="sr-only">
-              حالة الارتباط بالبحيرات والمشاريع
-            </label>
             <select
-              id="central-lib-usage-filter"
+              aria-label="الاستخدام والترميز"
               value={usageFilter}
               onChange={(e) => {
                 setUsageFilter(e.target.value as CentralLibraryUsageFilter);
                 setPage(1);
               }}
-              className="w-full h-11 px-3 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] text-base sm:text-xs font-bold text-[#1F1F1C] focus:outline-none focus:border-[#D97757] cursor-pointer"
+              className="min-h-[38px] rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] px-3 py-1.5 text-xs font-bold text-[#1F1F1C] focus:outline-none focus:border-[#9A6B2F] cursor-pointer"
             >
-              <option value="all">الارتباط والاستثمار: الكل</option>
-              <option value="linked_any">مرتبط بأي بحيرة أو مشروع</option>
-              <option value="alpha">مرتبط ببحيرة ألفا</option>
-              <option value="adam_projects">مرتبط بمشاريع آدم برايم</option>
-              <option value="unindexed_gems">💎 كنوز مرقمنة غير مستثمرة</option>
-              <option value="duplicate_editions">⚖️ رادار الطبعات والازدواجية</option>
-              <option value="calibrated">✓ مصادر مُعايرة الغلاف</option>
+              <option value="all">جميع حالات الارتباط</option>
+              <option value="uncoded_gems">
+                🧭 كنوز تحتاج ترميزاً للبوصلة (uncoded_gems)
+              </option>
+              <option value="unindexed_gems">💎 كنوز مرقمنة غير مفرغة بعد</option>
+              <option value="linked_any">مرتبطة بأي بحيرة أو مشروع</option>
+              <option value="alpha">مرتبطة ببحيرة ألفا</option>
+              <option value="adam_projects">مرتبطة بمشاريع آدم برايم</option>
+              <option value="duplicate_editions">⚖️ طبعات مكررة بنفس العنوان</option>
+              <option value="calibrated">✓ معايرة الغلاف والترقيم</option>
             </select>
-          </div>
 
-          {/* Category Filter */}
-          <div className="lg:col-span-2">
-            <label htmlFor="central-lib-category-filter" className="sr-only">
-              نوع المصدر
-            </label>
             <select
-              id="central-lib-category-filter"
+              aria-label="نوع المصدر"
               value={category}
               onChange={(e) => {
                 setCategory(e.target.value);
                 setPage(1);
               }}
-              className="w-full h-11 px-3 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] text-base sm:text-xs font-bold text-[#1F1F1C] focus:outline-none focus:border-[#D97757] cursor-pointer"
+              className="min-h-[38px] rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] px-3 py-1.5 text-xs font-bold text-[#1F1F1C] focus:outline-none focus:border-[#9A6B2F] cursor-pointer"
             >
               {SOURCE_CATEGORIES.map((c) => (
                 <option key={c.value} value={c.value}>
@@ -1083,68 +925,53 @@ export const CentralSourcesLibraryTab: React.FC<CentralSourcesLibraryTabProps> =
                 </option>
               ))}
             </select>
-          </div>
-        </div>
 
-        {/* Summary & Active Filter Reset Row */}
-        <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[#D8C7B2]/65 text-xs text-[#1F1F1C]/75">
-          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-            <Filter className="w-3.5 h-3.5 text-[#D97757] shrink-0" />
-            <span className="font-bold text-[#1F1F1C] tabular-nums">
-              {formatNumber(totalFiltered)} مصدر مطابق
-            </span>
-            <span aria-hidden="true">·</span>
-            <span className="tabular-nums">
-              صفحة {formatNumber(page)} من {formatNumber(totalPages)}
-            </span>
             {hasActiveFilters && (
-              <>
-                <span aria-hidden="true">·</span>
-                <button
-                  type="button"
-                  onClick={resetAllFilters}
-                  className="inline-flex items-center gap-1 text-[#D97757] hover:underline font-bold cursor-pointer"
-                >
-                  <RotateCcw className="w-3 h-3" />
-                  <span>إعادة ضبط الفلاتر</span>
-                </button>
-              </>
+              <button
+                type="button"
+                onClick={resetAllFilters}
+                className="min-h-[38px] px-3 py-1.5 rounded-xl bg-[#FDF1EE] hover:bg-[#F7E3DA] border border-[#D97757]/45 text-xs font-bold text-[#A84327] inline-flex items-center gap-1 cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>إعادة ضبط</span>
+              </button>
             )}
           </div>
 
-          <div className="flex items-center gap-2">
-            <label htmlFor="central-lib-pagesize" className="text-[11px] font-semibold">
-              عدد النتائج بالصفحة:
-            </label>
+          <div className="flex items-center gap-2.5 text-xs text-[#1F1F1C]/65">
+            <span className="tabular-nums font-bold">
+              النتائج: {formatNumber(totalFiltered)} مصدر
+            </span>
+            <span aria-hidden="true">·</span>
             <select
-              id="central-lib-pagesize"
+              aria-label="عدد العناصر بالصفحة"
               value={pageSize}
               onChange={(e) => {
-                setPageSize(Number(e.target.value) || 25);
+                setPageSize(Number(e.target.value));
                 setPage(1);
               }}
-              className="h-8 px-2.5 rounded-lg bg-[#F5F1E8] border border-[#D8C7B2] text-xs font-mono font-bold text-[#1F1F1C] cursor-pointer"
+              className="rounded-lg bg-[#F5F1E8] border border-[#D8C7B2] px-2 py-1 text-xs font-mono font-bold text-[#1F1F1C]"
             >
-              <option value={25}>25</option>
-              <option value={50}>50</option>
+              <option value={25}>25 / صفحة</option>
+              <option value={50}>50 / صفحة</option>
             </select>
           </div>
         </div>
       </section>
 
       {/* =====================================================================
-          4. CATALOG LIST (POPULATED / SKELETON LOADING / ERROR / EMPTY)
+          4. CATALOG LIST (WITH 3:4 BOOK COVERS, CODING FINGERPRINT & FULL CARD)
          ===================================================================== */}
       {errorMessage ? (
-        <div className="rounded-2xl bg-[#FAF7F2] border border-[#D97757]/60 p-8 text-center space-y-3">
-          <AlertCircle className="w-8 h-8 text-[#D97757] mx-auto" />
-          <p className="text-sm font-display font-bold text-[#1F1F1C]">
+        <div className="rounded-2xl bg-[#FDF1EE] border border-[#D97757]/50 p-6 text-center space-y-3">
+          <AlertCircle className="w-8 h-8 text-[#A84327] mx-auto" />
+          <p className="text-sm font-display font-bold text-[#A84327]">
             {errorMessage}
           </p>
           <button
             type="button"
             onClick={() => void loadCatalog()}
-            className="min-h-[42px] px-5 py-2 rounded-xl bg-[#D97757] hover:bg-[#C46546] text-[#FAF7F2] text-xs font-display font-bold inline-flex items-center gap-2 cursor-pointer"
+            className="min-h-[40px] px-4 py-2 rounded-xl bg-[#D97757] text-[#FAF7F2] text-xs font-display font-bold inline-flex items-center gap-1.5 cursor-pointer"
           >
             <RefreshCw className="w-3.5 h-3.5" />
             <span>إعادة المحاولة</span>
@@ -1155,16 +982,14 @@ export const CentralSourcesLibraryTab: React.FC<CentralSourcesLibraryTabProps> =
           {Array.from({ length: 6 }).map((_, idx) => (
             <div
               key={idx}
-              className="rounded-2xl bg-[#FAF7F2] border border-[#D8C7B2] p-5 space-y-3 animate-pulse"
+              className="rounded-2xl bg-[#FAF7F2] border border-[#D8C7B2] p-5 flex gap-4 animate-pulse"
             >
-              <div className="flex items-start justify-between gap-4">
-                <div className="space-y-2 flex-1">
-                  <div className="h-5 w-2/3 max-w-md rounded-lg bg-[#E8DED2]" />
-                  <div className="h-3.5 w-1/2 max-w-xs rounded-lg bg-[#E8DED2]/80" />
-                </div>
-                <div className="h-9 w-28 rounded-xl bg-[#E8DED2]" />
+              <div className="w-[96px] aspect-[3/4] rounded-xl bg-[#E8DED2] shrink-0" />
+              <div className="space-y-2.5 flex-1">
+                <div className="h-5 w-2/3 max-w-md rounded-lg bg-[#E8DED2]" />
+                <div className="h-3.5 w-1/2 max-w-xs rounded-lg bg-[#E8DED2]/80" />
+                <div className="h-3.5 w-3/4 rounded-lg bg-[#E8DED2]/60" />
               </div>
-              <div className="h-3.5 w-3/4 rounded-lg bg-[#E8DED2]/60" />
             </div>
           ))}
         </div>
@@ -1175,7 +1000,8 @@ export const CentralSourcesLibraryTab: React.FC<CentralSourcesLibraryTabProps> =
             لا توجد مصادر مطابقة لمعايير التصفية الحالية
           </h3>
           <p className="text-xs sm:text-sm text-[#1F1F1C]/65 max-w-md mx-auto">
-            جرّب تعديل عبارة البحث أو إعادة ضبط الفلاتر، أو أضف مصدراً جديداً إلى الكتالوج الموحد.
+            جرّب تعديل عبارة البحث أو الوسم أو النطاق الجغرافي، أو أضف مصدراً
+            جديداً إلى الكتالوج الموحد.
           </p>
           <div className="flex flex-wrap items-center justify-center gap-2.5 pt-2">
             {hasActiveFilters && (
@@ -1199,18 +1025,57 @@ export const CentralSourcesLibraryTab: React.FC<CentralSourcesLibraryTabProps> =
           </div>
         </div>
       ) : (
-        <div className="space-y-3">
+        <div className="space-y-3.5">
           {items.map((item) => {
-            const isExpanded = Boolean(expandedResourceIds[item.resource_id]);
-            const editionMetaParts = [
+            const isVolumesExpanded = Boolean(
+              expandedVolumesIds[item.resource_id]
+            );
+            const isFullCardExpanded = Boolean(
+              expandedFullCardIds[item.resource_id]
+            );
+
+            const primaryMetaParts = [
               item.author ? `المؤلف: ${item.author}` : null,
-              item.edition ? `الطبعة: ${item.edition}` : null,
-              item.edition_number ? `رقم الطبعة: ${item.edition_number}` : null,
+              item.editor_verifier ? `تحقيق: ${item.editor_verifier}` : null,
+              item.translators ? `ترجمة: ${item.translators}` : null,
               item.publishers ? `الناشر: ${item.publishers}` : null,
-              item.pub_year ? `سنة النشر: ${item.pub_year}` : null,
-              item.place_of_publication ? item.place_of_publication : null,
-              item.country ? item.country : null,
+              item.edition ? `الطبعة: ${item.edition}` : null,
+              item.pub_year ? `سنة ${item.pub_year}` : null,
             ].filter(Boolean) as string[];
+
+            const classificationMetaParts = [
+              item.book_category
+                ? item.book_subcategory
+                  ? `${item.book_category} / ${item.book_subcategory}`
+                  : item.book_category
+                : item.subtype || null,
+              item.language ? `اللغة: ${item.language}` : null,
+              item.possession_format.length > 0
+                ? `الحيازة: ${item.possession_format.join('، ')}`
+                : null,
+              item.isbn ? `ISBN: ${item.isbn}` : null,
+            ].filter(Boolean) as string[];
+
+            const geoList = Array.from(
+              new Set([
+                ...item.geo_arc_hierarchy,
+                ...item.countries_names,
+                ...(item.country ? [item.country] : []),
+              ])
+            );
+
+            const tribalList = Array.from(
+              new Set([
+                ...item.linked_adam_segments.map((s) => s.name),
+                ...item.segmentary_tribes,
+                ...(item.segmentary_B0 ? [item.segmentary_B0] : []),
+              ])
+            );
+
+            const hasCompassCoding =
+              geoList.length > 0 ||
+              tribalList.length > 0 ||
+              item.tags.length > 0;
 
             const showRelinkButton =
               canManage && !item.has_pdf && item.siblings_editions_count > 1;
@@ -1218,279 +1083,664 @@ export const CentralSourcesLibraryTab: React.FC<CentralSourcesLibraryTabProps> =
             return (
               <article
                 key={item.resource_id}
-                className="rounded-2xl bg-[#FAF7F2] border border-[#D8C7B2] hover:border-[#D97757]/65 transition-colors p-4 sm:p-5 space-y-3.5"
+                className="rounded-2xl bg-[#FAF7F2] border border-[#D8C7B2] hover:border-[#9A6B2F]/70 transition-colors p-4 sm:p-5 space-y-3.5"
               >
-                {/* Top Line: Title + Reference ID + Primary Lens Action */}
-                <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-3.5">
-                  <div className="space-y-1.5 min-w-0 flex-1">
-                    <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
-                      <h3 className="text-base sm:text-lg font-extrabold font-display text-[#1F1F1C] leading-snug">
-                        {item.title}
-                      </h3>
-                      <span className="text-[11px] font-bold text-[#D97757]">
-                        {SOURCE_TYPE_LABELS[(item.type || 'BOOK').toUpperCase()] ||
-                          item.type ||
-                          'كتاب'}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => handleCopyResourceId(item.resource_id)}
-                        title={`نسخ المعرّف: ${item.resource_id}`}
-                        className="inline-flex items-center gap-1 text-[11px] font-mono text-[#1F1F1C]/55 hover:text-[#D97757] transition cursor-pointer"
-                        dir="ltr"
-                      >
-                        <span>#{item.short_id || item.resource_id.slice(0, 8)}</span>
-                        {copiedId === item.resource_id ? (
-                          <Check className="w-3 h-3 text-[#16A34A]" />
-                        ) : (
-                          <Copy className="w-3 h-3" />
-                        )}
-                      </button>
-                    </div>
+                {/* Main Row: Right Cover Frame + Center Details + Actions */}
+                <div className="flex flex-col sm:flex-row items-start gap-4">
+                  {/* 1. Heritage 3:4 Book Cover Frame */}
+                  <HeritageBookCoverFrame
+                    resourceId={item.resource_id}
+                    title={item.title}
+                    author={item.author}
+                    hasCustomCover={item.has_custom_cover}
+                    hasAnyCover={item.has_any_cover}
+                    cacheBuster={coverBustByResource[item.resource_id]}
+                    canUploadCover={canManage}
+                    isUploadingCover={
+                      uploadingCoverResourceId === item.resource_id
+                    }
+                    onSelectCoverFile={(file) =>
+                      void handleQuickCoverUpload(item, file)
+                    }
+                    size="card"
+                  />
 
-                    {/* Clean Unboxed Bibliographic & Edition Metadata */}
-                    {editionMetaParts.length > 0 && (
-                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#1F1F1C]/75 leading-relaxed">
-                        {editionMetaParts.map((part, pIdx) => (
-                          <React.Fragment key={pIdx}>
-                            {pIdx > 0 && (
-                              <span aria-hidden="true" className="text-[#D8C7B2]">
-                                ·
-                              </span>
-                            )}
-                            <span>{part}</span>
-                          </React.Fragment>
-                        ))}
-                      </div>
-                    )}
-
-                    {/* Digitization & Live Lake / Project Linkage Line */}
-                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 pt-1 text-xs">
-                      {/* PDF Volumes & Pages Status */}
-                      <span
-                        className={`inline-flex items-center gap-1 font-bold tabular-nums ${
-                          item.has_pdf ? 'text-[#166534]' : 'text-[#9A3412]'
-                        }`}
-                      >
-                        <FileText className="w-3.5 h-3.5 shrink-0" />
-                        {item.has_pdf
-                          ? `مرقمن: ${formatNumber(item.volumes_count)} مجلد (${formatNumber(
-                              item.total_pages_sum
-                            )} صفحة)`
-                          : 'غير مرقمن (بدون ملف PDF)'}
-                      </span>
-
-                      {item.is_calibrated && (
-                        <>
-                          <span aria-hidden="true" className="text-[#D8C7B2]">
-                            ·
-                          </span>
-                          <span className="font-bold text-[#166534]">
-                            ✓ مُعاير الغلاف
-                          </span>
-                        </>
-                      )}
-
-                      {item.alpha_records_count > 0 && (
-                        <>
-                          <span aria-hidden="true" className="text-[#D8C7B2]">
-                            ·
-                          </span>
-                          <span className="font-bold text-[#1F1F1C] tabular-nums">
-                            بحيرة ألفا: {formatNumber(item.alpha_records_count)} سجل
-                          </span>
-                        </>
-                      )}
-
-                      {item.adam_mentions_count > 0 && (
-                        <>
-                          <span aria-hidden="true" className="text-[#D8C7B2]">
-                            ·
-                          </span>
-                          <span className="font-bold text-[#1F1F1C] tabular-nums">
-                            شجرة آدم: {formatNumber(item.adam_mentions_count)} إحالة
-                          </span>
-                        </>
-                      )}
-
-                      {item.lake3_records_count > 0 && (
-                        <>
-                          <span aria-hidden="true" className="text-[#D8C7B2]">
-                            ·
-                          </span>
-                          <span className="font-bold text-[#1F1F1C] tabular-nums">
-                            البحيرة الثالثة: {formatNumber(item.lake3_records_count)} سجل
-                          </span>
-                        </>
-                      )}
-
-                      {item.siblings_editions_count > 1 && (
-                        <>
-                          <span aria-hidden="true" className="text-[#D8C7B2]">
-                            ·
+                  {/* 2. Center Content & Actions */}
+                  <div className="flex-1 min-w-0 w-full space-y-2.5">
+                    <div className="flex flex-col xl:flex-row xl:items-start justify-between gap-3">
+                      <div className="space-y-1.5 min-w-0 flex-1">
+                        {/* Title + Type + Copyable ID */}
+                        <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
+                          <h3 className="text-base sm:text-lg font-extrabold font-display text-[#1F1F1C] leading-snug">
+                            {item.title}
+                          </h3>
+                          <span className="text-[11px] font-bold text-[#9A6B2F]">
+                            {SOURCE_TYPE_LABELS[
+                              (item.type || 'BOOK').toUpperCase()
+                            ] ||
+                              item.type ||
+                              'كتاب'}
                           </span>
                           <button
                             type="button"
-                            onClick={() => {
-                              setSearchInput(item.title);
-                              setDebouncedQuery(item.title);
-                              setUsageFilter('duplicate_editions');
-                              setPdfFilter('all');
-                              setPage(1);
-                            }}
-                            className="inline-flex items-center gap-1 font-bold text-[#D97757] hover:underline cursor-pointer tabular-nums"
+                            onClick={() =>
+                              handleCopyResourceId(item.resource_id)
+                            }
+                            title={`نسخ المعرّف: ${item.resource_id}`}
+                            className="inline-flex items-center gap-1 text-[11px] font-mono text-[#1F1F1C]/55 hover:text-[#D97757] transition cursor-pointer"
+                            dir="ltr"
                           >
-                            <Layers className="w-3.5 h-3.5" />
                             <span>
-                              {formatNumber(item.siblings_editions_count)} طبعات/نسخ بنفس العنوان
+                              #{item.short_id || item.resource_id.slice(0, 8)}
                             </span>
+                            {copiedId === item.resource_id ? (
+                              <Check className="w-3 h-3 text-[#2E5239]" />
+                            ) : (
+                              <Copy className="w-3 h-3" />
+                            )}
                           </button>
-                        </>
+                        </div>
+
+                        {/* Line 1: Author, Verifier, Translator, Publisher, Edition */}
+                        {primaryMetaParts.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[#1F1F1C]/80 leading-relaxed">
+                            {primaryMetaParts.map((part, pIdx) => (
+                              <React.Fragment key={pIdx}>
+                                {pIdx > 0 && (
+                                  <span
+                                    aria-hidden="true"
+                                    className="text-[#D8C7B2]"
+                                  >
+                                    ·
+                                  </span>
+                                )}
+                                <span>{part}</span>
+                              </React.Fragment>
+                            ))}
+                          </div>
+                        )}
+
+                        {/* Line 2: Category, Subcategory, Language, Possession, ISBN */}
+                        {classificationMetaParts.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11.5px] text-[#1F1F1C]/65">
+                            {classificationMetaParts.map((part, cIdx) => (
+                              <React.Fragment key={cIdx}>
+                                {cIdx > 0 && (
+                                  <span
+                                    aria-hidden="true"
+                                    className="text-[#D8C7B2]"
+                                  >
+                                    ·
+                                  </span>
+                                )}
+                                <span>{part}</span>
+                              </React.Fragment>
+                            ))}
+                          </div>
+                        )}
+
+                        {/* Line 3: Digitization & Live Lake Linkage */}
+                        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 pt-0.5 text-xs">
+                          <span
+                            className={`inline-flex items-center gap-1 font-bold tabular-nums ${
+                              item.has_pdf ? 'text-[#2E5239]' : 'text-[#9A3412]'
+                            }`}
+                          >
+                            <FileText className="w-3.5 h-3.5 shrink-0" />
+                            {item.has_pdf
+                              ? `مرقمن: ${formatNumber(
+                                  item.volumes_count
+                                )} مجلد (${formatNumber(
+                                  item.total_pages_sum
+                                )} ص)`
+                              : 'غير مرقمن (بدون PDF)'}
+                          </span>
+
+                          {item.is_calibrated && (
+                            <>
+                              <span
+                                aria-hidden="true"
+                                className="text-[#D8C7B2]"
+                              >
+                                ·
+                              </span>
+                              <span className="font-bold text-[#2E5239]">
+                                ✓ مُعاير الغلاف
+                              </span>
+                            </>
+                          )}
+
+                          {item.alpha_records_count > 0 && (
+                            <>
+                              <span
+                                aria-hidden="true"
+                                className="text-[#D8C7B2]"
+                              >
+                                ·
+                              </span>
+                              <span className="font-bold text-[#1F1F1C] tabular-nums">
+                                ألفا: {formatNumber(item.alpha_records_count)}
+                              </span>
+                            </>
+                          )}
+
+                          {item.adam_mentions_count > 0 && (
+                            <>
+                              <span
+                                aria-hidden="true"
+                                className="text-[#D8C7B2]"
+                              >
+                                ·
+                              </span>
+                              <span className="font-bold text-[#1F1F1C] tabular-nums">
+                                شجرة آدم: {formatNumber(item.adam_mentions_count)}
+                              </span>
+                            </>
+                          )}
+
+                          {item.lake3_records_count > 0 && (
+                            <>
+                              <span
+                                aria-hidden="true"
+                                className="text-[#D8C7B2]"
+                              >
+                                ·
+                              </span>
+                              <span className="font-bold text-[#1F1F1C] tabular-nums">
+                                بحيرة 3: {formatNumber(item.lake3_records_count)}
+                              </span>
+                            </>
+                          )}
+
+                          {item.siblings_editions_count > 1 && (
+                            <>
+                              <span
+                                aria-hidden="true"
+                                className="text-[#D8C7B2]"
+                              >
+                                ·
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSearchInput(item.title);
+                                  setDebouncedQuery(item.title);
+                                  setUsageFilter('duplicate_editions');
+                                  setPdfFilter('all');
+                                  setPage(1);
+                                }}
+                                className="inline-flex items-center gap-1 font-bold text-[#D97757] hover:underline cursor-pointer tabular-nums"
+                              >
+                                <Layers className="w-3.5 h-3.5" />
+                                <span>
+                                  {formatNumber(item.siblings_editions_count)}{' '}
+                                  طبعات/نسخ
+                                </span>
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Row Actions Cluster */}
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => setLensSource(toLensEvidence(item))}
+                          className="min-h-[38px] px-3 py-1.5 rounded-xl bg-[#F5F1E8] hover:bg-[#E8DED2] border border-[#D97757]/55 text-[#D97757] text-xs font-display font-extrabold inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap"
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                          <span>معاينة بالعدسة</span>
+                        </button>
+
+                        {canManage && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => openEditModal(item, 'identity')}
+                              className="min-h-[38px] px-3 py-1.5 rounded-xl bg-[#F5F1E8] hover:bg-[#E8DED2] border border-[#D8C7B2] text-[#1F1F1C] text-xs font-display font-bold inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap"
+                            >
+                              <Pencil className="w-3.5 h-3.5 text-[#9A6B2F]" />
+                              <span>تعديل شامل</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => openEditModal(item, 'pdf_volumes')}
+                              className="min-h-[38px] px-3 py-1.5 rounded-xl bg-[#D97757] hover:bg-[#C46546] text-[#FAF7F2] text-xs font-display font-bold inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap"
+                            >
+                              <Upload className="w-3.5 h-3.5" />
+                              <span>
+                                {item.has_pdf ? 'رفع مجلد PDF' : 'رفع PDF'}
+                              </span>
+                            </button>
+
+                            {showRelinkButton && (
+                              <button
+                                type="button"
+                                onClick={() => openRelinkModal(item)}
+                                className="min-h-[38px] px-3 py-1.5 rounded-xl bg-[#FDF3EF] hover:bg-[#F7E3DA] border border-[#D97757] text-[#9E3F21] text-xs font-display font-extrabold inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap"
+                              >
+                                <Link2 className="w-3.5 h-3.5" />
+                                <span>معالجة ازدواجية</span>
+                              </button>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* 3. Dedicated Compass Coding Fingerprint Strip */}
+                    <div className="rounded-xl bg-[#F5F1E8]/85 border border-[#D8C7B2]/80 px-3.5 py-2.5 space-y-1.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-[11px] font-display font-extrabold text-[#9A6B2F] inline-flex items-center gap-1">
+                          <Compass className="w-3.5 h-3.5 shrink-0" />
+                          <span>🧭 بصمة الترشيح والترميز البحثي</span>
+                        </span>
+                        {canManage && (
+                          <button
+                            type="button"
+                            onClick={() => openEditModal(item, 'compass_coding')}
+                            className="text-[11px] font-display font-bold text-[#9A6B2F] hover:underline cursor-pointer"
+                          >
+                            {hasCompassCoding
+                              ? 'تحديث الترميز'
+                              : '+ إضافة ترميز البوصلة الآن'}
+                          </button>
+                        )}
+                      </div>
+
+                      {hasCompassCoding ? (
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11.5px] text-[#1F1F1C]/85">
+                          {geoList.length > 0 && (
+                            <span className="inline-flex flex-wrap items-center gap-1">
+                              <span className="font-bold text-[#1F1F1C]/65">
+                                📍 النطاق:
+                              </span>
+                              {geoList.slice(0, 4).map((g, idx) => (
+                                <React.Fragment key={g}>
+                                  {idx > 0 && (
+                                    <span className="text-[#D8C7B2]">·</span>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setGeoFilterInput(g);
+                                      setDebouncedGeoFilter(g);
+                                      setPage(1);
+                                    }}
+                                    className="font-bold text-[#1F1F1C] hover:text-[#9A6B2F] hover:underline cursor-pointer"
+                                  >
+                                    {g}
+                                  </button>
+                                </React.Fragment>
+                              ))}
+                              {geoList.length > 4 && (
+                                <span className="text-[#1F1F1C]/55">
+                                  +{geoList.length - 4}
+                                </span>
+                              )}
+                            </span>
+                          )}
+
+                          {tribalList.length > 0 && (
+                            <span className="inline-flex flex-wrap items-center gap-1">
+                              <span className="font-bold text-[#1F1F1C]/65">
+                                🧬 القبائل والعائلات:
+                              </span>
+                              <span className="font-bold text-[#2E5239]">
+                                {tribalList.slice(0, 5).join(' · ')}
+                                {tribalList.length > 5
+                                  ? ` (+${tribalList.length - 5})`
+                                  : ''}
+                              </span>
+                            </span>
+                          )}
+
+                          {item.tags.length > 0 && (
+                            <span className="inline-flex flex-wrap items-center gap-1">
+                              <span className="font-bold text-[#1F1F1C]/65">
+                                🏷️ الوسوم:
+                              </span>
+                              {item.tags.slice(0, 6).map((tg, idx) => (
+                                <React.Fragment key={tg}>
+                                  {idx > 0 && (
+                                    <span className="text-[#D8C7B2]">·</span>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setTagFilterInput(tg);
+                                      setDebouncedTagFilter(tg);
+                                      setPage(1);
+                                    }}
+                                    className="font-bold text-[#D97757] hover:underline cursor-pointer"
+                                  >
+                                    #{tg}
+                                  </button>
+                                </React.Fragment>
+                              ))}
+                              {item.tags.length > 6 && (
+                                <span className="text-[#1F1F1C]/55">
+                                  +{item.tags.length - 6}
+                                </span>
+                              )}
+                            </span>
+                          )}
+                        </div>
+                      ) : (
+                        <p className="text-[11px] text-[#1F1F1C]/55">
+                          لم يُضف لهذا المصدر نطاق جغرافي أو قبائل أو وسوم بعد —
+                          ترميزه يرفع دقة ترشيحه في بوصلة الاستقصاء العميق.
+                        </p>
                       )}
                     </div>
 
                     {/* Linked Adam Prime Projects */}
                     {item.adam_projects.length > 0 && (
-                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#1F1F1C]/80 pt-0.5">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[#1F1F1C]/80">
                         <span className="font-display font-bold text-[#D97757]">
                           مشاريع آدم برايم:
                         </span>
                         <span>{item.adam_projects.join(' · ')}</span>
                       </div>
                     )}
-
-                    {item.notes && (
-                      <p className="text-xs text-[#1F1F1C]/65 leading-relaxed pt-0.5 line-clamp-2">
-                        ملاحظات: {item.notes}
-                      </p>
-                    )}
-                  </div>
-
-                  {/* Row Actions Cluster */}
-                  <div className="flex flex-wrap items-center gap-2 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => setLensSource(toLensEvidence(item))}
-                      className="min-h-[40px] px-3.5 py-2 rounded-xl bg-[#F5F1E8] hover:bg-[#E8DED2] border border-[#D97757]/55 text-[#D97757] text-xs font-display font-extrabold inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap"
-                    >
-                      <Eye className="w-3.5 h-3.5" />
-                      <span>معاينة بالعدسة</span>
-                    </button>
-
-                    {canManage && (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => openEditModal(item)}
-                          className="min-h-[40px] px-3.5 py-2 rounded-xl bg-[#F5F1E8] hover:bg-[#E8DED2] border border-[#D8C7B2] text-[#1F1F1C] text-xs font-display font-bold inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap"
-                        >
-                          <Pencil className="w-3.5 h-3.5 text-[#D97757]" />
-                          <span>تعديل المصدر والطبعة</span>
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => openQuickUploadModal(item)}
-                          className="min-h-[40px] px-3.5 py-2 rounded-xl bg-[#D97757] hover:bg-[#C46546] text-[#FAF7F2] text-xs font-display font-bold inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap"
-                        >
-                          <Upload className="w-3.5 h-3.5" />
-                          <span>
-                            {item.has_pdf ? 'رفع مجلد PDF إضافي' : 'رفع ملف PDF'}
-                          </span>
-                        </button>
-
-                        {showRelinkButton && (
-                          <button
-                            type="button"
-                            onClick={() => openRelinkModal(item)}
-                            className="min-h-[40px] px-3.5 py-2 rounded-xl bg-[#FDF3EF] hover:bg-[#F7E3DA] border border-[#D97757] text-[#9E3F21] text-xs font-display font-extrabold inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap"
-                          >
-                            <Link2 className="w-3.5 h-3.5" />
-                            <span>معالجة ازدواجية ربط</span>
-                          </button>
-                        )}
-                      </>
-                    )}
                   </div>
                 </div>
 
-                {/* Expandable Digitized Volumes List */}
-                {item.files.length > 0 && (
-                  <div className="pt-2 border-t border-[#D8C7B2]/60">
+                {/* Footer Toggles: Volumes List + Full Archival Detail Card */}
+                <div className="pt-2.5 border-t border-[#D8C7B2]/60 flex flex-wrap items-center gap-x-5 gap-y-2">
+                  {item.files.length > 0 && (
                     <button
                       type="button"
                       onClick={() =>
-                        setExpandedResourceIds((prev) => ({
+                        setExpandedVolumesIds((prev) => ({
                           ...prev,
                           [item.resource_id]: !prev[item.resource_id],
                         }))
                       }
                       className="inline-flex items-center gap-1.5 text-xs font-bold text-[#1F1F1C]/75 hover:text-[#D97757] transition cursor-pointer"
                     >
-                      {isExpanded ? (
+                      {isVolumesExpanded ? (
                         <ChevronUp className="w-3.5 h-3.5" />
                       ) : (
                         <ChevronDown className="w-3.5 h-3.5" />
                       )}
                       <span className="tabular-nums">
-                        {isExpanded
+                        {isVolumesExpanded
                           ? 'إخفاء المجلدات المرقمنة'
-                          : `عرض المجلدات المرقمنة (${formatNumber(item.files.length)})`}
+                          : `عرض المجلدات المرقمنة (${formatNumber(
+                              item.files.length
+                            )})`}
                       </span>
                     </button>
+                  )}
 
-                    {isExpanded && (
-                      <div className="mt-2.5 divide-y divide-[#D8C7B2]/55 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2]/80 px-3.5 py-1">
-                        {item.files.map((fileItem, fIdx) => (
-                          <div
-                            key={`${item.resource_id}_file_${fileItem.dig_id || fIdx}`}
-                            className="py-2 flex flex-wrap items-center justify-between gap-2 text-xs"
-                          >
-                            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 min-w-0">
-                              <span className="font-display font-extrabold text-[#D97757] tabular-nums">
-                                {fileItem.label ||
-                                  (fileItem.volume
-                                    ? `المجلد ${fileItem.volume}`
-                                    : `ملف ${fIdx + 1}`)}
-                              </span>
-                              <span className="text-[#1F1F1C]/80 font-mono text-[11px] truncate max-w-[240px] sm:max-w-[380px]">
-                                {fileItem.name || fileItem.filename || 'PDF'}
-                              </span>
-                              {(fileItem.total_pages || fileItem.pages) ? (
-                                <>
-                                  <span aria-hidden="true" className="text-[#D8C7B2]">
-                                    ·
-                                  </span>
-                                  <span className="text-[#1F1F1C]/70 tabular-nums">
-                                    {formatNumber(
-                                      fileItem.total_pages || fileItem.pages
-                                    )}{' '}
-                                    صفحة
-                                  </span>
-                                </>
-                              ) : null}
-                            </div>
-
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setLensSource({
-                                  ...toLensEvidence(item),
-                                  volume:
-                                    fileItem.volume !== undefined &&
-                                    fileItem.volume !== null
-                                      ? String(fileItem.volume)
-                                      : '1',
-                                })
-                              }
-                              className="text-[11px] font-bold text-[#D97757] hover:underline cursor-pointer whitespace-nowrap"
-                            >
-                              فتح هذا المجلد بالعدسة
-                            </button>
-                          </div>
-                        ))}
-                      </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setExpandedFullCardIds((prev) => ({
+                        ...prev,
+                        [item.resource_id]: !prev[item.resource_id],
+                      }))
+                    }
+                    className="inline-flex items-center gap-1.5 text-xs font-bold text-[#9A6B2F] hover:text-[#78511F] transition cursor-pointer"
+                  >
+                    {isFullCardExpanded ? (
+                      <ChevronUp className="w-3.5 h-3.5" />
+                    ) : (
+                      <ChevronDown className="w-3.5 h-3.5" />
                     )}
+                    <span>
+                      {isFullCardExpanded
+                        ? 'إخفاء البطاقة التفصيلية الكاملة'
+                        : 'عرض البطاقة التفصيلية الكاملة (الحقوق، المراجعة، البطاقة الذهبية والصلات)'}
+                    </span>
+                  </button>
+                </div>
+
+                {/* Expandable Digitized Volumes */}
+                {isVolumesExpanded && item.files.length > 0 && (
+                  <div className="divide-y divide-[#D8C7B2]/55 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2]/80 px-3.5 py-1">
+                    {item.files.map((fileItem, fIdx) => (
+                      <div
+                        key={`${item.resource_id}_file_${
+                          fileItem.dig_id || fIdx
+                        }`}
+                        className="py-2 flex flex-wrap items-center justify-between gap-2 text-xs"
+                      >
+                        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 min-w-0">
+                          <span className="font-display font-extrabold text-[#D97757] tabular-nums">
+                            {fileItem.label ||
+                              (fileItem.volume
+                                ? `المجلد ${fileItem.volume}`
+                                : `ملف ${fIdx + 1}`)}
+                          </span>
+                          <span className="text-[#1F1F1C]/80 font-mono text-[11px] truncate max-w-[240px] sm:max-w-[380px]">
+                            {fileItem.name || fileItem.filename || 'PDF'}
+                          </span>
+                          {fileItem.total_pages || fileItem.pages ? (
+                            <>
+                              <span
+                                aria-hidden="true"
+                                className="text-[#D8C7B2]"
+                              >
+                                ·
+                              </span>
+                              <span className="text-[#1F1F1C]/70 tabular-nums">
+                                {formatNumber(
+                                  fileItem.total_pages || fileItem.pages
+                                )}{' '}
+                                صفحة
+                              </span>
+                            </>
+                          ) : null}
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setLensSource({
+                              ...toLensEvidence(item),
+                              volume:
+                                fileItem.volume !== undefined &&
+                                fileItem.volume !== null
+                                  ? String(fileItem.volume)
+                                  : '1',
+                            })
+                          }
+                          className="text-[11px] font-bold text-[#D97757] hover:underline cursor-pointer whitespace-nowrap"
+                        >
+                          فتح هذا المجلد بالعدسة
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {/* Expandable Full Adam Prime Archival Detail Card */}
+                {isFullCardExpanded && (
+                  <div className="rounded-xl bg-[#FDFBF7] border border-[#D8C7B2] p-4 grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
+                    {/* Column 1: Description, Golden Notes & Edition Extras */}
+                    <div className="space-y-2">
+                      <div className="text-[11px] font-display font-extrabold text-[#9A6B2F]">
+                        الوصف والبطاقة الذهبية والطبعة
+                      </div>
+                      {item.description && (
+                        <p className="text-[#1F1F1C]/85 leading-relaxed">
+                          <strong className="text-[#1F1F1C]">الوصف: </strong>
+                          {item.description}
+                        </p>
+                      )}
+                      {item.golden_notes && (
+                        <p className="text-[#8C5E1A] leading-relaxed bg-[#FAF5E8] border border-[#C8A66B]/50 rounded-lg p-2.5">
+                          <strong>✦ البطاقة الذهبية: </strong>
+                          {item.golden_notes}
+                        </p>
+                      )}
+                      {item.notes && (
+                        <p className="text-[#1F1F1C]/75">
+                          <strong>ملاحظات: </strong>
+                          {item.notes}
+                        </p>
+                      )}
+                      {item.other_identifications && (
+                        <p className="text-[#1F1F1C]/75">
+                          <strong>تعريفات أخرى: </strong>
+                          {item.other_identifications}
+                        </p>
+                      )}
+                      {item.distributors && (
+                        <p className="text-[#1F1F1C]/75">
+                          <strong>الموزع: </strong>
+                          {item.distributors}
+                        </p>
+                      )}
+                      {item.national_isbn && (
+                        <p className="text-[#1F1F1C]/75 font-mono">
+                          <strong>National ISBN: </strong>
+                          {item.national_isbn}
+                        </p>
+                      )}
+                      {item.possible_locations && (
+                        <p className="text-[#1F1F1C]/75">
+                          <strong>مواضع توافر النسخة: </strong>
+                          {item.possible_locations}
+                        </p>
+                      )}
+                      {!item.description &&
+                        !item.golden_notes &&
+                        !item.notes && (
+                          <p className="text-[#1F1F1C]/50">
+                            لا توجد ملاحظات وصفية مسجلة.
+                          </p>
+                        )}
+                    </div>
+
+                    {/* Column 2: Review, Contributors & Copyrights */}
+                    <div className="space-y-2">
+                      <div className="text-[11px] font-display font-extrabold text-[#9A6B2F] flex items-center gap-1">
+                        <ShieldCheck className="w-3.5 h-3.5" />
+                        <span>المراجعة والحقوق وفريق التحقيق</span>
+                      </div>
+                      <p className="text-[#1F1F1C]/80">
+                        <strong>حالة المراجعة: </strong>
+                        {item.review_status || 'غير محددة'}
+                        {item.reviewers ? ` · المراجعون: ${item.reviewers}` : ''}
+                      </p>
+                      <p className="text-[#1F1F1C]/80">
+                        <strong>حقوق النشر مطلوبة: </strong>
+                        {formatTriBoolAr(item.copyrights_required)} ·{' '}
+                        <strong>لدينا ترخيص: </strong>
+                        {formatTriBoolAr(item.copyrights)}
+                      </p>
+                      {item.copyright_details && (
+                        <p className="text-[#1F1F1C]/75">
+                          <strong>تفاصيل الحقوق: </strong>
+                          {item.copyright_details}
+                        </p>
+                      )}
+                      {item.prepared_by_list.length > 0 && (
+                        <p className="text-[#1F1F1C]/75">
+                          <strong>إعداد: </strong>
+                          {item.prepared_by_list.join('، ')}
+                        </p>
+                      )}
+                      {item.revised_by_list.length > 0 && (
+                        <p className="text-[#1F1F1C]/75">
+                          <strong>مراجعة: </strong>
+                          {item.revised_by_list.join('، ')}
+                        </p>
+                      )}
+                      {item.certified_by_list.length > 0 && (
+                        <p className="text-[#1F1F1C]/75">
+                          <strong>توثيق/اعتماد: </strong>
+                          {item.certified_by_list.join('، ')}
+                        </p>
+                      )}
+                      {item.tree_quality && (
+                        <p className="text-[#1F1F1C]/75">
+                          <strong>جودة المشجرة: </strong>
+                          {item.tree_quality}
+                        </p>
+                      )}
+                      {item.external_url && (
+                        <a
+                          href={item.external_url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-[#9A6B2F] font-bold hover:underline break-all"
+                        >
+                          <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                          <span>فتح الرابط الخارجي للمصدر</span>
+                        </a>
+                      )}
+                    </div>
+
+                    {/* Column 3: Related Resources, Manuscript & Epigraphy */}
+                    <div className="space-y-2">
+                      <div className="text-[11px] font-display font-extrabold text-[#9A6B2F]">
+                        المصادر ذات الصلة والبيانات التخصصية
+                      </div>
+                      {item.related_resources_resolved.length > 0 ? (
+                        <ul className="space-y-1">
+                          {item.related_resources_resolved.map((rel) => (
+                            <li key={rel.resource_id}>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSearchInput(rel.title);
+                                  setDebouncedQuery(rel.title);
+                                  setPage(1);
+                                }}
+                                className="text-right font-bold text-[#D97757] hover:underline cursor-pointer"
+                              >
+                                ↗ {rel.title}
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                      ) : (
+                        <p className="text-[#1F1F1C]/50">
+                          لا توجد مصادر ذات صلة مرتبطة حالياً.
+                        </p>
+                      )}
+
+                      {item.manuscript_categories &&
+                        item.manuscript_categories.length > 0 && (
+                          <p className="text-[#1F1F1C]/75">
+                            <strong>تصنيفات المخطوطة: </strong>
+                            {item.manuscript_categories.join(' · ')}
+                          </p>
+                        )}
+
+                      {(item.origin || item.origin_category_name) && (
+                        <p className="text-[#1F1F1C]/75">
+                          <strong>الأصل/النشأة: </strong>
+                          {[
+                            item.origin,
+                            item.origin_category_name,
+                            item.origin_subcategory_name,
+                          ]
+                            .filter(Boolean)
+                            .join(' / ')}
+                        </p>
+                      )}
+
+                      {item.epigraphy && (
+                        <div className="rounded-lg bg-[#F5F1E8] border border-[#D8C7B2] p-2.5 text-[11px] text-[#1F1F1C]/80">
+                          <strong className="block text-[#9A6B2F] mb-1">
+                            بيانات النقوش (Epigraphy):
+                          </strong>
+                          {typeof item.epigraphy === 'string'
+                            ? item.epigraphy
+                            : Object.entries(item.epigraphy)
+                                .filter(([, v]) => v !== null && v !== '')
+                                .map(([k, v]) => `${k}: ${String(v)}`)
+                                .join(' · ')}
+                        </div>
+                      )}
+                    </div>
                   </div>
                 )}
               </article>
@@ -1556,581 +1806,43 @@ export const CentralSourcesLibraryTab: React.FC<CentralSourcesLibraryTabProps> =
       )}
 
       {/* =====================================================================
-          6. MODAL: ADD / EDIT RESOURCE + DIRECT S3 MULTI-VOLUME PDF UPLOAD
+          6. COMPREHENSIVE 5-TAB RESOURCE MODAL (FULL ADAM PRIME SCHEMA)
          ===================================================================== */}
-      {resourceModalOpen && canManage && (
-        <div
-          className="fixed inset-0 z-50 bg-[#1F1F1C]/55 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5 overflow-y-auto"
-          onClick={() => {
-            if (!isSavingResource && !isUploadingBatch) {
-              setResourceModalOpen(false);
-            }
+      {canManage && (
+        <CentralLibraryResourceModal
+          isOpen={resourceModalOpen}
+          onClose={() => setResourceModalOpen(false)}
+          actorRole={actorRole}
+          lookups={lookups}
+          editingItem={editingItem}
+          initialTab={modalInitialTab}
+          coverCacheBuster={
+            editingItem ? coverBustByResource[editingItem.resource_id] : undefined
+          }
+          onSaved={(msg) => {
+            notify(msg, 'success');
+            void loadCatalog({ silent: true });
           }}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label="إدارة المصدر ورفع ملفات PDF"
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-3xl max-h-[92dvh] overflow-y-auto rounded-3xl bg-[#FAF7F2] border border-[#D8C7B2] shadow-2xl p-5 sm:p-7 space-y-5 my-auto"
-          >
-            {/* Modal Header */}
-            <div className="flex items-start justify-between gap-3 pb-3.5 border-b border-[#D8C7B2]">
-              <div className="space-y-1">
-                <h2 className="text-lg sm:text-xl font-extrabold font-display text-[#1F1F1C]">
-                  {resourceModalMode === 'upload_only'
-                    ? 'رفع مجلدات PDF إلى Amazon S3'
-                    : resourceModalMode === 'edit'
-                    ? 'تعديل بيانات المصدر والطبعة'
-                    : 'إضافة مصدر جديد ورفع ملفات PDF'}
-                </h2>
-                <p className="text-xs text-[#1F1F1C]/70">
-                  {resourceModalMode === 'upload_only' && activeUploadResource
-                    ? `المصدر: ${activeUploadResource.title}`
-                    : 'تُحفظ البيانات ثنائياً في قاعدة بيانات آدم برايم (PostgreSQL RDS) وفهرس جذوري فوراً.'}
-                </p>
-              </div>
-              <button
-                type="button"
-                disabled={isSavingResource || isUploadingBatch}
-                onClick={() => setResourceModalOpen(false)}
-                className="w-9 h-9 rounded-xl bg-[#F5F1E8] hover:bg-[#E8DED2] border border-[#D8C7B2] flex items-center justify-center text-[#1F1F1C] cursor-pointer disabled:opacity-45 shrink-0"
-                aria-label="إغلاق النافذة"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            {/* 2-Step Segmented Switcher (when creating or editing) */}
-            {resourceModalMode !== 'upload_only' && (
-              <div className="flex items-center gap-2 p-1 rounded-xl bg-[#E8DED2]/70 border border-[#D8C7B2]">
-                <button
-                  type="button"
-                  onClick={() => setResourceModalStep(1)}
-                  className={`flex-1 py-2 px-3 rounded-lg text-xs font-display font-extrabold transition cursor-pointer ${
-                    resourceModalStep === 1
-                      ? 'bg-[#FAF7F2] text-[#D97757] shadow-2xs'
-                      : 'text-[#1F1F1C]/75 hover:text-[#1F1F1C]'
-                  }`}
-                >
-                  1. البيانات الببليوغرافية والطبعة
-                </button>
-                <button
-                  type="button"
-                  disabled={!activeUploadResource?.resource_id}
-                  onClick={() => {
-                    if (activeUploadResource?.resource_id) {
-                      setResourceModalStep(2);
-                    }
-                  }}
-                  className={`flex-1 py-2 px-3 rounded-lg text-xs font-display font-extrabold transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
-                    resourceModalStep === 2
-                      ? 'bg-[#FAF7F2] text-[#D97757] shadow-2xs'
-                      : 'text-[#1F1F1C]/75 hover:text-[#1F1F1C]'
-                  }`}
-                >
-                  2. رفع مجلدات PDF إلى Amazon S3
-                </button>
-              </div>
-            )}
-
-            {resourceFormError && (
-              <div className="p-3 rounded-xl bg-[#FDF3EF] border border-[#D97757] text-[#9E3F21] text-xs font-bold flex items-center gap-2">
-                <AlertCircle className="w-4 h-4 shrink-0" />
-                <span>{resourceFormError}</span>
-              </div>
-            )}
-
-            {/* STEP 1: Bibliographic & Edition Form */}
-            {resourceModalStep === 1 && resourceModalMode !== 'upload_only' ? (
-              <div className="space-y-4">
-                <div className="grid grid-cols-1 sm:grid-cols-12 gap-3.5">
-                  <div className="sm:col-span-8">
-                    <label
-                      htmlFor="res-title"
-                      className="block text-xs font-display font-bold text-[#1F1F1C] mb-1.5"
-                    >
-                      عنوان الكتاب / المصدر <span className="text-[#D97757]">*</span>
-                    </label>
-                    <input
-                      id="res-title"
-                      type="text"
-                      required
-                      value={resourceForm.title}
-                      onChange={(e) =>
-                        setResourceForm((f) => ({ ...f, title: e.target.value }))
-                      }
-                      placeholder="مثال: جمهرة أنساب العرب"
-                      className="w-full h-11 px-3.5 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] text-base sm:text-sm text-[#1F1F1C] focus:bg-[#FDFBF7] focus:outline-none focus:border-[#D97757]"
-                    />
-                  </div>
-
-                  <div className="sm:col-span-4">
-                    <label
-                      htmlFor="res-type"
-                      className="block text-xs font-display font-bold text-[#1F1F1C] mb-1.5"
-                    >
-                      نوع المصدر
-                    </label>
-                    <select
-                      id="res-type"
-                      value={resourceForm.type}
-                      onChange={(e) =>
-                        setResourceForm((f) => ({ ...f, type: e.target.value }))
-                      }
-                      className="w-full h-11 px-3 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] text-base sm:text-sm font-semibold text-[#1F1F1C] focus:outline-none focus:border-[#D97757]"
-                    >
-                      {SOURCE_CATEGORIES.filter((c) => c.value !== 'ALL').map((c) => (
-                        <option key={c.value} value={c.value}>
-                          {c.label}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div className="sm:col-span-6">
-                    <label
-                      htmlFor="res-author"
-                      className="block text-xs font-display font-bold text-[#1F1F1C] mb-1.5"
-                    >
-                      المؤلف / المحقق
-                    </label>
-                    <input
-                      id="res-author"
-                      type="text"
-                      value={resourceForm.author}
-                      onChange={(e) =>
-                        setResourceForm((f) => ({ ...f, author: e.target.value }))
-                      }
-                      placeholder="مثال: أبو محمد علي بن حزم الأندلسي"
-                      className="w-full h-11 px-3.5 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] text-base sm:text-sm text-[#1F1F1C] focus:bg-[#FDFBF7] focus:outline-none focus:border-[#D97757]"
-                    />
-                  </div>
-
-                  <div className="sm:col-span-6">
-                    <label
-                      htmlFor="res-publishers"
-                      className="block text-xs font-display font-bold text-[#1F1F1C] mb-1.5"
-                    >
-                      دار النشر / الناشرون
-                    </label>
-                    <input
-                      id="res-publishers"
-                      type="text"
-                      value={resourceForm.publishers}
-                      onChange={(e) =>
-                        setResourceForm((f) => ({ ...f, publishers: e.target.value }))
-                      }
-                      placeholder="مثال: دار المعارف — القاهرة"
-                      className="w-full h-11 px-3.5 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] text-base sm:text-sm text-[#1F1F1C] focus:bg-[#FDFBF7] focus:outline-none focus:border-[#D97757]"
-                    />
-                  </div>
-
-                  <div className="sm:col-span-4">
-                    <label
-                      htmlFor="res-edition"
-                      className="block text-xs font-display font-bold text-[#1F1F1C] mb-1.5"
-                    >
-                      وصف الطبعة
-                    </label>
-                    <input
-                      id="res-edition"
-                      type="text"
-                      value={resourceForm.edition}
-                      onChange={(e) =>
-                        setResourceForm((f) => ({ ...f, edition: e.target.value }))
-                      }
-                      placeholder="مثال: الطبعة المحققة"
-                      className="w-full h-11 px-3.5 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] text-base sm:text-sm text-[#1F1F1C] focus:bg-[#FDFBF7] focus:outline-none focus:border-[#D97757]"
-                    />
-                  </div>
-
-                  <div className="sm:col-span-4">
-                    <label
-                      htmlFor="res-edition-num"
-                      className="block text-xs font-display font-bold text-[#1F1F1C] mb-1.5"
-                    >
-                      رقم الطبعة
-                    </label>
-                    <input
-                      id="res-edition-num"
-                      type="text"
-                      value={resourceForm.edition_number}
-                      onChange={(e) =>
-                        setResourceForm((f) => ({
-                          ...f,
-                          edition_number: e.target.value,
-                        }))
-                      }
-                      placeholder="مثال: 5 أو الأولى"
-                      className="w-full h-11 px-3.5 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] text-base sm:text-sm text-[#1F1F1C] focus:bg-[#FDFBF7] focus:outline-none focus:border-[#D97757]"
-                    />
-                  </div>
-
-                  <div className="sm:col-span-4">
-                    <label
-                      htmlFor="res-pub-year"
-                      className="block text-xs font-display font-bold text-[#1F1F1C] mb-1.5"
-                    >
-                      سنة النشر
-                    </label>
-                    <input
-                      id="res-pub-year"
-                      type="text"
-                      value={resourceForm.pub_year}
-                      onChange={(e) =>
-                        setResourceForm((f) => ({ ...f, pub_year: e.target.value }))
-                      }
-                      placeholder="مثال: 1982 أو 1403 هـ"
-                      className="w-full h-11 px-3.5 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] text-base sm:text-sm text-[#1F1F1C] focus:bg-[#FDFBF7] focus:outline-none focus:border-[#D97757]"
-                    />
-                  </div>
-
-                  <div className="sm:col-span-6">
-                    <label
-                      htmlFor="res-place"
-                      className="block text-xs font-display font-bold text-[#1F1F1C] mb-1.5"
-                    >
-                      مكان النشر
-                    </label>
-                    <input
-                      id="res-place"
-                      type="text"
-                      value={resourceForm.place_of_publication}
-                      onChange={(e) =>
-                        setResourceForm((f) => ({
-                          ...f,
-                          place_of_publication: e.target.value,
-                        }))
-                      }
-                      placeholder="مثال: الرياض / بيروت / القاهرة"
-                      className="w-full h-11 px-3.5 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] text-base sm:text-sm text-[#1F1F1C] focus:bg-[#FDFBF7] focus:outline-none focus:border-[#D97757]"
-                    />
-                  </div>
-
-                  <div className="sm:col-span-6">
-                    <label
-                      htmlFor="res-country"
-                      className="block text-xs font-display font-bold text-[#1F1F1C] mb-1.5"
-                    >
-                      الدولة
-                    </label>
-                    <input
-                      id="res-country"
-                      type="text"
-                      value={resourceForm.country}
-                      onChange={(e) =>
-                        setResourceForm((f) => ({ ...f, country: e.target.value }))
-                      }
-                      placeholder="مثال: المملكة العربية السعودية"
-                      className="w-full h-11 px-3.5 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] text-base sm:text-sm text-[#1F1F1C] focus:bg-[#FDFBF7] focus:outline-none focus:border-[#D97757]"
-                    />
-                  </div>
-
-                  <div className="sm:col-span-12">
-                    <label
-                      htmlFor="res-notes"
-                      className="block text-xs font-display font-bold text-[#1F1F1C] mb-1.5"
-                    >
-                      ملاحظات فهرسة وتحقيق
-                    </label>
-                    <textarea
-                      id="res-notes"
-                      rows={3}
-                      value={resourceForm.notes}
-                      onChange={(e) =>
-                        setResourceForm((f) => ({ ...f, notes: e.target.value }))
-                      }
-                      placeholder="ملاحظات اختيارية حول المحقق أو جودة المسح الضوئي أو الطبعة..."
-                      className="w-full p-3.5 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] text-base sm:text-sm text-[#1F1F1C] focus:bg-[#FDFBF7] focus:outline-none focus:border-[#D97757]"
-                    />
-                  </div>
-                </div>
-
-                {/* Step 1 Footer Buttons */}
-                <div className="flex flex-wrap items-center justify-end gap-2.5 pt-3 border-t border-[#D8C7B2]">
-                  <button
-                    type="button"
-                    disabled={isSavingResource}
-                    onClick={() => setResourceModalOpen(false)}
-                    className="min-h-[44px] px-4 py-2 rounded-xl bg-[#E8DED2] hover:bg-[#D8C7B2]/80 text-[#1F1F1C] text-xs font-display font-bold cursor-pointer"
-                  >
-                    إلغاء
-                  </button>
-
-                  <button
-                    type="button"
-                    disabled={isSavingResource}
-                    onClick={() => void handleSaveResourceStep(false)}
-                    className="min-h-[44px] px-4 py-2 rounded-xl bg-[#F5F1E8] hover:bg-[#E8DED2] border border-[#D97757] text-[#D97757] text-xs font-display font-extrabold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-55"
-                  >
-                    {isSavingResource ? (
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                    ) : (
-                      <CheckCircle2 className="w-4 h-4" />
-                    )}
-                    <span>حفظ وإغلاق</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    disabled={isSavingResource}
-                    onClick={() => void handleSaveResourceStep(true)}
-                    className="min-h-[44px] px-5 py-2 rounded-xl bg-[#D97757] hover:bg-[#C46546] text-[#FAF7F2] text-xs sm:text-sm font-display font-extrabold inline-flex items-center gap-2 cursor-pointer disabled:opacity-55"
-                  >
-                    {isSavingResource ? (
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                    ) : (
-                      <Upload className="w-4 h-4" />
-                    )}
-                    <span>حفظ والانتقال لرفع ملفات PDF</span>
-                  </button>
-                </div>
-              </div>
-            ) : (
-              /* STEP 2: Direct Multi-Volume S3 PDF Upload Studio */
-              <div className="space-y-4">
-                {activeUploadResource && (
-                  <div className="rounded-2xl bg-[#F5F1E8] border border-[#D8C7B2] p-3.5 flex flex-wrap items-center justify-between gap-2 text-xs">
-                    <div>
-                      <span className="font-bold text-[#1F1F1C]">
-                        {activeUploadResource.title}
-                      </span>
-                      <span className="mx-2 text-[#D8C7B2]">·</span>
-                      <span className="font-mono text-[#1F1F1C]/65" dir="ltr">
-                        #{activeUploadResource.short_id || activeUploadResource.resource_id.slice(0, 8)}
-                      </span>
-                    </div>
-                    <span className="font-bold text-[#D97757] tabular-nums">
-                      المجلدات المسجلة حالياً: {formatNumber(activeUploadResource.existingVolumes.length)}
-                    </span>
-                  </div>
-                )}
-
-                {/* Drag & Drop Zone */}
-                <div
-                  onDragOver={(e) => {
-                    e.preventDefault();
-                    setIsDraggingFiles(true);
-                  }}
-                  onDragLeave={() => setIsDraggingFiles(false)}
-                  onDrop={(e) => {
-                    e.preventDefault();
-                    setIsDraggingFiles(false);
-                    if (e.dataTransfer.files?.length) {
-                      appendPdfFilesToQueue(e.dataTransfer.files);
-                    }
-                  }}
-                  className={`rounded-2xl border-2 border-dashed p-6 sm:p-8 text-center transition ${
-                    isDraggingFiles
-                      ? 'border-[#D97757] bg-[#FDF3EF]'
-                      : 'border-[#D8C7B2] bg-[#F5F1E8]/70 hover:border-[#D97757]/70'
-                  }`}
-                >
-                  <Upload className="w-8 h-8 text-[#D97757] mx-auto mb-2.5" />
-                  <p className="text-sm font-display font-extrabold text-[#1F1F1C]">
-                    اسحب وأفلت مجلداً أو عدة مجلدات PDF هنا
-                  </p>
-                  <p className="text-xs text-[#1F1F1C]/65 mt-1">
-                    يُرفع كل ملف مباشرةً إلى Amazon S3 الموحد مع حساب آلي لعدد الصفحات وتسجيله في آدم برايم
-                  </p>
-                  <input
-                    ref={fileInputRef}
-                    type="file"
-                    accept="application/pdf,.pdf"
-                    multiple
-                    className="hidden"
-                    onChange={(e) => {
-                      if (e.target.files?.length) {
-                        appendPdfFilesToQueue(e.target.files);
-                        e.target.value = '';
-                      }
-                    }}
-                  />
-                  <button
-                    type="button"
-                    disabled={isUploadingBatch}
-                    onClick={() => fileInputRef.current?.click()}
-                    className="mt-4 min-h-[42px] px-5 py-2 rounded-xl bg-[#FAF7F2] hover:bg-[#E8DED2] border border-[#D97757] text-[#D97757] text-xs font-display font-extrabold cursor-pointer disabled:opacity-50"
-                  >
-                    اختيار ملفات PDF من الجهاز
-                  </button>
-                </div>
-
-                {/* Upload Queue List with Live Progress Bars */}
-                {uploadQueue.length > 0 && (
-                  <div className="space-y-2.5">
-                    <div className="text-xs font-display font-bold text-[#1F1F1C]">
-                      قائمة الرفع ({formatNumber(uploadQueue.length)} ملف)
-                    </div>
-                    {uploadQueue.map((item) => (
-                      <div
-                        key={item.localId}
-                        className="rounded-2xl bg-[#F5F1E8] border border-[#D8C7B2] p-3.5 space-y-2.5"
-                      >
-                        <div className="flex flex-wrap items-start justify-between gap-2">
-                          <div className="min-w-0 flex-1">
-                            <div className="text-xs font-bold text-[#1F1F1C] truncate">
-                              {item.file.name}
-                            </div>
-                            <div className="text-[11px] text-[#1F1F1C]/65 tabular-nums">
-                              الحجم: {formatBytes(item.file.size)}
-                              {item.status === 'done' && item.calculatedPages
-                                ? ` · تم التسجيل (${formatNumber(item.calculatedPages)} صفحة)`
-                                : ''}
-                            </div>
-                          </div>
-
-                          {item.status !== 'uploading' &&
-                            item.status !== 'presigning' &&
-                            item.status !== 'finalizing' && (
-                              <button
-                                type="button"
-                                onClick={() => removeQueuedItem(item.localId)}
-                                className="p-1.5 rounded-lg hover:bg-[#E8DED2] text-[#1F1F1C]/60 hover:text-[#D97757] cursor-pointer"
-                                aria-label="إزالة الملف"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            )}
-                        </div>
-
-                        {/* Editable Volume Number & Description */}
-                        <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
-                          <div className="sm:col-span-3">
-                            <label className="block text-[11px] font-bold text-[#1F1F1C]/70 mb-1">
-                              رقم المجلد / الجزء
-                            </label>
-                            <input
-                              type="number"
-                              min={1}
-                              max={999}
-                              disabled={item.status !== 'pending' && item.status !== 'error'}
-                              value={item.volume}
-                              onChange={(e) =>
-                                updateQueuedItem(item.localId, {
-                                  volume: Math.max(1, parseInt(e.target.value, 10) || 1),
-                                })
-                              }
-                              className="w-full h-9 px-3 rounded-lg bg-[#FAF7F2] border border-[#D8C7B2] text-base sm:text-xs font-mono font-bold text-[#1F1F1C] tabular-nums"
-                            />
-                          </div>
-                          <div className="sm:col-span-9">
-                            <label className="block text-[11px] font-bold text-[#1F1F1C]/70 mb-1">
-                              وصف اختياري للمجلد (مثلاً: الجزء الأول — طبعة دار المعارف)
-                            </label>
-                            <input
-                              type="text"
-                              disabled={item.status !== 'pending' && item.status !== 'error'}
-                              value={item.description}
-                              onChange={(e) =>
-                                updateQueuedItem(item.localId, {
-                                  description: e.target.value,
-                                })
-                              }
-                              placeholder="اختياري..."
-                              className="w-full h-9 px-3 rounded-lg bg-[#FAF7F2] border border-[#D8C7B2] text-base sm:text-xs text-[#1F1F1C]"
-                            />
-                          </div>
-                        </div>
-
-                        {/* Live Upload Progress Bar */}
-                        {item.status !== 'pending' && (
-                          <div className="space-y-1">
-                            <div className="flex items-center justify-between text-[11px] font-bold tabular-nums">
-                              <span
-                                className={
-                                  item.status === 'error'
-                                    ? 'text-[#9E3F21]'
-                                    : item.status === 'done'
-                                    ? 'text-[#166534]'
-                                    : 'text-[#D97757]'
-                                }
-                              >
-                                {item.status === 'presigning' &&
-                                  'جاري تجهيز رابط الرفع الآمن إلى S3...'}
-                                {item.status === 'uploading' &&
-                                  `جاري الرفع إلى Amazon S3 (${formatBytes(
-                                    item.uploadedBytes
-                                  )} / ${formatBytes(item.totalBytes)})`}
-                                {item.status === 'finalizing' &&
-                                  'جاري حساب عدد الصفحات آلياً والتسجيل في آدم برايم...'}
-                                {item.status === 'done' &&
-                                  `✓ اكتمل الرفع والتوثيق${
-                                    item.calculatedPages
-                                      ? ` (${formatNumber(item.calculatedPages)} صفحة)`
-                                      : ''
-                                  }`}
-                                {item.status === 'error' &&
-                                  (item.errorMessage || 'حدث خطأ أثناء الرفع')}
-                              </span>
-                              <span className="font-mono text-[#1F1F1C]">
-                                {item.progressPercent}%
-                              </span>
-                            </div>
-                            <div className="w-full h-2 rounded-full bg-[#E8DED2] overflow-hidden">
-                              <div
-                                className={`h-full rounded-full transition-all duration-150 ${
-                                  item.status === 'error'
-                                    ? 'bg-[#DC2626]'
-                                    : item.status === 'done'
-                                    ? 'bg-[#16A34A]'
-                                    : 'bg-[#D97757]'
-                                }`}
-                                style={{ width: `${item.progressPercent}%` }}
-                              />
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                )}
-
-                {/* Step 2 Footer */}
-                <div className="flex flex-wrap items-center justify-end gap-2.5 pt-3 border-t border-[#D8C7B2]">
-                  <button
-                    type="button"
-                    disabled={isUploadingBatch}
-                    onClick={() => setResourceModalOpen(false)}
-                    className="min-h-[44px] px-4 py-2 rounded-xl bg-[#E8DED2] hover:bg-[#D8C7B2]/80 text-[#1F1F1C] text-xs font-display font-bold cursor-pointer disabled:opacity-50"
-                  >
-                    إغلاق
-                  </button>
-
-                  <button
-                    type="button"
-                    disabled={isUploadingBatch || pendingUploadCount === 0}
-                    onClick={() => void handleStartBatchUpload()}
-                    className="min-h-[44px] px-5 py-2 rounded-xl bg-[#D97757] hover:bg-[#C46546] text-[#FAF7F2] text-xs sm:text-sm font-display font-extrabold inline-flex items-center gap-2 cursor-pointer disabled:opacity-50"
-                  >
-                    {isUploadingBatch ? (
-                      <>
-                        <Loader2 className="w-4 h-4 animate-spin" />
-                        <span>جاري الرفع والتسجيل...</span>
-                      </>
-                    ) : (
-                      <>
-                        <Upload className="w-4 h-4" />
-                        <span>
-                          بدء رفع {formatNumber(pendingUploadCount)} ملف إلى S3
-                        </span>
-                      </>
-                    )}
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
-        </div>
+          onCoverUpdated={(rid) => {
+            const nowTick = Date.now();
+            setCoverBustByResource((prev) => ({ ...prev, [rid]: nowTick }));
+            setItems((prev) =>
+              prev.map((row) =>
+                row.resource_id === rid
+                  ? { ...row, has_custom_cover: true, has_any_cover: true }
+                  : row
+              )
+            );
+          }}
+        />
       )}
 
       {/* =====================================================================
-          7. MODAL: DUPLICATE EDITION RELINK (NO EDITION DELETION)
+          7. DUPLICATE EDITION RELINK MODAL
          ===================================================================== */}
       {relinkSourceItem && canManage && (
         <div
-          className="fixed inset-0 z-50 bg-[#1F1F1C]/55 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5 overflow-y-auto"
+          className="fixed inset-0 z-50 bg-[#1F1F1C]/50 backdrop-blur-[2px] flex items-center justify-center p-3 sm:p-5 overflow-y-auto"
           onClick={() => {
             if (!isSubmittingRelink) setRelinkSourceItem(null);
           }}
@@ -2142,191 +1854,138 @@ export const CentralSourcesLibraryTab: React.FC<CentralSourcesLibraryTabProps> =
             onClick={(e) => e.stopPropagation()}
             className="w-full max-w-2xl max-h-[90dvh] overflow-y-auto rounded-3xl bg-[#FAF7F2] border border-[#D8C7B2] shadow-2xl p-5 sm:p-6 space-y-4 my-auto"
           >
-            <div className="flex items-start justify-between gap-3 pb-3 border-b border-[#D8C7B2]">
-              <div className="space-y-1">
-                <h2 className="text-lg font-extrabold font-display text-[#1F1F1C]">
-                  🔗 معالجة ازدواجية ربط المصدر
-                </h2>
-                <p className="text-xs text-[#1F1F1C]/70 leading-relaxed">
-                  تحويل مشاريع وإحالات السجل الفارغ من الـ PDF إلى الطبعة المرقمنة الصحيحة دون حذف أي طبعة حقيقية.
+            <div className="flex items-start justify-between gap-3 border-b border-[#D8C7B2] pb-3">
+              <div className="space-y-0.5">
+                <h3 className="text-base sm:text-lg font-display font-extrabold text-[#1F1F1C]">
+                  🔗 معالجة ازدواجية ربط الطبعات (دون حذف أي طبعة)
+                </h3>
+                <p className="text-xs text-[#1F1F1C]/70">
+                  المصدر غير المرقمن: <strong>{relinkSourceItem.title}</strong>
                 </p>
               </div>
               <button
                 type="button"
                 disabled={isSubmittingRelink}
                 onClick={() => setRelinkSourceItem(null)}
-                className="w-9 h-9 rounded-xl bg-[#F5F1E8] hover:bg-[#E8DED2] border border-[#D8C7B2] flex items-center justify-center text-[#1F1F1C] cursor-pointer"
+                className="w-8 h-8 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] flex items-center justify-center text-[#1F1F1C] cursor-pointer"
                 aria-label="إغلاق"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            {/* Source (Empty) Record Summary */}
-            <div className="rounded-2xl bg-[#F5F1E8] border border-[#D8C7B2] p-4 space-y-1.5 text-xs">
-              <div className="font-bold text-[#9A3412]">
-                السجل المكرر الفارغ (بدون ملف PDF):
-              </div>
-              <div className="text-sm font-extrabold font-display text-[#1F1F1C]">
-                {relinkSourceItem.title}
-              </div>
-              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[#1F1F1C]/70 tabular-nums">
-                <span className="font-mono" dir="ltr">
-                  #{relinkSourceItem.short_id || relinkSourceItem.resource_id.slice(0, 8)}
-                </span>
-                {relinkSourceItem.alpha_records_count > 0 && (
-                  <>
-                    <span>·</span>
-                    <span>ألفا: {formatNumber(relinkSourceItem.alpha_records_count)} سجل</span>
-                  </>
-                )}
-                {relinkSourceItem.adam_projects.length > 0 && (
-                  <>
-                    <span>·</span>
-                    <span>مشاريع: {relinkSourceItem.adam_projects.join('، ')}</span>
-                  </>
-                )}
-              </div>
-            </div>
-
-            {/* Search Digitized Target Editions */}
-            <div className="space-y-2">
-              <label
-                htmlFor="relink-target-search"
-                className="block text-xs font-display font-bold text-[#1F1F1C]"
-              >
-                اختر الطبعة المرقمنة المستهدفة (تضم ملف PDF جاهز):
-              </label>
-              <div className="flex gap-2">
-                <input
-                  id="relink-target-search"
-                  type="text"
-                  value={relinkSearchQuery}
-                  onChange={(e) => setRelinkSearchQuery(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      void loadRelinkCandidates(
-                        relinkSearchQuery,
-                        relinkSourceItem.resource_id
-                      );
-                    }
-                  }}
-                  placeholder="ابحث عن الطبعة المرقمنة..."
-                  className="flex-1 h-10 px-3.5 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] text-base sm:text-xs text-[#1F1F1C]"
-                />
-                <button
-                  type="button"
-                  onClick={() =>
-                    void loadRelinkCandidates(
-                      relinkSearchQuery,
-                      relinkSourceItem.resource_id
-                    )
-                  }
-                  className="px-4 h-10 rounded-xl bg-[#E8DED2] hover:bg-[#D8C7B2] text-xs font-bold text-[#1F1F1C] cursor-pointer"
-                >
-                  بحث
-                </button>
-              </div>
-            </div>
-
             {relinkError && (
-              <div className="p-3 rounded-xl bg-[#FDF3EF] border border-[#D97757] text-[#9E3F21] text-xs font-bold">
+              <div className="rounded-xl bg-[#FDF1EE] border border-[#D97757]/50 px-3.5 py-2 text-xs font-bold text-[#A84327]">
                 {relinkError}
               </div>
             )}
 
-            {/* Candidate List */}
-            <div className="space-y-2 max-h-[280px] overflow-y-auto pr-0.5">
+            <div className="space-y-2">
+              <label className="text-xs font-display font-bold text-[#1F1F1C] block">
+                ابحث واختر النسخة المرقمنة (PDF) المستهدفة لتحويل الارتباطات إليها:
+              </label>
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-[#1F1F1C]/45 absolute right-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={relinkSearchQuery}
+                  onChange={(e) => setRelinkSearchQuery(e.target.value)}
+                  placeholder="ابحث باسم الكتاب..."
+                  className="w-full rounded-xl bg-[#FDFBF7] border border-[#D8C7B2] pr-9 pl-3 py-2 text-xs text-[#1F1F1C] focus:outline-none focus:border-[#9A6B2F]"
+                />
+              </div>
+            </div>
+
+            <div className="max-h-64 overflow-y-auto divide-y divide-[#D8C7B2]/60 rounded-xl border border-[#D8C7B2] bg-[#FDFBF7]">
               {isLoadingRelinkCandidates ? (
-                <div className="py-8 text-center text-xs text-[#1F1F1C]/65 flex items-center justify-center gap-2">
-                  <Loader2 className="w-4 h-4 animate-spin text-[#D97757]" />
-                  <span>جاري البحث عن الطبعات المرقمنة المطابقة...</span>
+                <div className="p-6 text-center text-xs text-[#1F1F1C]/60 flex items-center justify-center gap-2">
+                  <Loader2 className="w-4 h-4 animate-spin text-[#9A6B2F]" />
+                  <span>جارٍ البحث عن النسخ المرقمنة المطابقة...</span>
                 </div>
               ) : relinkCandidates.length === 0 ? (
-                <div className="py-6 text-center text-xs text-[#1F1F1C]/65 rounded-2xl bg-[#F5F1E8] border border-[#D8C7B2]">
-                  لم يتم العثور على طبعات مرقمنة بهذا العنوان. يمكنك تعديل عبارة البحث أعلاه.
+                <div className="p-6 text-center text-xs text-[#1F1F1C]/60">
+                  لم يُعثر على طبعات مرقمنة مطابقة لهذا البحث.
                 </div>
               ) : (
                 relinkCandidates.map((cand) => {
-                  const isSelected = selectedTargetResourceId === cand.resource_id;
+                  const selected =
+                    selectedTargetResourceId === cand.resource_id;
                   return (
                     <div
                       key={cand.resource_id}
-                      onClick={() => setSelectedTargetResourceId(cand.resource_id)}
-                      className={`rounded-2xl p-3.5 border transition cursor-pointer flex items-start justify-between gap-3 ${
-                        isSelected
-                          ? 'bg-[#FDF3EF] border-[#D97757]'
-                          : 'bg-[#F5F1E8] border-[#D8C7B2] hover:border-[#D97757]/60'
+                      onClick={() =>
+                        setSelectedTargetResourceId(cand.resource_id)
+                      }
+                      className={`p-3 flex items-center justify-between gap-3 cursor-pointer transition-colors ${
+                        selected
+                          ? 'bg-[#FAF5E8]'
+                          : 'hover:bg-[#F5F1E8]/70'
                       }`}
                     >
-                      <div className="space-y-1 min-w-0">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="text-xs sm:text-sm font-extrabold font-display text-[#1F1F1C]">
-                            {cand.title}
-                          </span>
-                          <span className="text-[11px] font-mono text-[#1F1F1C]/55" dir="ltr">
-                            #{cand.short_id || cand.resource_id.slice(0, 8)}
-                          </span>
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <div className="text-xs font-display font-extrabold text-[#1F1F1C]">
+                          {cand.title}
                         </div>
-                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-[#1F1F1C]/75 tabular-nums">
-                          {cand.author && <span>{cand.author}</span>}
-                          {cand.publishers && <span>· {cand.publishers}</span>}
-                          {cand.edition && <span>· {cand.edition}</span>}
-                          {cand.pub_year && <span>· {cand.pub_year}</span>}
-                          <span className="font-bold text-[#166534]">
-                            · {formatNumber(cand.volumes_count)} مجلد (
-                            {formatNumber(cand.total_pages_sum)} صفحة)
-                          </span>
+                        <div className="text-[11px] text-[#1F1F1C]/65 font-mono tabular-nums">
+                          {cand.author ? `${cand.author} · ` : ''}
+                          {cand.volumes_count} مجلد ({cand.total_pages_sum} ص) · #
+                          {cand.short_id || cand.resource_id.slice(0, 8)}
                         </div>
                       </div>
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setLensSource(toLensEvidence(cand));
-                        }}
-                        className="shrink-0 px-2.5 py-1.5 rounded-lg bg-[#FAF7F2] border border-[#D8C7B2] text-[11px] font-bold text-[#D97757] hover:bg-[#E8DED2] cursor-pointer"
-                      >
-                        معاينة
-                      </button>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setLensSource(toLensEvidence(cand));
+                          }}
+                          className="text-[11px] font-bold text-[#9A6B2F] hover:underline cursor-pointer"
+                        >
+                          معاينة
+                        </button>
+                        <span
+                          className={`text-xs font-extrabold ${
+                            selected ? 'text-[#2E5239]' : 'text-[#1F1F1C]/40'
+                          }`}
+                        >
+                          {selected ? '✓ محدد' : 'اختيار'}
+                        </span>
+                      </div>
                     </div>
                   );
                 })
               )}
             </div>
 
-            <label className="flex items-center gap-2.5 text-xs font-bold text-[#1F1F1C] cursor-pointer select-none pt-1">
+            <label className="flex items-center gap-2 text-xs font-bold text-[#1F1F1C] cursor-pointer">
               <input
                 type="checkbox"
                 checked={relinkMoveProjects}
                 onChange={(e) => setRelinkMoveProjects(e.target.checked)}
-                className="w-4 h-4 accent-[#D97757] rounded"
+                className="accent-[#D97757]"
               />
               <span>
-                نقل مشاريع آدم برايم المرتبطة أيضاً إلى الطبعة المرقمنة المختارة (move_projects)
+                نقل ارتباطات مشاريع آدم برايم أيضاً إلى الطبعة المرقمنة المختارة
               </span>
             </label>
 
-            <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-[#D8C7B2]">
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#D8C7B2]">
               <button
                 type="button"
                 disabled={isSubmittingRelink}
                 onClick={() => setRelinkSourceItem(null)}
-                className="min-h-[42px] px-4 py-2 rounded-xl bg-[#E8DED2] text-xs font-bold text-[#1F1F1C] cursor-pointer"
+                className="px-4 py-2 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] text-xs font-bold text-[#1F1F1C] cursor-pointer"
               >
                 إلغاء
               </button>
               <button
                 type="button"
-                disabled={isSubmittingRelink || !selectedTargetResourceId}
-                onClick={() => void handleConfirmRelinkDuplicate()}
-                className="min-h-[42px] px-5 py-2 rounded-xl bg-[#D97757] hover:bg-[#C46546] text-[#FAF7F2] text-xs font-display font-extrabold inline-flex items-center gap-2 cursor-pointer disabled:opacity-50"
+                disabled={!selectedTargetResourceId || isSubmittingRelink}
+                onClick={() => void handleConfirmRelink()}
+                className="px-5 py-2 rounded-xl bg-[#D97757] hover:bg-[#C46546] disabled:opacity-50 text-[#FAF7F2] text-xs font-display font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
               >
-                {isSubmittingRelink ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                ) : (
-                  <Link2 className="w-4 h-4" />
+                {isSubmittingRelink && (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
                 )}
                 <span>تأكيد التحويل ومعالجة الازدواجية</span>
               </button>
