@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { forceScrollToTop } from '../utils/scrollToTop';
 import {
   Activity,
   AlertCircle,
@@ -444,12 +445,9 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({
     }
   }, [result.familyName]);
 
+  // Mandatory Global Scroll-to-Top on any dashboard tab, state mode, utility page, or post-upgrade flow change
   useEffect(() => {
-    if (typeof window !== 'undefined') {
-      window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
-      document.documentElement.scrollTop = 0;
-      document.body.scrollTop = 0;
-    }
+    forceScrollToTop({ blurActive: true });
   }, [activeTab, stateMode]);
 
   const activeResult = verifiedResultOverride || result;
@@ -1147,24 +1145,25 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({
     };
   }, []);
 
-  // Keep active tab centered smoothly on mobile horizontal navigation rail
+  // Keep active tab centered horizontally inside mobile rail ONLY (never hijack vertical window scroll)
   useEffect(() => {
     const el = mobileTabRefs.current[activeTab];
-    if (el && typeof window !== 'undefined' && window.innerWidth < 768) {
-      el.scrollIntoView({
-        behavior: 'smooth',
-        inline: 'center',
-        block: 'nearest',
-      });
+    const parent = el?.parentElement;
+    if (el && parent && typeof window !== 'undefined' && window.innerWidth < 768) {
+      const targetLeft =
+        el.offsetLeft - parent.clientWidth / 2 + el.clientWidth / 2;
+      try {
+        parent.scrollTo({ left: targetLeft, behavior: 'smooth' });
+      } catch {
+        parent.scrollLeft = targetLeft;
+      }
     }
   }, [activeTab]);
 
-  // Mandatory Global Scroll-to-Top on any tab or utility page change
+  // Mandatory Global Scroll-to-Top on any tab, utility page, or post-upgrade flow change
   useEffect(() => {
-    window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
-    document.documentElement.scrollTop = 0;
-    document.body.scrollTop = 0;
-  }, [activeTab, activeUtilityDrawer]);
+    forceScrollToTop({ blurActive: true });
+  }, [activeTab, activeUtilityDrawer, activePostUpgradeFlow]);
 
   const [activityLog, setActivityLog] = useState<ActivityLogEntry[]>([
     {
@@ -3111,7 +3110,7 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({
   );
 
   return (
-    <div dir="rtl" className="min-h-screen bg-[#F5F1E8] text-[#1F1F1C] overflow-x-clip">
+    <div dir="rtl" className="min-h-screen w-full max-w-full bg-[#F5F1E8] text-[#1F1F1C] overflow-x-clip">
       {/* A. PRECISION GRID-ALIGNED RTL LUXURY HEADER SHELL (Exact max-w-7xl parity with page content) */}
       <header className="relative md:sticky md:top-0 z-40 bg-[#F5F1E8] border-b border-[#D8C7B2] shadow-[0_8px_28px_-18px_rgba(31,31,28,0.14)]">
         {/* Subtle Architectural Islamic Arabesque & Lineage Vine SVG Watermark */}

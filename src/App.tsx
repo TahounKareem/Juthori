@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { forceScrollToTop } from './utils/scrollToTop';
 import {
   onAuthStateChanged,
   signInWithPopup,
@@ -464,14 +465,10 @@ export function App() {
     };
   }, [pendingInviteToken, publicMicrositeSlug]);
 
-  // Reset scroll position to the very top whenever any top-level view or search screen changes
+  // Reset scroll position to the very top whenever any top-level view, microsite, or search screen changes
   useEffect(() => {
-    if (typeof window !== 'undefined') {
-      window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
-      document.documentElement.scrollTop = 0;
-      document.body.scrollTop = 0;
-    }
-  }, [activeView, isSearching, searchStep]);
+    forceScrollToTop({ blurActive: true });
+  }, [activeView, isSearching, searchStep, publicMicrositeSlug, hasActiveSession]);
 
   // Persist active customer session in localStorage so page refresh or returning visitor stays on CustomerDashboard
   useEffect(() => {
@@ -4214,7 +4211,7 @@ export function App() {
           onBackToEdit={() => {
             setSearchStep(1);
             setActiveView('landing');
-            window.scrollTo({ top: 0, behavior: 'smooth' });
+            forceScrollToTop({ blurActive: true });
           }}
         />
       ) : (
@@ -4252,7 +4249,7 @@ export function App() {
             setSearchStep(1);
             setPreviousPlatformView('landing');
             setActiveView('landing');
-            window.scrollTo({ top: 0, behavior: 'auto' });
+            forceScrollToTop({ blurActive: true });
           }}
           onLogout={handleLogoutCustomer}
           onUpdateImmediateParents={handleUpdateImmediateParents}

@@ -1,5 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'framer-motion';
+import { forceScrollToTop } from '../utils/scrollToTop';
 import {
   ArrowDown,
   ArrowRight,
@@ -199,15 +201,24 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   >([]);
 
   useEffect(() => {
-    if (
-      typeof window !== 'undefined' &&
-      activePublicPage !== 'how-juthori-works'
-    ) {
-      window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
-      document.documentElement.scrollTop = 0;
-      document.body.scrollTop = 0;
+    if (activePublicPage !== 'how-juthori-works') {
+      forceScrollToTop();
     }
   }, [activePublicPage]);
+
+  useEffect(() => {
+    if (!mobileMenuOpen || typeof document === 'undefined') return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMobileMenuOpen(false);
+    };
+    document.addEventListener('keydown', handleEsc);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      document.removeEventListener('keydown', handleEsc);
+    };
+  }, [mobileMenuOpen]);
 
   useEffect(() => {
     const loadPublished = () => {
@@ -256,7 +267,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   useEffect(() => {
     if (!startJourneyModalOpen) return;
     const timer = window.setTimeout(() => {
-      firstNameInputRef.current?.focus();
+      firstNameInputRef.current?.focus({ preventScroll: true });
     }, 120);
     const handleEsc = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !activeLegalModal) {
@@ -301,7 +312,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       return;
     }
     setActivePublicPage(pageId);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    forceScrollToTop({ blurActive: true });
   };
 
   const openStartJourney = (intent: SelectedPlanIntent | null = null) => {
@@ -429,7 +440,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   return (
     <div
       dir="rtl"
-      className="min-h-screen bg-[#F5F1E8] text-[#1F1F1C] flex flex-col justify-between overflow-x-hidden"
+      className="min-h-screen w-full max-w-full bg-[#F5F1E8] text-[#1F1F1C] flex flex-col justify-between overflow-x-clip"
     >
       {/* Top Navigation Bar (Warm Heritage Ivory · Clean 3-Zone Contract) */}
       <header className="sticky top-0 z-40 bg-[#F5F1E8]/95 backdrop-blur-xs border-b border-[#D8C7B2]">
@@ -586,114 +597,118 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             </button>
           </div>
         </div>
+      </header>
 
-        {/* Mobile Slide-over Drawer */}
-        <AnimatePresence>
-          {mobileMenuOpen && (
-            <>
-              <motion.div
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                exit={{ opacity: 0 }}
-                transition={{ duration: 0.2 }}
-                onClick={() => setMobileMenuOpen(false)}
-                className="fixed inset-0 top-16 sm:top-20 z-40 bg-[#1F1F1C]/35 backdrop-blur-xs lg:hidden"
-              />
-              <motion.aside
-                initial={{ x: '-100%' }}
-                animate={{ x: 0 }}
-                exit={{ x: '-100%' }}
-                transition={{ type: 'spring', damping: 26, stiffness: 260 }}
-                aria-label="القائمة الجانبية للجوال"
-                className="fixed top-16 sm:top-20 left-0 bottom-0 z-50 w-[82vw] max-w-[320px] bg-[#F5F1E8] border-r border-[#D8C7B2] shadow-2xl p-5 flex flex-col justify-between lg:hidden overflow-y-auto"
-              >
-                <div className="space-y-4">
-                  <div className="pb-3 border-b border-[#D8C7B2] flex items-center justify-between">
-                    <span className="text-xs font-display font-bold text-[#D97757]">
-                      تصفح جذوري
-                    </span>
+      {/* Mobile Slide-over Drawer rendered via Portal to document.body so header backdrop-blur never clips fixed positioning */}
+      {typeof document !== 'undefined' &&
+        createPortal(
+          <AnimatePresence>
+            {mobileMenuOpen && (
+              <div dir="rtl" className="lg:hidden">
+                <motion.div
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  exit={{ opacity: 0 }}
+                  transition={{ duration: 0.2 }}
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="fixed inset-0 z-[90] bg-[#1F1F1C]/45 backdrop-blur-xs"
+                />
+                <motion.aside
+                  initial={{ x: '-100%' }}
+                  animate={{ x: 0 }}
+                  exit={{ x: '-100%' }}
+                  transition={{ type: 'spring', damping: 28, stiffness: 280 }}
+                  aria-label="القائمة الجانبية للجوال"
+                  className="fixed top-0 left-0 bottom-0 h-[100dvh] z-[100] w-[84vw] max-w-[330px] bg-[#F5F1E8] border-r border-[#D8C7B2] shadow-2xl p-5 pb-safe flex flex-col justify-between overflow-y-auto"
+                >
+                  <div className="space-y-4">
+                    <div className="pb-3.5 border-b border-[#D8C7B2] flex items-center justify-between gap-2">
+                      <span className="text-sm font-display font-extrabold text-[#D97757]">
+                        تصفح جذوري
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setMobileMenuOpen(false)}
+                        className="w-9 h-9 rounded-xl bg-[#E8DED2] hover:bg-[#D8C7B2]/70 border border-[#D8C7B2] text-[#1F1F1C] flex items-center justify-center cursor-pointer"
+                        aria-label="إغلاق القائمة"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+
+                    <nav className="flex flex-col gap-1.5 text-sm font-display font-bold">
+                      {PUBLIC_NAV_ITEMS.map((item) => {
+                        const isActive = activePublicPage === item.id;
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onClick={() => navigatePublicPage(item.id)}
+                            className={`min-h-[44px] py-3 px-4 rounded-xl text-right transition-colors cursor-pointer flex items-center justify-between ${
+                              isActive
+                                ? 'bg-[#D97757] text-[#F5F1E8]'
+                                : 'text-[#1F1F1C] hover:bg-[#E8DED2]'
+                            }`}
+                          >
+                            <span>{item.label}</span>
+                          </button>
+                        );
+                      })}
+                    </nav>
+
+                    <div className="pt-3 border-t border-[#D8C7B2] space-y-1.5">
+                      <label
+                        htmlFor="mobile-country-switcher"
+                        className="block text-xs font-bold text-[#1F1F1C]/80"
+                      >
+                        اختر الدولة:
+                      </label>
+                      <select
+                        id="mobile-country-switcher"
+                        value={selectedPortalCountry}
+                        onChange={(e) => {
+                          onSelectPortalCountry(e.target.value);
+                          handleFieldChange('originCountry', e.target.value);
+                        }}
+                        className="w-full rounded-xl bg-[#E8DED2] border border-[#D8C7B2] px-3 py-2.5 text-base sm:text-sm font-semibold text-[#1F1F1C]"
+                      >
+                        {PORTAL_COUNTRY_SWITCHER_OPTIONS.map((c) => (
+                          <option key={c.code} value={c.name}>
+                            {c.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="pt-4 mt-4 border-t border-[#D8C7B2] space-y-2.5">
                     <button
                       type="button"
-                      onClick={() => setMobileMenuOpen(false)}
-                      className="p-1.5 rounded-lg hover:bg-[#E8DED2] text-[#1F1F1C] cursor-pointer"
-                      aria-label="إغلاق القائمة"
+                      onClick={() => {
+                        setMobileMenuOpen(false);
+                        openStartJourney(null);
+                      }}
+                      className="w-full min-h-[46px] py-3 px-4 rounded-xl bg-[#D97757] hover:bg-[#C46546] text-[#F5F1E8] text-sm font-display font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer"
                     >
-                      <X className="w-4 h-4" />
+                      <span>ابدأ مجانًا</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMobileMenuOpen(false);
+                        onOpenLogin();
+                      }}
+                      className="w-full min-h-[46px] py-3 px-4 rounded-xl bg-[#E8DED2] hover:bg-[#D8C7B2]/70 border border-[#D8C7B2] text-[#1F1F1C] text-sm font-display font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                    >
+                      <span>تسجيل الدخول</span>
                     </button>
                   </div>
-
-                  <nav className="flex flex-col gap-1.5 text-sm font-display font-bold">
-                    {PUBLIC_NAV_ITEMS.map((item) => {
-                      const isActive = activePublicPage === item.id;
-                      return (
-                        <button
-                          key={item.id}
-                          type="button"
-                          onClick={() => navigatePublicPage(item.id)}
-                          className={`py-3 px-4 rounded-xl text-right transition-colors cursor-pointer flex items-center justify-between ${
-                            isActive
-                              ? 'bg-[#D97757] text-[#F5F1E8]'
-                              : 'text-[#1F1F1C] hover:bg-[#E8DED2]'
-                          }`}
-                        >
-                          <span>{item.label}</span>
-                        </button>
-                      );
-                    })}
-                  </nav>
-
-                  <div className="pt-3 border-t border-[#D8C7B2] space-y-1.5">
-                    <label
-                      htmlFor="mobile-country-switcher"
-                      className="block text-xs font-bold text-[#1F1F1C]/80"
-                    >
-                      اختر الدولة:
-                    </label>
-                    <select
-                      id="mobile-country-switcher"
-                      value={selectedPortalCountry}
-                      onChange={(e) => {
-                        onSelectPortalCountry(e.target.value);
-                        handleFieldChange('originCountry', e.target.value);
-                      }}
-                      className="w-full rounded-xl bg-[#E8DED2] border border-[#D8C7B2] px-3 py-2.5 text-sm font-semibold text-[#1F1F1C]"
-                    >
-                      {PORTAL_COUNTRY_SWITCHER_OPTIONS.map((c) => (
-                        <option key={c.code} value={c.name}>
-                          {c.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-
-                <div className="pt-4 border-t border-[#D8C7B2] space-y-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMobileMenuOpen(false);
-                      openStartJourney(null);
-                    }}
-                    className="w-full min-h-[44px] py-3 px-4 rounded-xl bg-[#D97757] hover:bg-[#C46546] text-[#F5F1E8] text-sm font-display font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer"
-                  >
-                    <span>ابدأ مجانًا</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMobileMenuOpen(false);
-                      onOpenLogin();
-                    }}
-                    className="w-full min-h-[44px] py-3 px-4 rounded-xl bg-[#E8DED2] hover:bg-[#D8C7B2]/70 border border-[#D8C7B2] text-[#1F1F1C] text-sm font-display font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer"
-                  >
-                    <span>تسجيل الدخول</span>
-                  </button>
-                </div>
-              </motion.aside>
-            </>
-          )}
-        </AnimatePresence>
-      </header>
+                </motion.aside>
+              </div>
+            )}
+          </AnimatePresence>,
+          document.body
+        )}
 
       <main className="flex-1">
         {activePublicPage === 'knowledge-center' ? (

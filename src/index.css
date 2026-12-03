@@ -18,7 +18,10 @@
 
 @layer base {
   html,
-  body {
+  body,
+  #root {
+    width: 100%;
+    max-width: 100%;
     overflow-x: clip;
     overscroll-behavior-x: none;
   }
@@ -28,7 +31,16 @@
     font-family: var(--font-sans);
     background-color: #F5F1E8;
     color: #1F1F1C;
-    scroll-behavior: smooth;
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+  }
+
+  button,
+  a,
+  input,
+  select,
+  textarea {
+    touch-action: manipulation;
   }
 
   h1, h2, h3, h4, .font-display, .font-serif, .font-boslet-title {
@@ -45,6 +57,16 @@
 
   .pb-safe {
     padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+  }
+}
+
+/* Prevent iOS Safari automatic viewport zoom when focusing inputs/selects/textareas (<16px).
+   Placed outside @layer base so it reliably overrides Tailwind text-xs/text-sm on iOS touch screens. */
+@media (max-width: 1024px) and (pointer: coarse) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="color"]),
+  textarea,
+  select {
+    font-size: 16px;
   }
 }
 

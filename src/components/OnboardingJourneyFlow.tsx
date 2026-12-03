@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { forceScrollToTop } from '../utils/scrollToTop';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   ArrowDown,
@@ -91,13 +92,15 @@ export const OnboardingJourneyFlow: React.FC<OnboardingJourneyFlowProps> = ({
   const firstNameInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
-    window.scrollTo({ top: 0, left: 0, behavior: 'smooth' });
+    forceScrollToTop({ blurActive: true });
   }, [stage]);
 
   useEffect(() => {
     if (stage !== 'step_1_form') return;
     const timer = window.setTimeout(() => {
-      firstNameInputRef.current?.focus();
+      if (typeof window !== 'undefined' && window.innerWidth >= 1024) {
+        firstNameInputRef.current?.focus({ preventScroll: true });
+      }
     }, 120);
     return () => window.clearTimeout(timer);
   }, [stage]);

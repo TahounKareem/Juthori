@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { forceScrollToTop } from '../utils/scrollToTop';
 import {
   Award,
   BadgeCheck,
@@ -985,6 +986,12 @@ export const PublicFamilyMicrositePage: React.FC<
       setCopiedEventId((prev) => (prev === ev.id ? null : prev));
     }, 2200);
   };
+
+  useEffect(() => {
+    if (!compactPreview) {
+      forceScrollToTop({ blurActive: true });
+    }
+  }, [siteSlug, compactPreview, loading]);
 
   if (loading) {
     return (

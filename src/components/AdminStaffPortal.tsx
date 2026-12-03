@@ -1,5 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  blurActiveInputElement,
+  forceScrollToTop,
+} from '../utils/scrollToTop';
+import {
   Activity,
   AlertTriangle,
   ArrowDown,
@@ -661,11 +665,7 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
 
   // Always start from the very top when opening any Admin tab or switching login/preview state
   useEffect(() => {
-    if (typeof window !== 'undefined') {
-      window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
-      document.documentElement.scrollTop = 0;
-      document.body.scrollTop = 0;
-    }
+    forceScrollToTop({ blurActive: true });
   }, [activeTab, loggedInMember, previewKnowledgeCenter]);
   const [editingArticleId, setEditingArticleId] = useState<string | null>(null);
   const [articleTitle, setArticleTitle] = useState('');
@@ -1003,6 +1003,7 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
   // Handle /Team Staff Login — Immediate redirect to Command Hub without requiring refresh
   const handleTeamLogin = async (e: React.FormEvent) => {
     e.preventDefault();
+    blurActiveInputElement();
     setLoginError(null);
     const cleanEmail = loginEmail.trim().toLowerCase();
     const cleanPass = loginPassword.trim();
@@ -1033,11 +1034,7 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
       );
       setLoginPassword('');
       setLoggedInMember(authenticatedMember);
-      if (typeof window !== 'undefined') {
-        window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
-        document.documentElement.scrollTop = 0;
-        document.body.scrollTop = 0;
-      }
+      forceScrollToTop({ blurActive: true });
     };
 
     // 1. Fast-path check against pre-loaded staffList / Founding Maestro — STILL awaits isolated `staffAuth` sign-in on juthori-com!
@@ -1098,7 +1095,7 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
       if (window.location.pathname.toLowerCase() !== '/team') {
         window.history.replaceState({}, '', '/team');
       }
-      window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
+      forceScrollToTop({ blurActive: true });
     }
   };
 
@@ -2034,7 +2031,7 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
     return (
       <div
         dir="rtl"
-        className="min-h-screen bg-[#F5F1E8] text-[#1F1F1C] flex flex-col justify-between relative overflow-x-clip overflow-y-auto"
+        className="min-h-screen w-full max-w-full bg-[#F5F1E8] text-[#1F1F1C] flex flex-col justify-between relative overflow-x-clip overflow-y-auto"
       >
         {/* Serene Warm Heritage Architectural Backdrop (Andalusian Shamsa & Lineage Vine Filigree) */}
         <div
@@ -2156,7 +2153,7 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
                     value={loginEmail}
                     onChange={(e) => setLoginEmail(e.target.value)}
                     placeholder="name@adamresearchcenter.net"
-                    className="w-full h-11 pr-10 pl-3.5 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] text-sm text-[#1F1F1C] placeholder:text-[#1F1F1C]/40 focus:bg-[#FDFBF7] focus:outline-none focus:border-[#D97757] focus:ring-2 focus:ring-[#D97757]/15 transition"
+                    className="w-full h-11 pr-10 pl-3.5 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] text-base sm:text-sm text-[#1F1F1C] placeholder:text-[#1F1F1C]/40 focus:bg-[#FDFBF7] focus:outline-none focus:border-[#D97757] focus:ring-2 focus:ring-[#D97757]/15 transition"
                   />
                 </div>
               </div>
@@ -2178,7 +2175,7 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
                     value={loginPassword}
                     onChange={(e) => setLoginPassword(e.target.value)}
                     placeholder="••••••••"
-                    className="w-full h-11 pr-10 pl-3.5 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] text-sm text-[#1F1F1C] placeholder:text-[#1F1F1C]/40 focus:bg-[#FDFBF7] focus:outline-none focus:border-[#D97757] focus:ring-2 focus:ring-[#D97757]/15 transition"
+                    className="w-full h-11 pr-10 pl-3.5 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] text-base sm:text-sm text-[#1F1F1C] placeholder:text-[#1F1F1C]/40 focus:bg-[#FDFBF7] focus:outline-none focus:border-[#D97757] focus:ring-2 focus:ring-[#D97757]/15 transition"
                   />
                 </div>
               </div>
@@ -2230,76 +2227,96 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
   }
 
   return (
-    <div dir="rtl" className="min-h-screen bg-[#F5F1E8] text-[#1F1F1C] flex flex-col overflow-x-clip">
+    <div dir="rtl" className="min-h-screen w-full max-w-full bg-[#F5F1E8] text-[#1F1F1C] flex flex-col overflow-x-clip">
       {/* =====================================================================
           REQUIREMENT 1: TOP HEADER BAR (No Horizontal Section Tabs Bar)
           Unified Warm Heritage Ivory & Terracotta Visual Identity (Zero Black Backgrounds)
          ===================================================================== */}
-      <header className="relative md:sticky md:top-0 z-40 bg-[#F5F1E8]/95 backdrop-blur-md text-[#1F1F1C] border-b border-[#D8C7B2] shadow-2xs">
-        <div className="w-full max-w-7xl mx-auto px-3.5 sm:px-6 lg:px-8 py-2.5 sm:py-3 flex flex-wrap items-center justify-between gap-2.5 sm:gap-4">
-          <div className="flex flex-wrap items-center gap-2.5 sm:gap-3 min-w-0">
-            <JuthoriLogo size="sm" onClick={onBackToPlatform} confirmHomeNavigation />
-            <span className="hidden md:inline-block h-6 w-px bg-[#D8C7B2]/80" />
-            <button
-              type="button"
-              data-testid="back-to-command-hub-btn"
-              onClick={() => {
-                setPreviewRoleOverride(null);
-                setActiveTab('command_hub');
-              }}
-              className={`inline-flex items-center gap-1.5 px-3.5 sm:px-4 py-2 rounded-xl text-xs font-extrabold shadow-xs transition cursor-pointer whitespace-nowrap shrink-0 ${
-                activeTab !== 'command_hub' || previewRoleOverride !== null
-                  ? 'bg-[#D97757] hover:bg-[#D97757]/90 text-[#F5F1E8]'
-                  : 'bg-[#F5F1E8] hover:bg-[#E8DED2] text-[#D97757] border border-[#D97757]/50'
-              }`}
-            >
-              <span>بوابة الإدارة الرئيسية</span>
-            </button>
+      <header className="relative md:sticky md:top-0 z-40 w-full bg-[#F5F1E8]/95 backdrop-blur-md text-[#1F1F1C] border-b border-[#D8C7B2] shadow-2xs">
+        <div className="w-full max-w-7xl mx-auto px-3.5 sm:px-6 lg:px-8 py-2.5 sm:py-3 flex flex-col md:flex-row md:items-center md:justify-between gap-2.5 md:gap-4">
+          {/* Top Row on Mobile / Primary Cluster on Desktop */}
+          <div className="flex items-center justify-between md:justify-start gap-2 sm:gap-3 min-w-0 w-full md:w-auto flex-1">
+            <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+              <div className="shrink-0">
+                <JuthoriLogo size="sm" onClick={onBackToPlatform} confirmHomeNavigation />
+              </div>
+              <span className="hidden md:inline-block h-6 w-px bg-[#D8C7B2]/80 shrink-0" />
+              <button
+                type="button"
+                data-testid="back-to-command-hub-btn"
+                onClick={() => {
+                  setPreviewRoleOverride(null);
+                  setActiveTab('command_hub');
+                }}
+                className={`inline-flex items-center gap-1.5 px-3 sm:px-4 py-2 rounded-xl text-[11px] sm:text-xs font-extrabold shadow-xs transition cursor-pointer whitespace-nowrap shrink-0 ${
+                  activeTab !== 'command_hub' || previewRoleOverride !== null
+                    ? 'bg-[#D97757] hover:bg-[#D97757]/90 text-[#F5F1E8]'
+                    : 'bg-[#F5F1E8] hover:bg-[#E8DED2] text-[#D97757] border border-[#D97757]/50'
+                }`}
+              >
+                <span>بوابة الإدارة الرئيسية</span>
+              </button>
 
-            <span className="hidden lg:inline-block h-5 w-px bg-[#D8C7B2]/80" />
+              <span className="hidden lg:inline-block h-5 w-px bg-[#D8C7B2]/80 shrink-0" />
 
-            {/* Moved Member Welcome, Role & Last Login directly into Top Header */}
-            <div
-              data-testid="header-member-welcome-strip"
-              className="flex flex-wrap items-center gap-x-2.5 gap-y-1 min-w-0 text-right"
-            >
-              <span className="text-xs sm:text-sm font-extrabold font-display text-[#1F1F1C] whitespace-nowrap">
-                مرحباً بك، {loggedInMember.name}
-              </span>
-              <span
-                aria-hidden="true"
-                className="hidden sm:inline text-[#D8C7B2] select-none"
+              {/* Desktop inline Member Welcome, Role & Last Login */}
+              <div
+                data-testid="header-member-welcome-strip"
+                className="hidden md:flex flex-wrap items-center gap-x-2.5 gap-y-1 min-w-0 text-right"
               >
-                ·
-              </span>
-              <span className="inline-flex items-center gap-1 text-[11px] sm:text-xs font-display font-bold text-[#D97757] whitespace-nowrap">
-                <Crown className="w-3.5 h-3.5 text-[#D97757] shrink-0" />
-                <span>{roleDisplayBadgeLabel}</span>
-              </span>
-              <span
-                aria-hidden="true"
-                className="hidden sm:inline text-[#D8C7B2] select-none"
-              >
-                ·
-              </span>
-              <span
-                title={`آخر تسجيل دخول: ${lastLoginTimestamp}`}
-                className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#1F1F1C]/65 tabular-nums whitespace-nowrap"
-              >
-                <span>🕒 آخر دخول: {lastLoginTimestamp}</span>
-              </span>
+                <span className="text-xs sm:text-sm font-extrabold font-display text-[#1F1F1C]">
+                  مرحباً بك، {loggedInMember.name}
+                </span>
+                <span
+                  aria-hidden="true"
+                  className="text-[#D8C7B2] select-none"
+                >
+                  ·
+                </span>
+                <span className="inline-flex items-center gap-1 text-[11px] sm:text-xs font-display font-bold text-[#D97757]">
+                  <Crown className="w-3.5 h-3.5 text-[#D97757] shrink-0" />
+                  <span>{roleDisplayBadgeLabel}</span>
+                </span>
+                <span
+                  aria-hidden="true"
+                  className="text-[#D8C7B2] select-none"
+                >
+                  ·
+                </span>
+                <span
+                  title={`آخر تسجيل دخول: ${lastLoginTimestamp}`}
+                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#1F1F1C]/65 tabular-nums"
+                >
+                  <span>🕒 آخر دخول: {lastLoginTimestamp}</span>
+                </span>
+              </div>
             </div>
-          </div>
 
-          <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={handleTeamLogout}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#F5F1E8] hover:bg-[#D97757]/15 text-xs font-bold text-[#D97757] border border-[#D97757]/50 transition cursor-pointer whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-2 rounded-xl bg-[#F5F1E8] hover:bg-[#D97757]/15 text-[11px] sm:text-xs font-bold text-[#D97757] border border-[#D97757]/50 transition cursor-pointer whitespace-nowrap shrink-0"
             >
               <LogOut className="w-3.5 h-3.5 text-[#D97757]" />
               <span>خروج</span>
             </button>
+          </div>
+
+          {/* Mobile Compact Centered Welcome Strip (Zero Horizontal Overflow) */}
+          <div className="md:hidden flex flex-wrap items-center justify-center gap-x-2 gap-y-1 pt-2 border-t border-[#D8C7B2]/60 text-center w-full min-w-0">
+            <span className="text-xs font-extrabold font-display text-[#1F1F1C]">
+              مرحباً بك، {loggedInMember.name}
+            </span>
+            <span aria-hidden="true" className="text-[#D8C7B2] select-none">
+              ·
+            </span>
+            <span className="inline-flex items-center gap-1 text-[11px] font-display font-bold text-[#D97757]">
+              <Crown className="w-3.5 h-3.5 text-[#D97757] shrink-0" />
+              <span>{roleDisplayBadgeLabel}</span>
+            </span>
+            <span className="w-full text-[11px] font-semibold text-[#1F1F1C]/65 tabular-nums leading-snug">
+              🕒 آخر دخول: {lastLoginTimestamp}
+            </span>
           </div>
         </div>
       </header>
@@ -2382,20 +2399,20 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
                   <div className="w-1 h-3 bg-gradient-to-b from-[#D97757] to-[#D97757] rounded-full mt-0.5" />
                 </div>
               ) : (
-                <div className="flex flex-col items-center justify-center text-center relative z-10 mb-8">
-                  <div className="w-16 h-16 rounded-full bg-gradient-to-br from-[#F5F1E8] via-[#F5F1E8] to-[#E8DED2] border-2 border-[#D97757] shadow-md flex items-center justify-center text-2xl mb-3 relative">
+                <div className="flex flex-col items-center justify-center text-center relative z-10 mb-6 sm:mb-8 px-1">
+                  <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-full bg-gradient-to-br from-[#F5F1E8] via-[#F5F1E8] to-[#E8DED2] border-2 border-[#D97757] shadow-md flex items-center justify-center text-2xl mb-3 relative">
                     <span>🌳</span>
                     <span className="absolute -bottom-2 px-2.5 py-0.5 rounded-full bg-[#D97757] text-[#F5F1E8] text-[10px] font-extrabold font-mono shadow-2xs">
                       {visibleWorkspaceWindows.length}
                     </span>
                   </div>
-                  <div className="inline-block px-7 py-3 rounded-full bg-gradient-to-r from-[#F5F1E8] via-[#F5F1E8] to-[#F5F1E8] border-2 border-[#D97757] shadow-sm">
-                    <h2 className="text-lg sm:text-xl font-extrabold font-display text-[#1F1F1C]">
+                  <div className="inline-block max-w-full px-4 sm:px-7 py-2.5 sm:py-3 rounded-full bg-gradient-to-r from-[#F5F1E8] via-[#F5F1E8] to-[#F5F1E8] border-2 border-[#D97757] shadow-sm">
+                    <h2 className="text-base sm:text-xl font-extrabold font-display text-[#1F1F1C] leading-snug">
                       لوحات التحكم المخصصة لصلاحيتكم
                     </h2>
                   </div>
                   {/* Upper Trunk Stem */}
-                  <div className="w-1.5 h-8 bg-gradient-to-b from-[#D97757] to-[#D97757] rounded-full mt-1" />
+                  <div className="w-1.5 h-6 sm:h-8 bg-gradient-to-b from-[#D97757] to-[#D97757] rounded-full mt-1" />
                 </div>
               )}
 
@@ -2513,17 +2530,13 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
                 </div>
               ) : (
               <div className="relative w-full mx-auto">
-                {/* Central Vertical Tree Trunk (Desktop Center / Mobile Right-Aligned) */}
+                {/* Central Vertical Tree Trunk (Desktop Center Only — Mobile Cards Centered Cleanly) */}
                 <div
                   aria-hidden="true"
                   className="hidden lg:block absolute top-0 bottom-6 left-1/2 -translate-x-1/2 w-2 rounded-full bg-gradient-to-b from-[#D97757] via-[#D97757] to-[#D97757] shadow-[0_0_15px_rgba(217,119,87,0.35)]"
                 />
-                <div
-                  aria-hidden="true"
-                  className="lg:hidden absolute top-0 bottom-6 right-5 w-1.5 rounded-full bg-gradient-to-b from-[#D97757] via-[#D97757] to-[#D97757]"
-                />
 
-                <div className="space-y-6 lg:space-y-0">
+                <div className="space-y-4 sm:space-y-5 lg:space-y-0">
                   {visibleWorkspaceWindows.map((win, idx) => {
                     // In RTL: idx % 2 === 0 branches to the Right side, idx % 2 === 1 branches to the Left side
                     const isRightBranch = idx % 2 === 0;
@@ -2531,7 +2544,7 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
                     return (
                       <div
                         key={win.id}
-                        className={`relative flex flex-col lg:flex-row items-stretch lg:items-center ${
+                        className={`relative flex flex-col lg:flex-row items-center ${
                           idx > 0 ? 'lg:-mt-6' : ''
                         } ${
                           isRightBranch
@@ -2568,20 +2581,17 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
                           </div>
                         </div>
 
-                        {/* Mobile Trunk Node & Branch Connector */}
-                        <div
-                          aria-hidden="true"
-                          className="lg:hidden absolute right-2 top-8 z-20 flex items-center"
-                        >
-                          <div className="w-7 h-7 rounded-full bg-[#F5F1E8] border-2 border-[#D97757] shadow-2xs flex items-center justify-center text-[11px] font-extrabold text-[#D97757] font-mono">
-                            {idx + 1}
-                          </div>
-                          <div className="w-5 h-1 bg-gradient-to-l from-[#D97757] to-[#E8DED2]" />
-                        </div>
+                        {/* Mobile Centered Connecting Stem Between Cards */}
+                        {idx > 0 && (
+                          <div
+                            aria-hidden="true"
+                            className="lg:hidden w-1 h-4 rounded-full bg-[#D97757]/55 -mt-2 mb-2"
+                          />
+                        )}
 
-                        {/* Branch Leaf Card */}
+                        {/* Branch Leaf Card (100% Centered & Full Width on Mobile/Tablet, Alternating Branches on Desktop) */}
                         <div
-                           className={`w-full lg:w-[44%] pr-12 lg:pr-0 ${
+                          className={`w-full max-w-xl mx-auto lg:max-w-none lg:mx-0 lg:w-[44%] ${
                             isRightBranch ? 'lg:pl-8' : 'lg:pr-8'
                           }`}
                         >
@@ -2632,7 +2642,7 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
                             </div>
 
                             <div className="space-y-3 pt-3 border-t border-[#D8C7B2]/80 relative z-10">
-                              <div className="flex items-center justify-between gap-2 bg-[#F5F1E8]/90 px-3.5 py-2 rounded-xl border border-[#D8C7B2]">
+                              <div className="flex flex-wrap items-center justify-between gap-2 bg-[#F5F1E8]/90 px-3.5 py-2 rounded-xl border border-[#D8C7B2]">
                                 <span className="text-[11px] font-bold text-[#1F1F1C]/70">
                                   {win.liveCounterLabel}:
                                 </span>

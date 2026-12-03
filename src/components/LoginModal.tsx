@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { blurActiveInputElement } from '../utils/scrollToTop';
 import {
   X,
   KeyRound,
@@ -215,6 +216,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    blurActiveInputElement();
     const cleanEmail = email.trim();
     if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
       setError('يرجى إدخال بريد إلكتروني صحيح');
