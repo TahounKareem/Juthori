@@ -36,6 +36,14 @@ import {
   storage,
   handleFirestoreError,
   OperationType,
+  canUseMirrorEmailPasswordAuth,
+  markMirrorEmailPasswordAuthRestricted,
+  canUsePrimaryProvisionerAuth,
+  markPrimaryProvisionerAuthRestricted,
+  isIdentityToolkitRestrictedError,
+  isStaffSilentAuthBlocked,
+  markStaffSilentAuthAttempted,
+  resetStaffSilentAuthGuard,
 } from './firebase';
 import {
   DashboardStateMode,
@@ -127,6 +135,9 @@ export function provisionUserInFirebaseAuth(
     targetAuth: typeof provisionerAuth,
     kind: 'primary' | 'mirror'
   ) => {
+    if (kind === 'primary' && !canUsePrimaryProvisionerAuth()) return;
+    if (kind === 'mirror' && !canUseMirrorEmailPasswordAuth()) return;
+
     try {
       const cred = await withFastTimeout(
         createUserWithEmailAndPassword(targetAuth, cleanEmail, authPassword),
@@ -140,6 +151,11 @@ export function provisionUserInFirebaseAuth(
       else mirrorUid = cred.user.uid;
       await signOut(targetAuth).catch(() => {});
     } catch (err: unknown) {
+      if (isIdentityToolkitRestrictedError(err)) {
+        if (kind === 'mirror') markMirrorEmailPasswordAuthRestricted();
+        else markPrimaryProvisionerAuthRestricted();
+        return;
+      }
       const msg = err instanceof Error ? err.message : String(err);
       if (msg.includes('email-already-in-use')) {
         registeredInAuth = true;
@@ -154,17 +170,25 @@ export function provisionUserInFirebaseAuth(
             await updateProfile(signCred.user, { displayName }).catch(() => {});
           }
           await signOut(targetAuth).catch(() => {});
-        } catch {
+        } catch (signErr: unknown) {
+          if (isIdentityToolkitRestrictedError(signErr)) {
+            if (kind === 'mirror') markMirrorEmailPasswordAuthRestricted();
+            else markPrimaryProvisionerAuthRestricted();
+          }
           // User already exists in Firebase Auth with a previous password
         }
       }
     }
   };
 
-  return Promise.allSettled([
+  const tasks: Promise<void>[] = [
     registerOnAuthInstance(provisionerAuth, 'primary'),
-    registerOnAuthInstance(mirrorProvisionerAuth, 'mirror'),
-  ]).then(() => ({
+  ];
+  if (canUseMirrorEmailPasswordAuth()) {
+    tasks.push(registerOnAuthInstance(mirrorProvisionerAuth, 'mirror'));
+  }
+
+  return Promise.allSettled(tasks).then(() => ({
     registeredInAuth,
     uid: primaryUid || mirrorUid,
     primaryUid,
@@ -2896,10 +2920,10 @@ export async function changeCustomerAccountPassword(params: {
       }
     }
 
-    // Best-effort sync on secondary mirror Firebase Auth so both instances stay aligned
-    (async () => {
-      try {
-        if (currentPassword) {
+    // Best-effort sync on secondary mirror Firebase Auth only when Email/Password is enabled there
+    if (canUseMirrorEmailPasswordAuth() && currentPassword) {
+      (async () => {
+        try {
           const mirrorCred = await withFastTimeout(
             signInWithEmailAndPassword(
               mirrorProvisionerAuth,
@@ -2910,11 +2934,14 @@ export async function changeCustomerAccountPassword(params: {
           );
           await updatePassword(mirrorCred.user, newPassword);
           await signOut(mirrorProvisionerAuth).catch(() => {});
+        } catch (mirrorErr: unknown) {
+          if (isIdentityToolkitRestrictedError(mirrorErr)) {
+            markMirrorEmailPasswordAuthRestricted();
+          }
+          // Mirror auth may not have a separate user record; primary auth is authoritative
         }
-      } catch {
-        // Mirror auth may not have a separate user record; primary auth is authoritative
-      }
-    })();
+      })();
+    }
 
     return { ok: true };
   } catch (err: unknown) {
@@ -5021,6 +5048,19 @@ export async function updateTicketStatus(
   }
 }
 
+export interface CandidateTrackSnapshot {
+  track_id: string;
+  label: string;
+  sub_root: string;
+  mother_tribe: string;
+  lineage_chain: string[];
+  geographic_scope: string;
+  sources_count: number;
+  is_consensus_winner?: boolean;
+  source_books: string[];
+  evidences?: unknown[];
+}
+
 export async function saveGeneratedResearchTicketToFirebase(params: {
   ticketId: string;
   alphaId?: string;
@@ -5046,6 +5086,9 @@ export async function saveGeneratedResearchTicketToFirebase(params: {
   extractedNodes?: unknown[];
   p3StrategicMeta?: unknown;
   precomputedDiagnostic?: unknown;
+  candidateTracks?: CandidateTrackSnapshot[];
+  searchLocation?: string;
+  neutralDirectiveTitle?: string;
   additionalNotes?: string;
 }): Promise<ResearchTicketData> {
   if (!isAnyStaffSessionActive()) {
@@ -5083,6 +5126,9 @@ export async function saveGeneratedResearchTicketToFirebase(params: {
     extractedNodes: params.extractedNodes || [],
     p3StrategicMeta: params.p3StrategicMeta || null,
     precomputed_diagnostic: params.precomputedDiagnostic || null,
+    candidate_tracks: params.candidateTracks || [],
+    search_location: params.searchLocation || '',
+    neutralDirectiveTitle: params.neutralDirectiveTitle || '',
     assignedResearcherId: params.assignedResearcherId || existing?.assignedResearcherId || '',
     assignedResearcherName:
       params.assignedResearcherName || existing?.assignedResearcherName || '',
@@ -6657,23 +6703,13 @@ export async function fetchAllTeamMembersFromFirebase(): Promise<TeamMemberRecor
 
   const dedupedList = Array.from(byEmailMap.values());
 
-  // Backfill any team member into Firebase Authentication in the background once per session
-  dedupedList.forEach((member) => {
-    const key = member.email.trim().toLowerCase();
-    if (!provisionedAuthEmailsInSession.has(key)) {
-      provisionedAuthEmailsInSession.add(key);
-      provisionUserInFirebaseAuth(
-        member.email,
-        member.passwordHash || 'Juthori@2026',
-        `${member.name} (${member.role})`
-      ).catch(() => {});
-    }
-  });
-
   return dedupedList;
 }
 
+const inFlightStaffAuthSessions = new Map<string, Promise<boolean>>();
+
 export async function signOutStaffPortalSession(): Promise<void> {
+  resetStaffSilentAuthGuard();
   await Promise.allSettled([
     signOut(staffAuth),
     signOut(mirrorAuth),
@@ -6687,138 +6723,184 @@ export async function ensureActiveStaffMirrorAuthSession(
   const staffEmail = (staffRecord.email || '').trim().toLowerCase();
   if (!staffEmail) return false;
 
-  const rawPass =
-    explicitPassword?.trim() ||
-    staffRecord.passwordHash?.trim() ||
-    (staffEmail === FOUNDING_MAESTRO_MEMBER.email.toLowerCase()
-      ? FOUNDING_MAESTRO_MEMBER.passwordHash
-      : staffEmail === DEFAULT_GENERAL_MANAGER_MEMBER.email.toLowerCase()
-      ? DEFAULT_GENERAL_MANAGER_MEMBER.passwordHash
-      : staffEmail === DEFAULT_KNOWLEDGE_EDITOR_MEMBER.email.toLowerCase()
-      ? DEFAULT_KNOWLEDGE_EDITOR_MEMBER.passwordHash
-      : 'Juthori@2026');
-  const authPass = rawPass.length >= 6 ? rawPass : rawPass.padEnd(6, '0');
+  const isExplicitLogin = Boolean(explicitPassword?.trim());
+  const alreadySignedInPrimary = Boolean(
+    staffAuth.currentUser?.uid &&
+      (staffAuth.currentUser?.email || '').trim().toLowerCase() === staffEmail
+  );
 
-  let staffSignedIn = false;
+  // Fast exit: already authenticated on primary staffAuth and mirror Email/Password is disabled/synced
+  if (alreadySignedInPrimary && !canUseMirrorEmailPasswordAuth()) {
+    return true;
+  }
 
-  // 1. PRIMARY: Sign into the isolated `staffAuth` instance on juthori-com!
-  // Keeps customer `auth` 100% untouched while giving /Team full authenticated Firestore access on juthori-com.
-  try {
-    let staffUid = staffAuth.currentUser?.uid;
-    if (
-      !staffUid ||
-      (staffAuth.currentUser?.email || '').trim().toLowerCase() !== staffEmail
-    ) {
-      try {
-        const cred = await withFastTimeout(
-          signInWithEmailAndPassword(staffAuth, staffEmail, authPass),
-          4500
-        );
-        staffUid = cred.user.uid;
-      } catch (signInErr: unknown) {
-        const code =
-          typeof signInErr === 'object' && signInErr && 'code' in signInErr
-            ? String((signInErr as { code?: string }).code || '')
-            : '';
-        // Only try creating the Firebase Auth user if it doesn't exist yet (avoid silent failures on wrong password)
-        if (
-          code.includes('user-not-found') ||
-          code.includes('invalid-credential') ||
-          code.includes('invalid-login-credentials')
-        ) {
-          try {
-            const cred = await withFastTimeout(
-              createUserWithEmailAndPassword(staffAuth, staffEmail, authPass),
-              4500
-            );
-            staffUid = cred.user.uid;
-          } catch {
-            // Existing user with different Auth password; fall back to existing session if any
+  // Stop quietly on background re-renders/tab-switches if silent auth already failed/was restricted
+  if (!alreadySignedInPrimary && !isExplicitLogin && isStaffSilentAuthBlocked(staffEmail)) {
+    return false;
+  }
+
+  const existingInFlight = inFlightStaffAuthSessions.get(staffEmail);
+  if (existingInFlight && !isExplicitLogin) {
+    return existingInFlight;
+  }
+
+  const runSessionSync = async (): Promise<boolean> => {
+    const rawPass =
+      explicitPassword?.trim() ||
+      staffRecord.passwordHash?.trim() ||
+      (staffEmail === FOUNDING_MAESTRO_MEMBER.email.toLowerCase()
+        ? FOUNDING_MAESTRO_MEMBER.passwordHash
+        : staffEmail === DEFAULT_GENERAL_MANAGER_MEMBER.email.toLowerCase()
+        ? DEFAULT_GENERAL_MANAGER_MEMBER.passwordHash
+        : staffEmail === DEFAULT_KNOWLEDGE_EDITOR_MEMBER.email.toLowerCase()
+        ? DEFAULT_KNOWLEDGE_EDITOR_MEMBER.passwordHash
+        : 'Juthori@2026');
+    const authPass = rawPass.length >= 6 ? rawPass : rawPass.padEnd(6, '0');
+
+    let staffSignedIn = false;
+
+    // 1. PRIMARY: Sign into the isolated `staffAuth` instance on juthori-com!
+    // Keeps customer `auth` 100% untouched while giving /Team full authenticated Firestore access on juthori-com.
+    try {
+      let staffUid = staffAuth.currentUser?.uid;
+      if (
+        !staffUid ||
+        (staffAuth.currentUser?.email || '').trim().toLowerCase() !== staffEmail
+      ) {
+        try {
+          const cred = await withFastTimeout(
+            signInWithEmailAndPassword(staffAuth, staffEmail, authPass),
+            4500
+          );
+          staffUid = cred.user.uid;
+        } catch (signInErr: unknown) {
+          if (isIdentityToolkitRestrictedError(signInErr)) {
+            markStaffSilentAuthAttempted(staffEmail, true);
+            return false;
+          }
+          const code =
+            typeof signInErr === 'object' && signInErr && 'code' in signInErr
+              ? String((signInErr as { code?: string }).code || '')
+              : '';
+          // Only try creating the Firebase Auth user if it doesn't exist yet (avoid silent failures on wrong password)
+          if (
+            code.includes('user-not-found') ||
+            code.includes('invalid-credential') ||
+            code.includes('invalid-login-credentials')
+          ) {
+            try {
+              const cred = await withFastTimeout(
+                createUserWithEmailAndPassword(staffAuth, staffEmail, authPass),
+                4500
+              );
+              staffUid = cred.user.uid;
+            } catch (createErr: unknown) {
+              markStaffSilentAuthAttempted(
+                staffEmail,
+                isIdentityToolkitRestrictedError(createErr)
+              );
+              // Existing user with different Auth password; stop retrying silently on re-renders
+            }
+          } else {
+            markStaffSilentAuthAttempted(staffEmail, false);
           }
         }
       }
+
+      if (staffUid && (staffAuth.currentUser?.email || '').trim().toLowerCase() === staffEmail) {
+        staffSignedIn = true;
+        const canonicalId =
+          staffEmail === FOUNDING_MAESTRO_MEMBER.email.toLowerCase()
+            ? FOUNDING_MAESTRO_MEMBER.id
+            : staffRecord.id || getTeamMemberDocIdByEmail(staffEmail);
+
+        // Bind `team_members/{staffUid}` on primary juthori-com staffDb so non-corporate staff emails pass Zero-Trust `isActiveTeamMemberUid()`
+        if (staffEmail === FOUNDING_MAESTRO_MEMBER.email.toLowerCase()) {
+          await withFastTimeout(
+            setDoc(
+              doc(staffDb, 'team_members', FOUNDING_MAESTRO_MEMBER.id),
+              sanitizeFirestoreData(
+                FOUNDING_MAESTRO_MEMBER as unknown as Record<string, unknown>
+              )
+            ),
+            3500
+          ).catch(() => {});
+        }
+        if (canonicalId !== staffUid) {
+          await withFastTimeout(
+            setDoc(
+              doc(staffDb, 'team_members', staffUid),
+              sanitizeFirestoreData({
+                ...staffRecord,
+                id: staffUid,
+                canonicalMemberId: canonicalId,
+                isAuthUidBinding: true,
+                status: 'نشط',
+              } as unknown as Record<string, unknown>)
+            ),
+            3500
+          ).catch(() => {});
+        }
+      }
+    } catch {
+      markStaffSilentAuthAttempted(staffEmail, false);
+      // Non-blocking fallback
     }
 
-    if (staffUid && (staffAuth.currentUser?.email || '').trim().toLowerCase() === staffEmail) {
-      staffSignedIn = true;
-      const canonicalId =
-        staffEmail === FOUNDING_MAESTRO_MEMBER.email.toLowerCase()
-          ? FOUNDING_MAESTRO_MEMBER.id
-          : staffRecord.id || getTeamMemberDocIdByEmail(staffEmail);
+    // 2. SECONDARY (Best-Effort): Only try mirrorAuth if Email/Password is allowed on mirror project
+    if (canUseMirrorEmailPasswordAuth()) {
+      try {
+        let mirrorUid = mirrorAuth.currentUser?.uid;
+        if (
+          !mirrorUid ||
+          (mirrorAuth.currentUser?.email || '').trim().toLowerCase() !== staffEmail
+        ) {
+          try {
+            const cred = await withFastTimeout(
+              signInWithEmailAndPassword(mirrorAuth, staffEmail, authPass),
+              1500
+            );
+            mirrorUid = cred.user.uid;
+          } catch (mirrorErr: unknown) {
+            if (isIdentityToolkitRestrictedError(mirrorErr)) {
+              markMirrorEmailPasswordAuthRestricted();
+            }
+          }
+        }
 
-      // Bind `team_members/{staffUid}` on primary juthori-com staffDb so non-corporate staff emails pass Zero-Trust `isActiveTeamMemberUid()`
-      if (staffEmail === FOUNDING_MAESTRO_MEMBER.email.toLowerCase()) {
-        await withFastTimeout(
-          setDoc(
-            doc(staffDb, 'team_members', FOUNDING_MAESTRO_MEMBER.id),
-            sanitizeFirestoreData(
-              FOUNDING_MAESTRO_MEMBER as unknown as Record<string, unknown>
-            )
-          ),
-          3500
-        ).catch(() => {});
-      }
-      if (canonicalId !== staffUid) {
-        await withFastTimeout(
-          setDoc(
-            doc(staffDb, 'team_members', staffUid),
+        if (mirrorUid && (mirrorAuth.currentUser?.email || '').trim().toLowerCase() === staffEmail) {
+          const canonicalId =
+            staffEmail === FOUNDING_MAESTRO_MEMBER.email.toLowerCase()
+              ? FOUNDING_MAESTRO_MEMBER.id
+              : staffRecord.id || getTeamMemberDocIdByEmail(staffEmail);
+
+          await setDoc(
+            doc(mirrorDb, 'team_members', mirrorUid),
             sanitizeFirestoreData({
               ...staffRecord,
-              id: staffUid,
-              canonicalMemberId: canonicalId,
-              isAuthUidBinding: true,
+              id: mirrorUid,
+              canonicalMemberId:
+                canonicalId !== mirrorUid ? canonicalId : undefined,
+              isAuthUidBinding: canonicalId !== mirrorUid,
               status: 'نشط',
             } as unknown as Record<string, unknown>)
-          ),
-          3500
-        ).catch(() => {});
-      }
-    }
-  } catch {
-    // Non-blocking fallback
-  }
-
-  // 2. SECONDARY (Best-Effort): Try mirrorAuth silently if Email/Password is enabled on mirror project
-  try {
-    let mirrorUid = mirrorAuth.currentUser?.uid;
-    if (
-      !mirrorUid ||
-      (mirrorAuth.currentUser?.email || '').trim().toLowerCase() !== staffEmail
-    ) {
-      try {
-        const cred = await withFastTimeout(
-          signInWithEmailAndPassword(mirrorAuth, staffEmail, authPass),
-          1500
-        );
-        mirrorUid = cred.user.uid;
+          ).catch(() => {});
+        }
       } catch {
-        // Mirror AI Studio project typically only has Google OAuth enabled; ignore auth/operation-not-allowed
+        // Non-blocking
       }
     }
 
-    if (mirrorUid && (mirrorAuth.currentUser?.email || '').trim().toLowerCase() === staffEmail) {
-      const canonicalId =
-        staffEmail === FOUNDING_MAESTRO_MEMBER.email.toLowerCase()
-          ? FOUNDING_MAESTRO_MEMBER.id
-          : staffRecord.id || getTeamMemberDocIdByEmail(staffEmail);
+    return staffSignedIn;
+  };
 
-      await setDoc(
-        doc(mirrorDb, 'team_members', mirrorUid),
-        sanitizeFirestoreData({
-          ...staffRecord,
-          id: mirrorUid,
-          canonicalMemberId:
-            canonicalId !== mirrorUid ? canonicalId : undefined,
-          isAuthUidBinding: canonicalId !== mirrorUid,
-          status: 'نشط',
-        } as unknown as Record<string, unknown>)
-      ).catch(() => {});
+  const task = runSessionSync().finally(() => {
+    if (inFlightStaffAuthSessions.get(staffEmail) === task) {
+      inFlightStaffAuthSessions.delete(staffEmail);
     }
-  } catch {
-    // Non-blocking
-  }
-
-  return staffSignedIn;
+  });
+  inFlightStaffAuthSessions.set(staffEmail, task);
+  return task;
 }
 
 export async function authenticateTeamMemberInFirebase(
@@ -6827,6 +6909,7 @@ export async function authenticateTeamMemberInFirebase(
 ): Promise<{ member: TeamMemberRecord | null; error?: string }> {
   const cleanEmail = email.trim().toLowerCase();
   const cleanPass = password.trim();
+  resetStaffSilentAuthGuard(cleanEmail);
 
   // 1. Instant Fast-Path for Founding Maestro (authenticates on isolated `staffAuth`, NEVER customer `auth`)
   if (

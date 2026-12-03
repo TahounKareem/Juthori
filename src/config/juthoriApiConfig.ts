@@ -97,6 +97,12 @@ export const JUTHORI_LAKE3_SAVE_FINDING_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/
 export const JUTHORI_LAKE3_QUEUE_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/lake3-workbench/queue`;
 export const JUTHORI_SOVEREIGN_APPROVE_ENRICHMENT_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/sovereign/approve-enrichment`;
 
+// Stage 3 — Data Lake 4 Zero-Cost Automated Harvest Mine & Multi-Source Entity Clustering
+export const JUTHORI_LAKE4_STATS_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/lake4/stats`;
+export const JUTHORI_LAKE4_CLUSTERS_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/lake4/clusters`;
+export const JUTHORI_LAKE4_RUN_BATCH_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/lake4/run-harvest-batch`;
+export const JUTHORI_LAKE4_REVIEW_CLUSTER_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/lake4/review-cluster`;
+
 export interface SafeJsonResult<T = unknown> {
   ok: boolean;
   status: number;

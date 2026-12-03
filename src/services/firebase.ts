@@ -1,11 +1,13 @@
 import { initializeApp, getApps, FirebaseApp } from 'firebase/app';
 import { getAnalytics, isSupported as isAnalyticsSupported, Analytics } from 'firebase/analytics';
 import {
+  Auth,
   getAuth,
   GoogleAuthProvider,
   browserLocalPersistence,
   inMemoryPersistence,
   setPersistence,
+  signInAnonymously,
 } from 'firebase/auth';
 import {
   getFirestore,
@@ -91,6 +93,117 @@ try {
 
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
+
+// ============================================================================
+// Silent IdentityToolkit Guards (Prevent Repeated HTTP 400 Console Noise)
+// ============================================================================
+let anonAuthAttempted = false;
+let anonAuthBlocked = false;
+let primaryProvisionerAuthBlocked = false;
+let staffSilentAuthGloballyRestricted = false;
+const staffSilentAuthAttemptedEmails = new Set<string>();
+
+// AI Studio managed mirror projects only configure Google OAuth by default;
+// calling Email/Password or Anonymous endpoints on them triggers HTTP 400 OPERATION_NOT_ALLOWED.
+let mirrorEmailPasswordAuthBlocked = Boolean(
+  appletFirebaseConfig?.projectId &&
+    appletFirebaseConfig.projectId !== JUTHORI_FIREBASE_CONFIG.projectId
+);
+
+export function isIdentityToolkitRestrictedError(err: unknown): boolean {
+  if (!err) return false;
+  const code =
+    typeof err === 'object' && 'code' in err
+      ? String((err as { code?: unknown }).code || '')
+      : '';
+  const message =
+    err instanceof Error
+      ? err.message
+      : typeof err === 'object' && 'message' in err
+      ? String((err as { message?: unknown }).message || '')
+      : String(err);
+  const status =
+    typeof err === 'object' && 'status' in err
+      ? Number((err as { status?: unknown }).status)
+      : NaN;
+  const combined = `${code} ${message}`.toLowerCase();
+
+  return (
+    status === 400 ||
+    combined.includes('auth/admin-restricted-operation') ||
+    combined.includes('auth/operation-not-allowed') ||
+    combined.includes('admin_only_operation') ||
+    combined.includes('operation_not_allowed')
+  );
+}
+
+/**
+ * Guarded anonymous sign-in helper.
+ * Attempts at most once per page load; if Firebase returns HTTP 400
+ * (auth/admin-restricted-operation or auth/operation-not-allowed), stops quietly
+ * and never retries across re-renders so the browser console stays 100% clean.
+ */
+export async function safeSignInAnonymously(
+  targetAuth: Auth = auth
+): Promise<boolean> {
+  if (targetAuth.currentUser) return true;
+  if (anonAuthAttempted || anonAuthBlocked) return false;
+  anonAuthAttempted = true;
+
+  try {
+    await signInAnonymously(targetAuth);
+    return true;
+  } catch (err: unknown) {
+    if (isIdentityToolkitRestrictedError(err)) {
+      anonAuthBlocked = true;
+    }
+    return false;
+  }
+}
+
+export function canUseMirrorEmailPasswordAuth(): boolean {
+  return !mirrorEmailPasswordAuthBlocked;
+}
+
+export function markMirrorEmailPasswordAuthRestricted(): void {
+  mirrorEmailPasswordAuthBlocked = true;
+}
+
+export function canUsePrimaryProvisionerAuth(): boolean {
+  return !primaryProvisionerAuthBlocked;
+}
+
+export function markPrimaryProvisionerAuthRestricted(): void {
+  primaryProvisionerAuthBlocked = true;
+}
+
+export function isStaffSilentAuthBlocked(email: string): boolean {
+  if (staffSilentAuthGloballyRestricted) return true;
+  const clean = (email || '').trim().toLowerCase();
+  if (!clean) return true;
+  return staffSilentAuthAttemptedEmails.has(clean);
+}
+
+export function markStaffSilentAuthAttempted(
+  email: string,
+  globallyRestricted = false
+): void {
+  if (globallyRestricted) {
+    staffSilentAuthGloballyRestricted = true;
+  }
+  const clean = (email || '').trim().toLowerCase();
+  if (clean) {
+    staffSilentAuthAttemptedEmails.add(clean);
+  }
+}
+
+export function resetStaffSilentAuthGuard(email?: string): void {
+  if (email) {
+    staffSilentAuthAttemptedEmails.delete(email.trim().toLowerCase());
+  } else {
+    staffSilentAuthAttemptedEmails.clear();
+  }
+}
 
 // Helper to initialize Firestore with ignoreUndefinedProperties: true and experimentalAutoDetectLongPolling: true
 // so WebChannel never hangs for 10 seconds behind VPNs, proxies, or preview iframes.

@@ -87,6 +87,7 @@ import { JuthoriLogo } from './JuthoriLogo';
 import { ResilientImage } from './ResilientImage';
 import { ResearcherStudio } from './ResearcherStudio';
 import { CentralSourcesLibraryTab } from './CentralSourcesLibraryTab';
+import { DataLake4MineWorkspace } from './DataLake4MineWorkspace';
 import { MaestroSovereignApprovalView } from './MaestroSovereignApprovalView';
 import { KashafiAdminStudio } from './KashafiAdminStudio';
 import {
@@ -97,6 +98,12 @@ import {
   LAKE3_WORKBENCH_SYNC_EVENT,
   fetchLake3WorkbenchQueue,
 } from '../services/researchCompassService';
+import {
+  EMPTY_LAKE4_STATS,
+  LAKE4_HARVEST_SYNC_EVENT,
+  Lake4FactoryStats,
+  fetchLake4Stats,
+} from '../services/lake4HarvestService';
 import { fetchAllKashafiOrdersForStaff } from '../services/kashafiService';
 import { resolveTicketLifecycleStage } from '../services/priority4Service';
 import {
@@ -117,6 +124,7 @@ export type AdminModuleTab =
   | 'command_hub'
   | 'maestro_sovereign_approval'
   | 'central_library'
+  | 'lake4_harvest_mine'
   | 'users_rbac'
   | 'research_studio'
   | 'adam_tree_management'
@@ -358,6 +366,7 @@ function getAllowedTabsForRole(role: TeamRoleType | string): AdminModuleTab[] {
         'command_hub',
         'maestro_sovereign_approval',
         'central_library',
+        'lake4_harvest_mine',
         'direct_search_inspection',
         'research_studio',
         'adam_tree_management',
@@ -373,6 +382,7 @@ function getAllowedTabsForRole(role: TeamRoleType | string): AdminModuleTab[] {
       return [
         'command_hub',
         'research_studio',
+        'lake4_harvest_mine',
         'direct_search_inspection',
         'adam_tree_management',
       ];
@@ -380,6 +390,7 @@ function getAllowedTabsForRole(role: TeamRoleType | string): AdminModuleTab[] {
       return [
         'command_hub',
         'research_studio',
+        'lake4_harvest_mine',
         'direct_search_inspection',
       ];
     case 'مدير إدارة الطلبات وخدمة العملاء':
@@ -574,15 +585,21 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
   const [pendingSovereignAdamCount, setPendingSovereignAdamCount] =
     useState<number>(0);
 
+  // Live Data Lake 4 Automated Harvest Mine stats for Command Hub card
+  const [lake4Stats, setLake4Stats] = useState<Lake4FactoryStats>(
+    EMPTY_LAKE4_STATS
+  );
+
   useEffect(() => {
     let active = true;
     const syncPendingSovereignCount = async () => {
       try {
-        const [stagingList, lake3Res] = await Promise.all([
+        const [stagingList, lake3Res, lake4Res] = await Promise.all([
           fetchAdamStagingProposals().catch(() => []),
           fetchLake3WorkbenchQueue({
             status: 'PENDING_SOVEREIGN_APPROVAL',
           }).catch(() => null),
+          fetchLake4Stats().catch(() => null),
         ]);
         if (!active) return;
         const stagingPending = stagingList.filter(
@@ -592,6 +609,9 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
           ? lake3Res.counts.pending_sovereign_approval
           : 0;
         setPendingSovereignAdamCount(stagingPending + lake3Pending);
+        if (lake4Res?.ok && lake4Res.stats) {
+          setLake4Stats(lake4Res.stats);
+        }
       } catch {
         // Ignore offline errors
       }
@@ -602,10 +622,12 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
     };
     window.addEventListener(ADAM_STAGING_SYNC_EVENT, onSync);
     window.addEventListener(LAKE3_WORKBENCH_SYNC_EVENT, onSync);
+    window.addEventListener(LAKE4_HARVEST_SYNC_EVENT, onSync);
     return () => {
       active = false;
       window.removeEventListener(ADAM_STAGING_SYNC_EVENT, onSync);
       window.removeEventListener(LAKE3_WORKBENCH_SYNC_EVENT, onSync);
+      window.removeEventListener(LAKE4_HARVEST_SYNC_EVENT, onSync);
     };
   }, [loggedInMember]);
 
@@ -1464,6 +1486,20 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
       liveCounterLabel: 'الربط الثنائي الموحد',
       liveCounterValue: '22,960+ مصدر · S3 + آدم برايم',
       accentBadge: '📚 أمين المكتبة والإدارة العليا',
+    },
+    {
+      id: 'lake4_harvest_mine',
+      emoji: '⛏️',
+      title: '⛏️ منجم Data Lake 4 (التفريغ الآلي)',
+      description:
+        'مصنع الحصاد الآلي المجاني (0$ Local PyMuPDF + Tesseract OCR) لاستخراج الأسر من الكتب غير المفرغة، التجميع الذكي متعدد المصادر، والمراجعة البشرية السريعة قبل التصديق السيادي.',
+      liveCounterLabel: 'التواطؤ المرجعي والتذاكر الاستباقية',
+      liveCounterValue:
+        lake4Stats.ready_proactive_tickets > 0 ||
+        lake4Stats.multi_source_corroborated_clusters > 0
+          ? `🔥 ${lake4Stats.multi_source_corroborated_clusters.toLocaleString('ar-EG')} متعددة المصادر · ${lake4Stats.ready_proactive_tickets.toLocaleString('ar-EG')} تذكرة جاهزة`
+          : `${(lake4Stats.queued_volumes_total || 6198).toLocaleString('ar-EG')} مجلد في خط الحصاد الآلي`,
+      accentBadge: '🟢 مسار P4 · معزول عن شجرة آدم',
     },
     {
       id: 'direct_search_inspection',
@@ -3146,6 +3182,25 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
               activeStaffRole={effectiveHubRole}
               activeStaffName={loggedInMember.name}
               onToast={triggerToast}
+              onBackToCommandHub={() => setActiveTab('command_hub')}
+            />
+          )}
+
+        {/* =====================================================================
+            PANEL 1.6: منجم Data Lake 4 (التفريغ الآلي والتذاكر المجمّعة متعددة المصادر)
+           ===================================================================== */}
+        {activeTab === 'lake4_harvest_mine' &&
+          allowedTabs.includes('lake4_harvest_mine') &&
+          loggedInMember && (
+            <DataLake4MineWorkspace
+              activeStaffRole={effectiveHubRole}
+              activeStaffName={loggedInMember.name}
+              onToast={triggerToast}
+              onOpenSovereignApproval={
+                allowedTabs.includes('maestro_sovereign_approval')
+                  ? () => setActiveTab('maestro_sovereign_approval')
+                  : undefined
+              }
               onBackToCommandHub={() => setActiveTab('command_hub')}
             />
           )}

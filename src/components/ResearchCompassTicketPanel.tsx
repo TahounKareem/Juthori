@@ -151,14 +151,16 @@ export const ResearchCompassTicketPanel: React.FC<
     return out.slice(0, 12);
   }, [ancestorsHints]);
 
-  // Reset hints cleanly whenever researcher switches tickets
+  const ancestorsSyncKey = cleanAncestorsHints.join('|');
+
+  // Reset hints cleanly whenever researcher switches tickets or chooses a candidate track
   useEffect(() => {
     setTribeHintInput(initialTribeHint || '');
     setLocationHintInput(initialLocationHint || '');
     setRecommendations([]);
     setCompassError(null);
     setHasLoadedOnce(false);
-  }, [ticketId, initialTribeHint, initialLocationHint]);
+  }, [ticketId, initialTribeHint, initialLocationHint, ancestorsSyncKey]);
 
   const loadSavedFindings = useCallback(async () => {
     if (!ticketId) {

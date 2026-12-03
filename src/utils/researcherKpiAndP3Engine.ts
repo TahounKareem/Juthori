@@ -5,7 +5,8 @@ export type TicketPriorityTier =
   | 'P1_CLIENT_UNMATCHED'
   | 'ASSIGNED_RESEARCH'
   | 'P2_CLIENT_ADAM_BRIDGE'
-  | 'P3_PROACTIVE_ALPHA_ENRICHMENT';
+  | 'P3_PROACTIVE_ALPHA_ENRICHMENT'
+  | 'P4_LAKE4_MULTI_SOURCE_HARVEST';
 
 export interface PrecomputedTicketDiagnostic {
   hydratedAt: string;

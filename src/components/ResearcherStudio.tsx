@@ -147,6 +147,7 @@ import {
   ResearchTicketAttachmentRef,
   ResearchTicketMessageData,
   ResearchTicketResolutionPayload,
+  CandidateTrackSnapshot,
   TeamMemberRecord,
   fetchAllResearchTicketsForStaff,
   fetchAllTeamMembersFromFirebase,
@@ -177,6 +178,11 @@ import {
 } from '../services/masterSourceLinksService';
 import { ResearchSourceInspectorDrawer } from './ResearchSourceInspectorDrawer';
 import { ResearchCompassTicketPanel } from './ResearchCompassTicketPanel';
+import { DataLake4MineWorkspace } from './DataLake4MineWorkspace';
+import {
+  LAKE4_HARVEST_SYNC_EVENT,
+  fetchLake4Stats,
+} from '../services/lake4HarvestService';
 import { ServerSourcesDiagnosticTab } from './ServerSourcesDiagnosticTab';
 import {
   EmbeddedAdamTreeDiffDrawer,
@@ -269,7 +275,85 @@ export interface ResearcherStudioTicket {
   attachments?: ResearchTicketAttachmentRef[];
   resolutionPayload?: ResearchTicketResolutionPayload;
   silentInternalDossier?: SilentInternalResearchTicketDossier;
+  candidateTracks?: CandidateTrackSnapshot[];
+  searchLocation?: string;
 }
+
+const OBSERVATORY_TRACK_META: Record<
+  TicketPriorityTier,
+  {
+    code: string;
+    emoji: string;
+    shortLabel: string;
+    fullLabel: string;
+    englishHint: string;
+    badgeClass: string;
+    dotClass: string;
+    activeTabClass: string;
+    inactiveTabClass: string;
+  }
+> = {
+  P1_CLIENT_UNMATCHED: {
+    code: 'P1',
+    emoji: '🔴',
+    shortLabel: 'P1 — تحقيق تأسيسي لعميل',
+    fullLabel: '🔴 P1 — تحقيق تأسيسي لعميل',
+    englishHint: 'Client Deep Investigation',
+    badgeClass: 'bg-[#FDF1EE] border-[#D97757] text-[#B9382C]',
+    dotClass: 'bg-[#C84337] ring-2 ring-[#F5CFC7]',
+    activeTabClass: 'bg-[#B9382C] text-[#FAF7F2] border-[#992C22] shadow-2xs',
+    inactiveTabClass:
+      'bg-[#FDF5F3] text-[#8F281E] hover:bg-[#F9E6E1] border-[#E5B8AE]',
+  },
+  P2_CLIENT_ADAM_BRIDGE: {
+    code: 'P2',
+    emoji: '🟠',
+    shortLabel: 'P2 — توثيق ربط معتمد من عميل',
+    fullLabel: '🟠 P2 — توثيق ربط معتمد من عميل',
+    englishHint: 'Client Confirmed Enrichment',
+    badgeClass: 'bg-[#FAF3E1] border-[#C8943A] text-[#9A5B13]',
+    dotClass: 'bg-[#D97706] ring-2 ring-[#F4DFB6]',
+    activeTabClass: 'bg-[#B86A14] text-[#FAF7F2] border-[#94530E] shadow-2xs',
+    inactiveTabClass:
+      'bg-[#FBF5E9] text-[#8C5210] hover:bg-[#F4E7CE] border-[#DFC492]',
+  },
+  ASSIGNED_RESEARCH: {
+    code: 'P2',
+    emoji: '🟣',
+    shortLabel: 'P2 — استقصاء تكليفي من الإدارة',
+    fullLabel: '🟣 P2 — استقصاء تكليفي من الإدارة',
+    englishHint: 'Manager / Compass Directive',
+    badgeClass: 'bg-[#F4EFF9] border-[#A585CE] text-[#6B3FA0]',
+    dotClass: 'bg-[#7C4BB5] ring-2 ring-[#DFD1F0]',
+    activeTabClass: 'bg-[#6B3FA0] text-[#FAF7F2] border-[#532E80] shadow-2xs',
+    inactiveTabClass:
+      'bg-[#F6F2FA] text-[#5B328A] hover:bg-[#ECE3F5] border-[#CBB8E4]',
+  },
+  P3_PROACTIVE_ALPHA_ENRICHMENT: {
+    code: 'P3',
+    emoji: '🔵',
+    shortLabel: 'P3 — إثراء استباقي (ألفا وبحيرة 3)',
+    fullLabel: '🔵 P3 — إثراء استباقي من ألفا وبحيرة المشاريع',
+    englishHint: 'Alpha / Lake 3 Proactive',
+    badgeClass: 'bg-[#EEF3F8] border-[#7CA4C7] text-[#1E4E79]',
+    dotClass: 'bg-[#2B6CB0] ring-2 ring-[#C7DDF0]',
+    activeTabClass: 'bg-[#1E4E79] text-[#FAF7F2] border-[#163B5C] shadow-2xs',
+    inactiveTabClass:
+      'bg-[#F1F6FA] text-[#1D4B74] hover:bg-[#E2EDF6] border-[#B4CDE2]',
+  },
+  P4_LAKE4_MULTI_SOURCE_HARVEST: {
+    code: 'P4',
+    emoji: '🟢',
+    shortLabel: 'P4 — منجم الحصاد الآلي (Lake 4)',
+    fullLabel: '🟢 P4 — منجم الحصاد الآلي (Data Lake 4)',
+    englishHint: 'Data Lake 4 Multi-Source Harvest',
+    badgeClass: 'bg-[#EDF5F0] border-[#6EA07E] text-[#2E5239]',
+    dotClass: 'bg-[#2E5239] ring-2 ring-[#C5DFCD]',
+    activeTabClass: 'bg-[#2E5239] text-[#FAF7F2] border-[#213D2A] shadow-2xs',
+    inactiveTabClass:
+      'bg-[#EFF6F1] text-[#264730] hover:bg-[#E0EFE4] border-[#A9CDB5]',
+  },
+};
 
 export interface AdamPrimeCompletedBundle {
   taskId: string;
@@ -1872,6 +1956,18 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
             parsedPayload.assignedResearcherName ||
             '';
 
+          if (Array.isArray(parsedPayload.candidate_tracks)) {
+            built.candidateTracks =
+              parsedPayload.candidate_tracks as CandidateTrackSnapshot[];
+          }
+          if (
+            typeof parsedPayload.search_location === 'string' &&
+            parsedPayload.search_location.trim()
+          ) {
+            built.searchLocation = parsedPayload.search_location.trim();
+            built.locationLabel = parsedPayload.search_location.trim();
+          }
+
           if (docItem.ticketCategory) {
             built.ticketCategory = docItem.ticketCategory;
             if (docItem.ticketCategory === 'P3_PROACTIVE_MINING') {
@@ -1884,7 +1980,26 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
             } else if (docItem.ticketCategory === 'ASSIGNED_RESEARCH') {
               built.priorityTier = 'ASSIGNED_RESEARCH';
               built.queue = 'P2';
-              built.title = `وصل وإثراء (${fam} ← ${built.subRootName} ← ${built.motherTribeName}) بشجرة آدم`;
+              if (
+                typeof parsedPayload.neutralDirectiveTitle === 'string' &&
+                parsedPayload.neutralDirectiveTitle.trim()
+              ) {
+                built.title = parsedPayload.neutralDirectiveTitle.trim();
+              } else if (built.candidateTracks && built.candidateTracks.length > 0) {
+                const scopePart = built.searchLocation
+                  ? ` — النطاق: ${built.searchLocation}`
+                  : '';
+                built.title = `استقصاء وتحقيق نسبي: (${fam}${scopePart}) [${built.candidateTracks.length} مسارات محتملة]`;
+              } else {
+                built.title = `استقصاء وتحقيق نسبي: (${fam}${
+                  built.searchLocation ? ` — النطاق: ${built.searchLocation}` : ''
+                })`;
+              }
+              if (built.candidateTracks && built.candidateTracks.length > 1) {
+                built.subRootName = '';
+                built.motherTribeName = '';
+                built.fullStitchedLineage = [];
+              }
             } else if (docItem.ticketCategory === 'P1_CUSTOMER_SEARCH') {
               built.priorityTier = 'P1_CLIENT_UNMATCHED';
               built.queue = 'P1';
@@ -2004,7 +2119,8 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
   }, [activePortalSection, activeSubTab]);
 
   // =========================================================================
-  // PILLAR 2: 4-TIER PRIORITY QUEUE (`P1 -> Assigned -> P2 -> P3 Mining Queue`)
+  // PILLAR 2: 5 CLEAR NON-OVERLAPPING OBSERVATORY TRACKS
+  // (P1 Client Deep -> P2 Client Confirmed -> P2 Manager Directive -> P3 Alpha/Lake3 -> P4 Lake 4 Mine)
   // =========================================================================
   const [inboxCategoryFilter, setInboxCategoryFilter] = useState<
     | 'ALL_PRIORITY_SORTED'
@@ -2013,9 +2129,43 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
     | 'ASSIGNED_RESEARCH'
     | 'P2_CLIENT_ADAM_BRIDGE'
     | 'P3_PROACTIVE_ALPHA_ENRICHMENT'
+    | 'P4_LAKE4_MULTI_SOURCE_HARVEST'
     | 'ALPHA_ADAM_ENRICHMENT'
     | 'DIRECT_CUSTOMER_TICKETS'
   >('ALL_PRIORITY_SORTED');
+
+  // Live Data Lake 4 P4 proactive count for the 5th Observatory track tab
+  const [lake4ProactiveReadyCount, setLake4ProactiveReadyCount] =
+    useState<number>(0);
+
+  // Explicit candidate track selection inside multi-track Manager Directive tickets
+  // Default `null` = neutral comparison (zero single-path hijacking in Compass hints!)
+  const [selectedCandidateTrackIdByTicket, setSelectedCandidateTrackIdByTicket] =
+    useState<Record<string, string | null>>({});
+
+  useEffect(() => {
+    let active = true;
+    const syncLake4Count = async () => {
+      const res = await fetchLake4Stats();
+      if (active && res.ok) {
+        setLake4ProactiveReadyCount(
+          res.stats.ready_proactive_tickets ||
+            res.stats.multi_source_corroborated_clusters ||
+            res.stats.total_clustered_families ||
+            0
+        );
+      }
+    };
+    void syncLake4Count();
+    const onSync = () => {
+      void syncLake4Count();
+    };
+    window.addEventListener(LAKE4_HARVEST_SYNC_EVENT, onSync);
+    return () => {
+      active = false;
+      window.removeEventListener(LAKE4_HARVEST_SYNC_EVENT, onSync);
+    };
+  }, []);
 
   const hasCustomerCorrespondence = (t: ResearcherStudioTicket): boolean =>
     Boolean(
@@ -2034,16 +2184,38 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
   const resolveTicketPriorityTier = (
     t: ResearcherStudioTicket
   ): TicketPriorityTier => {
-    if (t.priorityTier) return t.priorityTier;
-    if (t.ticketCategory === 'ASSIGNED_RESEARCH') {
+    // 1. Manager / Compass Directive (🟣 P2)
+    if (
+      t.ticketCategory === 'ASSIGNED_RESEARCH' ||
+      t.priorityTier === 'ASSIGNED_RESEARCH'
+    ) {
       return 'ASSIGNED_RESEARCH';
     }
-    if (t.queue === 'P3' || t.ticketCategory === 'P3_PROACTIVE_MINING') {
+    // 2. Data Lake 4 Multi-Source Harvest (🟢 P4)
+    if (t.priorityTier === 'P4_LAKE4_MULTI_SOURCE_HARVEST') {
+      return 'P4_LAKE4_MULTI_SOURCE_HARVEST';
+    }
+    // 3. Alpha / Lake 3 Proactive (🔵 P3)
+    if (
+      t.queue === 'P3' ||
+      t.ticketCategory === 'P3_PROACTIVE_MINING' ||
+      t.priorityTier === 'P3_PROACTIVE_ALPHA_ENRICHMENT'
+    ) {
       return 'P3_PROACTIVE_ALPHA_ENRICHMENT';
     }
-    if (t.queue === 'P1' || t.ticketCategory === 'P1_CUSTOMER_SEARCH') {
+    // 4. Client Deep Investigation (🔴 P1): unmatched, unconfirmed, or customer correspondence/attachments
+    if (
+      t.queue === 'P1' ||
+      t.ticketCategory === 'P1_CUSTOMER_SEARCH' ||
+      t.priorityTier === 'P1_CLIENT_UNMATCHED' ||
+      (Boolean(t.userId) &&
+        t.userId !== 'system_proactive_miner' &&
+        hasCustomerCorrespondence(t) &&
+        t.ticketCategory !== 'ADAM_NODE_ENRICHMENT')
+    ) {
       return 'P1_CLIENT_UNMATCHED';
     }
+    // 5. Client Confirmed Enrichment (🟠 P2)
     return 'P2_CLIENT_ADAM_BRIDGE';
   };
 
@@ -2055,9 +2227,10 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
     if (hasPendingCustomerReply(t)) return 0;
     const tier = resolveTicketPriorityTier(t);
     if (tier === 'P1_CLIENT_UNMATCHED') return 1;
-    if (tier === 'ASSIGNED_RESEARCH') return 2;
-    if (tier === 'P2_CLIENT_ADAM_BRIDGE') return 3;
-    return 4;
+    if (tier === 'P2_CLIENT_ADAM_BRIDGE') return 2;
+    if (tier === 'ASSIGNED_RESEARCH') return 3;
+    if (tier === 'P3_PROACTIVE_ALPHA_ENRICHMENT') return 4;
+    return 5;
   };
 
   const filteredInboxTickets = useMemo(() => {
@@ -3314,7 +3487,11 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
   const handleTransferDiagnosticToTicketRoom = async (
     res: LineageSearchResult,
     rawEvidenceList: CorroboratingAlphaEvidence[],
-    finalStitchedStations: UpperAncestorNode[]
+    finalStitchedStations: UpperAncestorNode[],
+    options?: {
+      diagnosticClusters?: ConsensusClusterGroup[];
+      searchLocation?: string;
+    }
   ) => {
     if (isSavingAssignedTicket) return;
     const cleanFam = res.familyName.replace(/^عائلة\s+/, '').trim();
@@ -3339,6 +3516,73 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
       }
     );
 
+    // Capture ALL competing candidate tracks from Roots Compass (preventing single-path hijacking!)
+    const rawClusters = options?.diagnosticClusters || [];
+    const candidateTracks: CandidateTrackSnapshot[] = rawClusters.map(
+      (cluster, idx) => {
+        const firstSubRoot =
+          cluster.fullChainNodes.length > 1
+            ? cluster.fullChainNodes[1]
+            : cluster.originTribeLabel || '';
+        const motherTribeLabel = cluster.originTribeLabel || '';
+        const label =
+          firstSubRoot &&
+          motherTribeLabel &&
+          stemTribeToken(firstSubRoot) !== stemTribeToken(motherTribeLabel)
+            ? `${firstSubRoot} (${motherTribeLabel})`
+            : motherTribeLabel || `المسار المرشح #${idx + 1}`;
+        const sourceBooks = Array.from(
+          new Set(
+            (cluster.records || [])
+              .map((ev) => formatAlphaEvidenceCitation(ev))
+              .filter(Boolean)
+          )
+        );
+        return {
+          track_id: cluster.clusterId || `track_${idx + 1}`,
+          label,
+          sub_root: firstSubRoot,
+          mother_tribe: motherTribeLabel,
+          lineage_chain: cluster.fullChainNodes || [],
+          geographic_scope: cluster.geographicScope || '',
+          sources_count: cluster.sourcesCount || cluster.records?.length || 0,
+          is_consensus_winner: Boolean(cluster.isConsensusWinner),
+          source_books: sourceBooks,
+          evidences: (cluster.records || []).slice(0, 8),
+        };
+      }
+    );
+
+    const hasMultipleTracks = candidateTracks.length > 1;
+
+    // Preserve the exact original search location entered by the manager (e.g. `السعودية`)
+    const explicitSearchLocParts = [
+      directSearchCountry && directSearchCountry !== 'غير محدد / كل الدول'
+        ? directSearchCountry.trim()
+        : '',
+      directSearchLocality.trim(),
+    ].filter(Boolean);
+    const searchLocation =
+      (options?.searchLocation || '').trim() ||
+      explicitSearchLocParts.join(' — ') ||
+      [
+        res.originCountry && !res.originCountry.includes('غير محدد')
+          ? res.originCountry.trim()
+          : '',
+        res.originRegion && !res.originRegion.includes('غير محدد')
+          ? res.originRegion.trim()
+          : '',
+      ]
+        .filter(Boolean)
+        .join(' — ');
+
+    const scopePart = searchLocation ? ` — النطاق: ${searchLocation}` : '';
+    const tracksPart =
+      candidateTracks.length > 0
+        ? ` [${candidateTracks.length} مسارات محتملة]`
+        : '';
+    const neutralDirectiveTitle = `استقصاء وتحقيق نسبي: (${cleanFam}${scopePart})${tracksPart}`;
+
     const allBranches = Array.from(
       new Set(
         [
@@ -3356,6 +3600,7 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
     const allLocations = Array.from(
       new Set(
         [
+          searchLocation,
           res.originRegion,
           res.originCountry,
           ...enrichedEvidence.flatMap((ev) =>
@@ -3370,32 +3615,44 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
       )
     );
 
-    const subRoot =
-      res.rootBranchName?.replace(/^بطن\s+/, '').trim() ||
-      finalStitchedStations[1]?.name ||
-      '';
-    const motherTribe =
-      res.rootTribeName?.replace(/^قبيلة\s+/, '').trim() ||
-      finalStitchedStations[finalStitchedStations.length - 1]?.name ||
-      '';
+    const subRoot = hasMultipleTracks
+      ? ''
+      : res.rootBranchName?.replace(/^بطن\s+/, '').trim() ||
+        finalStitchedStations[1]?.name ||
+        '';
+    const motherTribe = hasMultipleTracks
+      ? ''
+      : res.rootTribeName?.replace(/^قبيلة\s+/, '').trim() ||
+        finalStitchedStations[finalStitchedStations.length - 1]?.name ||
+        '';
 
     const resolvedBridge: SuggestedAdamBridgeForResearcher | undefined =
-      res.suggested_adam_bridge_for_researcher ||
-      buildSuggestedAdamBridgeForResearcher(
-        cleanFam,
-        subRoot,
-        motherTribe,
-        res.adamNodeId
-      );
+      hasMultipleTracks
+        ? undefined
+        : res.suggested_adam_bridge_for_researcher ||
+          buildSuggestedAdamBridgeForResearcher(
+            cleanFam,
+            subRoot,
+            motherTribe,
+            res.adamNodeId
+          );
 
     const enrichedResultForTicket: LineageSearchResult = {
       ...res,
+      originCountry:
+        (directSearchCountry && directSearchCountry !== 'غير محدد / كل الدول'
+          ? directSearchCountry.trim()
+          : res.originCountry) || 'الجزيرة العربية',
+      originRegion: searchLocation || res.originRegion,
+      rootBranchName: subRoot,
+      rootTribeName: motherTribe,
       alpha_evidence: enrichedEvidence,
       corroborating_alpha_evidence_for_researcher: enrichedEvidence,
-      full_stitched_lineage_for_researcher:
-        finalStitchedStations.length > 0
-          ? finalStitchedStations
-          : res.full_stitched_lineage_for_researcher,
+      full_stitched_lineage_for_researcher: hasMultipleTracks
+        ? []
+        : finalStitchedStations.length > 0
+        ? finalStitchedStations
+        : res.full_stitched_lineage_for_researcher,
       suggested_adam_bridge_for_researcher: resolvedBridge,
       sibling_branches_in_record: allBranches,
     };
@@ -3409,7 +3666,7 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
 
     const newTkt = buildTicketFromLineageResult(
       enrichedResultForTicket,
-      `بحث مسند (${cleanFam})`,
+      `استقصاء تكليفي (${cleanFam})`,
       `#ASG-${cleanFam.replace(/\s+/g, '_')}`
     );
 
@@ -3419,11 +3676,19 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
     newTkt.firestoreDocId = normalizeResearchTicketDocId(newTkt.id);
     newTkt.assignedResearcherId = assignedManagerId;
     newTkt.assignedResearcherName = assignedManagerName;
-    newTkt.title = `وصل وإثراء (${cleanFam} ← ${
-      newTkt.subRootName || subRoot || 'الفرع'
-    } ← ${newTkt.motherTribeName || motherTribe || 'القبيلة الأم'}) بشجرة آدم`;
+    newTkt.title = neutralDirectiveTitle;
+    newTkt.candidateTracks = candidateTracks;
+    newTkt.searchLocation = searchLocation;
+    if (searchLocation) {
+      newTkt.locationLabel = searchLocation;
+    }
+    if (hasMultipleTracks) {
+      newTkt.subRootName = '';
+      newTkt.motherTribeName = '';
+      newTkt.fullStitchedLineage = [];
+    }
 
-    if (finalStitchedStations.length > 0) {
+    if (!hasMultipleTracks && finalStitchedStations.length > 0) {
       newTkt.extractedNodes = finalStitchedStations.map((st, idx) => ({
         id: `node-transfer-${newTkt.id}-${idx}`,
         name: st.name.replace(/^(بطن|قبيلة|فرع|فخذ)\s+/, '').trim(),
@@ -3439,7 +3704,7 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
         relationType: (st.relation_nature === 'DIRECT' ? 'bin' : 'aan') as
           | 'bin'
           | 'aan',
-        region: st.region || res.originRegion || res.originCountry || '—',
+        region: st.region || searchLocation || res.originCountry || '—',
       }));
     }
 
@@ -3447,6 +3712,10 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
       newTkt,
       ...prev.filter((existing) => existing.id !== newTkt.id),
     ]);
+    setSelectedCandidateTrackIdByTicket((prev) => ({
+      ...prev,
+      [newTkt.id]: null,
+    }));
     setLivePreviewNodesByTicket((prev) => ({
       ...prev,
       [newTkt.id]: newTkt.extractedNodes,
@@ -3473,13 +3742,16 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
         ticketId: newTkt.id,
         alphaId:
           newTkt.alphaId || newTkt.corroboratingEvidence?.[0]?.alpha_id || '',
-        adamNodeId: newTkt.adamNodeId,
+        adamNodeId: hasMultipleTracks ? '' : newTkt.adamNodeId,
         ticketCategory: 'ASSIGNED_RESEARCH',
         familyName: newTkt.familyName,
         subRootName: newTkt.subRootName,
         motherTribeName: newTkt.motherTribeName,
-        originCountry: newTkt.inferredCountries?.[0] || 'الجزيرة العربية',
-        originRegion: newTkt.locationLabel,
+        originCountry:
+          (directSearchCountry && directSearchCountry !== 'غير محدد / كل الدول'
+            ? directSearchCountry.trim()
+            : newTkt.inferredCountries?.[0]) || 'الجزيرة العربية',
+        originRegion: searchLocation || newTkt.locationLabel,
         clientName: newTkt.clientName,
         assignedResearcherId: assignedManagerId,
         assignedResearcherName: assignedManagerName,
@@ -3490,7 +3762,10 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
         fullStitchedLineage: newTkt.fullStitchedLineage || [],
         extractedNodes: newTkt.extractedNodes || [],
         precomputedDiagnostic: newTkt.precomputed_diagnostic,
-        additionalNotes: `تذكرة بحث مسندة من بوصلة الجذور إلى مدير البحوث (${assignedManagerName}) لعائلة (${cleanFam} ← ${newTkt.subRootName} ← ${newTkt.motherTribeName}).`,
+        candidateTracks,
+        searchLocation,
+        neutralDirectiveTitle,
+        additionalNotes: `تذكرة استقصاء تكليفي من بوصلة الجذور مسندة إلى (${assignedManagerName}) — ${neutralDirectiveTitle}.`,
       });
       setTickets((prev) =>
         prev.map((item) =>
@@ -3501,7 +3776,7 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
       );
       setCreatedAssignedTicketId(newTkt.id);
       showToast(
-        `🟠 تم إنشاء تذكرة بحثية مسندة إلى (${assignedManagerName}) لعائلة (${cleanFam}) وحفظها في مرصد البحوث!`
+        `🟣 تم إنشاء تذكرة استقصاء تكليفي محايدة (${neutralDirectiveTitle}) وإسنادها إلى (${assignedManagerName}) في مرصد البحوث!`
       );
     } catch (err) {
       console.error('[ResearcherStudio] Failed to persist assigned ticket:', err);
@@ -9981,7 +10256,16 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                               handleTransferDiagnosticToTicketRoom(
                                 effectiveFinalResultForShowcase,
                                 rawEvidenceList,
-                                finalStitchedStations
+                                finalStitchedStations,
+                                {
+                                  diagnosticClusters,
+                                  searchLocation: [
+                                    activeSearchCountryForFilter,
+                                    activeSearchLocalityForFilter,
+                                  ]
+                                    .filter(Boolean)
+                                    .join(' — '),
+                                }
                               )
                             }
                             className="px-6 py-2.5 rounded-xl bg-gradient-to-l from-[#D97757] via-[#D97757] to-[#D97757] hover:from-[#D97757] hover:to-[#D97757] disabled:opacity-65 text-[#F5F1E8] text-xs sm:text-sm font-extrabold cursor-pointer transition-all shadow-sm hover:shadow-md flex items-center gap-2"
@@ -11906,244 +12190,271 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
         {activeSubTab === 'ticket_inbox' && (
           <div className="space-y-4">
             {/* ===================================================================
-                QUEUE FILTER BAR + SIDEBAR COLLAPSE TOGGLE
+                5 CLEAR NON-OVERLAPPING OBSERVATORY TRACKS + CONSTITUTIONAL GUARD
             =================================================================== */}
-            <div className="bg-[#F5F1E8] rounded-2xl border border-[#D8C7B2] p-3.5 flex flex-wrap items-center justify-between gap-2.5 shadow-2xs">
-              <div className="flex flex-wrap items-center gap-2">
-                {/* Collapse / Expand Queue Sidebar Button */}
-                <button
-                  type="button"
-                  data-testid="toggle-queue-sidebar-btn"
-                  onClick={() => setIsQueueSidebarCollapsed((prev) => !prev)}
-                  className={`px-3 py-2 rounded-xl text-xs font-extrabold transition-all flex items-center gap-1.5 cursor-pointer border ${
-                    isQueueSidebarCollapsed
-                      ? 'bg-[#D97757] text-[#F5F1E8] border-[#D97757]'
-                      : 'bg-[#F5F1E8] text-[#1F1F1C] hover:bg-[#E8DED2] border-[#D8C7B2]'
-                  }`}
-                >
-                  <span>
-                    {isQueueSidebarCollapsed
-                      ? 'إظهار تذاكر البحوث'
-                      : 'طيّ تذاكر البحوث ◀'}
-                  </span>
-                </button>
+            <div className="bg-[#FAF7F2] rounded-2xl border border-[#D8C7B2] p-3.5 space-y-3 shadow-2xs">
+              <div className="flex flex-wrap items-center justify-between gap-2.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  {/* Collapse / Expand Queue Sidebar Button (only for ticket-list tracks) */}
+                  {inboxCategoryFilter !== 'P4_LAKE4_MULTI_SOURCE_HARVEST' && (
+                    <button
+                      type="button"
+                      data-testid="toggle-queue-sidebar-btn"
+                      onClick={() => setIsQueueSidebarCollapsed((prev) => !prev)}
+                      className={`px-3 py-2 rounded-xl text-xs font-extrabold transition-all flex items-center gap-1.5 cursor-pointer border whitespace-nowrap ${
+                        isQueueSidebarCollapsed
+                          ? 'bg-[#D97757] text-[#F5F1E8] border-[#D97757]'
+                          : 'bg-[#F5F1E8] text-[#1F1F1C] hover:bg-[#E8DED2] border-[#D8C7B2]'
+                      }`}
+                    >
+                      <span>
+                        {isQueueSidebarCollapsed
+                          ? 'إظهار التذاكر'
+                          : 'طيّ القائمة ◀'}
+                      </span>
+                    </button>
+                  )}
 
-                <button
-                  type="button"
-                  data-testid="queue-filter-all-priority"
-                  onClick={() => setInboxCategoryFilter('ALL_PRIORITY_SORTED')}
-                  className={`px-3 py-2 rounded-xl text-xs font-extrabold transition-all flex items-center gap-1.5 cursor-pointer border ${
-                    inboxCategoryFilter === 'ALL_PRIORITY_SORTED'
-                      ? 'bg-[#D97757] text-[#F5F1E8] border-[#D97757] shadow-2xs'
-                      : 'bg-[#F5F1E8] text-[#1F1F1C] hover:bg-[#E8DED2] border-[#D8C7B2]'
-                  }`}
-                >
-                  <span>⚡ كل البحوث النشطة</span>
-                  <span
-                    className={`px-2 py-0.5 rounded-md text-[10px] font-mono ${
+                  {/* ALL */}
+                  <button
+                    type="button"
+                    data-testid="queue-filter-all-priority"
+                    onClick={() => setInboxCategoryFilter('ALL_PRIORITY_SORTED')}
+                    className={`px-3 py-2 rounded-xl text-xs font-extrabold transition-all flex items-center gap-1.5 cursor-pointer border whitespace-nowrap ${
                       inboxCategoryFilter === 'ALL_PRIORITY_SORTED'
-                        ? 'bg-[#F5F1E8]/25 text-[#F5F1E8]'
-                        : 'bg-[#F5F1E8] text-[#D97757] border border-[#D8C7B2]'
+                        ? 'bg-[#1F1F1C] text-[#FAF7F2] border-[#1F1F1C] shadow-2xs'
+                        : 'bg-[#F5F1E8] text-[#1F1F1C] hover:bg-[#E8DED2] border-[#D8C7B2]'
                     }`}
                   >
-                    {tickets.length}
-                  </span>
-                </button>
+                    <span>⚡ كل المسارات</span>
+                    <span className="px-1.5 py-0.5 rounded-md text-[10px] font-mono tabular-nums bg-black/10">
+                      {tickets.length}
+                    </span>
+                  </button>
 
-                <button
-                  type="button"
-                  data-testid="queue-filter-p1"
-                  onClick={() => {
-                    setInboxCategoryFilter('P1_CLIENT_UNMATCHED');
-                    const firstMatch = tickets.find(
-                      (t) =>
-                        resolveTicketPriorityTier(t) === 'P1_CLIENT_UNMATCHED'
-                    );
-                    if (firstMatch) setSelectedTicketId(firstMatch.id);
-                  }}
-                  className={`px-3 py-2 rounded-xl text-xs font-extrabold transition-all flex items-center gap-1.5 cursor-pointer border ${
-                    inboxCategoryFilter === 'P1_CLIENT_UNMATCHED' ||
-                    inboxCategoryFilter === 'DIRECT_CUSTOMER_TICKETS'
-                      ? 'bg-[#D97757] text-[#F5F1E8] border-[#D97757] shadow-2xs'
-                      : 'bg-[#F5F1E8] text-[#1F1F1C] hover:bg-[#E8DED2] border-[#D8C7B2]'
-                  }`}
-                >
-                  <span>🔴 بحوث العملاء</span>
-                  <span
-                    className={`px-2 py-0.5 rounded-md text-[10px] font-mono ${
-                      inboxCategoryFilter === 'P1_CLIENT_UNMATCHED' ||
-                      inboxCategoryFilter === 'DIRECT_CUSTOMER_TICKETS'
-                        ? 'bg-[#F5F1E8]/25 text-[#F5F1E8]'
-                        : 'bg-[#F5F1E8] text-[#D97757] border border-[#D8C7B2]'
-                    }`}
-                  >
-                    {
-                      tickets.filter(
+                  {/* TRACK 1: 🔴 P1 — Client Deep Investigation */}
+                  <button
+                    type="button"
+                    data-testid="queue-filter-p1"
+                    onClick={() => {
+                      setInboxCategoryFilter('P1_CLIENT_UNMATCHED');
+                      const firstMatch = tickets.find(
                         (t) =>
                           resolveTicketPriorityTier(t) === 'P1_CLIENT_UNMATCHED'
-                      ).length
-                    }
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  data-testid="queue-filter-customer-messages"
-                  onClick={() => {
-                    setInboxCategoryFilter('CUSTOMER_MESSAGES');
-                    const firstMatch = tickets.find((t) =>
-                      hasCustomerCorrespondence(t)
-                    );
-                    if (firstMatch) setSelectedTicketId(firstMatch.id);
-                  }}
-                  className={`px-3 py-2 rounded-xl text-xs font-extrabold transition-all flex items-center gap-1.5 cursor-pointer border ${
-                    inboxCategoryFilter === 'CUSTOMER_MESSAGES'
-                      ? 'bg-[#D97757] text-[#F5F1E8] border-[#D97757] shadow-2xs'
-                      : 'bg-[#F5F1E8] text-[#1F1F1C] hover:bg-[#E8DED2] border-[#D8C7B2]/60'
-                  }`}
-                >
-                  <span>💬 مراسلات ومرفقات العملاء</span>
-                  <span
-                    className={`px-2 py-0.5 rounded-md text-[10px] font-mono ${
-                      inboxCategoryFilter === 'CUSTOMER_MESSAGES'
-                        ? 'bg-[#F5F1E8]/20 text-[#D97757]'
-                        : 'bg-[#F5F1E8] text-[#D97757] border border-[#D8C7B2]'
+                      );
+                      if (firstMatch) setSelectedTicketId(firstMatch.id);
+                    }}
+                    className={`px-3 py-2 rounded-xl text-xs font-extrabold transition-all flex items-center gap-1.5 cursor-pointer border whitespace-nowrap ${
+                      inboxCategoryFilter === 'P1_CLIENT_UNMATCHED' ||
+                      inboxCategoryFilter === 'DIRECT_CUSTOMER_TICKETS'
+                        ? OBSERVATORY_TRACK_META.P1_CLIENT_UNMATCHED.activeTabClass
+                        : OBSERVATORY_TRACK_META.P1_CLIENT_UNMATCHED.inactiveTabClass
                     }`}
                   >
-                    {tickets.filter((t) => hasCustomerCorrespondence(t)).length}
-                  </span>
-                  {tickets.some((t) => hasPendingCustomerReply(t)) && (
-                    <span
-                      className="w-2 h-2 rounded-full bg-[#D97757] ring-2 ring-[#D8C7B2]"
-                      title="يوجد رد جديد من العميل بانتظار المراجعة"
-                    />
-                  )}
-                </button>
+                    <span>🔴 P1 — تحقيق تأسيسي لعميل</span>
+                    <span className="px-1.5 py-0.5 rounded-md text-[10px] font-mono tabular-nums bg-black/10">
+                      {
+                        tickets.filter(
+                          (t) =>
+                            resolveTicketPriorityTier(t) === 'P1_CLIENT_UNMATCHED'
+                        ).length
+                      }
+                    </span>
+                  </button>
 
-                <button
-                  type="button"
-                  data-testid="queue-filter-assigned"
-                  onClick={() => {
-                    setInboxCategoryFilter('ASSIGNED_RESEARCH');
-                    const firstMatch = tickets.find(
-                      (t) =>
-                        resolveTicketPriorityTier(t) === 'ASSIGNED_RESEARCH'
-                    );
-                    if (firstMatch) setSelectedTicketId(firstMatch.id);
-                  }}
-                  className={`px-3 py-2 rounded-xl text-xs font-extrabold transition-all flex items-center gap-1.5 cursor-pointer border ${
-                    inboxCategoryFilter === 'ASSIGNED_RESEARCH'
-                      ? 'bg-[#D97757] text-[#F5F1E8] border-[#D97757] shadow-2xs'
-                      : 'bg-[#F5F1E8] text-[#1F1F1C] hover:bg-[#E8DED2]/80 border-[#D8C7B2]'
-                  }`}
-                >
-                  <span>🟠 بحوث مسندة</span>
-                  <span
-                    className={`px-2 py-0.5 rounded-md text-[10px] font-mono ${
-                      inboxCategoryFilter === 'ASSIGNED_RESEARCH'
-                        ? 'bg-[#F5F1E8]/25 text-[#F5F1E8]'
-                        : 'bg-[#F5F1E8] text-[#1F1F1C] border border-[#D8C7B2]'
+                  {/* TRACK 2: 🟠 P2 — Client Confirmed Enrichment */}
+                  <button
+                    type="button"
+                    data-testid="queue-filter-p2"
+                    onClick={() => {
+                      setInboxCategoryFilter('P2_CLIENT_ADAM_BRIDGE');
+                      const firstMatch = tickets.find(
+                        (t) =>
+                          resolveTicketPriorityTier(t) === 'P2_CLIENT_ADAM_BRIDGE'
+                      );
+                      if (firstMatch) setSelectedTicketId(firstMatch.id);
+                    }}
+                    className={`px-3 py-2 rounded-xl text-xs font-extrabold transition-all flex items-center gap-1.5 cursor-pointer border whitespace-nowrap ${
+                      inboxCategoryFilter === 'P2_CLIENT_ADAM_BRIDGE'
+                        ? OBSERVATORY_TRACK_META.P2_CLIENT_ADAM_BRIDGE.activeTabClass
+                        : OBSERVATORY_TRACK_META.P2_CLIENT_ADAM_BRIDGE.inactiveTabClass
                     }`}
                   >
-                    {
-                      tickets.filter(
+                    <span>🟠 P2 — توثيق ربط معتمد من عميل</span>
+                    <span className="px-1.5 py-0.5 rounded-md text-[10px] font-mono tabular-nums bg-black/10">
+                      {
+                        tickets.filter(
+                          (t) =>
+                            resolveTicketPriorityTier(t) ===
+                            'P2_CLIENT_ADAM_BRIDGE'
+                        ).length
+                      }
+                    </span>
+                  </button>
+
+                  {/* TRACK 3: 🟣 P2 — Manager / Compass Directive */}
+                  <button
+                    type="button"
+                    data-testid="queue-filter-assigned"
+                    onClick={() => {
+                      setInboxCategoryFilter('ASSIGNED_RESEARCH');
+                      const firstMatch = tickets.find(
                         (t) =>
                           resolveTicketPriorityTier(t) === 'ASSIGNED_RESEARCH'
-                      ).length
-                    }
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  data-testid="queue-filter-p2"
-                  onClick={() => {
-                    setInboxCategoryFilter('P2_CLIENT_ADAM_BRIDGE');
-                    const firstMatch = tickets.find(
-                      (t) =>
-                        resolveTicketPriorityTier(t) === 'P2_CLIENT_ADAM_BRIDGE'
-                    );
-                    if (firstMatch) setSelectedTicketId(firstMatch.id);
-                  }}
-                  className={`px-3 py-2 rounded-xl text-xs font-extrabold transition-all flex items-center gap-1.5 cursor-pointer border ${
-                    inboxCategoryFilter === 'P2_CLIENT_ADAM_BRIDGE'
-                      ? 'bg-[#D97757] text-[#F5F1E8] border-[#D97757] shadow-2xs'
-                      : 'bg-[#F5F1E8] text-[#1F1F1C] hover:bg-[#E8DED2] border-[#D8C7B2]'
-                  }`}
-                >
-                  <span>🟡 بحوث إثراء شجرة آدم</span>
-                  <span
-                    className={`px-2 py-0.5 rounded-md text-[10px] font-mono ${
-                      inboxCategoryFilter === 'P2_CLIENT_ADAM_BRIDGE'
-                        ? 'bg-[#F5F1E8]/25 text-[#F5F1E8]'
-                        : 'bg-[#F5F1E8] text-[#D97757] border border-[#D8C7B2]'
+                      );
+                      if (firstMatch) setSelectedTicketId(firstMatch.id);
+                    }}
+                    className={`px-3 py-2 rounded-xl text-xs font-extrabold transition-all flex items-center gap-1.5 cursor-pointer border whitespace-nowrap ${
+                      inboxCategoryFilter === 'ASSIGNED_RESEARCH'
+                        ? OBSERVATORY_TRACK_META.ASSIGNED_RESEARCH.activeTabClass
+                        : OBSERVATORY_TRACK_META.ASSIGNED_RESEARCH.inactiveTabClass
                     }`}
                   >
-                    {
-                      tickets.filter(
-                        (t) =>
-                          resolveTicketPriorityTier(t) ===
-                          'P2_CLIENT_ADAM_BRIDGE'
-                      ).length
-                    }
-                  </span>
-                </button>
+                    <span>🟣 P2 — استقصاء تكليفي من الإدارة</span>
+                    <span className="px-1.5 py-0.5 rounded-md text-[10px] font-mono tabular-nums bg-black/10">
+                      {
+                        tickets.filter(
+                          (t) =>
+                            resolveTicketPriorityTier(t) === 'ASSIGNED_RESEARCH'
+                        ).length
+                      }
+                    </span>
+                  </button>
 
-                <button
-                  type="button"
-                  data-testid="queue-filter-p3"
-                  onClick={() => {
-                    setInboxCategoryFilter('P3_PROACTIVE_ALPHA_ENRICHMENT');
-                    const firstMatch = tickets.find(
-                      (t) =>
-                        resolveTicketPriorityTier(t) ===
-                        'P3_PROACTIVE_ALPHA_ENRICHMENT'
-                    );
-                    if (firstMatch) setSelectedTicketId(firstMatch.id);
-                  }}
-                  className={`px-3 py-2 rounded-xl text-xs font-extrabold transition-all flex items-center gap-1.5 cursor-pointer border ${
-                    inboxCategoryFilter === 'P3_PROACTIVE_ALPHA_ENRICHMENT'
-                      ? 'bg-[#D97757] text-[#F5F1E8] border-[#D97757] shadow-2xs'
-                      : 'bg-[#F5F1E8] text-[#1F1F1C] hover:bg-[#E8DED2] border-[#D8C7B2]'
-                  }`}
-                >
-                  <span>🟢 بحوث استباقية</span>
-                  <span
-                    className={`px-2 py-0.5 rounded-md text-[10px] font-mono ${
-                      inboxCategoryFilter === 'P3_PROACTIVE_ALPHA_ENRICHMENT'
-                        ? 'bg-[#F5F1E8]/25 text-[#F5F1E8]'
-                        : 'bg-[#F5F1E8] text-[#D97757] border border-[#D8C7B2]'
-                    }`}
-                  >
-                    {
-                      tickets.filter(
+                  {/* TRACK 4: 🔵 P3 — Alpha / Lake 3 Proactive */}
+                  <button
+                    type="button"
+                    data-testid="queue-filter-p3"
+                    onClick={() => {
+                      setInboxCategoryFilter('P3_PROACTIVE_ALPHA_ENRICHMENT');
+                      const firstMatch = tickets.find(
                         (t) =>
                           resolveTicketPriorityTier(t) ===
                           'P3_PROACTIVE_ALPHA_ENRICHMENT'
-                      ).length
+                      );
+                      if (firstMatch) setSelectedTicketId(firstMatch.id);
+                    }}
+                    className={`px-3 py-2 rounded-xl text-xs font-extrabold transition-all flex items-center gap-1.5 cursor-pointer border whitespace-nowrap ${
+                      inboxCategoryFilter === 'P3_PROACTIVE_ALPHA_ENRICHMENT'
+                        ? OBSERVATORY_TRACK_META.P3_PROACTIVE_ALPHA_ENRICHMENT.activeTabClass
+                        : OBSERVATORY_TRACK_META.P3_PROACTIVE_ALPHA_ENRICHMENT.inactiveTabClass
+                    }`}
+                  >
+                    <span>🔵 P3 — إثراء استباقي (ألفا وبحيرة 3)</span>
+                    <span className="px-1.5 py-0.5 rounded-md text-[10px] font-mono tabular-nums bg-black/10">
+                      {
+                        tickets.filter(
+                          (t) =>
+                            resolveTicketPriorityTier(t) ===
+                            'P3_PROACTIVE_ALPHA_ENRICHMENT'
+                        ).length
+                      }
+                    </span>
+                  </button>
+
+                  {/* TRACK 5: 🟢 P4 — Data Lake 4 Multi-Source Harvest */}
+                  <button
+                    type="button"
+                    data-testid="queue-filter-p4-lake4"
+                    onClick={() =>
+                      setInboxCategoryFilter('P4_LAKE4_MULTI_SOURCE_HARVEST')
                     }
-                  </span>
-                </button>
+                    className={`px-3 py-2 rounded-xl text-xs font-extrabold transition-all flex items-center gap-1.5 cursor-pointer border whitespace-nowrap ${
+                      inboxCategoryFilter === 'P4_LAKE4_MULTI_SOURCE_HARVEST'
+                        ? OBSERVATORY_TRACK_META.P4_LAKE4_MULTI_SOURCE_HARVEST.activeTabClass
+                        : OBSERVATORY_TRACK_META.P4_LAKE4_MULTI_SOURCE_HARVEST.inactiveTabClass
+                    }`}
+                  >
+                    <span>🟢 P4 — منجم الحصاد الآلي (Data Lake 4)</span>
+                    <span className="px-1.5 py-0.5 rounded-md text-[10px] font-mono tabular-nums bg-black/10">
+                      {lake4ProactiveReadyCount}
+                    </span>
+                  </button>
+
+                  {/* Quick Customer Messages Sub-Filter */}
+                  <button
+                    type="button"
+                    data-testid="queue-filter-customer-messages"
+                    onClick={() => {
+                      setInboxCategoryFilter('CUSTOMER_MESSAGES');
+                      const firstMatch = tickets.find((t) =>
+                        hasCustomerCorrespondence(t)
+                      );
+                      if (firstMatch) setSelectedTicketId(firstMatch.id);
+                    }}
+                    className={`px-3 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer border whitespace-nowrap ${
+                      inboxCategoryFilter === 'CUSTOMER_MESSAGES'
+                        ? 'bg-[#D97757] text-[#FAF7F2] border-[#D97757] shadow-2xs'
+                        : 'bg-[#F5F1E8] text-[#1F1F1C]/80 hover:bg-[#E8DED2] border-[#D8C7B2]'
+                    }`}
+                  >
+                    <span>💬 مراسلات ومرفقات العملاء</span>
+                    <span className="px-1.5 py-0.5 rounded-md text-[10px] font-mono tabular-nums bg-black/10">
+                      {tickets.filter((t) => hasCustomerCorrespondence(t)).length}
+                    </span>
+                  </button>
+                </div>
+
+                {inboxCategoryFilter !== 'P4_LAKE4_MULTI_SOURCE_HARVEST' && (
+                  <button
+                    type="button"
+                    disabled={isGeneratingP3Batch}
+                    onClick={() => handleAutoRefillNextP3Tickets(3)}
+                    data-testid="auto-generate-p3-batch-btn"
+                    className="px-3.5 py-2 rounded-xl bg-[#F5F1E8] hover:bg-[#E8DED2] text-[#1E4E79] border border-[#B4CDE2] text-xs font-extrabold cursor-pointer transition-all flex items-center gap-1.5 shadow-2xs whitespace-nowrap"
+                  >
+                    <span>
+                      {isGeneratingP3Batch
+                        ? 'جارٍ التوليد...'
+                        : '🔄 توليد دفعة P3 استباقية'}
+                    </span>
+                  </button>
+                )}
               </div>
 
-              <button
-                type="button"
-                disabled={isGeneratingP3Batch}
-                onClick={() => handleAutoRefillNextP3Tickets(3)}
-                data-testid="auto-generate-p3-batch-btn"
-                className="px-3.5 py-2 rounded-xl bg-[#F5F1E8] hover:bg-[#E8DED2] text-[#D97757] border border-[#D8C7B2] text-xs font-extrabold cursor-pointer transition-all flex items-center gap-1.5 shadow-2xs"
-              >
-                <span>
-                  {isGeneratingP3Batch
-                    ? 'جارٍ التوليد...'
-                    : '🔄 توليد دفعة تذاكر بحثية إستباقية'}
-                </span>
-              </button>
+              {/* Constitutional Guarantee Strip across ALL 5 Tracks */}
+              <div className="pt-2.5 border-t border-[#D8C7B2]/70 flex flex-wrap items-center justify-between gap-2 text-[11.5px] text-[#1F1F1C]/75">
+                <div className="flex items-center gap-1.5">
+                  <ShieldCheck className="w-3.5 h-3.5 text-[#9A6B2F] shrink-0" />
+                  <span>
+                    <strong className="text-[#1F1F1C]">
+                      قاعدة دستورية موحّدة في المسارات الخمسة:
+                    </strong>{' '}
+                    أي حزمة إثراء لشجرة آدم تنتج من أي مسار تمر وجوباً عبر طابور{' '}
+                    <strong className="text-[#9A6B2F]">
+                      «👑 التصديق السيادي لإثراء شجرة آدم»
+                    </strong>{' '}
+                    قبل الكتابة في <code className="font-mono text-[11px]">AdamNode</code>.
+                  </span>
+                </div>
+                {onOpenSovereignApproval && (
+                  <button
+                    type="button"
+                    onClick={onOpenSovereignApproval}
+                    className="text-[11px] font-display font-extrabold text-[#9A6B2F] hover:underline cursor-pointer inline-flex items-center gap-1 whitespace-nowrap"
+                  >
+                    <Crown className="w-3.5 h-3.5" />
+                    <span>فتح طابور التصديق السيادي</span>
+                  </button>
+                )}
+              </div>
             </div>
 
             {/* ===================================================================
-                MAIN GRID: STICKY COLLAPSIBLE QUEUE (RIGHT) + TICKET WORKBENCH (LEFT)
+                TRACK 5 (🟢 P4): INTEGRATED DATA LAKE 4 AUTOMATED HARVEST MINE
             =================================================================== */}
+            {inboxCategoryFilter === 'P4_LAKE4_MULTI_SOURCE_HARVEST' ? (
+              <DataLake4MineWorkspace
+                activeStaffName={activeStaffMember?.name || 'باحث جذوري'}
+                activeStaffRole={activeStaffMember?.role || 'باحث مختص'}
+                compactMode
+                onToast={showToast}
+                onOpenSovereignApproval={onOpenSovereignApproval}
+              />
+            ) : (
+            /* ===================================================================
+                MAIN GRID: STICKY COLLAPSIBLE QUEUE (RIGHT) + TICKET WORKBENCH (LEFT)
+            =================================================================== */
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
               {/* RIGHT COLUMN (4 COLS WHEN EXPANDED): STICKY TICKET QUEUE SIDEBAR */}
               {!isQueueSidebarCollapsed && (
@@ -12189,22 +12500,9 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                       filteredInboxTickets.map((tkt, tktIdx) => {
                         const isSelected = selectedTicket?.id === tkt.id;
                         const tier = resolveTicketPriorityTier(tkt);
-                        const dotColorClass =
-                          tier === 'P1_CLIENT_UNMATCHED'
-                            ? 'bg-[#D97757] ring-2 ring-[#D8C7B2]'
-                            : tier === 'ASSIGNED_RESEARCH'
-                            ? 'bg-[#D97757] ring-2 ring-[#D8C7B2]'
-                            : tier === 'P3_PROACTIVE_ALPHA_ENRICHMENT'
-                            ? 'bg-[#D97757] ring-2 ring-[#D8C7B2]'
-                            : 'bg-[#D97757] ring-2 ring-[#D8C7B2]';
-                        const dotTitle =
-                          tier === 'P1_CLIENT_UNMATCHED'
-                            ? 'بحوث العملاء'
-                            : tier === 'ASSIGNED_RESEARCH'
-                            ? 'بحوث مسندة'
-                            : tier === 'P3_PROACTIVE_ALPHA_ENRICHMENT'
-                            ? 'بحوث استباقية'
-                            : 'بحوث إثراء شجرة آدم';
+                        const trackMeta = OBSERVATORY_TRACK_META[tier];
+                        const dotColorClass = trackMeta.dotClass;
+                        const dotTitle = trackMeta.fullLabel;
 
                         const msgCount = tkt.messages?.length || 0;
                         const attCount = tkt.attachments?.length || 0;
@@ -12223,8 +12521,8 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                             }}
                             className={`w-full text-right p-3.5 transition-all cursor-pointer block ${
                               isSelected
-                                ? 'bg-[#F5F1E8] border-r-4 border-r-[#D97757]'
-                                : 'hover:bg-[#F5F1E8]/60'
+                                ? 'bg-[#EFE7DA]'
+                                : 'hover:bg-[#F5F1E8]/70'
                             }`}
                           >
                             <div className="flex items-start justify-between gap-2.5">
@@ -12234,6 +12532,11 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                                   title={dotTitle}
                                 />
                                 <div className="space-y-1.5 min-w-0">
+                                  <span
+                                    className={`inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-display font-extrabold border ${trackMeta.badgeClass}`}
+                                  >
+                                    {trackMeta.fullLabel}
+                                  </span>
                                   <h4 className="text-xs font-bold text-[#1F1F1C] leading-relaxed">
                                     {formatCleanTicketTitle(tkt.title)}
                                   </h4>
@@ -12352,8 +12655,23 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                               </span>
                             );
                           })()}
+                          {(() => {
+                            const activeTrackMeta =
+                              OBSERVATORY_TRACK_META[
+                                resolveTicketPriorityTier(selectedTicket)
+                              ];
+                            return (
+                              <span
+                                className={`px-2.5 py-1 rounded-md text-xs font-display font-extrabold border ${activeTrackMeta.badgeClass}`}
+                              >
+                                {activeTrackMeta.fullLabel}
+                              </span>
+                            );
+                          })()}
                           <span className="px-2.5 py-1 rounded-md bg-[#F5F1E8] border border-[#D8C7B2] text-[#1F1F1C] text-xs font-bold">
-                            📍 الموطن: {selectedTicket.locationLabel}
+                            📍 النطاق / الموطن:{' '}
+                            {selectedTicket.searchLocation ||
+                              selectedTicket.locationLabel}
                           </span>
                           {(resolveTicketPriorityTier(selectedTicket) ===
                             'ASSIGNED_RESEARCH' ||
@@ -13141,39 +13459,277 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                         </div>
                       )}
 
-                      <ResearchCompassTicketPanel
-                        ticketId={selectedTicket.id}
-                        familyName={selectedTicket.familyName}
-                        initialTribeHint={selectedTicket.motherTribeName || ''}
-                        initialLocationHint={selectedTicket.locationLabel || ''}
-                        ancestorsHints={[
-                          selectedTicket.subRootName || '',
-                          selectedTicket.motherTribeName || '',
-                          ...(selectedTicket.fullStitchedLineage || []).map(
-                            (st) => st.name
-                          ),
-                          ...(selectedTicket.fullAdamSpineStations || []),
-                        ]}
-                        existingTicketBookTitles={[
-                          ...(selectedTicket.corroboratingEvidence || []).map(
-                            (ev) => ev.source_book
-                          ),
-                          ...(selectedTicket.copilotSources || []).map(
-                            (cs) => cs.bookCitation
-                          ),
-                        ]}
-                        onOpenBookInLens={({ source, openLake3NoteCard }) => {
-                          setSourceInspectorState({
-                            isOpen: true,
-                            source,
-                            sourceIndex: 0,
-                            ticket: selectedTicket,
-                            readOnlyPreviewMode: false,
-                            previewFamilyName: selectedTicket.familyName,
-                            openLake3NoteCardInitially: openLake3NoteCard,
-                          });
-                        }}
-                      />
+                      {/* ==========================================================
+                          MULTI-TRACK COMPARISON MATRIX (Fixes Single-Path Hijacking)
+                          Shown when ticket carries multiple candidate tracks from Roots Compass
+                         ========================================================== */}
+                      {(() => {
+                        const tracks = selectedTicket.candidateTracks || [];
+                        const activeTrackId =
+                          selectedCandidateTrackIdByTicket[selectedTicket.id] ||
+                          null;
+                        const activeTrack =
+                          tracks.find((tr) => tr.track_id === activeTrackId) ||
+                          null;
+                        const hasMultiTracks = tracks.length > 1;
+                        const originalSearchLoc =
+                          selectedTicket.searchLocation ||
+                          selectedTicket.locationLabel ||
+                          '';
+
+                        // Pass ONLY original search location neutrally when multiple tracks exist
+                        // and researcher has NOT explicitly picked a track to test!
+                        const compassTribeHint = activeTrack
+                          ? activeTrack.mother_tribe || ''
+                          : hasMultiTracks
+                          ? ''
+                          : selectedTicket.motherTribeName || '';
+
+                        const compassAncestorsHints = activeTrack
+                          ? activeTrack.lineage_chain
+                          : hasMultiTracks
+                          ? []
+                          : [
+                              selectedTicket.subRootName || '',
+                              selectedTicket.motherTribeName || '',
+                              ...(selectedTicket.fullStitchedLineage || []).map(
+                                (st) => st.name
+                              ),
+                              ...(selectedTicket.fullAdamSpineStations || []),
+                            ];
+
+                        return (
+                          <>
+                            {tracks.length > 0 && (
+                              <section
+                                data-testid="candidate-tracks-comparison-matrix"
+                                className="rounded-2xl bg-[#FAF7F2] border border-[#D8C7B2] p-4 sm:p-5 space-y-3.5"
+                              >
+                                <div className="flex flex-wrap items-start justify-between gap-2.5">
+                                  <div className="space-y-1">
+                                    <h4 className="text-sm font-display font-extrabold text-[#6B3FA0]">
+                                      ⚖️ مقارنة المسارات النسبية المحتملة ({tracks.length}{' '}
+                                      مسارات مرصودة)
+                                    </h4>
+                                    <p className="text-xs text-[#1F1F1C]/70 leading-relaxed">
+                                      النطاق الجغرافي الأصلي للبحث:{' '}
+                                      <strong className="text-[#1F1F1C]">
+                                        {originalSearchLoc || 'غير مقيد'}
+                                      </strong>{' '}
+                                      · اختر مساراً محدداً بيدك لاختباره في «بوصلة
+                                      الاستقصاء العميق»، أو اترك الاختيار محايداً
+                                      للبحث باسم العائلة والنطاق الأصلي فقط دون
+                                      الانحياز لمسار واحد.
+                                    </p>
+                                  </div>
+
+                                  {activeTrack && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setSelectedCandidateTrackIdByTicket(
+                                          (prev) => ({
+                                            ...prev,
+                                            [selectedTicket.id]: null,
+                                          })
+                                        )
+                                      }
+                                      className="px-3 py-1.5 rounded-xl bg-[#F5F1E8] hover:bg-[#E8DED2] border border-[#D8C7B2] text-xs font-bold text-[#1F1F1C] cursor-pointer whitespace-nowrap"
+                                    >
+                                      ↺ العودة للبحث المحايد (بلا تحديد مسار)
+                                    </button>
+                                  )}
+                                </div>
+
+                                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                                  {tracks.map((tr, trIdx) => {
+                                    const isChosen =
+                                      activeTrackId === tr.track_id;
+                                    return (
+                                      <div
+                                        key={`${selectedTicket.id}_track_${tr.track_id}_${trIdx}`}
+                                        className={`rounded-2xl p-3.5 border transition-colors space-y-2.5 ${
+                                          isChosen
+                                            ? 'bg-[#F4EFF9] border-[#6B3FA0]'
+                                            : 'bg-[#F5F1E8] border-[#D8C7B2]'
+                                        }`}
+                                      >
+                                        <div className="flex items-start justify-between gap-2">
+                                          <div className="space-y-0.5 min-w-0">
+                                            <div className="text-xs font-display font-extrabold text-[#1F1F1C]">
+                                              المسار {trIdx + 1}: {tr.label}
+                                            </div>
+                                            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-[#1F1F1C]/65 tabular-nums">
+                                              <span>
+                                                {tr.sources_count} مصادر مرصودة
+                                              </span>
+                                              {tr.geographic_scope && (
+                                                <>
+                                                  <span aria-hidden="true">·</span>
+                                                  <span>📍 {tr.geographic_scope}</span>
+                                                </>
+                                              )}
+                                            </div>
+                                          </div>
+                                          {isChosen && (
+                                            <span className="px-2 py-0.5 rounded-md bg-[#6B3FA0] text-[#FAF7F2] text-[10px] font-extrabold shrink-0">
+                                              نشط بالبوصلة
+                                            </span>
+                                          )}
+                                        </div>
+
+                                        {tr.lineage_chain.length > 0 && (
+                                          <div className="text-[11.5px] text-[#1F1F1C]/85 bg-[#FAF7F2] border border-[#D8C7B2]/80 rounded-xl px-2.5 py-2 leading-relaxed">
+                                            {tr.lineage_chain.join(' ← ')}
+                                          </div>
+                                        )}
+
+                                        {tr.source_books.length > 0 && (
+                                          <div className="text-[11px] text-[#1F1F1C]/70 space-y-0.5">
+                                            <span className="font-bold text-[#9A6B2F]">
+                                              المصادر:
+                                            </span>{' '}
+                                            <span>
+                                              {tr.source_books
+                                                .slice(0, 3)
+                                                .join(' · ')}
+                                              {tr.source_books.length > 3
+                                                ? ` (+${tr.source_books.length - 3})`
+                                                : ''}
+                                            </span>
+                                          </div>
+                                        )}
+
+                                        <div className="flex flex-wrap items-center gap-2 pt-1">
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              setSelectedCandidateTrackIdByTicket(
+                                                (prev) => ({
+                                                  ...prev,
+                                                  [selectedTicket.id]: isChosen
+                                                    ? null
+                                                    : tr.track_id,
+                                                })
+                                              )
+                                            }
+                                            className={`px-3 py-1.5 rounded-xl text-[11px] font-display font-extrabold cursor-pointer transition-colors ${
+                                              isChosen
+                                                ? 'bg-[#6B3FA0] text-[#FAF7F2]'
+                                                : 'bg-[#FAF7F2] hover:bg-[#EFE7DA] border border-[#A585CE] text-[#6B3FA0]'
+                                            }`}
+                                          >
+                                            {isChosen
+                                              ? '✓ مُختار لاختبار البوصلة (إلغاء)'
+                                              : '🧭 اختيار هذا المسار لاختباره بالبوصلة'}
+                                          </button>
+
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              const nextNodes: ExtractableLineageNode[] =
+                                                tr.lineage_chain.map(
+                                                  (stationName, sIdx) => ({
+                                                    id: `adopted-track-${tr.track_id}-${sIdx}`,
+                                                    name: stationName,
+                                                    nodeCode:
+                                                      sIdx === 0
+                                                        ? 'FE0'
+                                                        : sIdx ===
+                                                          tr.lineage_chain
+                                                            .length -
+                                                            1
+                                                        ? 'B0'
+                                                        : sIdx === 1
+                                                        ? 'B2'
+                                                        : 'B1',
+                                                    relationType: 'bin',
+                                                    region:
+                                                      tr.geographic_scope ||
+                                                      originalSearchLoc ||
+                                                      '—',
+                                                  })
+                                                );
+                                              setTickets((prev) =>
+                                                prev.map((item) =>
+                                                  item.id === selectedTicket.id
+                                                    ? {
+                                                        ...item,
+                                                        subRootName: tr.sub_root,
+                                                        motherTribeName:
+                                                          tr.mother_tribe,
+                                                        extractedNodes:
+                                                          nextNodes.length > 0
+                                                            ? nextNodes
+                                                            : item.extractedNodes,
+                                                      }
+                                                    : item
+                                                )
+                                              );
+                                              if (nextNodes.length > 0) {
+                                                setLivePreviewNodesByTicket(
+                                                  (prev) => ({
+                                                    ...prev,
+                                                    [selectedTicket.id]:
+                                                      nextNodes,
+                                                  })
+                                                );
+                                              }
+                                              setSelectedCandidateTrackIdByTicket(
+                                                (prev) => ({
+                                                  ...prev,
+                                                  [selectedTicket.id]:
+                                                    tr.track_id,
+                                                })
+                                              );
+                                              showToast(
+                                                `✓ تم اعتماد المسار «${tr.label}» كمسودة عمل وتوجيه بوصلة الاستقصاء إليه.`
+                                              );
+                                            }}
+                                            className="px-3 py-1.5 rounded-xl bg-[#FAF7F2] hover:bg-[#E8DED2] border border-[#D8C7B2] text-[#1F1F1C] text-[11px] font-bold cursor-pointer"
+                                          >
+                                            اعتماد كمسودة للتذكرة
+                                          </button>
+                                        </div>
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                              </section>
+                            )}
+
+                            <ResearchCompassTicketPanel
+                              ticketId={selectedTicket.id}
+                              familyName={selectedTicket.familyName}
+                              initialTribeHint={compassTribeHint}
+                              initialLocationHint={originalSearchLoc}
+                              ancestorsHints={compassAncestorsHints}
+                              existingTicketBookTitles={[
+                                ...(
+                                  selectedTicket.corroboratingEvidence || []
+                                ).map((ev) => ev.source_book),
+                                ...(selectedTicket.copilotSources || []).map(
+                                  (cs) => cs.bookCitation
+                                ),
+                              ]}
+                              onOpenBookInLens={({
+                                source,
+                                openLake3NoteCard,
+                              }) => {
+                                setSourceInspectorState({
+                                  isOpen: true,
+                                  source,
+                                  sourceIndex: 0,
+                                  ticket: selectedTicket,
+                                  readOnlyPreviewMode: false,
+                                  previewFamilyName: selectedTicket.familyName,
+                                  openLake3NoteCardInitially: openLake3NoteCard,
+                                });
+                              }}
+                            />
+                          </>
+                        );
+                      })()}
 
                       {renderGamifiedTicketOperationsWorkspace(selectedTicket)}
                     </div>
@@ -13185,7 +13741,7 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                     </div>
                     <div className="space-y-1.5 max-w-lg mx-auto">
                       <h3 className="text-base sm:text-lg font-extrabold font-display text-[#1F1F1C]">
-                        لا توجد تذاكر بحثية نشطة حالياً في هذا التصنيف
+                        لا توجد تذاكر بحثية نشطة حالياً في هذا المسار
                       </h3>
                     </div>
                     <div className="pt-1 flex justify-center">
@@ -13197,13 +13753,14 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                       >
                         {isGeneratingP3Batch
                           ? 'جارٍ التوليد والربط بقاعدة البيانات...'
-                          : '🔄 توليد دفعة تذاكر بحثية إستباقية'}
+                          : '🔄 توليد دفعة تذاكر P3 استباقية'}
                       </button>
                     </div>
                   </div>
                 )}
               </div>
             </div>
+            )}
 
             {/* Lightbox Preview Modal for Customer Supporting Attachments */}
             {previewCustomerAttachment && (

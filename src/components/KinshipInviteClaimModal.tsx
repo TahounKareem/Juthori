@@ -26,6 +26,9 @@ import {
   auth,
   googleProvider,
   mirrorAuth,
+  canUseMirrorEmailPasswordAuth,
+  isIdentityToolkitRestrictedError,
+  markMirrorEmailPasswordAuthRestricted,
 } from '../services/firebase';
 import { TERMS_AND_PRIVACY_VERSION } from '../data/recordKeeperContractData';
 import {
@@ -387,13 +390,22 @@ export const KinshipInviteClaimModal: React.FC<
     }
 
     const syncMirrorSession = (targetEmail: string, targetPass: string) => {
+      if (!canUseMirrorEmailPasswordAuth()) return;
       signInWithEmailAndPassword(mirrorAuth, targetEmail, targetPass).catch(
-        () => {
+        (err: unknown) => {
+          if (isIdentityToolkitRestrictedError(err)) {
+            markMirrorEmailPasswordAuthRestricted();
+            return;
+          }
           createUserWithEmailAndPassword(
             mirrorAuth,
             targetEmail,
             targetPass
-          ).catch(() => {});
+          ).catch((createErr: unknown) => {
+            if (isIdentityToolkitRestrictedError(createErr)) {
+              markMirrorEmailPasswordAuthRestricted();
+            }
+          });
         }
       );
     };
