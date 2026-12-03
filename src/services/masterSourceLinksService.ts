@@ -9,6 +9,7 @@ import {
   JUTHORI_REBIND_CITATION_URL,
   JUTHORI_RESOLVE_PDF_URL,
   JUTHORI_SAVE_OFFSET_URL,
+  JUTHORI_SEARCH_IN_BOOK_URL,
   fetchJuthoriWithTimeout,
   safeParseJsonResponse,
 } from '../config/juthoriApiConfig';
@@ -1737,6 +1738,141 @@ export async function fetchServerSourcesCatalogStats(): Promise<ServerSourcesCat
       total_pdf_volumes: 0,
       error:
         err instanceof Error ? err.message : 'تعذر الاتصال بخادم الكتالوج',
+    };
+  }
+}
+
+export interface InBookSearchHit {
+  page: number;
+  snippet: string;
+}
+
+export interface SearchInBookResponse {
+  ok: boolean;
+  total_pages: number;
+  has_text_layer: boolean;
+  hits_count: number;
+  hits: InBookSearchHit[];
+  suggested_index_pages: number[];
+  error?: string | null;
+}
+
+/**
+ * Free instant full-text search inside the currently opened digitized volume
+ * (`GET /api/v1/juthori/sources-registry/search-in-book`).
+ */
+export async function searchInBookFromServer(
+  params: {
+    resource_id?: string | number | null;
+    volume?: string | number | null;
+    dig_id?: string | number | null;
+    q: string;
+  },
+  signal?: AbortSignal
+): Promise<SearchInBookResponse> {
+  const query = params.q.trim();
+  if (!query) {
+    return {
+      ok: true,
+      total_pages: 0,
+      has_text_layer: true,
+      hits_count: 0,
+      hits: [],
+      suggested_index_pages: [],
+    };
+  }
+
+  const qs = new URLSearchParams();
+  if (
+    params.resource_id !== undefined &&
+    params.resource_id !== null &&
+    String(params.resource_id).trim() !== ''
+  ) {
+    qs.set('resource_id', String(params.resource_id).trim());
+  }
+  if (
+    params.volume !== undefined &&
+    params.volume !== null &&
+    String(params.volume).trim() !== ''
+  ) {
+    qs.set('volume', String(params.volume).trim());
+  }
+  if (
+    params.dig_id !== undefined &&
+    params.dig_id !== null &&
+    String(params.dig_id).trim() !== ''
+  ) {
+    qs.set('dig_id', String(params.dig_id).trim());
+  }
+  qs.set('q', query);
+
+  try {
+    const resp = await fetchJuthoriWithTimeout(
+      `${JUTHORI_SEARCH_IN_BOOK_URL}?${qs.toString()}`,
+      {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+        timeoutMs: 25000,
+        externalSignal: signal,
+      }
+    );
+    const parsed = await safeParseJsonResponse<Record<string, unknown>>(resp);
+    if (!parsed.ok || !parsed.data) {
+      return {
+        ok: false,
+        total_pages: 0,
+        has_text_layer: true,
+        hits_count: 0,
+        hits: [],
+        suggested_index_pages: [],
+        error:
+          (parsed.data &&
+          typeof (parsed.data.error || parsed.data.detail) === 'string'
+            ? String(parsed.data.error || parsed.data.detail)
+            : parsed.error) || 'تعذر تنفيذ البحث النصي داخل المجلد.',
+      };
+    }
+
+    const d = parsed.data;
+    const rawHits = Array.isArray(d.hits) ? d.hits : [];
+    const hits: InBookSearchHit[] = rawHits
+      .filter((h): h is Record<string, unknown> =>
+        Boolean(h && typeof h === 'object')
+      )
+      .map((h) => ({
+        page: Math.max(1, Number(h.page ?? 1) || 1),
+        snippet: String(h.snippet ?? h.text ?? '').trim(),
+      }));
+
+    const rawSuggested = Array.isArray(d.suggested_index_pages)
+      ? d.suggested_index_pages
+      : [];
+    const suggestedIndexPages = rawSuggested
+      .map((p) => Number(p))
+      .filter((p) => Number.isFinite(p) && p > 0)
+      .map((p) => Math.trunc(p));
+
+    return {
+      ok: d.ok !== false,
+      total_pages: Number(d.total_pages ?? 0) || 0,
+      has_text_layer: d.has_text_layer !== false,
+      hits_count: Number(d.hits_count ?? hits.length) || hits.length,
+      hits,
+      suggested_index_pages: suggestedIndexPages,
+      error: typeof d.error === 'string' ? d.error : null,
+    };
+  } catch (err) {
+    const isAbort = err instanceof DOMException && err.name === 'AbortError';
+    return {
+      ok: false,
+      total_pages: 0,
+      has_text_layer: true,
+      hits_count: 0,
+      hits: [],
+      suggested_index_pages: [],
+      error: isAbort
+        ? 'تم إلغاء البحث.'
+        : 'تعذر الاتصال بخادم البحث النصي داخل الكتاب.',
     };
   }
 }

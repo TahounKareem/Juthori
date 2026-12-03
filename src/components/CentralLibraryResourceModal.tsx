@@ -30,6 +30,7 @@ import {
   LookupTagOption,
   RelatedResourceRef,
   buildCentralLibraryCoverImageUrl,
+  deleteCentralLibraryPdfVolume,
   fetchCentralLibraryList,
   fetchCentralLibraryLookups,
   finalizeCentralLibraryPdfUpload,
@@ -79,9 +80,10 @@ export const HeritageBookCoverFrame: React.FC<HeritageBookCoverFrameProps> = ({
 
   const coverUrl = useMemo(() => {
     if (previewObjectUrl) return previewObjectUrl;
-    if (!resourceId || !hasAnyCover) return null;
+    // Only fetch remote cover image when an official custom cover exists — prevents slow PDF renders & distortion
+    if (!resourceId || !hasCustomCover) return null;
     return buildCentralLibraryCoverImageUrl(resourceId, cacheBuster);
-  }, [previewObjectUrl, resourceId, hasAnyCover, cacheBuster]);
+  }, [previewObjectUrl, resourceId, hasCustomCover, cacheBuster]);
 
   useEffect(() => {
     setImgFailed(false);
@@ -95,22 +97,23 @@ export const HeritageBookCoverFrame: React.FC<HeritageBookCoverFrameProps> = ({
 
   return (
     <div className={`relative shrink-0 ${sizeClass} group`}>
-      <div className="w-full h-full rounded-xl overflow-hidden border border-[#C8A66B]/75 bg-gradient-to-b from-[#FAF5E8] via-[#F2E9D8] to-[#E8DAC2] shadow-[0_3px_12px_rgba(31,31,28,0.08)] relative flex flex-col justify-between">
+      <div className="w-full h-full rounded-xl overflow-hidden border border-[#C8A66B]/75 bg-[#FAF5E8] shadow-[0_3px_12px_rgba(31,31,28,0.08)] relative flex flex-col justify-between">
         {/* Spine subtle crease */}
-        <div className="pointer-events-none absolute inset-y-0 right-0 w-2 bg-gradient-to-l from-[#1F1F1C]/12 to-transparent z-10" />
+        <div className="pointer-events-none absolute inset-y-0 right-0 w-2 bg-gradient-to-l from-[#1F1F1C]/10 to-transparent z-10" />
 
         {showImage ? (
           <img
             src={coverUrl!}
             alt={`غلاف ${title}`}
             loading="lazy"
+            decoding="async"
             referrerPolicy="no-referrer"
             onError={() => setImgFailed(true)}
-            className="w-full h-full object-cover object-center block"
+            className="w-full h-full object-contain p-1 block"
           />
         ) : (
-          /* Luxury Heritage Archival Fallback Cover */
-          <div className="w-full h-full p-2.5 flex flex-col justify-between text-center relative">
+          /* Luxury Heritage Archival Fallback Cover (Zero Network Latency) */
+          <div className="w-full h-full p-2.5 flex flex-col justify-between text-center relative bg-gradient-to-b from-[#FAF5E8] via-[#F2E9D8] to-[#E8DAC2]">
             <div className="pointer-events-none absolute inset-1.5 rounded-lg border border-[#B4843F]/45" />
             <div className="pt-1 flex items-center justify-center text-[#9A6B2F]">
               <BookOpen className="w-4 h-4 opacity-80" />
@@ -131,10 +134,10 @@ export const HeritageBookCoverFrame: React.FC<HeritageBookCoverFrameProps> = ({
           </div>
         )}
 
-        {/* Quiet Official / Auto Cover Label */}
+        {/* Quiet Official Cover Label */}
         {showImage && (
-          <div className="pointer-events-none absolute top-1.5 right-1.5 z-10 px-1.5 py-0.5 rounded-md bg-[#FAF7F2]/92 border border-[#D8C7B2] text-[9.5px] font-display font-extrabold text-[#1F1F1C] shadow-2xs">
-            {previewObjectUrl || hasCustomCover ? 'غلاف رسمي' : 'غلاف تلقائي'}
+          <div className="pointer-events-none absolute top-1.5 right-1.5 z-10 px-1.5 py-0.5 rounded-md bg-[#FAF7F2]/92 border border-[#D8C7B2] text-[9px] font-display font-extrabold text-[#1F1F1C] shadow-2xs">
+            غلاف رسمي
           </div>
         )}
 
@@ -166,11 +169,11 @@ export const HeritageBookCoverFrame: React.FC<HeritageBookCoverFrameProps> = ({
                 e.stopPropagation();
                 inputRef.current?.click();
               }}
-              className="absolute inset-x-1.5 bottom-1.5 z-20 py-1.5 px-2 rounded-lg bg-[#FAF7F2]/95 hover:bg-[#9A6B2F] text-[#1F1F1C] hover:text-[#FAF7F2] border border-[#9A6B2F]/60 text-[10px] font-display font-extrabold inline-flex items-center justify-center gap-1 shadow-sm opacity-95 sm:opacity-0 sm:group-hover:opacity-100 focus-visible:opacity-100 transition-all cursor-pointer whitespace-nowrap"
-              title="رفع صورة غلاف رسمية أوضح إلى S3 وآدم برايم"
+              className="absolute inset-x-1 bottom-1.5 z-20 py-1.5 px-1.5 rounded-lg bg-[#FAF7F2]/95 hover:bg-[#9A6B2F] text-[#1F1F1C] hover:text-[#FAF7F2] border border-[#9A6B2F]/60 text-[9.5px] font-display font-extrabold inline-flex items-center justify-center gap-1 shadow-sm opacity-95 sm:opacity-0 sm:group-hover:opacity-100 focus-visible:opacity-100 transition-all cursor-pointer whitespace-nowrap"
+              title="رفع أو تحسين صورة الغلاف الرسمي في S3 وآدم برايم"
             >
               <ImagePlus className="w-3 h-3 shrink-0" />
-              <span>تحديث الغلاف</span>
+              <span>{hasCustomCover ? 'تحسين الغلاف' : 'رفع الغلاف'}</span>
             </button>
           </>
         )}
@@ -475,10 +478,14 @@ export const CentralLibraryResourceModal: React.FC<
   >([]);
   const [isSearchingRelated, setIsSearchingRelated] = useState(false);
 
-  // Tab 5: Multi-volume PDF S3 upload queue
+  // Tab 5: Multi-volume PDF S3 upload queue & volume deletion
   const [uploadQueue, setUploadQueue] = useState<QueuedPdfUploadItem[]>([]);
   const [isUploadingBatch, setIsUploadingBatch] = useState(false);
   const [isDraggingFiles, setIsDraggingFiles] = useState(false);
+  const [confirmDeleteDigId, setConfirmDeleteDigId] = useState<string | null>(
+    null
+  );
+  const [deletingDigId, setDeletingDigId] = useState<string | null>(null);
   const pdfFileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -1021,6 +1028,37 @@ export const CentralLibraryResourceModal: React.FC<
       setSuccessMsg(msg);
       onSaved(msg, targetResourceId);
     }
+  };
+
+  const handleConfirmDeleteVolume = async (fileItem: CentralLibraryFileItem) => {
+    const digId = fileItem.dig_id;
+    if (digId === null || digId === undefined || !form.resource_id.trim()) {
+      return;
+    }
+    const digKey = String(digId);
+    setDeletingDigId(digKey);
+    setErrorMsg(null);
+    const res = await deleteCentralLibraryPdfVolume({
+      actor_role: actorRole,
+      resource_id: form.resource_id.trim(),
+      dig_id: digId,
+      delete_from_s3: false,
+    });
+    setDeletingDigId(null);
+    setConfirmDeleteDigId(null);
+
+    if (!res.ok) {
+      setErrorMsg(res.error || 'تعذر حذف مجلد الـ PDF من القاعدة.');
+      return;
+    }
+
+    setExistingFiles((prev) =>
+      prev.filter((row) => String(row.dig_id ?? '') !== digKey)
+    );
+    const msg =
+      res.message || '✓ تم حذف مجلد الـ PDF الخاطئ وتحديث قائمة المجلدات فوراً.';
+    setSuccessMsg(msg);
+    onSaved(msg, form.resource_id.trim());
   };
 
   const TABS: Array<{
@@ -2212,30 +2250,83 @@ export const CentralLibraryResourceModal: React.FC<
                     المجلدات المرقمنة المسجلة حالياً ({existingFiles.length})
                   </span>
                   <div className="divide-y divide-[#D8C7B2]/60 rounded-xl border border-[#D8C7B2] bg-[#F5F1E8]">
-                    {existingFiles.map((f, idx) => (
-                      <div
-                        key={`${f.dig_id || idx}`}
-                        className="px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
-                      >
-                        <div className="flex items-center gap-2 min-w-0">
-                          <FileText className="w-4 h-4 text-[#2E5239] shrink-0" />
-                          <span className="font-display font-extrabold text-[#D97757] tabular-nums">
-                            {f.label || `المجلد ${f.volume || idx + 1}`}
-                          </span>
-                          <span className="font-mono text-[11px] text-[#1F1F1C]/80 truncate">
-                            {f.name || f.filename || 'PDF'}
-                          </span>
+                    {existingFiles.map((f, idx) => {
+                      const hasDigId =
+                        f.dig_id !== null && f.dig_id !== undefined;
+                      const digKey = hasDigId ? String(f.dig_id) : '';
+                      const isConfirming =
+                        hasDigId && confirmDeleteDigId === digKey;
+                      const isDeleting = hasDigId && deletingDigId === digKey;
+
+                      return (
+                        <div
+                          key={`${f.dig_id || idx}`}
+                          className="px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
+                        >
+                          <div className="flex items-center gap-2 min-w-0 flex-1">
+                            <FileText className="w-4 h-4 text-[#2E5239] shrink-0" />
+                            <span className="font-display font-extrabold text-[#D97757] tabular-nums shrink-0">
+                              {f.label || `المجلد ${f.volume || idx + 1}`}
+                            </span>
+                            <span className="font-mono text-[11px] text-[#1F1F1C]/80 truncate">
+                              {f.name || f.filename || 'PDF'}
+                            </span>
+                          </div>
+
+                          <div className="flex items-center gap-2.5 shrink-0">
+                            {(f.total_pages || f.pages) && (
+                              <span className="font-mono tabular-nums text-[11px] font-bold text-[#2E5239]">
+                                {Number(f.total_pages || f.pages).toLocaleString(
+                                  'en-US'
+                                )}{' '}
+                                صفحة
+                              </span>
+                            )}
+
+                            {hasDigId && form.resource_id && (
+                              isConfirming ? (
+                                <div className="inline-flex items-center gap-1.5 bg-[#FDF1EE] border border-[#D97757] rounded-lg px-2 py-1">
+                                  <span className="text-[10.5px] font-bold text-[#A84327] whitespace-nowrap">
+                                    تأكيد الحذف؟
+                                  </span>
+                                  <button
+                                    type="button"
+                                    disabled={isDeleting}
+                                    onClick={() =>
+                                      void handleConfirmDeleteVolume(f)
+                                    }
+                                    className="px-2 py-0.5 rounded bg-[#A84327] hover:bg-[#8E351D] text-[#FAF7F2] text-[10.5px] font-extrabold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                                  >
+                                    {isDeleting && (
+                                      <Loader2 className="w-3 h-3 animate-spin" />
+                                    )}
+                                    <span>نعم، احذف</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={isDeleting}
+                                    onClick={() => setConfirmDeleteDigId(null)}
+                                    className="px-1.5 py-0.5 rounded bg-[#FAF7F2] border border-[#D8C7B2] text-[10.5px] font-bold text-[#1F1F1C] cursor-pointer whitespace-nowrap"
+                                  >
+                                    إلغاء
+                                  </button>
+                                </div>
+                              ) : (
+                                <button
+                                  type="button"
+                                  disabled={Boolean(deletingDigId)}
+                                  onClick={() => setConfirmDeleteDigId(digKey)}
+                                  className="px-2.5 py-1 rounded-lg bg-[#FDF1EE] hover:bg-[#F7E3DA] border border-[#D97757]/50 text-[#A84327] text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition-colors disabled:opacity-45 whitespace-nowrap"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                  <span>حذف المجلد</span>
+                                </button>
+                              )
+                            )}
+                          </div>
                         </div>
-                        {(f.total_pages || f.pages) && (
-                          <span className="font-mono tabular-nums text-[11px] font-bold text-[#2E5239]">
-                            {Number(f.total_pages || f.pages).toLocaleString(
-                              'en-US'
-                            )}{' '}
-                            صفحة
-                          </span>
-                        )}
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
               )}

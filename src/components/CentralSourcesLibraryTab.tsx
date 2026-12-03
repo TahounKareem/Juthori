@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
+  AlertTriangle,
   BookOpen,
   Check,
   ChevronDown,
@@ -28,19 +29,23 @@ import {
   Search,
   ShieldCheck,
   Tag,
+  Trash2,
   Upload,
   X,
 } from 'lucide-react';
 import { CorroboratingAlphaEvidence } from '../types/juthori';
 import {
   CentralLibraryActorRole,
+  CentralLibraryFileItem,
   CentralLibraryLookups,
   CentralLibraryPdfFilter,
   CentralLibraryResourceItem,
+  CentralLibraryScope,
   CentralLibraryStats,
   CentralLibrarySyncMeta,
   CentralLibraryUsageFilter,
   canManageCentralLibrary,
+  deleteCentralLibraryPdfVolume,
   fetchCentralLibraryList,
   fetchCentralLibraryLookups,
   relinkDuplicateCentralResource,
@@ -53,6 +58,7 @@ import {
   HeritageBookCoverFrame,
   ResourceModalTabKey,
 } from './CentralLibraryResourceModal';
+import { DuplicateEditionsLabModal } from './DuplicateEditionsLabModal';
 import { ResearchSourceInspectorDrawer } from './ResearchSourceInspectorDrawer';
 import { MasterSourceLinkRecord } from '../services/masterSourceLinksService';
 import { forceScrollToTop } from '../utils/scrollToTop';
@@ -148,18 +154,24 @@ function buildPaginationPages(
 }
 
 function toLensEvidence(
-  item: CentralLibraryResourceItem
+  item: CentralLibraryResourceItem,
+  specificFile?: CentralLibraryFileItem | null
 ): CorroboratingAlphaEvidence {
-  const firstFile = item.files[0];
+  const targetFile = specificFile || item.files?.[0];
   const firstVol =
-    firstFile?.volume !== undefined && firstFile?.volume !== null
-      ? String(firstFile.volume)
+    targetFile?.volume !== undefined &&
+    targetFile?.volume !== null &&
+    String(targetFile.volume).trim() !== ''
+      ? String(targetFile.volume)
       : '1';
   return {
-    alpha_id: `central_lib_${item.resource_id}`,
+    alpha_id: `central_lib_${item.resource_id}_${String(
+      targetFile?.dig_id ?? firstVol
+    )}`,
     record_name: item.title,
     source_book: item.title,
     resource_id: item.resource_id,
+    dig_id: targetFile?.dig_id ?? undefined,
     volume: firstVol,
     page: '1',
     priority_tier: 'PRIORITY_1_COUNTRY_BOOK',
@@ -186,7 +198,8 @@ export const CentralSourcesLibraryTab: React.FC<
   // Lookups Dictionary (Countries, Geo Arcs, Tags, Categories, Possession Formats)
   const [lookups, setLookups] = useState<CentralLibraryLookups>(EMPTY_LOOKUPS);
 
-  // Query & Filter State
+  // Query & Filter State (Default scope=genealogy isolates DASI foreign epigraphy)
+  const [scope, setScope] = useState<CentralLibraryScope>('genealogy');
   const [searchInput, setSearchInput] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
   const [pdfFilter, setPdfFilter] = useState<CentralLibraryPdfFilter>('all');
@@ -205,6 +218,8 @@ export const CentralSourcesLibraryTab: React.FC<
   const [totalFiltered, setTotalFiltered] = useState<number>(0);
   const [totalPages, setTotalPages] = useState<number>(1);
   const [stats, setStats] = useState<CentralLibraryStats>({
+    total_all_db: 0,
+    isolated_epigraphy_count: 0,
     total_resources: 0,
     with_pdf: 0,
     without_pdf: 0,
@@ -221,13 +236,20 @@ export const CentralSourcesLibraryTab: React.FC<
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
 
-  // Card Expansion & Cover State
+  // Card Expansion, Inline Volume Delete & Cover State
   const [expandedVolumesIds, setExpandedVolumesIds] = useState<
     Record<string, boolean>
   >({});
   const [expandedFullCardIds, setExpandedFullCardIds] = useState<
     Record<string, boolean>
   >({});
+  const [expandedProjectsIds, setExpandedProjectsIds] = useState<
+    Record<string, boolean>
+  >({});
+  const [confirmDeleteVolKey, setConfirmDeleteVolKey] = useState<string | null>(
+    null
+  );
+  const [deletingVolKey, setDeletingVolKey] = useState<string | null>(null);
   const [coverBustByResource, setCoverBustByResource] = useState<
     Record<string, number>
   >({});
@@ -253,6 +275,10 @@ export const CentralSourcesLibraryTab: React.FC<
     useState<CentralLibraryResourceItem | null>(null);
   const [modalInitialTab, setModalInitialTab] =
     useState<ResourceModalTabKey>('identity');
+
+  // Interactive Duplicate Editions Comparison Lab Modal State
+  const [siblingsLabItem, setSiblingsLabItem] =
+    useState<CentralLibraryResourceItem | null>(null);
 
   // Duplicate Relink Modal State
   const [relinkSourceItem, setRelinkSourceItem] =
@@ -331,6 +357,7 @@ export const CentralSourcesLibraryTab: React.FC<
 
       const res = await fetchCentralLibraryList(
         {
+          scope,
           q: debouncedQuery,
           pdf_filter: pdfFilter,
           usage_filter: usageFilter,
@@ -361,6 +388,7 @@ export const CentralSourcesLibraryTab: React.FC<
       setIsLoading(false);
     },
     [
+      scope,
       debouncedQuery,
       pdfFilter,
       usageFilter,
@@ -433,6 +461,51 @@ export const CentralSourcesLibraryTab: React.FC<
       )
     );
     notify(`🖼️ تم تحديث غلاف «${item.title}» ثنائياً في S3 وآدم برايم بنجاح.`);
+  };
+
+  // Delete erroneously uploaded PDF volume directly from card volumes dropdown
+  const handleDeleteCardPdfVolume = async (
+    item: CentralLibraryResourceItem,
+    fileItem: CentralLibraryFileItem
+  ) => {
+    if (!canManage || fileItem.dig_id === null || fileItem.dig_id === undefined) {
+      return;
+    }
+    const key = `${item.resource_id}::${String(fileItem.dig_id)}`;
+    setDeletingVolKey(key);
+    const res = await deleteCentralLibraryPdfVolume({
+      actor_role: actorRole,
+      resource_id: item.resource_id,
+      dig_id: fileItem.dig_id,
+      delete_from_s3: false,
+    });
+    setDeletingVolKey(null);
+    setConfirmDeleteVolKey(null);
+
+    if (!res.ok) {
+      notify(res.error || 'تعذر حذف مجلد الـ PDF.', 'error');
+      return;
+    }
+
+    setItems((prev) =>
+      prev.map((row) => {
+        if (row.resource_id !== item.resource_id) return row;
+        const nextFiles = row.files.filter(
+          (f) => String(f.dig_id ?? '') !== String(fileItem.dig_id)
+        );
+        return {
+          ...row,
+          files: nextFiles,
+          volumes_count: nextFiles.length,
+          has_pdf: nextFiles.length > 0,
+        };
+      })
+    );
+    notify(
+      res.message ||
+        `✓ تم حذف المجلد من «${item.title}» وتحديث قائمة الملفات فوراً.`
+    );
+    void loadCatalog({ silent: true });
   };
 
   const handleCopyResourceId = async (id: string) => {
@@ -626,6 +699,75 @@ export const CentralSourcesLibraryTab: React.FC<
                 <span>➕ إضافة مصدر جديد ورفع PDF</span>
               </button>
             </div>
+          )}
+        </div>
+
+        {/* Calm Scope Switcher: Genealogy Default vs Isolated DASI Epigraphy Archive vs All */}
+        <div className="flex flex-wrap items-center justify-between gap-2.5 pt-1">
+          <div
+            role="tablist"
+            aria-label="نطاق مكتبة المصادر"
+            className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl bg-[#EFE7DA] border border-[#D8C7B2]"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={scope === 'genealogy'}
+              onClick={() => {
+                setScope('genealogy');
+                setPage(1);
+              }}
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-display font-extrabold transition-colors cursor-pointer whitespace-nowrap ${
+                scope === 'genealogy'
+                  ? 'bg-[#FAF7F2] text-[#1F1F1C] shadow-xs'
+                  : 'text-[#1F1F1C]/65 hover:text-[#1F1F1C]'
+              }`}
+            >
+              📚 مكتبة الأنساب والتراث (الافتراضي)
+            </button>
+
+            <button
+              type="button"
+              role="tab"
+              aria-selected={scope === 'epigraphy_archive'}
+              onClick={() => {
+                setScope('epigraphy_archive');
+                setPage(1);
+              }}
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-display font-bold transition-colors cursor-pointer whitespace-nowrap tabular-nums ${
+                scope === 'epigraphy_archive'
+                  ? 'bg-[#FAF7F2] text-[#1F1F1C] shadow-xs'
+                  : 'text-[#1F1F1C]/65 hover:text-[#1F1F1C]'
+              }`}
+            >
+              🪨 أرشيف النقوش القديمة المعزول (
+              {formatNumber(stats.isolated_epigraphy_count)})
+            </button>
+
+            <button
+              type="button"
+              role="tab"
+              aria-selected={scope === 'all'}
+              onClick={() => {
+                setScope('all');
+                setPage(1);
+              }}
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-display font-bold transition-colors cursor-pointer whitespace-nowrap tabular-nums ${
+                scope === 'all'
+                  ? 'bg-[#FAF7F2] text-[#1F1F1C] shadow-xs'
+                  : 'text-[#1F1F1C]/65 hover:text-[#1F1F1C]'
+              }`}
+            >
+              الكل
+              {stats.total_all_db ? ` (${formatNumber(stats.total_all_db)})` : ''}
+            </button>
+          </div>
+
+          {scope === 'genealogy' && (stats.isolated_epigraphy_count || 0) > 0 && (
+            <span className="text-[11px] text-[#1F1F1C]/60 tabular-nums">
+              معزول تلقائياً: {formatNumber(stats.isolated_epigraphy_count)} نقش
+              حجري أجنبي (DASI) خارج مسار الباحثين
+            </span>
           )}
         </div>
 
@@ -1033,6 +1175,9 @@ export const CentralSourcesLibraryTab: React.FC<
             const isFullCardExpanded = Boolean(
               expandedFullCardIds[item.resource_id]
             );
+            const isProjectsExpanded = Boolean(
+              expandedProjectsIds[item.resource_id]
+            );
 
             const primaryMetaParts = [
               item.author ? `المؤلف: ${item.author}` : null,
@@ -1252,46 +1397,60 @@ export const CentralSourcesLibraryTab: React.FC<
                             </>
                           )}
 
-                          {item.siblings_editions_count > 1 && (
-                            <>
-                              <span
-                                aria-hidden="true"
-                                className="text-[#D8C7B2]"
-                              >
-                                ·
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setSearchInput(item.title);
-                                  setDebouncedQuery(item.title);
-                                  setUsageFilter('duplicate_editions');
-                                  setPdfFilter('all');
-                                  setPage(1);
-                                }}
-                                className="inline-flex items-center gap-1 font-bold text-[#D97757] hover:underline cursor-pointer tabular-nums"
-                              >
-                                <Layers className="w-3.5 h-3.5" />
-                                <span>
-                                  {formatNumber(item.siblings_editions_count)}{' '}
-                                  طبعات/نسخ
+                          {item.siblings_editions_count > 1 &&
+                            !item.is_verified_distinct_edition && (
+                              <>
+                                <span
+                                  aria-hidden="true"
+                                  className="text-[#D8C7B2]"
+                                >
+                                  ·
                                 </span>
-                              </button>
-                            </>
-                          )}
+                                <button
+                                  type="button"
+                                  onClick={() => setSiblingsLabItem(item)}
+                                  className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg bg-[#FDF5E6] hover:bg-[#F7E8C8] border border-[#C8943A]/70 text-[#8C5A14] font-display font-extrabold text-[11px] cursor-pointer transition-colors tabular-nums whitespace-nowrap"
+                                >
+                                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                                  <span>
+                                    ⚠️ {formatNumber(item.siblings_editions_count)}{' '}
+                                    نسخ/طبعات بنفس العنوان — افحص وقارن
+                                  </span>
+                                </button>
+                              </>
+                            )}
                         </div>
                       </div>
 
                       {/* Row Actions Cluster */}
                       <div className="flex flex-wrap items-center gap-2 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => setLensSource(toLensEvidence(item))}
-                          className="min-h-[38px] px-3 py-1.5 rounded-xl bg-[#F5F1E8] hover:bg-[#E8DED2] border border-[#D97757]/55 text-[#D97757] text-xs font-display font-extrabold inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap"
-                        >
-                          <Eye className="w-3.5 h-3.5" />
-                          <span>معاينة بالعدسة</span>
-                        </button>
+                        {item.has_pdf ? (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setLensSource(
+                                toLensEvidence(item, item.files?.[0])
+                              )
+                            }
+                            className="min-h-[38px] px-3 py-1.5 rounded-xl bg-[#F5F1E8] hover:bg-[#E8DED2] border border-[#D97757]/55 text-[#D97757] text-xs font-display font-extrabold inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap"
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                            <span>👁 معاينة بالعدسة</span>
+                          </button>
+                        ) : canManage ? (
+                          <button
+                            type="button"
+                            onClick={() => openEditModal(item, 'pdf_volumes')}
+                            className="min-h-[38px] px-3 py-1.5 rounded-xl bg-[#FAF5E8] hover:bg-[#EFE4CC] border border-[#B4843F]/65 text-[#8C5E1A] text-xs font-display font-extrabold inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap"
+                          >
+                            <Upload className="w-3.5 h-3.5" />
+                            <span>📤 ارفع PDF لتفعيل العدسة</span>
+                          </button>
+                        ) : (
+                          <span className="min-h-[38px] px-3 py-1.5 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] text-[#1F1F1C]/50 text-xs font-display font-bold inline-flex items-center gap-1.5 whitespace-nowrap">
+                            <span>بدون PDF مرقمن</span>
+                          </span>
+                        )}
 
                         {canManage && (
                           <>
@@ -1304,25 +1463,27 @@ export const CentralSourcesLibraryTab: React.FC<
                               <span>تعديل شامل</span>
                             </button>
 
-                            <button
-                              type="button"
-                              onClick={() => openEditModal(item, 'pdf_volumes')}
-                              className="min-h-[38px] px-3 py-1.5 rounded-xl bg-[#D97757] hover:bg-[#C46546] text-[#FAF7F2] text-xs font-display font-bold inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap"
-                            >
-                              <Upload className="w-3.5 h-3.5" />
-                              <span>
-                                {item.has_pdf ? 'رفع مجلد PDF' : 'رفع PDF'}
-                              </span>
-                            </button>
+                            {item.has_pdf && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  openEditModal(item, 'pdf_volumes')
+                                }
+                                className="min-h-[38px] px-3 py-1.5 rounded-xl bg-[#D97757] hover:bg-[#C46546] text-[#FAF7F2] text-xs font-display font-bold inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap"
+                              >
+                                <Upload className="w-3.5 h-3.5" />
+                                <span>رفع مجلد PDF</span>
+                              </button>
+                            )}
 
                             {showRelinkButton && (
                               <button
                                 type="button"
-                                onClick={() => openRelinkModal(item)}
+                                onClick={() => setSiblingsLabItem(item)}
                                 className="min-h-[38px] px-3 py-1.5 rounded-xl bg-[#FDF3EF] hover:bg-[#F7E3DA] border border-[#D97757] text-[#9E3F21] text-xs font-display font-extrabold inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap"
                               >
-                                <Link2 className="w-3.5 h-3.5" />
-                                <span>معالجة ازدواجية</span>
+                                <Scale className="w-3.5 h-3.5" />
+                                <span>فحص الازدواجية</span>
                               </button>
                             )}
                           </>
@@ -1437,14 +1598,52 @@ export const CentralSourcesLibraryTab: React.FC<
                     </div>
 
                     {/* Linked Adam Prime Projects */}
-                    {item.adam_projects.length > 0 && (
-                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[#1F1F1C]/80">
-                        <span className="font-display font-bold text-[#D97757]">
-                          مشاريع آدم برايم:
-                        </span>
-                        <span>{item.adam_projects.join(' · ')}</span>
-                      </div>
-                    )}
+                    {item.adam_projects.length > 0 && (() => {
+                      const hasManyProjects = item.adam_projects.length > 3;
+                      const visibleProjects =
+                        hasManyProjects && !isProjectsExpanded
+                          ? item.adam_projects.slice(0, 2)
+                          : item.adam_projects;
+                      const hiddenCount = item.adam_projects.length - 2;
+
+                      return (
+                        <div className="flex flex-wrap items-center gap-1.5 text-xs text-[#1F1F1C]/80">
+                          <span className="font-display font-bold text-[#D97757] ml-0.5">
+                            مشاريع آدم برايم:
+                          </span>
+                          {visibleProjects.map((project, projIdx) => (
+                            <span
+                              key={`${item.resource_id}_proj_${projIdx}`}
+                              title={project}
+                              className="inline-flex items-center px-2.5 py-0.5 rounded-lg bg-[#F5F1E8] border border-[#D8C7B2] text-[11px] font-medium text-[#1F1F1C]/85 max-w-full sm:max-w-[280px] truncate"
+                            >
+                              {project}
+                            </span>
+                          ))}
+                          {hasManyProjects && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setExpandedProjectsIds((prev) => ({
+                                  ...prev,
+                                  [item.resource_id]: !prev[item.resource_id],
+                                }))
+                              }
+                              className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-[#FDF3EF] hover:bg-[#F7E3DA] border border-[#D97757]/50 text-[#A84327] text-[11px] font-display font-bold cursor-pointer transition-colors tabular-nums whitespace-nowrap"
+                            >
+                              {isProjectsExpanded ? (
+                                <>
+                                  <ChevronUp className="w-3 h-3 shrink-0" />
+                                  <span>إخفاء المشاريع الإضافية</span>
+                                </>
+                              ) : (
+                                <span>+{hiddenCount} مشاريع تجزئة أخرى</span>
+                              )}
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })()}
                   </div>
                 </div>
 
@@ -1502,59 +1701,108 @@ export const CentralSourcesLibraryTab: React.FC<
                 {/* Expandable Digitized Volumes */}
                 {isVolumesExpanded && item.files.length > 0 && (
                   <div className="divide-y divide-[#D8C7B2]/55 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2]/80 px-3.5 py-1">
-                    {item.files.map((fileItem, fIdx) => (
-                      <div
-                        key={`${item.resource_id}_file_${
-                          fileItem.dig_id || fIdx
-                        }`}
-                        className="py-2 flex flex-wrap items-center justify-between gap-2 text-xs"
-                      >
-                        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 min-w-0">
-                          <span className="font-display font-extrabold text-[#D97757] tabular-nums">
-                            {fileItem.label ||
-                              (fileItem.volume
-                                ? `المجلد ${fileItem.volume}`
-                                : `ملف ${fIdx + 1}`)}
-                          </span>
-                          <span className="text-[#1F1F1C]/80 font-mono text-[11px] truncate max-w-[240px] sm:max-w-[380px]">
-                            {fileItem.name || fileItem.filename || 'PDF'}
-                          </span>
-                          {fileItem.total_pages || fileItem.pages ? (
-                            <>
-                              <span
-                                aria-hidden="true"
-                                className="text-[#D8C7B2]"
-                              >
-                                ·
-                              </span>
-                              <span className="text-[#1F1F1C]/70 tabular-nums">
-                                {formatNumber(
-                                  fileItem.total_pages || fileItem.pages
-                                )}{' '}
-                                صفحة
-                              </span>
-                            </>
-                          ) : null}
-                        </div>
+                    {item.files.map((fileItem, fIdx) => {
+                      const hasDig =
+                        fileItem.dig_id !== null &&
+                        fileItem.dig_id !== undefined;
+                      const volKey = hasDig
+                        ? `${item.resource_id}::${String(fileItem.dig_id)}`
+                        : '';
+                      const isConfirmingDel =
+                        hasDig && confirmDeleteVolKey === volKey;
+                      const isDeletingVol =
+                        hasDig && deletingVolKey === volKey;
 
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setLensSource({
-                              ...toLensEvidence(item),
-                              volume:
-                                fileItem.volume !== undefined &&
-                                fileItem.volume !== null
-                                  ? String(fileItem.volume)
-                                  : '1',
-                            })
-                          }
-                          className="text-[11px] font-bold text-[#D97757] hover:underline cursor-pointer whitespace-nowrap"
+                      return (
+                        <div
+                          key={`${item.resource_id}_file_${
+                            fileItem.dig_id || fIdx
+                          }`}
+                          className="py-2 flex flex-wrap items-center justify-between gap-2 text-xs"
                         >
-                          فتح هذا المجلد بالعدسة
-                        </button>
-                      </div>
-                    ))}
+                          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 min-w-0">
+                            <span className="font-display font-extrabold text-[#D97757] tabular-nums">
+                              {fileItem.label ||
+                                (fileItem.volume
+                                  ? `المجلد ${fileItem.volume}`
+                                  : `ملف ${fIdx + 1}`)}
+                            </span>
+                            <span className="text-[#1F1F1C]/80 font-mono text-[11px] truncate max-w-[240px] sm:max-w-[380px]">
+                              {fileItem.name || fileItem.filename || 'PDF'}
+                            </span>
+                            {fileItem.total_pages || fileItem.pages ? (
+                              <>
+                                <span
+                                  aria-hidden="true"
+                                  className="text-[#D8C7B2]"
+                                >
+                                  ·
+                                </span>
+                                <span className="text-[#1F1F1C]/70 tabular-nums">
+                                  {formatNumber(
+                                    fileItem.total_pages || fileItem.pages
+                                  )}{' '}
+                                  صفحة
+                                </span>
+                              </>
+                            ) : null}
+                          </div>
+
+                          <div className="flex items-center gap-3 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setLensSource(toLensEvidence(item, fileItem))
+                              }
+                              className="text-[11px] font-bold text-[#D97757] hover:underline cursor-pointer whitespace-nowrap"
+                            >
+                              فتح هذا المجلد بالعدسة
+                            </button>
+
+                            {canManage && hasDig && (
+                              isConfirmingDel ? (
+                                <span className="inline-flex items-center gap-1.5 bg-[#FDF1EE] border border-[#D97757] rounded-lg px-2 py-0.5">
+                                  <span className="text-[10.5px] font-bold text-[#A84327]">
+                                    تأكيد؟
+                                  </span>
+                                  <button
+                                    type="button"
+                                    disabled={isDeletingVol}
+                                    onClick={() =>
+                                      void handleDeleteCardPdfVolume(
+                                        item,
+                                        fileItem
+                                      )
+                                    }
+                                    className="px-1.5 py-0.5 rounded bg-[#A84327] text-[#FAF7F2] text-[10.5px] font-extrabold cursor-pointer disabled:opacity-50"
+                                  >
+                                    {isDeletingVol ? 'جارٍ...' : 'حذف'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={isDeletingVol}
+                                    onClick={() => setConfirmDeleteVolKey(null)}
+                                    className="px-1.5 py-0.5 rounded bg-[#FAF7F2] border border-[#D8C7B2] text-[10.5px] font-bold text-[#1F1F1C] cursor-pointer"
+                                  >
+                                    إلغاء
+                                  </button>
+                                </span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  disabled={Boolean(deletingVolKey)}
+                                  onClick={() => setConfirmDeleteVolKey(volKey)}
+                                  className="inline-flex items-center gap-1 text-[11px] font-bold text-[#A84327] hover:underline cursor-pointer disabled:opacity-45 whitespace-nowrap"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                  <span>حذف المجلد</span>
+                                </button>
+                              )
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
 
@@ -1993,6 +2241,25 @@ export const CentralSourcesLibraryTab: React.FC<
           </div>
         </div>
       )}
+
+      {/* =====================================================================
+          7.5 INTERACTIVE DUPLICATE EDITIONS COMPARISON LAB MODAL
+         ===================================================================== */}
+      <DuplicateEditionsLabModal
+        isOpen={Boolean(siblingsLabItem)}
+        sourceItem={siblingsLabItem}
+        actorRole={actorRole}
+        canManage={canManage}
+        coverBustByResource={coverBustByResource}
+        onClose={() => setSiblingsLabItem(null)}
+        onInspectInLens={(targetSib) =>
+          setLensSource(toLensEvidence(targetSib, targetSib.files?.[0]))
+        }
+        onResolved={(msg) => {
+          notify(msg, 'success');
+          void loadCatalog({ silent: true });
+        }}
+      />
 
       {/* =====================================================================
           8. JUTHORI MANUSCRIPT LENS DRAWER (LIVE PAGE & EDITION INSPECTION)

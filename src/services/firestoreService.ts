@@ -7152,6 +7152,30 @@ export async function updateTeamMemberStatusInFirebase(
   }
 }
 
+export async function updateTeamMemberRoleInFirebase(
+  memberId: string,
+  nextRole: TeamRoleType
+): Promise<void> {
+  const safeId = memberId.replace(/[^a-zA-Z0-9_-]/g, '_');
+  if (!safeId || safeId === FOUNDING_MAESTRO_MEMBER.id) return;
+  try {
+    const existing = await dualGetDoc<TeamMemberRecord>(['team_members', safeId]);
+    if (!existing) return;
+    const updatedMember: TeamMemberRecord = {
+      ...existing,
+      role: nextRole,
+      permissions: getPermissionsForTeamRole(nextRole),
+    };
+    await dualSetDoc(
+      ['team_members', safeId],
+      updatedMember as unknown as Record<string, unknown>
+    );
+    invalidateTeamEmailCache(existing.email);
+  } catch (err) {
+    console.warn('[updateTeamMemberRoleInFirebase] warning:', err);
+  }
+}
+
 export async function deleteTeamMemberFromFirebase(
   memberId: string,
   memberEmail?: string

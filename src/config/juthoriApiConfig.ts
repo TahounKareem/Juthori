@@ -71,6 +71,7 @@ export const JUTHORI_PAGE_IMAGE_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/jutho
 export const JUTHORI_SAVE_OFFSET_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/sources-registry/save-offset`;
 export const JUTHORI_EDITIONS_CANDIDATES_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/sources-registry/editions-and-candidates`;
 export const JUTHORI_REBIND_CITATION_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/sources-registry/rebind-citation`;
+export const JUTHORI_SEARCH_IN_BOOK_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/sources-registry/search-in-book`;
 
 // Central Sources Library — Bidirectional Adam Prime RDS + Unified Amazon S3 Endpoints (v2_full_adam_prime)
 export const JUTHORI_CENTRAL_LIBRARY_LIST_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/central-library/list`;
@@ -78,7 +79,11 @@ export const JUTHORI_CENTRAL_LIBRARY_SYNC_URL = `${JUTHORI_BACKEND_HTTPS_URL}/ap
 export const JUTHORI_CENTRAL_LIBRARY_SAVE_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/central-library/save-resource`;
 export const JUTHORI_CENTRAL_LIBRARY_PRESIGN_PDF_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/central-library/presign-pdf-upload`;
 export const JUTHORI_CENTRAL_LIBRARY_FINALIZE_PDF_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/central-library/finalize-pdf-upload`;
+export const JUTHORI_CENTRAL_LIBRARY_DELETE_PDF_VOLUME_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/central-library/delete-pdf-volume`;
 export const JUTHORI_CENTRAL_LIBRARY_RELINK_DUPLICATE_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/central-library/relink-duplicate`;
+export const JUTHORI_CENTRAL_LIBRARY_SIBLINGS_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/central-library/siblings`;
+export const JUTHORI_CENTRAL_LIBRARY_VERIFY_DISTINCT_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/central-library/verify-distinct-edition`;
+export const JUTHORI_CENTRAL_LIBRARY_DELETE_DUPLICATE_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/central-library/delete-duplicate-resource`;
 export const JUTHORI_CENTRAL_LIBRARY_COVER_IMAGE_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/central-library/cover-image`;
 export const JUTHORI_CENTRAL_LIBRARY_PRESIGN_COVER_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/central-library/presign-cover-upload`;
 export const JUTHORI_CENTRAL_LIBRARY_FINALIZE_COVER_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/central-library/finalize-cover-upload`;

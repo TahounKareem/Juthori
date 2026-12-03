@@ -9,6 +9,8 @@
 import {
   JUTHORI_ADAM_TREE_SEARCH_URL,
   JUTHORI_CENTRAL_LIBRARY_COVER_IMAGE_URL,
+  JUTHORI_CENTRAL_LIBRARY_DELETE_DUPLICATE_URL,
+  JUTHORI_CENTRAL_LIBRARY_DELETE_PDF_VOLUME_URL,
   JUTHORI_CENTRAL_LIBRARY_FINALIZE_COVER_URL,
   JUTHORI_CENTRAL_LIBRARY_FINALIZE_PDF_URL,
   JUTHORI_CENTRAL_LIBRARY_LIST_URL,
@@ -17,7 +19,9 @@ import {
   JUTHORI_CENTRAL_LIBRARY_PRESIGN_PDF_URL,
   JUTHORI_CENTRAL_LIBRARY_RELINK_DUPLICATE_URL,
   JUTHORI_CENTRAL_LIBRARY_SAVE_URL,
+  JUTHORI_CENTRAL_LIBRARY_SIBLINGS_URL,
   JUTHORI_CENTRAL_LIBRARY_SYNC_URL,
+  JUTHORI_CENTRAL_LIBRARY_VERIFY_DISTINCT_URL,
   fetchJuthoriWithTimeout,
   safeParseJsonResponse,
 } from '../config/juthoriApiConfig';
@@ -28,6 +32,8 @@ export type CentralLibraryActorRole =
   | 'librarian'
   | 'research_manager'
   | 'researcher';
+
+export type CentralLibraryScope = 'genealogy' | 'epigraphy_archive' | 'all';
 
 export type CentralLibraryPdfFilter = 'all' | 'with_pdf' | 'without_pdf';
 
@@ -152,11 +158,14 @@ export interface CentralLibraryResourceItem {
   adam_mentions_count: number;
   lake3_records_count: number;
   siblings_editions_count: number;
+  is_verified_distinct_edition?: boolean;
   is_calibrated: boolean;
   updated?: string | null;
 }
 
 export interface CentralLibraryStats {
+  total_all_db?: number;
+  isolated_epigraphy_count?: number;
   total_resources: number;
   with_pdf: number;
   without_pdf: number;
@@ -196,6 +205,7 @@ export interface CentralLibraryListResponse {
 
 export interface CentralLibraryListParams {
   q?: string;
+  scope?: CentralLibraryScope;
   pdf_filter?: CentralLibraryPdfFilter;
   usage_filter?: CentralLibraryUsageFilter;
   category?: string;
@@ -705,6 +715,12 @@ function normalizeResourceItem(
     adam_mentions_count: asNumber(raw.adam_mentions_count, 0),
     lake3_records_count: asNumber(raw.lake3_records_count, 0),
     siblings_editions_count: asNumber(raw.siblings_editions_count, 1),
+    is_verified_distinct_edition: Boolean(
+      raw.is_verified_distinct_edition ??
+        raw.verified_distinct_edition ??
+        raw.distinct_edition_verified ??
+        false
+    ),
     is_calibrated: Boolean(raw.is_calibrated),
     updated: asOptionalString(raw.updated),
   };
@@ -718,6 +734,12 @@ function normalizeStats(raw: unknown): CentralLibraryStats {
   const total = asNumber(s.total_resources ?? s.total ?? s.catalog_total, 0);
   const withPdf = asNumber(s.with_pdf ?? s.digitized_resources, 0);
   return {
+    total_all_db:
+      s.total_all_db !== undefined ? asNumber(s.total_all_db) : undefined,
+    isolated_epigraphy_count:
+      s.isolated_epigraphy_count !== undefined
+        ? asNumber(s.isolated_epigraphy_count)
+        : undefined,
     total_resources: total,
     with_pdf: withPdf,
     without_pdf: asNumber(s.without_pdf, Math.max(0, total - withPdf)),
@@ -751,6 +773,7 @@ export async function fetchCentralLibraryList(
   externalSignal?: AbortSignal
 ): Promise<CentralLibraryListResponse> {
   const qs = new URLSearchParams();
+  qs.set('scope', params.scope || 'genealogy');
   if (params.q && params.q.trim()) qs.set('q', params.q.trim());
   if (params.pdf_filter && params.pdf_filter !== 'all') {
     qs.set('pdf_filter', params.pdf_filter);
@@ -1592,6 +1615,228 @@ export async function relinkDuplicateCentralResource(
     return {
       ok: false,
       error: 'تعذر الاتصال بالخادم أثناء معالجة ازدواجية الربط.',
+    };
+  }
+}
+
+export interface CentralLibrarySiblingsResponse {
+  ok: boolean;
+  siblings: CentralLibraryResourceItem[];
+  error?: string;
+}
+
+/**
+ * Fetches ALL sibling editions/copies sharing the same title in Adam Prime
+ * (including empty non-PDF copies) for side-by-side duplicate inspection.
+ */
+export async function fetchCentralLibrarySiblings(
+  resourceId: string,
+  externalSignal?: AbortSignal
+): Promise<CentralLibrarySiblingsResponse> {
+  try {
+    const qs = new URLSearchParams({ resource_id: resourceId });
+    const resp = await fetchJuthoriWithTimeout(
+      `${JUTHORI_CENTRAL_LIBRARY_SIBLINGS_URL}?${qs.toString()}`,
+      {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+        timeoutMs: 20000,
+        externalSignal,
+      }
+    );
+    const parsed = await safeParseJsonResponse<Record<string, unknown>>(resp);
+    if (!parsed.ok || !parsed.data) {
+      return {
+        ok: false,
+        siblings: [],
+        error:
+          (parsed.data &&
+          typeof (parsed.data.error || parsed.data.detail) === 'string'
+            ? String(parsed.data.error || parsed.data.detail)
+            : parsed.error) || 'تعذر جلب النسخ والطبعات المتطابقة للمقارنة.',
+      };
+    }
+
+    const rawList = Array.isArray(parsed.data.siblings)
+      ? (parsed.data.siblings as Record<string, unknown>[])
+      : Array.isArray(parsed.data.items)
+      ? (parsed.data.items as Record<string, unknown>[])
+      : [];
+
+    return {
+      ok: true,
+      siblings: rawList.map(normalizeResourceItem),
+    };
+  } catch (err) {
+    const isAbort = err instanceof DOMException && err.name === 'AbortError';
+    return {
+      ok: false,
+      siblings: [],
+      error: isAbort
+        ? 'تم إلغاء طلب مقارنة النسخ.'
+        : 'تعذر الاتصال بالخادم لجلب النسخ المتطابقة.',
+    };
+  }
+}
+
+/**
+ * Marks a resource copy as an official distinct edition (hiding duplicate warning).
+ */
+export async function verifyDistinctCentralEdition(payload: {
+  actor_role: CentralLibraryActorRole;
+  resource_id: string;
+  verified?: boolean;
+}): Promise<{ ok: boolean; message?: string; error?: string }> {
+  try {
+    const resp = await fetchJuthoriWithTimeout(
+      JUTHORI_CENTRAL_LIBRARY_VERIFY_DISTINCT_URL,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify({
+          actor_role: payload.actor_role,
+          resource_id: payload.resource_id,
+          verified: payload.verified ?? true,
+        }),
+        timeoutMs: 20000,
+      }
+    );
+    const parsed = await safeParseJsonResponse<Record<string, unknown>>(resp);
+    if (!parsed.ok || !parsed.data || parsed.data.ok === false) {
+      return {
+        ok: false,
+        error:
+          (parsed.data &&
+          typeof (parsed.data.error || parsed.data.detail) === 'string'
+            ? String(parsed.data.error || parsed.data.detail)
+            : parsed.error) || 'تعذر اعتماد النسخة كطبعة مستقلة.',
+      };
+    }
+    return {
+      ok: true,
+      message:
+        typeof parsed.data.message === 'string'
+          ? parsed.data.message
+          : '✓ تم اعتماد النسخة كطبعة مستقلة رسمية وإزالة تنبيه الازدواجية.',
+    };
+  } catch {
+    return {
+      ok: false,
+      error: 'تعذر الاتصال بالخادم أثناء اعتماد الطبعة المستقلة.',
+    };
+  }
+}
+
+/**
+ * Safely deletes an accidentally duplicated resource, optionally transferring
+ * any linked Adam Prime projects or files to the approved primary edition.
+ */
+export async function deleteDuplicateCentralResource(payload: {
+  actor_role: CentralLibraryActorRole;
+  resource_id: string;
+  transfer_to_resource_id?: string;
+}): Promise<{ ok: boolean; message?: string; error?: string }> {
+  try {
+    const body: Record<string, unknown> = {
+      actor_role: payload.actor_role,
+      resource_id: payload.resource_id,
+    };
+    if (
+      payload.transfer_to_resource_id &&
+      payload.transfer_to_resource_id.trim()
+    ) {
+      body.transfer_to_resource_id = payload.transfer_to_resource_id.trim();
+    }
+    const resp = await fetchJuthoriWithTimeout(
+      JUTHORI_CENTRAL_LIBRARY_DELETE_DUPLICATE_URL,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify(body),
+        timeoutMs: 30000,
+      }
+    );
+    const parsed = await safeParseJsonResponse<Record<string, unknown>>(resp);
+    if (!parsed.ok || !parsed.data || parsed.data.ok === false) {
+      return {
+        ok: false,
+        error:
+          (parsed.data &&
+          typeof (parsed.data.error || parsed.data.detail) === 'string'
+            ? String(parsed.data.error || parsed.data.detail)
+            : parsed.error) || 'تعذر حذف النسخة المكررة.',
+      };
+    }
+    return {
+      ok: true,
+      message:
+        typeof parsed.data.message === 'string'
+          ? parsed.data.message
+          : '✓ تم دمج المشاريع وحذف النسخة المكررة بأمان تام.',
+    };
+  } catch {
+    return {
+      ok: false,
+      error: 'تعذر الاتصال بالخادم أثناء حذف النسخة المكررة.',
+    };
+  }
+}
+
+/**
+ * Deletes an erroneously uploaded PDF volume from Adam Prime & Central Library.
+ */
+export async function deleteCentralLibraryPdfVolume(payload: {
+  actor_role: CentralLibraryActorRole;
+  resource_id: string;
+  dig_id: string | number;
+  delete_from_s3?: boolean;
+}): Promise<{ ok: boolean; message?: string; error?: string }> {
+  try {
+    const resp = await fetchJuthoriWithTimeout(
+      JUTHORI_CENTRAL_LIBRARY_DELETE_PDF_VOLUME_URL,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify({
+          actor_role: payload.actor_role,
+          resource_id: payload.resource_id,
+          dig_id: payload.dig_id,
+          delete_from_s3: payload.delete_from_s3 ?? false,
+        }),
+        timeoutMs: 25000,
+      }
+    );
+    const parsed = await safeParseJsonResponse<Record<string, unknown>>(resp);
+    if (!parsed.ok || !parsed.data || parsed.data.ok === false) {
+      return {
+        ok: false,
+        error:
+          (parsed.data &&
+          typeof (parsed.data.error || parsed.data.detail) === 'string'
+            ? String(parsed.data.error || parsed.data.detail)
+            : parsed.error) || 'تعذر حذف مجلد الـ PDF.',
+      };
+    }
+    return {
+      ok: true,
+      message:
+        typeof parsed.data.message === 'string'
+          ? parsed.data.message
+          : '✓ تم حذف مجلد الـ PDF من بطاقة المصدر بنجاح.',
+    };
+  } catch {
+    return {
+      ok: false,
+      error: 'تعذر الاتصال بالخادم أثناء حذف مجلد الـ PDF.',
     };
   }
 }

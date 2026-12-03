@@ -27,11 +27,13 @@ import {
 import { CorroboratingAlphaEvidence } from '../types/juthori';
 import {
   AppliedCitationOverride,
+  InBookSearchHit,
   MasterSourceLinkRecord,
   NormalizedAvailableEdition,
   NormalizedAvailableVolume,
   PageHighlightBox,
   ResolvePdfResponse,
+  SearchInBookResponse,
   buildSourceCitationRecordKey,
   buildSourcePageImageUrl,
   extractNumericPage,
@@ -44,6 +46,7 @@ import {
   saveMasterSourceLink,
   saveSourcePageOffset,
   searchEditionCandidatesFromServer,
+  searchInBookFromServer,
 } from '../services/masterSourceLinksService';
 import { Lake3ResearchNoteCard } from './Lake3ResearchNoteCard';
 
@@ -344,6 +347,20 @@ export const ResearchSourceInspectorDrawer: React.FC<
   const [rulerPosY, setRulerPosY] = useState<number | null>(null);
   const manuscriptStageRef = useRef<HTMLDivElement | null>(null);
 
+  // Free Instant In-Book Search & Index Jump State
+  const [inBookQuery, setInBookQuery] = useState('');
+  const [isSearchingInBook, setIsSearchingInBook] = useState(false);
+  const [inBookSearchResult, setInBookSearchResult] =
+    useState<SearchInBookResponse | null>(null);
+  const [inBookSearchLastQuery, setInBookSearchLastQuery] = useState('');
+  const [inBookSearchError, setInBookSearchError] = useState<string | null>(
+    null
+  );
+  const [activeInBookHighlightTerm, setActiveInBookHighlightTerm] = useState<
+    string | null
+  >(null);
+  const inBookAbortRef = useRef<AbortController | null>(null);
+
   // Manual Firestore Fallback Linker State (rare <6% case when has_pdf is false)
   const [showS3LinkerForm, setShowS3LinkerForm] = useState(false);
   const [s3UrlInput, setS3UrlInput] = useState('');
@@ -441,7 +458,10 @@ export const ResearchSourceInspectorDrawer: React.FC<
         opts?.overrideVolume !== undefined
           ? opts.overrideVolume
           : parsed.volumeNumber ?? parsed.volume;
-      const reqDigId = opts?.overrideDigId;
+      const reqDigId =
+        opts?.overrideDigId !== undefined
+          ? opts.overrideDigId
+          : targetSource.dig_id ?? undefined;
       const citationPrinted =
         opts?.preservePrintedPage !== undefined
           ? opts.preservePrintedPage
@@ -561,7 +581,7 @@ export const ResearchSourceInspectorDrawer: React.FC<
     setActiveResourceId(source.resource_id ?? null);
     setOrigResolvedResourceId(source.resource_id ?? null);
     setActiveVolume(parsed.volumeNumber ?? parsed.volume ?? null);
-    setActiveDigId(null);
+    setActiveDigId(source.dig_id ?? null);
     setPrintedPage(initialPrinted);
     setSavedOffset(0);
     setActivePdfPage(initialPrinted ?? 1);
@@ -575,6 +595,11 @@ export const ResearchSourceInspectorDrawer: React.FC<
     setEditionSearchQuery('');
     setEditionSearchResults(null);
     setEditionSearchError(null);
+    setInBookQuery('');
+    setInBookSearchResult(null);
+    setInBookSearchLastQuery('');
+    setInBookSearchError(null);
+    setActiveInBookHighlightTerm(null);
     setRebindVolumeInput(
       parsed.volumeNumber
         ? String(parsed.volumeNumber)
@@ -604,6 +629,7 @@ export const ResearchSourceInspectorDrawer: React.FC<
     setS3NotesInput(fallbackResolvedDoc.matchedLinkRecord?.notes || '');
 
     void fetchEditionMetadata(source, {
+      overrideDigId: source.dig_id ?? undefined,
       preservePrintedPage: initialPrinted,
       recordKey: citationRecordKey,
       isInitialResolve: true,
@@ -621,6 +647,7 @@ export const ResearchSourceInspectorDrawer: React.FC<
     source?.volume,
     source?.page,
     source?.resource_id,
+    source?.dig_id,
     source?.project_title,
   ]);
 
@@ -680,7 +707,14 @@ export const ResearchSourceInspectorDrawer: React.FC<
       (activeResourceId !== null || activeDigId !== null)
   );
 
-  // Fetch High-Res Page Image (`thumb=0`) + `X-Highlight-Boxes` whenever page / edition / volume changes
+  const effectiveHighlightTerm = useMemo(() => {
+    if (activeInBookHighlightTerm && activeInBookHighlightTerm.trim().length >= 2) {
+      return activeInBookHighlightTerm.trim();
+    }
+    return highlightEntryName;
+  }, [activeInBookHighlightTerm, highlightEntryName]);
+
+  // Fetch High-Res Page Image (`thumb=0`) + `X-Highlight-Boxes` whenever page / edition / volume / search highlight changes
   useEffect(() => {
     if (!isOpen || !hasDigitizedLens || isResolvingPdf) return;
     const controller = new AbortController();
@@ -693,7 +727,7 @@ export const ResearchSourceInspectorDrawer: React.FC<
         volume: activeVolume,
         dig_id: activeDigId,
         page: activePdfPage,
-        highlight: highlightEntryName || undefined,
+        highlight: effectiveHighlightTerm || undefined,
       },
       controller.signal
     )
@@ -739,7 +773,7 @@ export const ResearchSourceInspectorDrawer: React.FC<
     activeVolume,
     activeDigId,
     activePdfPage,
-    highlightEntryName,
+    effectiveHighlightTerm,
     pageReloadTick,
   ]);
 
@@ -959,6 +993,9 @@ export const ResearchSourceInspectorDrawer: React.FC<
   const handleSwitchVolume = (volItem: NormalizedAvailableVolume) => {
     const cleanVol = extractNumericVolume(volItem.volume) ?? volItem.volume;
     setRebindFeedback(null);
+    setInBookSearchResult(null);
+    setInBookSearchError(null);
+    setActiveInBookHighlightTerm(null);
     void fetchEditionMetadata(source, {
       overrideResourceId: activeResourceId ?? undefined,
       overrideBookTitle: displayBookTitle,
@@ -969,6 +1006,52 @@ export const ResearchSourceInspectorDrawer: React.FC<
       recordKey: citationRecordKey,
       explicitPreview: isPreviewingAlternativeEdition,
     });
+  };
+
+  const handleInBookSearchSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const q = inBookQuery.trim();
+    if (q.length < 2) {
+      setInBookSearchError('يرجى إدخال كلمتين أو حرفين على الأقل للبحث داخل المجلد.');
+      return;
+    }
+    if (inBookAbortRef.current) {
+      inBookAbortRef.current.abort();
+    }
+    const controller = new AbortController();
+    inBookAbortRef.current = controller;
+
+    setIsSearchingInBook(true);
+    setInBookSearchError(null);
+    setInBookSearchLastQuery(q);
+
+    const res = await searchInBookFromServer(
+      {
+        resource_id: activeResourceId,
+        volume: activeVolume,
+        dig_id: activeDigId,
+        q,
+      },
+      controller.signal
+    );
+
+    if (controller.signal.aborted) return;
+    setIsSearchingInBook(false);
+
+    if (!res.ok) {
+      setInBookSearchResult(null);
+      setInBookSearchError(res.error || 'تعذر تنفيذ البحث داخل هذا المجلد.');
+      return;
+    }
+    setInBookSearchResult(res);
+  };
+
+  const handleSelectInBookHit = (hit: InBookSearchHit) => {
+    const term = inBookSearchLastQuery.trim() || inBookQuery.trim();
+    if (term) {
+      setActiveInBookHighlightTerm(term);
+    }
+    navigateToPdfPage(hit.page);
   };
 
   const handleToggleStudio = (target: 'editions' | 'rebind') => {
@@ -1960,6 +2043,183 @@ export const ResearchSourceInspectorDrawer: React.FC<
                   </div>
                 </div>
 
+                {/* 2.5 FREE INSTANT IN-BOOK SEARCH & INDEX JUMP BAR */}
+                <div
+                  data-testid="lens-in-book-search-bar"
+                  className="rounded-xl bg-[#FAF7F2] border border-[#D8C7B2] p-3.5 space-y-2.5"
+                >
+                  <form
+                    onSubmit={(e) => void handleInBookSearchSubmit(e)}
+                    className="flex flex-wrap sm:flex-nowrap items-center gap-2"
+                  >
+                    <div className="relative flex-1 min-w-[200px]">
+                      <Search className="w-4 h-4 text-[#9A6B2F] absolute right-3 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="text"
+                        value={inBookQuery}
+                        onChange={(e) => {
+                          setInBookQuery(e.target.value);
+                          if (inBookSearchError) setInBookSearchError(null);
+                        }}
+                        placeholder="🔎 ابحث عن اسم عائلة أو فخذ أو بلدة داخل صفحات هذا المجلد..."
+                        className="w-full min-h-[38px] rounded-xl bg-[#FDFBF7] border border-[#D8C7B2] pr-9 pl-8 py-1.5 text-xs text-[#1F1F1C] focus:outline-none focus:border-[#9A6B2F]"
+                      />
+                      {(inBookQuery || inBookSearchResult) && (
+                        <button
+                          type="button"
+                          aria-label="مسح البحث داخل الكتاب"
+                          onClick={() => {
+                            setInBookQuery('');
+                            setInBookSearchResult(null);
+                            setInBookSearchError(null);
+                            setInBookSearchLastQuery('');
+                            setActiveInBookHighlightTerm(null);
+                          }}
+                          className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[#1F1F1C]/45 hover:text-[#A84327] cursor-pointer"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+
+                    <button
+                      type="submit"
+                      disabled={isSearchingInBook || inBookQuery.trim().length < 2}
+                      className="min-h-[38px] px-4 py-1.5 rounded-xl bg-[#9A6B2F] hover:bg-[#825824] disabled:opacity-50 text-[#FAF7F2] text-xs font-display font-extrabold inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0"
+                    >
+                      {isSearchingInBook ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Search className="w-3.5 h-3.5" />
+                      )}
+                      <span>
+                        {isSearchingInBook
+                          ? 'جارٍ البحث...'
+                          : 'بحث فوري بالمجلد'}
+                      </span>
+                    </button>
+                  </form>
+
+                  {inBookSearchError && (
+                    <div className="text-[11.5px] font-bold text-[#A84327]">
+                      {inBookSearchError}
+                    </div>
+                  )}
+
+                  {/* Instant Hits Strip */}
+                  {inBookSearchResult && inBookSearchResult.has_text_layer && (
+                    <div className="space-y-2 pt-1 border-t border-[#E8DED2]">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                        <span className="font-display font-extrabold text-[#1F1F1C] tabular-nums">
+                          {inBookSearchResult.hits_count > 0
+                            ? `تم العثور على ${inBookSearchResult.hits_count} موضع لـ «${inBookSearchLastQuery}» — انقر للقفز الفوري مع التظليل الذهبي:`
+                            : `لم يُعثر على تطابق حرفي لـ «${inBookSearchLastQuery}» في الطبقة النصية لهذا المجلد.`}
+                        </span>
+                        {activeInBookHighlightTerm && (
+                          <button
+                            type="button"
+                            onClick={() => setActiveInBookHighlightTerm(null)}
+                            className="text-[11px] font-bold text-[#9A6B2F] hover:underline cursor-pointer"
+                          >
+                            إلغاء التظليل الذهبي ({activeInBookHighlightTerm})
+                          </button>
+                        )}
+                      </div>
+
+                      {inBookSearchResult.hits.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5 max-h-[140px] overflow-y-auto py-0.5">
+                          {inBookSearchResult.hits.map((hit, hIdx) => {
+                            const isCurrentHitPage = hit.page === activePdfPage;
+                            return (
+                              <button
+                                key={`${hit.page}_${hIdx}`}
+                                type="button"
+                                onClick={() => handleSelectInBookHit(hit)}
+                                className={`text-right px-2.5 py-1.5 rounded-lg border text-[11px] leading-snug cursor-pointer transition-colors max-w-full ${
+                                  isCurrentHitPage
+                                    ? 'bg-[#FAF5E8] border-[#B4843F] text-[#1F1F1C] shadow-2xs'
+                                    : 'bg-[#F5F1E8] hover:bg-[#EFE4CC] border-[#D8C7B2] text-[#1F1F1C]/85'
+                                }`}
+                              >
+                                <span className="font-mono tabular-nums font-extrabold text-[#9A6B2F] ml-1.5">
+                                  ص {hit.page}:
+                                </span>
+                                <span className="line-clamp-1 inline">
+                                  {renderHighlightedArabicText(hit.snippet, [
+                                    inBookSearchLastQuery,
+                                  ])}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      {inBookSearchResult.hits.length === 0 &&
+                        inBookSearchResult.suggested_index_pages.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                            <span className="font-bold text-[#1F1F1C]/70">
+                              صفحات الفهرس المقترحة:
+                            </span>
+                            {inBookSearchResult.suggested_index_pages.map(
+                              (idxPage) => (
+                                <button
+                                  key={idxPage}
+                                  type="button"
+                                  onClick={() => navigateToPdfPage(idxPage)}
+                                  className="px-2.5 py-1 rounded-lg bg-[#FAF5E8] hover:bg-[#EFE4CC] border border-[#B4843F]/60 text-[#8C5E1A] font-mono tabular-nums font-extrabold cursor-pointer"
+                                >
+                                  ص {idxPage}
+                                </button>
+                              )
+                            )}
+                          </div>
+                        )}
+                    </div>
+                  )}
+
+                  {/* Gentle Guidance when Book is Scanned Images without Text Layer (`has_text_layer: false`) */}
+                  {inBookSearchResult && !inBookSearchResult.has_text_layer && (
+                    <div className="rounded-xl bg-[#FAF5E8] border border-[#C8A66B]/65 p-3 space-y-2 text-xs">
+                      <p className="text-[#8C5E1A] font-bold leading-relaxed">
+                        هذا المجلد مصوّر كنسخة ورقية قديمة (صور بدون طبقة نصية
+                        مدمجة للبحث الآلي) — اختصاراً لوقتك يمكنك القفز مباشرةً
+                        إلى صفحات المقدمة أو فهرس الأعلام المقترحة:
+                      </p>
+                      {inBookSearchResult.suggested_index_pages.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {inBookSearchResult.suggested_index_pages.map(
+                            (idxPage) => {
+                              const totalP =
+                                inBookSearchResult.total_pages ||
+                                totalPages ||
+                                0;
+                              const isIntro = idxPage <= 15;
+                              const isBackIndex =
+                                totalP > 30 && idxPage >= totalP - 35;
+                              const label = isIntro
+                                ? `مقدمة/بداية (ص ${idxPage})`
+                                : isBackIndex
+                                ? `فهرس الأعلام (ص ${idxPage})`
+                                : `فهرس مقترح (ص ${idxPage})`;
+                              return (
+                                <button
+                                  key={idxPage}
+                                  type="button"
+                                  onClick={() => navigateToPdfPage(idxPage)}
+                                  className="px-2.5 py-1 rounded-lg bg-[#FAF7F2] hover:bg-[#9A6B2F] text-[#8C5E1A] hover:text-[#FAF7F2] border border-[#B4843F]/65 text-[11px] font-display font-extrabold cursor-pointer transition-colors whitespace-nowrap tabular-nums"
+                                >
+                                  {label}
+                                </button>
+                              );
+                            }
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+
                 {/* 3. ±4 PAGES VISUAL FILMSTRIP CAROUSEL */}
                 {filmstripPages.length > 0 && (
                   <div
@@ -2187,14 +2447,14 @@ export const ResearchSourceInspectorDrawer: React.FC<
                   {/* Highlight Match Banner & Ruler Cue */}
                   {(highlightBoxes.length > 0 || isRulerEnabled) && (
                     <div className="px-4 py-2 bg-[#FAF5E8] border-b border-[#E5D7BF] flex flex-wrap items-center justify-between gap-2 text-xs">
-                      {highlightBoxes.length > 0 && highlightEntryName ? (
+                      {highlightBoxes.length > 0 && effectiveHighlightTerm ? (
                         <span
                           data-testid="auto-highlight-detected-badge"
                           className="inline-flex items-center gap-1.5 font-extrabold text-[#8C5E1A]"
                         >
                           <Sparkles className="w-3.5 h-3.5 text-[#B4843F]" />
                           <span>
-                            تم تحديد موضع «{highlightEntryName}» تلقائياً
+                            تم تحديد موضع «{effectiveHighlightTerm}» تلقائياً
                             {highlightBoxes.length > 1
                               ? ` (${highlightBoxes.length} مواضع)`
                               : ''}

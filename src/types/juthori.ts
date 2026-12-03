@@ -193,6 +193,7 @@ export interface CorroboratingAlphaEvidence {
   book_url?: string;
   raw_text?: string;
   resource_id?: string | number | null;
+  dig_id?: string | number | null;
   project_title?: string | null;
 }
 
@@ -532,6 +533,7 @@ export interface VaultItem {
 
 export type StaffRbacRole =
   | 'super_admin'
+  | 'librarian'
   | 'research_manager'
   | 'researcher'
   | 'customer';

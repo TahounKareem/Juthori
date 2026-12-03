@@ -80,6 +80,7 @@ import {
   saveKnowledgeArticleToFirebase,
   signOutStaffPortalSession,
   updateCustomerOrderInFirebase,
+  updateTeamMemberRoleInFirebase,
   updateTeamMemberStatusInFirebase,
 } from '../services/firestoreService';
 import { JuthoriLogo } from './JuthoriLogo';
@@ -329,8 +330,28 @@ const ALL_TEAM_ROLES: TeamRoleType[] = [
   'مدير تحرير المركز المعرفي',
 ];
 
-function getAllowedTabsForRole(role: TeamRoleType): AdminModuleTab[] {
-  switch (role) {
+const TEAM_ROLE_SELECT_LABELS: Record<TeamRoleType, string> = {
+  المايسترو: '👑 المايسترو (صلاحيات سيادية كاملة)',
+  'مدير عام': '🏛️ مدير عام (إدارة كاملة للنظام والمكتبة)',
+  'أمين المكتبة': '📚 أمين المكتبة (إدارة مكتبة المصادر والطبعات)',
+  'مدير البحوث': '🧭 مدير البحوث والأنساب',
+  'باحث مختص': '🔎 باحث مختص',
+  'مدير إدارة الطلبات وخدمة العملاء': '💬 مدير إدارة الطلبات وخدمة العملاء',
+  'مدير تحرير المركز المعرفي': '✍️ مدير تحرير المركز المعرفي',
+};
+
+function normalizeTeamRoleAlias(role?: string | null): TeamRoleType {
+  if (role === 'librarian' || role === 'أمين المكتبة') {
+    return 'أمين المكتبة';
+  }
+  if (ALL_TEAM_ROLES.includes(role as TeamRoleType)) {
+    return role as TeamRoleType;
+  }
+  return 'باحث مختص';
+}
+
+function getAllowedTabsForRole(role: TeamRoleType | string): AdminModuleTab[] {
+  switch (normalizeTeamRoleAlias(role)) {
     case 'المايسترو':
     case 'مدير عام':
       return [
@@ -1058,16 +1079,20 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
       setLastLoginTimestamp(nowStr);
       setPreviewRoleOverride(null);
       setPreviewKnowledgeCenter(false);
+      const normalizedRole = normalizeTeamRoleAlias(authenticatedMember.role);
+      const normalizedMember: TeamMemberRecord = {
+        ...authenticatedMember,
+        role: normalizedRole,
+      };
       setActiveTab(
-        authenticatedMember.role === 'أمين المكتبة'
+        normalizedRole === 'أمين المكتبة'
           ? 'central_library'
-          : authenticatedMember.role === 'مدير البحوث' ||
-            authenticatedMember.role === 'باحث مختص'
+          : normalizedRole === 'مدير البحوث' || normalizedRole === 'باحث مختص'
           ? 'research_studio'
           : 'command_hub'
       );
       setLoginPassword('');
-      setLoggedInMember(authenticatedMember);
+      setLoggedInMember(normalizedMember);
       forceScrollToTop({ blurActive: true });
     };
 
@@ -1217,6 +1242,24 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
       prev.map((m) => (m.id === member.id ? { ...m, status: nextStatus } : m))
     );
     triggerToast(`تم تحديث حالة حساب "${member.name}" إلى (${nextStatus}).`);
+  };
+
+  const handleChangeStaffRole = async (
+    member: TeamMemberRecord,
+    nextRole: TeamRoleType
+  ) => {
+    if (member.id === FOUNDING_MAESTRO_MEMBER.id) {
+      triggerToast('لا يمكن تعديل دور الحساب السيادي التأسيسي للمايسترو.');
+      return;
+    }
+    if (member.role === nextRole) return;
+    await updateTeamMemberRoleInFirebase(member.id, nextRole);
+    setStaffList((prev) =>
+      prev.map((m) => (m.id === member.id ? { ...m, role: nextRole } : m))
+    );
+    triggerToast(
+      `تم تحديث دور "${member.name}" إلى (${TEAM_ROLE_SELECT_LABELS[nextRole] || nextRole}) في قاعدة البيانات ✓`
+    );
   };
 
   const handleDeleteStaffMember = async (member: TeamMemberRecord) => {
@@ -2992,9 +3035,31 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
                           {st.email}
                         </td>
                         <td className="py-3.5 px-4">
-                          <span className="px-2.5 py-1 rounded-full bg-[#F5F1E8] text-[#D97757] border border-[#D97757]/50 font-bold text-[11px]">
-                            {st.role}
-                          </span>
+                          {st.id !== FOUNDING_MAESTRO_MEMBER.id ? (
+                            <select
+                              aria-label={`تعديل دور ${st.name}`}
+                              value={normalizeTeamRoleAlias(st.role)}
+                              onChange={(e) =>
+                                void handleChangeStaffRole(
+                                  st,
+                                  e.target.value as TeamRoleType
+                                )
+                              }
+                              className="max-w-[260px] px-2.5 py-1.5 rounded-xl bg-[#FAF7F2] text-[#1F1F1C] border border-[#D8C7B2] focus:border-[#D97757] focus:outline-none font-bold text-[11px] cursor-pointer"
+                            >
+                              {ALL_TEAM_ROLES.map((r) => (
+                                <option key={r} value={r}>
+                                  {TEAM_ROLE_SELECT_LABELS[r]}
+                                </option>
+                              ))}
+                            </select>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 font-bold text-[11px] text-[#D97757]">
+                              {TEAM_ROLE_SELECT_LABELS[
+                                normalizeTeamRoleAlias(st.role)
+                              ] || st.role}
+                            </span>
+                          )}
                         </td>
                         <td className="py-3.5 px-4">
                           <span
@@ -4511,11 +4576,11 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
                 <select
                   value={newStaffRole}
                   onChange={(e) => setNewStaffRole(e.target.value as TeamRoleType)}
-                  className="w-full px-3.5 py-2 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] text-xs font-bold text-[#1F1F1C]"
+                  className="w-full px-3.5 py-2 rounded-xl bg-[#FAF7F2] border border-[#D8C7B2] text-xs font-bold text-[#1F1F1C] focus:outline-none focus:border-[#D97757]"
                 >
                   {ALL_TEAM_ROLES.map((r) => (
                     <option key={r} value={r}>
-                      {r}
+                      {TEAM_ROLE_SELECT_LABELS[r]}
                     </option>
                   ))}
                 </select>
