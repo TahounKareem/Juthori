@@ -72,6 +72,21 @@ export const JUTHORI_SAVE_OFFSET_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juth
 export const JUTHORI_EDITIONS_CANDIDATES_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/sources-registry/editions-and-candidates`;
 export const JUTHORI_REBIND_CITATION_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/sources-registry/rebind-citation`;
 
+// Central Sources Library — Bidirectional Adam Prime RDS + Unified Amazon S3 Endpoints
+export const JUTHORI_CENTRAL_LIBRARY_LIST_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/central-library/list`;
+export const JUTHORI_CENTRAL_LIBRARY_SYNC_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/central-library/sync`;
+export const JUTHORI_CENTRAL_LIBRARY_SAVE_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/central-library/save-resource`;
+export const JUTHORI_CENTRAL_LIBRARY_PRESIGN_PDF_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/central-library/presign-pdf-upload`;
+export const JUTHORI_CENTRAL_LIBRARY_FINALIZE_PDF_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/central-library/finalize-pdf-upload`;
+export const JUTHORI_CENTRAL_LIBRARY_RELINK_DUPLICATE_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/central-library/relink-duplicate`;
+
+// Stage 2 — Research Compass, Zero-Cost Local OCR Extraction, Lake 3 Workbench & Sovereign Approval
+export const JUTHORI_COMPASS_RECOMMEND_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/research-compass/recommend`;
+export const JUTHORI_COMPASS_EXTRACT_PAGE_FREE_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/research-compass/extract-page-free`;
+export const JUTHORI_LAKE3_SAVE_FINDING_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/lake3-workbench/save-finding`;
+export const JUTHORI_LAKE3_QUEUE_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/lake3-workbench/queue`;
+export const JUTHORI_SOVEREIGN_APPROVE_ENRICHMENT_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/sovereign/approve-enrichment`;
+
 export interface SafeJsonResult<T = unknown> {
   ok: boolean;
   status: number;

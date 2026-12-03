@@ -49,6 +49,7 @@ import {
 import {
   CharterRequestRecord,
   CustomerOrderRecord,
+  DEFAULT_LIBRARIAN_MEMBER,
   DEFAULT_RESEARCH_MANAGER_MEMBER,
   DEFAULT_SPECIALIST_RESEARCHER_MEMBER,
   FOUNDING_MAESTRO_MEMBER,
@@ -84,12 +85,17 @@ import {
 import { JuthoriLogo } from './JuthoriLogo';
 import { ResilientImage } from './ResilientImage';
 import { ResearcherStudio } from './ResearcherStudio';
+import { CentralSourcesLibraryTab } from './CentralSourcesLibraryTab';
 import { MaestroSovereignApprovalView } from './MaestroSovereignApprovalView';
 import { KashafiAdminStudio } from './KashafiAdminStudio';
 import {
   ADAM_STAGING_SYNC_EVENT,
   fetchAdamStagingProposals,
 } from '../services/adamSovereignFirewallService';
+import {
+  LAKE3_WORKBENCH_SYNC_EVENT,
+  fetchLake3WorkbenchQueue,
+} from '../services/researchCompassService';
 import { fetchAllKashafiOrdersForStaff } from '../services/kashafiService';
 import { resolveTicketLifecycleStage } from '../services/priority4Service';
 import {
@@ -109,6 +115,7 @@ import {
 export type AdminModuleTab =
   | 'command_hub'
   | 'maestro_sovereign_approval'
+  | 'central_library'
   | 'users_rbac'
   | 'research_studio'
   | 'adam_tree_management'
@@ -315,6 +322,7 @@ function buildCmsPaginationRange(
 const ALL_TEAM_ROLES: TeamRoleType[] = [
   'المايسترو',
   'مدير عام',
+  'أمين المكتبة',
   'مدير البحوث',
   'باحث مختص',
   'مدير إدارة الطلبات وخدمة العملاء',
@@ -328,6 +336,7 @@ function getAllowedTabsForRole(role: TeamRoleType): AdminModuleTab[] {
       return [
         'command_hub',
         'maestro_sovereign_approval',
+        'central_library',
         'direct_search_inspection',
         'research_studio',
         'adam_tree_management',
@@ -337,6 +346,8 @@ function getAllowedTabsForRole(role: TeamRoleType): AdminModuleTab[] {
         'users_rbac',
         'executive_reports',
       ];
+    case 'أمين المكتبة':
+      return ['command_hub', 'central_library'];
     case 'مدير البحوث':
       return [
         'command_hub',
@@ -435,13 +446,22 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
     [effectiveActiveRole]
   );
 
-  const [activeTab, setActiveTab] = useState<AdminModuleTab>('command_hub');
+  const [activeTab, setActiveTab] = useState<AdminModuleTab>(() => {
+    if (loggedInMember?.role === 'أمين المكتبة') {
+      return 'central_library';
+    }
+    return 'command_hub';
+  });
 
   useEffect(() => {
     if (effectiveActiveRole) {
       const allowed = getAllowedTabsForRole(effectiveActiveRole);
       if (!allowed.includes(activeTab)) {
-        setActiveTab('command_hub');
+        setActiveTab(
+          effectiveActiveRole === 'أمين المكتبة'
+            ? 'central_library'
+            : 'command_hub'
+        );
       }
     }
   }, [effectiveActiveRole, activeTab]);
@@ -450,6 +470,7 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
   const [isLoadingData, setIsLoadingData] = useState(false);
   const [staffList, setStaffList] = useState<TeamMemberRecord[]>([
     FOUNDING_MAESTRO_MEMBER,
+    DEFAULT_LIBRARIAN_MEMBER,
     DEFAULT_RESEARCH_MANAGER_MEMBER,
     DEFAULT_SPECIALIST_RESEARCHER_MEMBER,
   ]);
@@ -536,11 +557,20 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
     let active = true;
     const syncPendingSovereignCount = async () => {
       try {
-        const list = await fetchAdamStagingProposals();
+        const [stagingList, lake3Res] = await Promise.all([
+          fetchAdamStagingProposals().catch(() => []),
+          fetchLake3WorkbenchQueue({
+            status: 'PENDING_SOVEREIGN_APPROVAL',
+          }).catch(() => null),
+        ]);
         if (!active) return;
-        setPendingSovereignAdamCount(
-          list.filter((p) => p.status === 'pending_maestro').length
-        );
+        const stagingPending = stagingList.filter(
+          (p) => p.status === 'pending_maestro'
+        ).length;
+        const lake3Pending = lake3Res?.ok
+          ? lake3Res.counts.pending_sovereign_approval
+          : 0;
+        setPendingSovereignAdamCount(stagingPending + lake3Pending);
       } catch {
         // Ignore offline errors
       }
@@ -550,9 +580,11 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
       void syncPendingSovereignCount();
     };
     window.addEventListener(ADAM_STAGING_SYNC_EVENT, onSync);
+    window.addEventListener(LAKE3_WORKBENCH_SYNC_EVENT, onSync);
     return () => {
       active = false;
       window.removeEventListener(ADAM_STAGING_SYNC_EVENT, onSync);
+      window.removeEventListener(LAKE3_WORKBENCH_SYNC_EVENT, onSync);
     };
   }, [loggedInMember]);
 
@@ -1027,8 +1059,10 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
       setPreviewRoleOverride(null);
       setPreviewKnowledgeCenter(false);
       setActiveTab(
-        authenticatedMember.role === 'مدير البحوث' ||
-          authenticatedMember.role === 'باحث مختص'
+        authenticatedMember.role === 'أمين المكتبة'
+          ? 'central_library'
+          : authenticatedMember.role === 'مدير البحوث' ||
+            authenticatedMember.role === 'باحث مختص'
           ? 'research_studio'
           : 'command_hub'
       );
@@ -1351,6 +1385,8 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
   const roleDisplayBadgeLabel =
     effectiveHubRole === 'المايسترو' || effectiveHubRole === 'مدير عام'
       ? 'المايسترو / المدير العام'
+      : effectiveHubRole === 'أمين المكتبة'
+      ? '📚 أمين المكتبة'
       : effectiveHubRole;
 
   const ALL_WORKSPACE_WINDOWS: Array<{
@@ -1375,6 +1411,16 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
           ? `${pendingSovereignAdamCount} تعديل جاهز للتصديق ⏳`
           : 'الطابور صافٍ · شجرة آدم محصّنة ✓',
       accentBadge: 'حصري للمايسترو والمدير العام',
+    },
+    {
+      id: 'central_library',
+      emoji: '🏛️',
+      title: '🏛️ مكتبة المصادر المركزية',
+      description:
+        'الكتالوج المركزي ثنائي الاتجاه بين جذوري وآدم برايم (PostgreSQL RDS) وبوكت Amazon S3 الموحد: إضافة وتعديل المصادر والطبعات، رفع مجلدات PDF حياً، رادار الازدواجية، والكنوز غير المستثمرة.',
+      liveCounterLabel: 'الربط الثنائي الموحد',
+      liveCounterValue: '22,960+ مصدر · S3 + آدم برايم',
+      accentBadge: '📚 أمين المكتبة والإدارة العليا',
     },
     {
       id: 'direct_search_inspection',
@@ -1639,6 +1685,48 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
           badgeText:
             metrics.openSupportCount === 0 ? 'لا يوجد تأخير ✓' : 'يتطلب متابعة 🔔',
           badgeColor: 'bg-[#F5F1E8] text-[#D97757] border-[#D97757]/60',
+        },
+      ];
+    }
+
+    if (effectiveHubRole === 'أمين المكتبة') {
+      return [
+        {
+          title: 'الكتالوج المركزي الموحد مع آدم برايم',
+          value: '22,960+ مصدر',
+          subLabel: 'ربط ثنائي فوري مع PostgreSQL RDS وأرشيف Amazon S3',
+          progressPercent: 100,
+          badgeText: 'مزامنة حية 🏛️',
+          badgeColor: 'bg-[#F5F1E8] text-[#D97757] border-[#D97757]/60',
+          onClick: () => setActiveTab('central_library'),
+          actionTooltip: 'فتح مكتبة المصادر المركزية',
+        },
+        {
+          title: 'الرفع المباشر لملفات PDF وحساب الصفحات',
+          value: 'Amazon S3',
+          subLabel: 'رفع مجلدات متعددة بشريط تقدم حي وفهرسة آلية',
+          progressPercent: 95,
+          badgeText: 'جاهز للرفع 📤',
+          badgeColor: 'bg-[#F5F1E8] text-[#D97757] border-[#D97757]/60',
+          onClick: () => setActiveTab('central_library'),
+        },
+        {
+          title: 'رادار الطبعات ومعالجة الازدواجية',
+          value: 'حماية الطبعات',
+          subLabel: 'ربط المشاريع بالنسخ المرقمنة دون حذف أي طبعة حقيقية',
+          progressPercent: 92,
+          badgeText: 'دقة الفهرسة ⚖️',
+          badgeColor: 'bg-[#F5F1E8] text-[#D97757] border-[#D97757]/60',
+          onClick: () => setActiveTab('central_library'),
+        },
+        {
+          title: 'عدسة جذوري لتحقيق المصادر والصفحات',
+          value: 'معاينة فورية',
+          subLabel: 'التحقق من الغلاف ومعايرة الصفحات مباشرة داخل المكتبة',
+          progressPercent: 96,
+          badgeText: 'عدسة التحقيق 👁️',
+          badgeColor: 'bg-[#F5F1E8] text-[#D97757] border-[#D97757]/60',
+          onClick: () => setActiveTab('central_library'),
         },
       ];
     }
@@ -2980,6 +3068,20 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
               }}
               onBackToCommandHub={() => setActiveTab('command_hub')}
               onOpenAdamTree={() => setActiveTab('adam_tree_management')}
+            />
+          )}
+
+        {/* =====================================================================
+            PANEL 1.5: مكتبة المصادر المركزية (حصرية لأمين المكتبة والمدير العام والمايسترو)
+           ===================================================================== */}
+        {activeTab === 'central_library' &&
+          allowedTabs.includes('central_library') &&
+          loggedInMember && (
+            <CentralSourcesLibraryTab
+              activeStaffRole={effectiveHubRole}
+              activeStaffName={loggedInMember.name}
+              onToast={triggerToast}
+              onBackToCommandHub={() => setActiveTab('command_hub')}
             />
           )}
 

@@ -654,6 +654,7 @@ async function dualGetCollection<T extends { id?: string }>(
 export type TeamRoleType =
   | 'المايسترو'
   | 'مدير عام'
+  | 'أمين المكتبة'
   | 'مدير البحوث'
   | 'باحث مختص'
   | 'مدير إدارة الطلبات وخدمة العملاء'
@@ -661,11 +662,14 @@ export type TeamRoleType =
 
 export function resolveStaffRbacRole(
   role?: TeamRoleType | string | null
-): 'super_admin' | 'research_manager' | 'researcher' | 'customer' {
+): 'super_admin' | 'librarian' | 'research_manager' | 'researcher' | 'customer' {
   switch (role) {
     case 'المايسترو':
     case 'مدير عام':
       return 'super_admin';
+    case 'أمين المكتبة':
+    case 'librarian':
+      return 'librarian';
     case 'مدير البحوث':
       return 'research_manager';
     case 'باحث مختص':
@@ -1365,15 +1369,43 @@ export const DEFAULT_SPECIALIST_RESEARCHER_MEMBER: TeamMemberRecord = {
   createdAt: '2026-02-05T00:00:00.000Z',
 };
 
+export const DEFAULT_LIBRARIAN_MEMBER: TeamMemberRecord = {
+  id: 'team_usr_librarian_juthori',
+  name: 'أ. سالم الوراق',
+  email: 'librarian@adamresearchcenter.net',
+  passwordHash: 'Library@2026',
+  role: 'أمين المكتبة',
+  status: 'نشط',
+  assignedTickets: 0,
+  completedTickets: 0,
+  avgCompletionTime: 'فوري',
+  specialtyRegion: 'كتالوج المصادر المركزية وأرشيف S3 الموحد',
+  specialtyTribes: 'فهرسة الطبعات والمخطوطات والربط الثنائي مع آدم برايم',
+  permissions: [
+    'إدارة مكتبة المصادر المركزية الكاملة والربط الثنائي مع آدم برايم (PostgreSQL RDS)',
+    'إضافة مصادر جديدة وتعديل البيانات الببليوغرافية والطبعات',
+    'الرفع المباشر لمجلدات PDF إلى Amazon S3 الموحد وحساب الصفحات آلياً',
+    'معالجة ازدواجية الربط والمزامنة الفورية مع قاعدة بيانات آدم برايم',
+  ],
+  createdAt: '2026-02-10T00:00:00.000Z',
+};
+
 export function getPermissionsForTeamRole(role: TeamRoleType): string[] {
   switch (role) {
     case 'المايسترو':
     case 'مدير عام':
       return [
-        'فتح كافة لوحات التحكم الإدارية والبحثية والمالية',
-        'إضافة ودعوة أعضاء الفريق وتعيين مدراء البحوث والباحثين',
+        'فتح كافة لوحات التحكم الإدارية والبحثية والمالية ومكتبة المصادر المركزية',
+        'إضافة ودعوة أعضاء الفريق وتعيين أمناء المكتبة ومدراء البحوث والباحثين',
         'اعتماد إثراء ودمج شجرة آدم وإدارة التقارير العليا',
-        'إدارة التسعير والطلبات والمركز المعرفي',
+        'إدارة التسعير والطلبات والمركز المعرفي والكتالوج الموحد',
+      ];
+    case 'أمين المكتبة':
+      return [
+        'إدارة مكتبة المصادر المركزية الكاملة والربط الثنائي مع آدم برايم',
+        'إضافة مصادر جديدة وتعديل البيانات الببليوغرافية والطبعات والناشرين',
+        'رفع مجلدات PDF مباشرةً إلى Amazon S3 الموحد ومعالجة الازدواجية',
+        'تشغيل المزامنة الفورية مع قاعدة بيانات آدم برايم ومعاينة الكتب بالعدسة',
       ];
     case 'مدير البحوث':
       return [
@@ -1386,7 +1418,7 @@ export function getPermissionsForTeamRole(role: TeamRoleType): string[] {
       return [
         'عرض الملفات والطلبات المسندة إليه فقط من مدير البحوث',
         'إعداد مسودات سلاسل الربط ومواد كشّافي ورفعها بحالة بانتظار اعتماد مدير البحوث',
-        'الاطلاع على جمهرة المصادر وبوصلة الجذور دون صلاحية النشر المباشر للعميل',
+        'الاطلاع على المصادر ومعايرة الصفحات وتصحيح إحالات التوثيق دون تعديل الكتالوج العام',
       ];
     case 'مدير إدارة الطلبات وخدمة العملاء':
       return [
@@ -1550,6 +1582,8 @@ function isTeamAccountDocInUsers(
     fn.includes('(المايسترو)') ||
     fn.includes('(مدير البحوث)') ||
     fn.includes('(مدير عام)') ||
+    fn.includes('(أمين المكتبة)') ||
+    fn.includes('(باحث مختص)') ||
     fn.includes('(مدير إدارة الطلبات وخدمة العملاء)') ||
     fn.includes('(مدير تحرير المركز المعرفي)')
   ) {

@@ -176,6 +176,7 @@ import {
   resolveSourceDocumentUrl,
 } from '../services/masterSourceLinksService';
 import { ResearchSourceInspectorDrawer } from './ResearchSourceInspectorDrawer';
+import { ResearchCompassTicketPanel } from './ResearchCompassTicketPanel';
 import { ServerSourcesDiagnosticTab } from './ServerSourcesDiagnosticTab';
 import {
   EmbeddedAdamTreeDiffDrawer,
@@ -498,6 +499,7 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
     ticket: ResearcherStudioTicket | null;
     readOnlyPreviewMode?: boolean;
     previewFamilyName?: string;
+    openLake3NoteCardInitially?: boolean;
   }>({
     isOpen: false,
     source: null,
@@ -505,6 +507,7 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
     ticket: null,
     readOnlyPreviewMode: false,
     previewFamilyName: '',
+    openLake3NoteCardInitially: false,
   });
   const [adamDiffDrawerState, setAdamDiffDrawerState] = useState<{
     isOpen: boolean;
@@ -13138,6 +13141,40 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                         </div>
                       )}
 
+                      <ResearchCompassTicketPanel
+                        ticketId={selectedTicket.id}
+                        familyName={selectedTicket.familyName}
+                        initialTribeHint={selectedTicket.motherTribeName || ''}
+                        initialLocationHint={selectedTicket.locationLabel || ''}
+                        ancestorsHints={[
+                          selectedTicket.subRootName || '',
+                          selectedTicket.motherTribeName || '',
+                          ...(selectedTicket.fullStitchedLineage || []).map(
+                            (st) => st.name
+                          ),
+                          ...(selectedTicket.fullAdamSpineStations || []),
+                        ]}
+                        existingTicketBookTitles={[
+                          ...(selectedTicket.corroboratingEvidence || []).map(
+                            (ev) => ev.source_book
+                          ),
+                          ...(selectedTicket.copilotSources || []).map(
+                            (cs) => cs.bookCitation
+                          ),
+                        ]}
+                        onOpenBookInLens={({ source, openLake3NoteCard }) => {
+                          setSourceInspectorState({
+                            isOpen: true,
+                            source,
+                            sourceIndex: 0,
+                            ticket: selectedTicket,
+                            readOnlyPreviewMode: false,
+                            previewFamilyName: selectedTicket.familyName,
+                            openLake3NoteCardInitially: openLake3NoteCard,
+                          });
+                        }}
+                      />
+
                       {renderGamifiedTicketOperationsWorkspace(selectedTicket)}
                     </div>
                   </div>
@@ -16204,6 +16241,16 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
         source={sourceInspectorState.source}
         sourceIndex={sourceInspectorState.sourceIndex}
         readOnlyPreviewMode={Boolean(sourceInspectorState.readOnlyPreviewMode)}
+        openLake3NoteCardInitially={Boolean(
+          sourceInspectorState.openLake3NoteCardInitially
+        )}
+        onLake3FindingSaved={({ submittedToSovereign }) => {
+          showToast(
+            submittedToSovereign
+              ? '👑 تم حفظ التقييد في بحيرة المشاريع (Lake 3) ورفع المقترح إلى غرفة التصديق السيادي'
+              : '💾 تم حفظ التقييد البحثي في بحيرة المشاريع (Lake 3) بنجاح'
+          );
+        }}
         ticketContext={{
           ticketId: sourceInspectorState.ticket?.id || '',
           familyName:
@@ -16215,6 +16262,11 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
           locationLabel: sourceInspectorState.ticket?.locationLabel,
           clientName: sourceInspectorState.ticket?.clientName,
           userId: sourceInspectorState.ticket?.userId,
+          adamNodeId: sourceInspectorState.ticket?.adamNodeId,
+          suggestedAdamTargetName:
+            sourceInspectorState.ticket?.suggestedAdamTarget?.entryNodeName ||
+            sourceInspectorState.ticket?.motherTribeName,
+          projectName: 'مرصد بحوث جذوري',
         }}
         sourceLinksMap={masterSourceLinksMap}
         onSourceLinkSaved={(rec) => {

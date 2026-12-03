@@ -45,6 +45,7 @@ import {
   saveSourcePageOffset,
   searchEditionCandidatesFromServer,
 } from '../services/masterSourceLinksService';
+import { Lake3ResearchNoteCard } from './Lake3ResearchNoteCard';
 
 export interface CitationRebindAppliedEvent {
   scope: 'single_citation' | 'book_default';
@@ -69,6 +70,9 @@ interface ResearchSourceInspectorDrawerProps {
     locationLabel?: string;
     clientName?: string;
     userId?: string;
+    adamNodeId?: string;
+    suggestedAdamTargetName?: string;
+    projectName?: string;
   };
   sourceLinksMap: Record<string, MasterSourceLinkRecord>;
   onSourceLinkSaved: (record: MasterSourceLinkRecord) => void;
@@ -83,6 +87,12 @@ interface ResearchSourceInspectorDrawerProps {
   }) => Promise<void>;
   isSendingToKashafi?: boolean;
   readOnlyPreviewMode?: boolean;
+  openLake3NoteCardInitially?: boolean;
+  onLake3FindingSaved?: (info: {
+    submittedToSovereign: boolean;
+    findingId?: string;
+    proposalId?: string | null;
+  }) => void;
 }
 
 type ZoomLevel = 100 | 135 | 175;
@@ -257,6 +267,8 @@ export const ResearchSourceInspectorDrawer: React.FC<
   onQuoteToKashafi,
   isSendingToKashafi = false,
   readOnlyPreviewMode = false,
+  openLake3NoteCardInitially = false,
+  onLake3FindingSaved,
 }) => {
   // Edition-Aware Manuscript Lens Metadata State
   const [isResolvingPdf, setIsResolvingPdf] = useState(false);
@@ -2434,6 +2446,41 @@ export const ResearchSourceInspectorDrawer: React.FC<
               </div>
             )}
           </section>
+
+          {/* SECTION (C): Lake 3 Research Note Card (Zero-Cost Local OCR + Isolated Lake 3 Recording) */}
+          {!readOnlyPreviewMode && (
+            <Lake3ResearchNoteCard
+              key={`${source.alpha_id || source.source_book}-${String(activeResourceId ?? 'none')}-${String(activeDigId ?? 'none')}`}
+              ticketId={ticketContext.ticketId}
+              familyName={ticketContext.familyName || source.record_name || displayBookTitle}
+              defaultProjectName={
+                ticketContext.projectName || source.source_lake || 'مرصد بحوث جذوري'
+              }
+              researcherName={activeStaffName}
+              resourceId={activeResourceId ?? source.resource_id ?? null}
+              digId={activeDigId ?? null}
+              bookTitle={displayBookTitle}
+              editionLabel={
+                serverPdf?.author ? `المؤلف: ${serverPdf.author}` : ''
+              }
+              volumeLabel={activeVolume ?? parsedCitation.volume ?? null}
+              activePdfPage={activePdfPage}
+              defaultPrintedPage={
+                citedPrintedPage ??
+                (savedOffset !== 0
+                  ? Math.max(1, activePdfPage - savedOffset)
+                  : activePdfPage)
+              }
+              defaultTargetAdamNodeId={ticketContext.adamNodeId || null}
+              defaultTargetAdamNodeName={
+                ticketContext.suggestedAdamTargetName ||
+                ticketContext.motherTribe ||
+                null
+              }
+              defaultExpanded={openLake3NoteCardInitially}
+              onFindingSaved={onLake3FindingSaved}
+            />
+          )}
         </div>
 
         {/* Sticky Bottom Drawer Actions */}
