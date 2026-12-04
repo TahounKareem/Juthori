@@ -33,6 +33,7 @@ import {
   MapPin,
   Paperclip,
   Plus,
+  Printer,
   Save,
   ScrollText,
   ShieldCheck,
@@ -50,7 +51,6 @@ import {
   UnifiedWorkspaceHeader,
   WORKSPACE_ICON_ACTIVE_BTN_CLASS,
   WORKSPACE_ICON_BTN_CLASS,
-  WORKSPACE_PRIMARY_ICON_BTN_CLASS,
   WorkspaceIconTooltip,
 } from './UnifiedWorkspaceHeader';
 import { JUTHORI_SERVICE_ICONS } from '../config/serviceIcons';
@@ -100,8 +100,7 @@ import {
   processMediaFileForUpload,
   uploadMediaToCloudWithFallback,
 } from '../utils/mediaPipeline';
-import { OfficialBrandedExportModal } from './OfficialBrandedExportModal';
-import { ExportTreeMemberSummary } from '../utils/brandedExport';
+import { FamilyTreePrintStudioModal } from './tree-studio/FamilyTreePrintStudioModal';
 import {
   PedigreeTreeNode,
   buildPedigreeTreeLayout,
@@ -7137,31 +7136,26 @@ export const InteractiveFamilyTreeBuilder: React.FC<
                   </button>
                 </WorkspaceIconTooltip>
 
-                {/* Primary CTA: Official Branded Tree Export & Print */}
-                <WorkspaceIconTooltip label="تصدير وطباعة الشجرة" align="left">
+                {/* Primary CTA: Full-Screen Heritage Family Tree Print Studio (7 Templates · A4–A0) */}
+                <WorkspaceIconTooltip
+                  label="استوديو تصميم وطباعة المشجرة الفاخرة (7 قوالب · A4 – A0)"
+                  align="left"
+                >
                   <button
                     type="button"
                     data-testid="open-tree-official-export-btn"
-                    aria-label="تصدير وطباعة الشجرة"
-                    onClick={() => {
-                      if (!caps.canExportHighResTree) {
-                        if (onRequirePremiumAction) {
-                          onRequirePremiumAction({
-                            feature: 'tree_export',
-                            requiredTier: 'basic',
-                            onAuthorizedContinue: () =>
-                              setShowOfficialExportModal(true),
-                          });
-                        } else {
-                          onUpgradeAnnualVip();
-                        }
-                        return;
-                      }
-                      setShowOfficialExportModal(true);
-                    }}
-                    className={WORKSPACE_PRIMARY_ICON_BTN_CLASS}
+                    aria-label="استوديو تصميم وطباعة المشجرة الفاخرة (7 قوالب · A4 – A0)"
+                    onClick={() => setShowOfficialExportModal(true)}
+                    className="h-9 px-3 rounded-xl bg-[#2E5239] hover:bg-[#24422D] text-[#FAF7F2] border border-[#1E3A27] text-xs font-display font-extrabold inline-flex items-center justify-center gap-2 transition-colors shadow-sm cursor-pointer whitespace-nowrap"
                   >
-                    <Download className="w-4 h-4 shrink-0" />
+                    <Printer className="w-4 h-4 text-[#E6C98F] shrink-0" />
+                    <span className="hidden xl:inline">
+                      استوديو تصميم وطباعة المشجرة الفاخرة (7 قوالب · A4 – A0)
+                    </span>
+                    <span className="hidden sm:inline xl:hidden">
+                      استوديو طباعة المشجرة (7 قوالب · A4–A0)
+                    </span>
+                    <span className="sm:hidden">طباعة المشجرة</span>
                   </button>
                 </WorkspaceIconTooltip>
               </>
@@ -7408,22 +7402,7 @@ export const InteractiveFamilyTreeBuilder: React.FC<
               onApplyMirrorDefault={handleApplyAsMirrorDefault}
               mirrorPresetFeedback={mirrorPresetFeedback}
               familyName={result.familyName}
-              onOpenExportModal={() => {
-                if (!caps.canExportHighResTree) {
-                  if (onRequirePremiumAction) {
-                    onRequirePremiumAction({
-                      feature: 'tree_export',
-                      requiredTier: 'basic',
-                      onAuthorizedContinue: () =>
-                        setShowOfficialExportModal(true),
-                    });
-                  } else {
-                    onUpgradeAnnualVip();
-                  }
-                  return;
-                }
-                setShowOfficialExportModal(true);
-              }}
+              onOpenExportModal={() => setShowOfficialExportModal(true)}
               onExportJsonBackup={handleExportTreeJsonBackup}
               onImportJsonBackup={() => jsonImportInputRef.current?.click()}
             />
@@ -9102,102 +9081,26 @@ export const InteractiveFamilyTreeBuilder: React.FC<
       />
 
       {/* ==================================================================== */}
-      {/* 7. OFFICIAL BRANDED EXPORT MODAL (PDF / HIGH-RES PNG)                */}
+      {/* 7. HERITAGE FAMILY TREE PRINT STUDIO MODAL (7 TEMPLATES · A4 – A0)   */}
       {/* ==================================================================== */}
-      <OfficialBrandedExportModal
+      <FamilyTreePrintStudioModal
         isOpen={showOfficialExportModal}
         onClose={() => setShowOfficialExportModal(false)}
-        exportKind="family_tree"
+        treeId={familyTreeShareId}
+        people={people}
+        displaySettings={treeDisplaySettings}
+        isInvitedGuestHideFemales={isInvitedGuestHideFemales}
+        focusSubtreeRootId={focusSubtreeRootId}
+        collapsedBranchIds={collapsedBranchIds}
         result={result}
-        accountType={accountType}
-        caps={caps}
-        userId={userId}
-        unlockedCapsules={unlockedCapsules}
-        femalePrivacyHidden={
-          treeDisplaySettings.femalePrivacyMode === 'hide_females' ||
-          isInvitedGuestHideFemales
-        }
-        posterOptions={{
-          poster: treeDisplaySettings.poster,
-          theme: activeTreeTheme,
-          fontFamily: treeDisplaySettings.fontFamily,
-          layoutLabel:
-            treeDisplaySettings.layoutOrientation === 'fan_180'
-              ? 'مروحة الأنساب 180°'
-              : treeDisplaySettings.layoutOrientation === 'radial_360'
-              ? 'الهالة الدائرية 360°'
-              : treeDisplaySettings.layoutOrientation === 'sideways'
-              ? 'عرض جانبي أفقي'
-              : 'عرض عمودي متدرج',
-          verificationUrl: familyInviteUrl,
-        }}
-        treeMembers={people
-          .filter(
-            (p) =>
-              !(
-                (treeDisplaySettings.femalePrivacyMode === 'hide_females' ||
-                  isInvitedGuestHideFemales) &&
-                p.gender === 'female'
-              )
+        verifiedSpineNames={spineNodes.map((n) => n.name)}
+        onLogExport={(fmt, docCode) =>
+          onLogActivity(
+            'تصدير مشجرة العائلة الفاخرة',
+            `تصدير مشجرة ${result.familyName} بصيغة (${fmt}) · كود الوثيقة ${docCode}`
           )
-          .filter((p) => {
-            if (treeDisplaySettings.vitalStatusFilter === 'living') {
-              return p.vitalStatus !== 'deceased';
-            }
-            if (treeDisplaySettings.vitalStatusFilter === 'deceased') {
-              return p.vitalStatus === 'deceased';
-            }
-            return true;
-          })
-          .map((p): ExportTreeMemberSummary => {
-            const disp = getCleanCardDisplay(p);
-            const metaBits: string[] = [];
-            if (treeDisplaySettings.showDates) {
-              const singleCalDate = formatCardSingleCalendarVitalDates(
-                p.birthDateValue,
-                p.deathDateValue,
-                p.birthCalendar,
-                treeDisplaySettings.calendarDisplayMode,
-                p.birthPrecision
-              );
-              if (singleCalDate) metaBits.push(singleCalDate.primaryText);
-            }
-            if (p.birthPlace?.trim()) {
-              metaBits.push(p.birthPlace.trim());
-            }
-            if (
-              p.vitalStatus === 'deceased' &&
-              treeDisplaySettings.showDeceasedDignityFrame
-            ) {
-              metaBits.push(p.gender === 'female' ? 'رحمها الله' : 'رحمه الله');
-            }
-            return {
-              id: p.id,
-              displayName: disp.mainName,
-              epithet: disp.epithetText || undefined,
-              kunya:
-                treeDisplaySettings.showKunya && disp.kunyaOrTitle
-                  ? disp.kunyaOrTitle
-                  : undefined,
-              relationLabel: p.isRecordKeeper
-                ? 'أمين السجل'
-                : p.relationToTargetLabel || 'فرد في المشجرة',
-              generationLevel: p.generationLevel,
-              metaLine: metaBits.join(' · '),
-              isRecordKeeper: p.isRecordKeeper,
-              isCertifiedReference: false,
-            };
-          })}
-        onUnlockRoot5Usd={onUnlockRoot5Usd}
-        onUpgradeAnnualVip={onUpgradeAnnualVip}
-        onSignCharterAndEnableTree={onSignCharterAndEnableTree}
-          onLogExport={(fmt, verId) =>
-            onLogActivity(
-              'تصدير مشجرة العائلة الموثقة',
-              `تصدير شجرة عائلة ${result.familyName} بصيغة (${fmt}) · معرّف التحقق ${verId}`
-            )
-          }
-        />
+        }
+      />
         </>
       )}
     </div>

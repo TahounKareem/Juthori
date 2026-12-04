@@ -76,6 +76,72 @@ function canTriggerHarvestBatch(role: string): boolean {
   );
 }
 
+function normalizeArabicEntityForCompare(value?: string | null): string {
+  if (!value) return '';
+  return value
+    .replace(/[\u064B-\u065F\u0670\u0640]/g, '')
+    .replace(/[أإآ]/g, 'ا')
+    .replace(/ى/g, 'ي')
+    .replace(/ة/g, 'ه')
+    .replace(/[^\u0600-\u06FFa-zA-Z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+function stripGenealogyPrefix(normalized: string): string {
+  return normalized
+    .replace(/^(?:عائله|اسره|قبيله|ال|بني|بنو|اولاد|ذوي|ذوو)\s+/u, '')
+    .replace(/^ال(?=\S{2,})/u, '')
+    .trim();
+}
+
+function getAdamTreeRelationBadge(cluster: Lake4ClusterRecord): {
+  label: string;
+  badgeClass: string;
+} {
+  const hasAdamNode = Boolean(
+    cluster.matched_adam_node_id &&
+      String(cluster.matched_adam_node_id).trim().length > 0
+  );
+
+  if (!hasAdamNode) {
+    return {
+      label: '🧭 كيان نسبي مستخرج بانتظار تحديد العقدة الأم',
+      badgeClass:
+        'bg-[#F5F1E8] border-[#D8C7B2] text-[#1F1F1C]/75',
+    };
+  }
+
+  const nodeName = (
+    cluster.matched_adam_node_name ||
+    cluster.matched_adam_node_id ||
+    ''
+  ).trim();
+  const normCluster = normalizeArabicEntityForCompare(cluster.display_name);
+  const normNode = normalizeArabicEntityForCompare(nodeName);
+  const coreCluster = stripGenealogyPrefix(normCluster);
+  const coreNode = stripGenealogyPrefix(normNode);
+
+  const isSameNode =
+    (normCluster.length > 0 && normCluster === normNode) ||
+    (coreCluster.length > 0 && coreCluster === coreNode);
+
+  if (isSameNode) {
+    return {
+      label: `📚 تعزيز مرجعي ومواطن لعقدة (${nodeName})`,
+      badgeClass:
+        'bg-[#FAF3E1] border-[#C8943A]/45 text-[#8C5A14]',
+    };
+  }
+
+  return {
+    label: `🌱 فرع مقترح لإثراء عقدة (${nodeName})`,
+    badgeClass:
+      'bg-[#EDF5F0] border-[#2E5239]/35 text-[#2E5239]',
+  };
+}
+
 function buildLensEvidenceFromLake4(
   cluster: Lake4ClusterRecord,
   ev: Lake4ClusterEvidence
@@ -897,6 +963,7 @@ export const DataLake4MineWorkspace: React.FC<DataLake4MineWorkspaceProps> = ({
                     ? cluster.confidence_score * 100
                     : cluster.confidence_score
                 );
+                const adamRelation = getAdamTreeRelationBadge(cluster);
 
                 return (
                   <button
@@ -910,16 +977,11 @@ export const DataLake4MineWorkspace: React.FC<DataLake4MineWorkspaceProps> = ({
                     }`}
                   >
                     <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0 space-y-1">
+                      <div className="min-w-0 space-y-1.5">
                         <div className="flex flex-wrap items-center gap-1.5">
                           <span className="text-sm font-display font-extrabold text-[#1F1F1C]">
                             {cluster.display_name}
                           </span>
-                          {cluster.is_novel_to_alpha && (
-                            <span className="text-[10px] font-display font-extrabold text-[#2E5239]">
-                              · جديد على ألفا
-                            </span>
-                          )}
                         </div>
 
                         <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-[#1F1F1C]/65">
@@ -940,11 +1002,14 @@ export const DataLake4MineWorkspace: React.FC<DataLake4MineWorkspaceProps> = ({
                           )}
                         </div>
 
-                        {cluster.matched_adam_node_name && (
-                          <div className="text-[11px] text-[#2E5239] font-bold truncate">
-                            🌳 مرشح آدم: {cluster.matched_adam_node_name}
-                          </div>
-                        )}
+                        <div>
+                          <span
+                            className={`inline-block max-w-full truncate px-2 py-0.5 rounded-lg border text-[10.5px] font-display font-bold ${adamRelation.badgeClass}`}
+                            title={adamRelation.label}
+                          >
+                            {adamRelation.label}
+                          </span>
+                        </div>
                       </div>
 
                       <div className="shrink-0 text-left space-y-1">
@@ -1021,11 +1086,17 @@ export const DataLake4MineWorkspace: React.FC<DataLake4MineWorkspaceProps> = ({
                           )}
                           %
                         </span>
-                        {activeCluster.is_novel_to_alpha && (
-                          <span className="text-xs font-display font-bold text-[#2E5239]">
-                            · ✨ كشف جديد غير مفهرس في ألفا
-                          </span>
-                        )}
+                        {(() => {
+                          const activeAdamRelation =
+                            getAdamTreeRelationBadge(activeCluster);
+                          return (
+                            <span
+                              className={`px-2.5 py-1 rounded-lg border text-xs font-display font-bold ${activeAdamRelation.badgeClass}`}
+                            >
+                              {activeAdamRelation.label}
+                            </span>
+                          );
+                        })()}
                       </div>
 
                       <h3 className="text-xl sm:text-2xl font-display font-extrabold text-[#1F1F1C] leading-snug">
@@ -1082,9 +1153,11 @@ export const DataLake4MineWorkspace: React.FC<DataLake4MineWorkspaceProps> = ({
                         </strong>
                       </div>
                       <div className="text-[#1F1F1C]/70">
-                        قيمة الجِدة:{' '}
+                        ثراء الشاهد:{' '}
                         <strong className="font-mono text-[#D97757]">
-                          {activeCluster.score_breakdown.novelty_value}
+                          {activeCluster.score_breakdown.evidence_richness ??
+                            activeCluster.score_breakdown.novelty_value ??
+                            0}
                         </strong>
                       </div>
                     </div>

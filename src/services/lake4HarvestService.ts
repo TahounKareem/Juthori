@@ -59,6 +59,7 @@ export interface Lake4ClusterScoreBreakdown {
   multi_source_consensus: number;
   adam_linkability: number;
   lineage_and_geo: number;
+  evidence_richness?: number;
   novelty_value: number;
 }
 
@@ -240,6 +241,10 @@ function normalizeCluster(raw: Record<string, unknown>, idx: number): Lake4Clust
       multi_source_consensus: Number(sb.multi_source_consensus ?? 0) || 0,
       adam_linkability: Number(sb.adam_linkability ?? 0) || 0,
       lineage_and_geo: Number(sb.lineage_and_geo ?? 0) || 0,
+      evidence_richness:
+        sb.evidence_richness !== undefined && sb.evidence_richness !== null
+          ? Number(sb.evidence_richness) || 0
+          : undefined,
       novelty_value: Number(sb.novelty_value ?? 0) || 0,
     },
     evidences,

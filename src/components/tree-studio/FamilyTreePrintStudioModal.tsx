@@ -1,0 +1,1748 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ArrowDown,
+  ArrowUp,
+  Award,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Download,
+  FileCode2,
+  FileText,
+  Grid2x2,
+  History,
+  Image as ImageIcon,
+  Layers,
+  Loader2,
+  Lock,
+  Maximize2,
+  Move,
+  Package,
+  Palette,
+  Plus,
+  Printer,
+  RotateCcw,
+  Ruler,
+  Save,
+  Scissors,
+  ScrollText,
+  ShieldCheck,
+  Sparkles,
+  Trash2,
+  Upload,
+  X,
+  ZoomIn,
+  ZoomOut,
+} from 'lucide-react';
+import type { InteractiveTreePerson } from '../InteractiveFamilyTreeBuilder';
+import type { TreeDisplaySettings } from '../../utils/treeStudioConfig';
+import type { LineageSearchResult } from '../../types/juthori';
+import {
+  HERITAGE_POSTER_TEMPLATES,
+  HeritageTreePosterRenderer,
+  PosterDocumentMetadata,
+  PosterTemplateId,
+} from './HeritageTreePosterRenderer';
+import {
+  buildMyTreeFilterSnapshot,
+  computeTreeStructureSignature,
+  mapMyTreeToPosterTree,
+} from './myTreeToPosterMapper';
+import {
+  PAPER_SIZE_SPECS,
+  exportPosterAsPrintPdf,
+  exportPosterAsUltraHdPng,
+  exportPosterAsVectorSvg,
+  getOrientedPageDimensionsMm,
+  parseTilingGrid,
+  recommendPosterSheetConfig,
+} from './treePosterExporter';
+import {
+  StudioPaperOrientation,
+  StudioPaperSizeId,
+  StudioTilingGrid,
+  TreeStudioProfileData,
+  TreeStudioServerState,
+  fetchTreeStudioProfile,
+  formatArabicEditionLabel,
+  getCurrentArabicDates,
+  saveOrExportTreeStudioProfile,
+} from '../../services/treeStudioService';
+
+type StudioTabId = 'template' | 'accreditation' | 'paper' | 'export';
+
+export interface FamilyTreePrintStudioModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  /** Real tree identifier tied to this user & family */
+  treeId: string;
+  /** Real live people state from «شجرتي» */
+  people: InteractiveTreePerson[];
+  /** Active display & filter settings currently active on «شجرتي» */
+  displaySettings: TreeDisplaySettings;
+  isInvitedGuestHideFemales?: boolean;
+  focusSubtreeRootId: string | null;
+  collapsedBranchIds: Set<string>;
+  /** Real family search/lineage result & verified Adam Tree spine ancestors */
+  result: LineageSearchResult;
+  verifiedSpineNames?: string[];
+  onLogExport?: (formatLabel: string, documentCode: string) => void;
+}
+
+const DEFAULT_QURAN_VERSE =
+  '﴿يَا أَيُّهَا النَّاسُ إِنَّا خَلَقْنَاكُم مِّن ذَكَرٍ وَأُنثَىٰ وَجَعَلْنَاكُمْ شُعُوبًا وَقَبَائِلَ لِتَعَارَفُوا ۚ إِنَّ أَكْرَمَكُمْ عِندَ اللَّهِ أَتْقَاكُمْ﴾';
+const DEFAULT_HADITH =
+  'قال ﷺ: «تعلّموا من أنسابكم ما تصلون به أرحامكم، فإن صلة الرحم محبة في الأهل، مثراة في المال، منسأة في الأثر»';
+const DEFAULT_BISMILLAH = 'بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ';
+
+const APPROVER_ROLE_PRESETS = [
+  'عميد الأسرة',
+  'شيخ القبيلة',
+  'رئيس لجنة النسب',
+  'أمين السجل العائلي',
+];
+
+const TILING_OPTIONS: Array<{
+  id: StudioTilingGrid;
+  label: string;
+  sheetsLabel: string;
+}> = [
+  { id: '1x1', label: 'لوحة واحدة كاملة', sheetsLabel: '1 ورقة' },
+  { id: '2x2', label: 'تقسيم 2 × 2', sheetsLabel: '4 ورقات + خريطة' },
+  { id: '3x3', label: 'تقسيم 3 × 3', sheetsLabel: '9 ورقات + خريطة' },
+  { id: '4x4', label: 'تقسيم 4 × 4', sheetsLabel: '16 ورقة + خريطة' },
+];
+
+export const FamilyTreePrintStudioModal: React.FC<
+  FamilyTreePrintStudioModalProps
+> = ({
+  isOpen,
+  onClose,
+  treeId,
+  people,
+  displaySettings,
+  isInvitedGuestHideFemales = false,
+  focusSubtreeRootId,
+  collapsedBranchIds,
+  result,
+  verifiedSpineNames = [],
+  onLogExport,
+}) => {
+  const [activeTab, setActiveTab] = useState<StudioTabId>('template');
+
+  // Local display overrides synced initially with My Tree active filters
+  const [showDates, setShowDates] = useState<boolean>(displaySettings.showDates);
+  const [showTitles, setShowTitles] = useState<boolean>(
+    displaySettings.showHonorific || displaySettings.showEpithet
+  );
+  const [showDeceasedMarkers, setShowDeceasedMarkers] = useState<boolean>(
+    displaySettings.showDeceasedDignityFrame
+  );
+  const [hideFemalesOverride, setHideFemalesOverride] = useState<boolean>(
+    displaySettings.femalePrivacyMode === 'hide_females' ||
+      isInvitedGuestHideFemales
+  );
+
+  // Sync studio display toggles when modal opens with fresh My Tree state
+  useEffect(() => {
+    if (!isOpen) return;
+    setShowDates(displaySettings.showDates);
+    setShowTitles(displaySettings.showHonorific || displaySettings.showEpithet);
+    setShowDeceasedMarkers(displaySettings.showDeceasedDignityFrame);
+    setHideFemalesOverride(
+      displaySettings.femalePrivacyMode === 'hide_females' ||
+        isInvitedGuestHideFemales
+    );
+  }, [
+    isOpen,
+    displaySettings.showDates,
+    displaySettings.showHonorific,
+    displaySettings.showEpithet,
+    displaySettings.showDeceasedDignityFrame,
+    displaySettings.femalePrivacyMode,
+    isInvitedGuestHideFemales,
+  ]);
+
+  // 1. Live Zero-Isolation Mapper: transforms real «شجرتي» people & active filters -> PosterTreeNode
+  const mappedTree = useMemo(() => {
+    const baseFilters = buildMyTreeFilterSnapshot({
+      displaySettings,
+      isInvitedGuestHideFemales,
+      focusSubtreeRootId,
+      collapsedBranchIds,
+    });
+    return mapMyTreeToPosterTree({
+      people,
+      filters: {
+        ...baseFilters,
+        hideFemales: hideFemalesOverride,
+        showDates,
+        showHonorific: showTitles,
+        showEpithet: showTitles,
+        showDeceasedDignityFrame: showDeceasedMarkers,
+      },
+      result,
+      verifiedSpineNames,
+      customTitleFallback: displaySettings.poster?.customTitle,
+    });
+  }, [
+    people,
+    displaySettings,
+    isInvitedGuestHideFemales,
+    focusSubtreeRootId,
+    collapsedBranchIds,
+    hideFemalesOverride,
+    showDates,
+    showTitles,
+    showDeceasedMarkers,
+    result,
+    verifiedSpineNames,
+  ]);
+
+  // 2. Studio Editable Profile State (Template, Accreditation, Paper, Tiling)
+  const [template, setTemplate] = useState<PosterTemplateId>('diwani_gold');
+  const [posterTitle, setPosterTitle] = useState<string>(
+    mappedTree.defaultPosterTitle
+  );
+  const [subtitle, setSubtitle] = useState<string>(mappedTree.defaultSubtitle);
+  const [tribeOrHouseName, setTribeOrHouseName] = useState<string>(
+    mappedTree.defaultTribeOrHouseName
+  );
+  const [homelands, setHomelands] = useState<string>(mappedTree.defaultHomelands);
+  const [ancestorsChain, setAncestorsChain] = useState<string[]>(
+    mappedTree.defaultAncestorsChain
+  );
+  const [newAncestorInput, setNewAncestorInput] = useState<string>('');
+  const [bismillah, setBismillah] = useState<string>(DEFAULT_BISMILLAH);
+  const [quranVerse, setQuranVerse] = useState<string>(DEFAULT_QURAN_VERSE);
+  const [hadithText, setHadithText] = useState<string>(DEFAULT_HADITH);
+  const [historicalIntro, setHistoricalIntro] = useState<string>(
+    `تُوثّق هذه المشجرة المباركة تفرعات ${mappedTree.patriarchName} وأعقابهم الكرام، صلةً للرحم وحفظاً للأنساب وتخليداً لذكر الأجداد للأجيال القادمة.`
+  );
+  const [sourcesAndNotes, setSourcesAndNotes] = useState<string>(
+    'تم إعداد ومراجعة هذه النسخة اعتماداً على الوثائق الأسرية المحققة، وشهادات كبار الأسرة، وسجل منصة جذوري للأنساب.'
+  );
+  const [preparedBy, setPreparedBy] = useState<string>(
+    'لجنة الجمع والتوثيق الأسري'
+  );
+  const [reviewedBy, setReviewedBy] = useState<string>(
+    'هيئة المراجعة والتدقيق النسبي'
+  );
+  const [approverRole, setApproverRole] = useState<string>('عميد الأسرة');
+  const [approverName, setApproverName] = useState<string>('');
+  const [sealTitle, setSealTitle] = useState<string>(
+    `لجنة أنساب ${result.familyName || mappedTree.patriarchName}`
+  );
+  const [customSealDataUrl, setCustomSealDataUrl] = useState<string | null>(
+    null
+  );
+
+  // Paper & Multi-Sheet Tiling State
+  const [paperSize, setPaperSize] = useState<StudioPaperSizeId>('A2');
+  const [orientation, setOrientation] =
+    useState<StudioPaperOrientation>('portrait');
+  const [tilingGrid, setTilingGrid] = useState<StudioTilingGrid>('1x1');
+  const [showTilingPreviewLines, setShowTilingPreviewLines] =
+    useState<boolean>(true);
+  const [forceNewEdition, setForceNewEdition] = useState<boolean>(false);
+
+  // Server Sync & Sequential Editions State
+  const [serverState, setServerState] = useState<TreeStudioServerState | null>(
+    null
+  );
+  const [isLoadingProfile, setIsLoadingProfile] = useState<boolean>(false);
+  const [isSavingProfile, setIsSavingProfile] = useState<boolean>(false);
+  const [activeExportKind, setActiveExportKind] = useState<
+    'pdf' | 'svg' | 'png' | null
+  >(null);
+  const [showArchiveHistory, setShowArchiveHistory] = useState<boolean>(false);
+  const [statusBanner, setStatusBanner] = useState<{
+    type: 'success' | 'error' | 'info';
+    text: string;
+  } | null>(null);
+
+  // Interactive Zoom & Pan Preview State
+  const [zoom, setZoom] = useState<number>(1);
+  const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [isDraggingCanvas, setIsDraggingCanvas] = useState<boolean>(false);
+  const dragOriginRef = useRef<{
+    startX: number;
+    startY: number;
+    panX: number;
+    panY: number;
+  }>({ startX: 0, startY: 0, panX: 0, panY: 0 });
+  const posterSvgRef = useRef<SVGSVGElement | null>(null);
+  const sealFileInputRef = useRef<HTMLInputElement | null>(null);
+  const hydratedTreeIdRef = useRef<string | null>(null);
+
+  // Compute live structural hash incorporating edited ancestorsChain as well
+  const liveTreeSignature = useMemo(
+    () => computeTreeStructureSignature(people, ancestorsChain),
+    [people, ancestorsChain]
+  );
+
+  // Fetch saved profile & sequential edition archive from German backend when opened
+  useEffect(() => {
+    if (!isOpen) return;
+    let active = true;
+    const controller = new AbortController();
+    setIsLoadingProfile(true);
+    setStatusBanner(null);
+
+    fetchTreeStudioProfile(treeId, mappedTree.treeStructureSignature, controller.signal)
+      .then((res) => {
+        if (!active) return;
+        setServerState(res);
+
+        // Hydrate editable fields from server profile once per tree open (if saved previously)
+        if (hydratedTreeIdRef.current !== treeId) {
+          hydratedTreeIdRef.current = treeId;
+          const p = res.profile;
+          if (p) {
+            if (p.template) setTemplate(p.template);
+            if (p.posterTitle) setPosterTitle(p.posterTitle);
+            if (p.subtitle) setSubtitle(p.subtitle);
+            if (p.tribeOrHouseName) setTribeOrHouseName(p.tribeOrHouseName);
+            if (p.homelands) setHomelands(p.homelands);
+            if (Array.isArray(p.rootAncestorsChain) && p.rootAncestorsChain.length > 0) {
+              setAncestorsChain(p.rootAncestorsChain);
+            } else {
+              setAncestorsChain(mappedTree.defaultAncestorsChain);
+            }
+            if (p.bismillah) setBismillah(p.bismillah);
+            if (p.quranVerse) setQuranVerse(p.quranVerse);
+            if (p.hadithText) setHadithText(p.hadithText);
+            if (p.historicalIntro) setHistoricalIntro(p.historicalIntro);
+            if (p.sourcesAndNotes) setSourcesAndNotes(p.sourcesAndNotes);
+            if (p.preparedBy) setPreparedBy(p.preparedBy);
+            if (p.reviewedBy) setReviewedBy(p.reviewedBy);
+            if (p.approverRole) setApproverRole(p.approverRole);
+            if (p.approverName) setApproverName(p.approverName);
+            if (p.sealTitle) setSealTitle(p.sealTitle);
+            if (p.customSealDataUrl) setCustomSealDataUrl(p.customSealDataUrl);
+            if (p.paperSize) setPaperSize(p.paperSize);
+            if (p.orientation) setOrientation(p.orientation);
+            if (p.tilingGrid) setTilingGrid(p.tilingGrid);
+          } else {
+            // Fresh tree: auto-populate smart defaults from live My Tree data
+            setPosterTitle(mappedTree.defaultPosterTitle);
+            setSubtitle(mappedTree.defaultSubtitle);
+            setTribeOrHouseName(mappedTree.defaultTribeOrHouseName);
+            setHomelands(mappedTree.defaultHomelands);
+            setAncestorsChain(mappedTree.defaultAncestorsChain);
+            const autoAdvice = recommendPosterSheetConfig({
+              nodesCount: mappedTree.nodesCount,
+              paperSize: 'A2',
+              orientation: 'portrait',
+              tilingGrid: '1x1',
+            });
+            setPaperSize(autoAdvice.recommendedPaper);
+          }
+        }
+      })
+      .finally(() => {
+        if (active) setIsLoadingProfile(false);
+      });
+
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [isOpen, treeId, mappedTree.treeStructureSignature]);
+
+  // Reset hydration marker on close so next open picks up any newly edited tree structure
+  useEffect(() => {
+    if (!isOpen) {
+      hydratedTreeIdRef.current = null;
+      setZoom(1);
+      setPan({ x: 0, y: 0 });
+    }
+  }, [isOpen]);
+
+  // Smart Clarity & Multi-Sheet Tiling Advisor
+  const clarityAdvisor = useMemo(
+    () =>
+      recommendPosterSheetConfig({
+        nodesCount: mappedTree.nodesCount,
+        paperSize,
+        orientation,
+        tilingGrid,
+      }),
+    [mappedTree.nodesCount, paperSize, orientation, tilingGrid]
+  );
+
+  const parsedTiling = useMemo(() => parseTilingGrid(tilingGrid), [tilingGrid]);
+  const orientedPageMm = useMemo(
+    () => getOrientedPageDimensionsMm(paperSize, orientation),
+    [paperSize, orientation]
+  );
+
+  const datesFallback = useMemo(() => getCurrentArabicDates(), []);
+  const activeEditionLabel =
+    serverState?.will_increment_on_export || forceNewEdition
+      ? serverState?.next_edition_label || formatArabicEditionLabel(1)
+      : serverState?.current_edition_label || formatArabicEditionLabel(1);
+  const activeDocumentCode =
+    serverState?.document_code || `JTH-${liveTreeSignature.slice(5, 11).toUpperCase()}-E01`;
+  const activeHijriDate = serverState?.hijri_date || datesFallback.hijri;
+  const activeGregorianDate =
+    serverState?.gregorian_date || datesFallback.gregorian;
+
+  const buildCurrentProfilePayload = useCallback((): TreeStudioProfileData => {
+    return {
+      template,
+      posterTitle,
+      subtitle,
+      tribeOrHouseName,
+      homelands,
+      rootAncestorsChain: ancestorsChain,
+      bismillah,
+      quranVerse,
+      hadithText,
+      historicalIntro,
+      sourcesAndNotes,
+      preparedBy,
+      reviewedBy,
+      approverRole,
+      approverName,
+      sealTitle,
+      customSealDataUrl,
+      paperSize,
+      orientation,
+      tilingGrid,
+      showDates,
+      showTitles,
+      showDeceasedMarkers,
+    };
+  }, [
+    template,
+    posterTitle,
+    subtitle,
+    tribeOrHouseName,
+    homelands,
+    ancestorsChain,
+    bismillah,
+    quranVerse,
+    hadithText,
+    historicalIntro,
+    sourcesAndNotes,
+    preparedBy,
+    reviewedBy,
+    approverRole,
+    approverName,
+    sealTitle,
+    customSealDataUrl,
+    paperSize,
+    orientation,
+    tilingGrid,
+    showDates,
+    showTitles,
+    showDeceasedMarkers,
+  ]);
+
+  const posterMetadata: PosterDocumentMetadata = useMemo(
+    () => ({
+      posterTitle,
+      subtitle,
+      tribeOrHouseName,
+      bismillah,
+      quranVerse,
+      hadithText,
+      homelands,
+      historicalIntro,
+      sourcesAndNotes,
+      preparedBy,
+      reviewedBy,
+      approverRole,
+      approvedBy: approverName.trim() || approverRole,
+      editionNumber: activeEditionLabel,
+      hijriDate: activeHijriDate,
+      gregorianDate: activeGregorianDate,
+      verificationCode: activeDocumentCode,
+      sealTitle,
+      customSealDataUrl,
+      showFooterWatermark: true,
+    }),
+    [
+      posterTitle,
+      subtitle,
+      tribeOrHouseName,
+      bismillah,
+      quranVerse,
+      hadithText,
+      homelands,
+      historicalIntro,
+      sourcesAndNotes,
+      preparedBy,
+      reviewedBy,
+      approverRole,
+      approverName,
+      activeEditionLabel,
+      activeHijriDate,
+      activeGregorianDate,
+      activeDocumentCode,
+      sealTitle,
+      customSealDataUrl,
+    ]
+  );
+
+  // Save draft profile without issuing a new official edition
+  const handleSaveDraftProfile = async () => {
+    setIsSavingProfile(true);
+    setStatusBanner(null);
+    const saved = await saveOrExportTreeStudioProfile({
+      tree_id: treeId,
+      tree_structure_signature: liveTreeSignature,
+      nodes_count: mappedTree.nodesCount,
+      issue_official_edition: false,
+      profile: buildCurrentProfilePayload(),
+    });
+    setServerState(saved);
+    setIsSavingProfile(false);
+    setStatusBanner({
+      type: 'success',
+      text:
+        saved.source === 'server'
+          ? 'تم حفظ تخصيصات المشجرة وبيانات الاعتماد على خادم جذوري بنجاح.'
+          : 'تم حفظ تخصيصات المشجرة محلياً بنجاح (جاهزة للمزامنة).',
+    });
+  };
+
+  // Issue sequential edition on German backend -> wait for SVG stamp update -> export PDF / SVG / PNG
+  const handleOfficialExport = async (format: 'pdf' | 'svg' | 'png') => {
+    if (activeExportKind) return;
+    setActiveExportKind(format);
+    setStatusBanner(null);
+
+    try {
+      const issued = await saveOrExportTreeStudioProfile({
+        tree_id: treeId,
+        tree_structure_signature: liveTreeSignature,
+        nodes_count: mappedTree.nodesCount,
+        issue_official_edition: true,
+        force_new_edition: forceNewEdition,
+        profile: buildCurrentProfilePayload(),
+      });
+      setServerState(issued);
+      setForceNewEdition(false);
+
+      // Wait two animation frames so the freshly issued edition number & JTH code paint onto the SVG DOM
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+      );
+
+      const svgEl = posterSvgRef.current;
+      if (!svgEl) {
+        throw new Error('تعذر الوصول إلى عنصر المشجرة المتجهي للتصدير.');
+      }
+
+      const safeFileSlug = (posterTitle || result.familyName || 'juthori-tree')
+        .replace(/[^\u0600-\u06FFa-zA-Z0-9_-]+/g, '_')
+        .replace(/^_+|_+$/g, '')
+        .slice(0, 48);
+      const filenameBase = `${safeFileSlug}_${issued.document_code}`;
+
+      if (format === 'svg') {
+        exportPosterAsVectorSvg(svgEl, filenameBase);
+        onLogExport?.('Vector SVG', issued.document_code);
+        setStatusBanner({
+          type: 'success',
+          text: `تم إصدار وتنزيل الملف المتجهي اللانهائي (${issued.current_edition_label} · ${issued.document_code}).`,
+        });
+      } else if (format === 'png') {
+        await exportPosterAsUltraHdPng(svgEl, filenameBase, 4600);
+        onLogExport?.('Ultra-HD PNG 300 DPI', issued.document_code);
+        setStatusBanner({
+          type: 'success',
+          text: `تم إصدار وتنزيل الصورة الفائقة الوضوح 300 DPI (${issued.current_edition_label} · ${issued.document_code}).`,
+        });
+      } else {
+        const pdfRes = await exportPosterAsPrintPdf(svgEl, filenameBase, {
+          paperSize,
+          orientation,
+          tilingGrid,
+          documentCode: issued.document_code,
+          editionLabel: issued.current_edition_label,
+        });
+        const label =
+          parsedTiling.totalSheets > 1
+            ? `Print PDF (${paperSize} · ${tilingGrid} · ${pdfRes.pagesCount} pages)`
+            : `Print PDF (${paperSize} 300 DPI)`;
+        onLogExport?.(label, issued.document_code);
+        setStatusBanner({
+          type: 'success',
+          text:
+            parsedTiling.totalSheets > 1
+              ? `تم إصدار ملف PDF المطبعي متعدد الأوراق (${pdfRes.pagesCount} صفحات شامل خريطة التجميع وهامش اللصق 12 مم وعلامات المقص) — ${issued.current_edition_label}.`
+              : `تم إصدار وتنزيل ملف PDF المطبعي بمقاس ${paperSize.toUpperCase()} (${issued.current_edition_label} · ${issued.document_code}).`,
+        });
+      }
+    } catch (err) {
+      setStatusBanner({
+        type: 'error',
+        text:
+          err instanceof Error
+            ? err.message
+            : 'حدث خطأ أثناء تجهيز ملف التصدير المطبعي.',
+      });
+    } finally {
+      setActiveExportKind(null);
+    }
+  };
+
+  // Ancestor chips management
+  const handleAddAncestor = () => {
+    const clean = newAncestorInput.trim();
+    if (!clean) return;
+    setAncestorsChain((prev) => [...prev, clean]);
+    setNewAncestorInput('');
+  };
+
+  const handleMoveAncestor = (index: number, delta: -1 | 1) => {
+    setAncestorsChain((prev) => {
+      const target = index + delta;
+      if (target < 0 || target >= prev.length) return prev;
+      const copy = [...prev];
+      const [moved] = copy.splice(index, 1);
+      copy.splice(target, 0, moved);
+      return copy;
+    });
+  };
+
+  const handleUploadSealImage = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      setStatusBanner({
+        type: 'error',
+        text: 'يرجى اختيار ملف صورة صالح بصيغة PNG أو JPG للختم الرسمي.',
+      });
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setCustomSealDataUrl(reader.result);
+      }
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
+  };
+
+  // Interactive preview pan handlers
+  const handlePointerDownCanvas = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    setIsDraggingCanvas(true);
+    dragOriginRef.current = {
+      startX: e.clientX,
+      startY: e.clientY,
+      panX: pan.x,
+      panY: pan.y,
+    };
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+
+  const handlePointerMoveCanvas = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!isDraggingCanvas) return;
+    const dx = e.clientX - dragOriginRef.current.startX;
+    const dy = e.clientY - dragOriginRef.current.startY;
+    setPan({
+      x: dragOriginRef.current.panX + dx,
+      y: dragOriginRef.current.panY + dy,
+    });
+  };
+
+  const handlePointerUpCanvas = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!isDraggingCanvas) return;
+    setIsDraggingCanvas(false);
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch {
+      // Ignore
+    }
+  };
+
+  if (!isOpen) return null;
+
+  return (
+    <div
+      dir="rtl"
+      role="dialog"
+      aria-modal="true"
+      aria-label="استوديو تصميم وطباعة المشجرة الفاخرة"
+      className="fixed inset-0 z-[120] bg-[#1F1F1C]/65 backdrop-blur-xs flex flex-col overflow-hidden"
+    >
+      <div className="flex-1 min-h-0 m-0 sm:m-3 lg:m-4 rounded-none sm:rounded-3xl bg-[#F5F1E8] border border-[#D8C7B2] shadow-2xl flex flex-col overflow-hidden">
+        {/* TOP STUDIO HEADER */}
+        <header className="px-4 sm:px-6 py-3 bg-[#FAF7F2] border-b border-[#D8C7B2] flex flex-wrap items-center justify-between gap-3 shrink-0">
+          <div className="min-w-0 flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-[#2E5239] text-[#FAF7F2] flex items-center justify-center shrink-0">
+              <Printer className="w-5 h-5" />
+            </div>
+            <div className="min-w-0">
+              <h2 className="text-base sm:text-lg font-display font-extrabold text-[#1F1F1C] truncate">
+                استوديو تصميم وطباعة المشجرة الفاخرة
+              </h2>
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[#1F1F1C]/65">
+                <span className="font-bold text-[#2E5239]">
+                  مربوط حياً ببيانات «شجرتي» ({mappedTree.nodesCount} فرد)
+                </span>
+                <span aria-hidden="true">·</span>
+                <span className="font-bold text-[#9A6B2F]">
+                  {activeEditionLabel}
+                </span>
+                <span aria-hidden="true">·</span>
+                <span className="font-mono text-[11px]">
+                  {activeDocumentCode}
+                </span>
+                {mappedTree.activeFilterLabels.length > 0 && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="text-[#D97757] font-bold">
+                      فلاتر نشطة: {mappedTree.activeFilterLabels.join(' / ')}
+                    </span>
+                  </>
+                )}
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              disabled={isSavingProfile}
+              onClick={handleSaveDraftProfile}
+              className="h-9 px-3.5 rounded-xl bg-[#F5F1E8] hover:bg-[#E8DED2] border border-[#D8C7B2] text-[#1F1F1C] text-xs font-display font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors disabled:opacity-60 whitespace-nowrap"
+            >
+              {isSavingProfile ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Save className="w-3.5 h-3.5 text-[#2E5239]" />
+              )}
+              <span>حفظ التخصيصات</span>
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="إغلاق الاستوديو"
+              className="w-9 h-9 rounded-xl bg-[#FAF7F2] hover:bg-[#E8DED2] border border-[#D8C7B2] text-[#1F1F1C] flex items-center justify-center cursor-pointer transition-colors"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </header>
+
+        {/* INLINE STATUS FEEDBACK BANNER */}
+        {statusBanner && (
+          <div
+            className={`px-5 py-2.5 text-xs font-display font-bold flex items-center justify-between gap-3 border-b shrink-0 ${
+              statusBanner.type === 'error'
+                ? 'bg-[#FDF1EE] border-[#D97757]/50 text-[#A84327]'
+                : statusBanner.type === 'info'
+                  ? 'bg-[#FAF3E1] border-[#C8943A]/45 text-[#8C5A14]'
+                  : 'bg-[#EDF5F0] border-[#2E5239]/35 text-[#2E5239]'
+            }`}
+          >
+            <div className="flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+              <span>{statusBanner.text}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setStatusBanner(null)}
+              className="text-xs underline cursor-pointer shrink-0"
+            >
+              إخفاء
+            </button>
+          </div>
+        )}
+
+        {/* MAIN SPLIT WORKSPACE: RIGHT 4-TAB INSPECTOR + LEFT INTERACTIVE LIVE PREVIEW */}
+        <div className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden">
+          {/* RIGHT CONTROL PANEL (4 TABS) */}
+          <aside className="w-full lg:w-[440px] xl:w-[475px] bg-[#FAF7F2] border-b lg:border-b-0 lg:border-l border-[#D8C7B2] flex flex-col min-h-0 max-h-[52vh] lg:max-h-none shrink-0">
+            {/* 4 Segmented Studio Tabs */}
+            <div className="p-2.5 bg-[#F5F1E8] border-b border-[#D8C7B2] grid grid-cols-4 gap-1.5 shrink-0">
+              {(
+                [
+                  { id: 'template', label: 'القالب', icon: Palette },
+                  { id: 'accreditation', label: 'التوثيق', icon: ScrollText },
+                  { id: 'paper', label: 'المقاس', icon: Ruler },
+                  { id: 'export', label: 'التصدير', icon: Download },
+                ] as const
+              ).map((tab) => {
+                const Icon = tab.icon;
+                const active = activeTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setActiveTab(tab.id)}
+                    className={`min-h-[40px] px-2 py-2 rounded-xl text-xs font-display font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap ${
+                      active
+                        ? 'bg-[#2E5239] text-[#FAF7F2] shadow-2xs'
+                        : 'bg-[#FAF7F2] text-[#1F1F1C]/75 hover:text-[#1F1F1C] border border-[#D8C7B2]/80'
+                    }`}
+                  >
+                    <Icon className="w-3.5 h-3.5 shrink-0" />
+                    <span>{tab.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Scrollable Tab Content */}
+            <div className="flex-1 overflow-y-auto p-4 space-y-5">
+              {/* ============================================================
+                  TAB 1: 7 HERITAGE TEMPLATES & LIVE DISPLAY TOGGLES
+                 ============================================================ */}
+              {activeTab === 'template' && (
+                <>
+                  <div className="space-y-2.5">
+                    <div className="flex items-center justify-between">
+                      <h3 className="text-sm font-display font-extrabold text-[#1F1F1C]">
+                        اختر القالب التراثي للمشجرة (7 تصاميم فاخرة)
+                      </h3>
+                      <span className="text-[11px] text-[#9A6B2F] font-bold">
+                        متجهي 100%
+                      </span>
+                    </div>
+
+                    <div className="space-y-2">
+                      {HERITAGE_POSTER_TEMPLATES.map((tpl, idx) => {
+                        const isPicked = template === tpl.id;
+                        return (
+                          <button
+                            key={tpl.id}
+                            type="button"
+                            onClick={() => setTemplate(tpl.id)}
+                            className={`w-full text-right p-3 rounded-2xl border transition-all cursor-pointer flex items-start gap-3 ${
+                              isPicked
+                                ? 'bg-[#EDF5F0] border-[#2E5239] shadow-2xs'
+                                : 'bg-[#F5F1E8]/70 hover:bg-[#F5F1E8] border-[#D8C7B2]'
+                            }`}
+                          >
+                            {/* Visual Mini Palette Swatch Card */}
+                            <div
+                              className="w-12 h-14 rounded-xl border border-[#D8C7B2] overflow-hidden shrink-0 flex flex-col shadow-2xs"
+                              style={{ backgroundColor: tpl.previewSwatches[0] }}
+                            >
+                              <div
+                                className="h-3.5 w-full"
+                                style={{ backgroundColor: tpl.previewSwatches[1] }}
+                              />
+                              <div className="flex-1 flex items-center justify-center p-1">
+                                <div
+                                  className="w-6 h-6 rounded-full border"
+                                  style={{
+                                    backgroundColor: tpl.previewSwatches[2],
+                                    borderColor: tpl.previewSwatches[1],
+                                  }}
+                                />
+                              </div>
+                            </div>
+
+                            <div className="flex-1 min-w-0 space-y-0.5">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-xs sm:text-[13px] font-display font-extrabold text-[#1F1F1C] truncate">
+                                  {idx + 1}. {tpl.nameAr}
+                                </span>
+                                {isPicked && (
+                                  <CheckCircle2 className="w-4 h-4 text-[#2E5239] shrink-0" />
+                                )}
+                              </div>
+                              <p className="text-[11px] text-[#1F1F1C]/70 leading-relaxed">
+                                {tpl.subtitleAr}
+                              </p>
+                              <p className="text-[10.5px] text-[#9A6B2F] font-semibold">
+                                {tpl.idealForAr}
+                              </p>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Quick Live Display Switches synced with My Tree */}
+                  <div className="pt-4 border-t border-[#D8C7B2] space-y-2.5">
+                    <h4 className="text-xs font-display font-extrabold text-[#1F1F1C]">
+                      خيارات العرض المتزامنة مع «شجرتي»
+                    </h4>
+                    <div className="divide-y divide-[#D8C7B2]/75 rounded-2xl border border-[#D8C7B2] bg-[#F5F1E8]/60 px-3.5">
+                      {(
+                        [
+                          {
+                            label: 'إظهار التواريخ (الميلاد / الوفاة)',
+                            checked: showDates,
+                            onToggle: () => setShowDates((v) => !v),
+                          },
+                          {
+                            label: 'إظهار الألقاب والصفات والكنى',
+                            checked: showTitles,
+                            onToggle: () => setShowTitles((v) => !v),
+                          },
+                          {
+                            label: 'إظهار رموز المتوفين (رحمهم الله)',
+                            checked: showDeceasedMarkers,
+                            onToggle: () => setShowDeceasedMarkers((v) => !v),
+                          },
+                          {
+                            label: 'عرض الذكور فقط (إخفاء الإناث في اللوحة)',
+                            checked: hideFemalesOverride,
+                            onToggle: () => setHideFemalesOverride((v) => !v),
+                          },
+                        ] as const
+                      ).map((sw) => (
+                        <label
+                          key={sw.label}
+                          className="py-2.5 flex items-center justify-between gap-3 cursor-pointer"
+                        >
+                          <span className="text-xs font-display font-bold text-[#1F1F1C]">
+                            {sw.label}
+                          </span>
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={sw.checked}
+                            onClick={sw.onToggle}
+                            className={`w-10 h-6 rounded-full transition-colors p-0.5 cursor-pointer shrink-0 ${
+                              sw.checked ? 'bg-[#2E5239]' : 'bg-[#D8C7B2]'
+                            }`}
+                          >
+                            <span
+                              className={`block w-5 h-5 rounded-full bg-[#FAF7F2] shadow-xs transition-transform ${
+                                sw.checked ? '-translate-x-4' : 'translate-x-0'
+                              }`}
+                            />
+                          </button>
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+                </>
+              )}
+
+              {/* ============================================================
+                  TAB 2: ACCREDITATION, LINEAGE, SEAL & SOVEREIGN EDITION ARCHIVE
+                 ============================================================ */}
+              {activeTab === 'accreditation' && (
+                <div className="space-y-4">
+                  {/* Primary Titles & Homelands */}
+                  <div className="space-y-2.5">
+                    <h3 className="text-xs font-display font-extrabold text-[#9A6B2F]">
+                      العنوان والنسب والمواطن
+                    </h3>
+                    <div>
+                      <label className="block text-[11px] font-bold text-[#1F1F1C]/80 mb-1">
+                        عنوان المشجرة الرئيسي
+                      </label>
+                      <input
+                        type="text"
+                        value={posterTitle}
+                        onChange={(e) => setPosterTitle(e.target.value)}
+                        className="w-full min-h-[38px] rounded-xl bg-[#FDFBF7] border border-[#D8C7B2] px-3 text-xs text-[#1F1F1C] focus:outline-none focus:border-[#2E5239]"
+                      />
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <div>
+                        <label className="block text-[11px] font-bold text-[#1F1F1C]/80 mb-1">
+                          سطر النسب الفرعي
+                        </label>
+                        <input
+                          type="text"
+                          value={subtitle}
+                          onChange={(e) => setSubtitle(e.target.value)}
+                          className="w-full min-h-[38px] rounded-xl bg-[#FDFBF7] border border-[#D8C7B2] px-3 text-xs text-[#1F1F1C] focus:outline-none focus:border-[#2E5239]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-bold text-[#1F1F1C]/80 mb-1">
+                          القبيلة / البيت الجامع (للدرع والقلادة)
+                        </label>
+                        <input
+                          type="text"
+                          value={tribeOrHouseName}
+                          onChange={(e) => setTribeOrHouseName(e.target.value)}
+                          className="w-full min-h-[38px] rounded-xl bg-[#FDFBF7] border border-[#D8C7B2] px-3 text-xs text-[#1F1F1C] focus:outline-none focus:border-[#2E5239]"
+                        />
+                      </div>
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-[#1F1F1C]/80 mb-1">
+                        حواضر ومواطن الأسرة والبلدان
+                      </label>
+                      <input
+                        type="text"
+                        value={homelands}
+                        onChange={(e) => setHomelands(e.target.value)}
+                        className="w-full min-h-[38px] rounded-xl bg-[#FDFBF7] border border-[#D8C7B2] px-3 text-xs text-[#1F1F1C] focus:outline-none focus:border-[#2E5239]"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Upper Ancestors Column (Editable + Reorderable Chips) */}
+                  <div className="pt-3 border-t border-[#D8C7B2] space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <h3 className="text-xs font-display font-extrabold text-[#9A6B2F]">
+                        عمود الأجداد الأعلى (على الجذع والشريط السفلي)
+                      </h3>
+                      <span className="text-[10.5px] text-[#1F1F1C]/60">
+                        {ancestorsChain.length} أجداد
+                      </span>
+                    </div>
+                    <div className="flex gap-1.5">
+                      <input
+                        type="text"
+                        value={newAncestorInput}
+                        onChange={(e) => setNewAncestorInput(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            handleAddAncestor();
+                          }
+                        }}
+                        placeholder="أضف جداّ أعلى (مثال: تميم)..."
+                        className="flex-1 min-h-[36px] rounded-xl bg-[#FDFBF7] border border-[#D8C7B2] px-3 text-xs text-[#1F1F1C] focus:outline-none focus:border-[#2E5239]"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleAddAncestor}
+                        className="min-h-[36px] px-3 rounded-xl bg-[#2E5239] hover:bg-[#23412C] text-[#FAF7F2] text-xs font-display font-bold inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>إضافة</span>
+                      </button>
+                    </div>
+                    {ancestorsChain.length > 0 && (
+                      <div className="space-y-1 max-h-36 overflow-y-auto pr-0.5">
+                        {ancestorsChain.map((anc, idx) => (
+                          <div
+                            key={`${anc}_${idx}`}
+                            className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] text-xs"
+                          >
+                            <span className="font-display font-bold text-[#1F1F1C] truncate">
+                              {idx + 1}. {anc}
+                            </span>
+                            <div className="flex items-center gap-1 shrink-0">
+                              <button
+                                type="button"
+                                disabled={idx === 0}
+                                onClick={() => handleMoveAncestor(idx, -1)}
+                                aria-label="تحريك لأعلى"
+                                className="p-1 rounded-lg hover:bg-[#E8DED2] disabled:opacity-35 cursor-pointer"
+                              >
+                                <ArrowUp className="w-3 h-3" />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={idx === ancestorsChain.length - 1}
+                                onClick={() => handleMoveAncestor(idx, 1)}
+                                aria-label="تحريك لأسفل"
+                                className="p-1 rounded-lg hover:bg-[#E8DED2] disabled:opacity-35 cursor-pointer"
+                              >
+                                <ArrowDown className="w-3 h-3" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setAncestorsChain((prev) =>
+                                    prev.filter((_, i) => i !== idx)
+                                  )
+                                }
+                                aria-label="حذف"
+                                className="p-1 rounded-lg hover:bg-[#FDF1EE] text-[#A84327] cursor-pointer"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Quran Verse, Hadith, Historical Intro & Sources */}
+                  <div className="pt-3 border-t border-[#D8C7B2] space-y-2.5">
+                    <h3 className="text-xs font-display font-extrabold text-[#9A6B2F]">
+                      الآية والحديث والمقدمة والمصادر
+                    </h3>
+                    <div>
+                      <label className="block text-[11px] font-bold text-[#1F1F1C]/80 mb-1">
+                        الآية القرآنية في الترويسة
+                      </label>
+                      <textarea
+                        rows={2}
+                        value={quranVerse}
+                        onChange={(e) => setQuranVerse(e.target.value)}
+                        className="w-full rounded-xl bg-[#FDFBF7] border border-[#D8C7B2] p-2.5 text-xs text-[#1F1F1C] focus:outline-none focus:border-[#2E5239]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-[#1F1F1C]/80 mb-1">
+                        الحديث الشريف في القوس / الترويسة
+                      </label>
+                      <textarea
+                        rows={2}
+                        value={hadithText}
+                        onChange={(e) => setHadithText(e.target.value)}
+                        className="w-full rounded-xl bg-[#FDFBF7] border border-[#D8C7B2] p-2.5 text-xs text-[#1F1F1C] focus:outline-none focus:border-[#2E5239]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-[#1F1F1C]/80 mb-1">
+                        مقدمة ونبذة تاريخية عن الأسرة
+                      </label>
+                      <textarea
+                        rows={3}
+                        value={historicalIntro}
+                        onChange={(e) => setHistoricalIntro(e.target.value)}
+                        className="w-full rounded-xl bg-[#FDFBF7] border border-[#D8C7B2] p-2.5 text-xs text-[#1F1F1C] focus:outline-none focus:border-[#2E5239]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-[#1F1F1C]/80 mb-1">
+                        هوامش التوثيق والمصادر المعتمدة
+                      </label>
+                      <textarea
+                        rows={2}
+                        value={sourcesAndNotes}
+                        onChange={(e) => setSourcesAndNotes(e.target.value)}
+                        className="w-full rounded-xl bg-[#FDFBF7] border border-[#D8C7B2] p-2.5 text-xs text-[#1F1F1C] focus:outline-none focus:border-[#2E5239]"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Traditional Accreditation & Custom Family Seal Upload */}
+                  <div className="pt-3 border-t border-[#D8C7B2] space-y-2.5">
+                    <h3 className="text-xs font-display font-extrabold text-[#9A6B2F]">
+                      بيانات التوثيق العرفي والاعتماد والختم الرسمي
+                    </h3>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <div>
+                        <label className="block text-[11px] font-bold text-[#1F1F1C]/80 mb-1">
+                          جمع وإعداد
+                        </label>
+                        <input
+                          type="text"
+                          value={preparedBy}
+                          onChange={(e) => setPreparedBy(e.target.value)}
+                          className="w-full min-h-[38px] rounded-xl bg-[#FDFBF7] border border-[#D8C7B2] px-3 text-xs text-[#1F1F1C] focus:outline-none focus:border-[#2E5239]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-bold text-[#1F1F1C]/80 mb-1">
+                          مراجعة وتدقيق نسبي
+                        </label>
+                        <input
+                          type="text"
+                          value={reviewedBy}
+                          onChange={(e) => setReviewedBy(e.target.value)}
+                          className="w-full min-h-[38px] rounded-xl bg-[#FDFBF7] border border-[#D8C7B2] px-3 text-xs text-[#1F1F1C] focus:outline-none focus:border-[#2E5239]"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <div>
+                        <label className="block text-[11px] font-bold text-[#1F1F1C]/80 mb-1">
+                          صفة المعتمد
+                        </label>
+                        <select
+                          value={
+                            APPROVER_ROLE_PRESETS.includes(approverRole)
+                              ? approverRole
+                              : APPROVER_ROLE_PRESETS[0]
+                          }
+                          onChange={(e) => setApproverRole(e.target.value)}
+                          className="w-full min-h-[38px] rounded-xl bg-[#FDFBF7] border border-[#D8C7B2] px-3 text-xs text-[#1F1F1C] focus:outline-none focus:border-[#2E5239]"
+                        >
+                          {APPROVER_ROLE_PRESETS.map((roleOpt) => (
+                            <option key={roleOpt} value={roleOpt}>
+                              {roleOpt}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-bold text-[#1F1F1C]/80 mb-1">
+                          اسم المعتمد
+                        </label>
+                        <input
+                          type="text"
+                          value={approverName}
+                          onChange={(e) => setApproverName(e.target.value)}
+                          placeholder="مثال: الشيخ عبد الله بن محمد"
+                          className="w-full min-h-[38px] rounded-xl bg-[#FDFBF7] border border-[#D8C7B2] px-3 text-xs text-[#1F1F1C] focus:outline-none focus:border-[#2E5239]"
+                        />
+                      </div>
+                    </div>
+
+                    {/* Optional Custom Seal / Logo Upload */}
+                    <div className="rounded-2xl bg-[#F5F1E8] border border-[#D8C7B2] p-3 space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-display font-bold text-[#1F1F1C]">
+                          ختم أو شعار الأسرة الاختياري (PNG / JPG)
+                        </span>
+                        <input
+                          ref={sealFileInputRef}
+                          type="file"
+                          accept="image/png,image/jpeg,image/webp"
+                          onChange={handleUploadSealImage}
+                          className="hidden"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => sealFileInputRef.current?.click()}
+                          className="h-8 px-3 rounded-lg bg-[#FAF7F2] hover:bg-[#E8DED2] border border-[#D8C7B2] text-xs font-display font-bold text-[#2E5239] inline-flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <Upload className="w-3.5 h-3.5" />
+                          <span>{customSealDataUrl ? 'تغيير الشعار' : 'رفع شعار'}</span>
+                        </button>
+                      </div>
+                      <input
+                        type="text"
+                        value={sealTitle}
+                        onChange={(e) => setSealTitle(e.target.value)}
+                        placeholder="نص الختم الدائري الرسمي"
+                        className="w-full min-h-[34px] rounded-lg bg-[#FDFBF7] border border-[#D8C7B2] px-2.5 text-xs text-[#1F1F1C]"
+                      />
+                      {customSealDataUrl && (
+                        <div className="flex items-center justify-between gap-3 pt-1">
+                          <div className="flex items-center gap-2">
+                            <img
+                              src={customSealDataUrl}
+                              alt="شعار الأسرة المرفوع"
+                              className="w-10 h-10 rounded-full object-cover border border-[#8C2D22]"
+                            />
+                            <span className="text-[11px] font-bold text-[#2E5239]">
+                              تم إدراج الشعار داخل إطار الختم الرسمي على اللوحة
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setCustomSealDataUrl(null)}
+                            className="text-[11px] text-[#A84327] font-bold hover:underline cursor-pointer"
+                          >
+                            إزالة
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Sovereign Secured Platform Imprint & Sequential Editions Archive */}
+                  <div className="pt-3 border-t border-[#D8C7B2]">
+                    <div className="rounded-2xl bg-[#EDF5F0] border border-[#2E5239]/35 p-3.5 space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 text-xs font-display font-extrabold text-[#2E5239]">
+                          <Lock className="w-3.5 h-3.5 shrink-0" />
+                          <span>القسم السيادي المؤمّن وترقيم الإصدارات التلقائي</span>
+                        </div>
+                        {isLoadingProfile && (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin text-[#2E5239]" />
+                        )}
+                      </div>
+
+                      <div className="text-[11.5px] text-[#1F1F1C]/85 space-y-1 leading-relaxed">
+                        <div>
+                          <span className="text-[#1F1F1C]/60">بصمة التوثيق: </span>
+                          <strong>
+                            تصميم وتوثيق رقمي: منصة جذوري للأنساب (Juthori.com)
+                          </strong>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                          <span>
+                            <span className="text-[#1F1F1C]/60">الإصدار: </span>
+                            <strong className="text-[#2E5239]">
+                              {activeEditionLabel}
+                            </strong>
+                          </span>
+                          <span>
+                            <span className="text-[#1F1F1C]/60">كود الوثيقة: </span>
+                            <strong className="font-mono text-[11px]">
+                              {activeDocumentCode}
+                            </strong>
+                          </span>
+                        </div>
+                        <div>
+                          <span className="text-[#1F1F1C]/60">التاريخ المعتمد: </span>
+                          <strong>
+                            {activeHijriDate} · {activeGregorianDate}
+                          </strong>
+                        </div>
+                      </div>
+
+                      {/* Collapsible Archive of Past Issued Editions */}
+                      <div className="pt-2 border-t border-[#2E5239]/20">
+                        <button
+                          type="button"
+                          onClick={() => setShowArchiveHistory((v) => !v)}
+                          className="w-full flex items-center justify-between text-xs font-display font-bold text-[#2E5239] cursor-pointer"
+                        >
+                          <span className="inline-flex items-center gap-1.5">
+                            <History className="w-3.5 h-3.5" />
+                            <span>
+                              أرشيف الإصدارات السابقة لهذه الشجرة (
+                              {serverState?.editions_history.length || 0})
+                            </span>
+                          </span>
+                          {showArchiveHistory ? (
+                            <ChevronUp className="w-4 h-4" />
+                          ) : (
+                            <ChevronDown className="w-4 h-4" />
+                          )}
+                        </button>
+
+                        {showArchiveHistory && (
+                          <div className="mt-2 space-y-1.5 max-h-40 overflow-y-auto">
+                            {serverState &&
+                            serverState.editions_history.length > 0 ? (
+                              serverState.editions_history.map((ed) => (
+                                <div
+                                  key={`${ed.document_code}_${ed.edition_number}`}
+                                  className="rounded-xl bg-[#FAF7F2] border border-[#D8C7B2] px-2.5 py-2 text-[11px] space-y-0.5"
+                                >
+                                  <div className="flex items-center justify-between gap-2 font-bold text-[#1F1F1C]">
+                                    <span>{ed.edition_label}</span>
+                                    <span className="font-mono text-[10.5px] text-[#9A6B2F]">
+                                      {ed.document_code}
+                                    </span>
+                                  </div>
+                                  <div className="text-[#1F1F1C]/65 flex flex-wrap gap-x-2">
+                                    <span>{ed.nodes_count} فرد</span>
+                                    <span>·</span>
+                                    <span>{ed.hijri_date || ed.gregorian_date}</span>
+                                  </div>
+                                  {ed.change_summary && (
+                                    <div className="text-[#2E5239] text-[10.5px]">
+                                      {ed.change_summary}
+                                    </div>
+                                  )}
+                                </div>
+                              ))
+                            ) : (
+                              <p className="text-[11px] text-[#1F1F1C]/65 py-1">
+                                لم تُصدر نسخة مطبعية سابقة لهذه الشجرة بعد — أول تصدير سيسجّل «الإصدار الأول» تلقائياً.
+                              </p>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* ============================================================
+                  TAB 3: PAPER SIZE (A4 -> A0) & SMART MULTI-SHEET TILER
+                 ============================================================ */}
+              {activeTab === 'paper' && (
+                <div className="space-y-4">
+                  {/* Paper Size Selector */}
+                  <div className="space-y-2">
+                    <h3 className="text-xs font-display font-extrabold text-[#1F1F1C]">
+                      مقاس الورق القياسي (A4 حتى A0 + الطومار)
+                    </h3>
+                    <div className="grid grid-cols-2 gap-2">
+                      {PAPER_SIZE_SPECS.map((spec) => {
+                        const active = paperSize === spec.id;
+                        return (
+                          <button
+                            key={spec.id}
+                            type="button"
+                            onClick={() => setPaperSize(spec.id)}
+                            className={`text-right p-2.5 rounded-xl border transition-colors cursor-pointer ${
+                              active
+                                ? 'bg-[#EDF5F0] border-[#2E5239] text-[#1F1F1C]'
+                                : 'bg-[#F5F1E8]/70 hover:bg-[#F5F1E8] border-[#D8C7B2] text-[#1F1F1C]/80'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-1">
+                              <span className="text-xs font-display font-extrabold">
+                                {spec.labelAr}
+                              </span>
+                            </div>
+                            <div className="text-[10.5px] font-mono text-[#9A6B2F] mt-0.5 tabular-nums">
+                              {spec.widthMm} × {spec.heightMm} مم
+                            </div>
+                            <div className="text-[10px] text-[#1F1F1C]/60 mt-0.5 leading-snug">
+                              {spec.bestForAr}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Orientation */}
+                  <div className="space-y-2 pt-3 border-t border-[#D8C7B2]">
+                    <h3 className="text-xs font-display font-extrabold text-[#1F1F1C]">
+                      اتجاه الورقة
+                    </h3>
+                    <div className="grid grid-cols-2 gap-2">
+                      {(
+                        [
+                          { id: 'portrait', label: 'طولي (Portrait)' },
+                          { id: 'landscape', label: 'عرضي (Landscape)' },
+                        ] as const
+                      ).map((ori) => (
+                        <button
+                          key={ori.id}
+                          type="button"
+                          onClick={() => setOrientation(ori.id)}
+                          className={`min-h-[38px] px-3 rounded-xl border text-xs font-display font-bold cursor-pointer transition-colors ${
+                            orientation === ori.id
+                              ? 'bg-[#2E5239] border-[#2E5239] text-[#FAF7F2]'
+                              : 'bg-[#F5F1E8] border-[#D8C7B2] text-[#1F1F1C]'
+                          }`}
+                        >
+                          {ori.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Smart Clarity Advisor */}
+                  <div
+                    className={`rounded-2xl border p-3.5 space-y-2 ${
+                      clarityAdvisor.clarityGrade === 'excellent'
+                        ? 'bg-[#EDF5F0] border-[#2E5239]/40'
+                        : clarityAdvisor.clarityGrade === 'good'
+                          ? 'bg-[#FAF3E1] border-[#C8943A]/45'
+                          : 'bg-[#FDF1EE] border-[#D97757]/55'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-display font-extrabold text-[#1F1F1C] inline-flex items-center gap-1.5">
+                        <Sparkles className="w-3.5 h-3.5 text-[#9A6B2F]" />
+                        <span>مستشار الوضوح والتقسيم الذكي</span>
+                      </span>
+                      <span className="text-[11px] font-mono font-bold text-[#2E5239] tabular-nums">
+                        ~{clarityAdvisor.estimatedNameHeightMm} مم/اسم
+                      </span>
+                    </div>
+                    <div className="text-xs font-display font-bold text-[#1F1F1C]">
+                      {clarityAdvisor.clarityLabelAr}
+                    </div>
+                    <p className="text-[11px] text-[#1F1F1C]/75 leading-relaxed">
+                      {clarityAdvisor.adviceAr}
+                    </p>
+                    <div className="text-[11px] text-[#1F1F1C]/65 tabular-nums">
+                      الأبعاد المجمّعة النهائية: {clarityAdvisor.effectiveTotalWidthMm} ×{' '}
+                      {clarityAdvisor.effectiveTotalHeightMm} مم (حجم الورقة الواحدة:{' '}
+                      {orientedPageMm.widthMm} × {orientedPageMm.heightMm} مم)
+                    </div>
+                    {(paperSize !== clarityAdvisor.recommendedPaper ||
+                      tilingGrid !== clarityAdvisor.recommendedGrid) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPaperSize(clarityAdvisor.recommendedPaper);
+                          setTilingGrid(clarityAdvisor.recommendedGrid);
+                        }}
+                        className="mt-1 h-8 px-3 rounded-lg bg-[#2E5239] hover:bg-[#223F2B] text-[#FAF7F2] text-[11px] font-display font-bold cursor-pointer transition-colors"
+                      >
+                        تطبيق المقترح المثالي ({clarityAdvisor.recommendedPaper} ·{' '}
+                        {clarityAdvisor.recommendedGrid})
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Multi-Sheet Poster Tiling Grid */}
+                  <div className="space-y-2.5 pt-3 border-t border-[#D8C7B2]">
+                    <div className="flex items-center justify-between gap-2">
+                      <h3 className="text-xs font-display font-extrabold text-[#1F1F1C] inline-flex items-center gap-1.5">
+                        <Grid2x2 className="w-3.5 h-3.5 text-[#D97757]" />
+                        <span>وضع الإخراج والتقسيم متعدد الأوراق</span>
+                      </h3>
+                      <span className="text-[10.5px] text-[#1F1F1C]/60">
+                        تداخل لصق 12 مم + علامات قص
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2">
+                      {TILING_OPTIONS.map((opt) => {
+                        const active = tilingGrid === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => setTilingGrid(opt.id)}
+                            className={`p-2.5 rounded-xl border text-right cursor-pointer transition-colors ${
+                              active
+                                ? 'bg-[#FDF1EE] border-[#D97757] text-[#1F1F1C]'
+                                : 'bg-[#F5F1E8]/70 hover:bg-[#F5F1E8] border-[#D8C7B2] text-[#1F1F1C]/80'
+                            }`}
+                          >
+                            <div className="text-xs font-display font-extrabold">
+                              {opt.label}
+                            </div>
+                            <div className="text-[10.5px] text-[#9A6B2F] font-semibold mt-0.5">
+                              {opt.sheetsLabel}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {parsedTiling.totalSheets > 1 && (
+                      <label className="flex items-center justify-between gap-2 pt-1 text-xs font-display font-bold text-[#1F1F1C] cursor-pointer">
+                        <span className="inline-flex items-center gap-1.5">
+                          <Scissors className="w-3.5 h-3.5 text-[#D97757]" />
+                          <span>إظهار خطوط التقطيع وأرقام الأوراق فوق المعاينة</span>
+                        </span>
+                        <input
+                          type="checkbox"
+                          checked={showTilingPreviewLines}
+                          onChange={(e) =>
+                            setShowTilingPreviewLines(e.target.checked)
+                          }
+                          className="accent-[#D97757] w-4 h-4 cursor-pointer"
+                        />
+                      </label>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* ============================================================
+                  TAB 4: HIGH-RES PRINT EXPORT (PDF 300 DPI / SVG / PNG)
+                 ============================================================ */}
+              {activeTab === 'export' && (
+                <div className="space-y-4">
+                  {/* Live Auto-Edition Upgrade Notice */}
+                  <div className="rounded-2xl bg-[#FAF3E1] border border-[#C8943A]/45 p-3.5 space-y-2">
+                    <div className="flex items-center gap-2 text-xs font-display font-extrabold text-[#8C5A14]">
+                      <Award className="w-4 h-4 shrink-0" />
+                      <span>
+                        {serverState?.will_increment_on_export
+                          ? `تم رصد تحديث جديد — سيتم ترقية الوثيقة تلقائياً إلى «${serverState.next_edition_label}»`
+                          : `جاهز للتصدير برقم «${activeEditionLabel}» (${activeDocumentCode})`}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-[#1F1F1C]/75 leading-relaxed">
+                      قبل تحميل أي ملف مطبعي يتم تثبيت رقم الإصدار وكود التحقق الرقمي وحفظ التخصيصات تلقائياً على خادم جذوري لضمان التسلسل الرسمي لإصدارات عائلتك.
+                    </p>
+                    <label className="flex items-center gap-2 text-[11px] font-display font-bold text-[#1F1F1C] cursor-pointer pt-1">
+                      <input
+                        type="checkbox"
+                        checked={forceNewEdition}
+                        onChange={(e) => setForceNewEdition(e.target.checked)}
+                        className="accent-[#2E5239] w-3.5 h-3.5 cursor-pointer"
+                      />
+                      <span>
+                        إصدار رقم جديد متسلسل ({serverState?.next_edition_label || 'الإصدار التالي'}) حتى لو لم تتغير الأسماء
+                      </span>
+                    </label>
+                  </div>
+
+                  {/* 3 Print-Ready Export Action Buttons */}
+                  <div className="space-y-2.5">
+                    <button
+                      type="button"
+                      disabled={Boolean(activeExportKind)}
+                      onClick={() => handleOfficialExport('pdf')}
+                      className="w-full text-right p-4 rounded-2xl bg-[#2E5239] hover:bg-[#24422D] text-[#FAF7F2] transition-colors cursor-pointer disabled:opacity-60 flex items-center justify-between gap-3 shadow-sm"
+                    >
+                      <div className="space-y-1 min-w-0">
+                        <div className="text-sm font-display font-extrabold flex items-center gap-2">
+                          <FileText className="w-4 h-4 shrink-0" />
+                          <span>ملف PDF مطبعي عالي الدقة (300 DPI)</span>
+                        </div>
+                        <p className="text-[11px] text-[#FAF7F2]/80 leading-relaxed">
+                          {parsedTiling.totalSheets > 1
+                            ? `متعدد الصفحات (${parsedTiling.totalSheets + 1} صفحات): صفحة خريطة التجميع + ${parsedTiling.totalSheets} ورقات مقاس ${paperSize} مع هامش لصق 12 مم وعلامات القص ✂`
+                            : `صفحة واحدة كاملة بالمقاس المليمتري الدقيق ${paperSize} (${orientedPageMm.widthMm} × ${orientedPageMm.heightMm} مم) جاهزة للمطبعة.`}
+                        </p>
+                      </div>
+                      {activeExportKind === 'pdf' ? (
+                        <Loader2 className="w-5 h-5 animate-spin shrink-0" />
+                      ) : (
+                        <Download className="w-5 h-5 shrink-0" />
+                      )}
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={Boolean(activeExportKind)}
+                      onClick={() => handleOfficialExport('svg')}
+                      className="w-full text-right p-3.5 rounded-2xl bg-[#FAF7F2] hover:bg-[#F5F1E8] border-2 border-[#9A6B2F] text-[#1F1F1C] transition-colors cursor-pointer disabled:opacity-60 flex items-center justify-between gap-3"
+                    >
+                      <div className="space-y-0.5 min-w-0">
+                        <div className="text-xs sm:text-[13px] font-display font-extrabold text-[#1F1F1C] flex items-center gap-2">
+                          <FileCode2 className="w-4 h-4 text-[#9A6B2F] shrink-0" />
+                          <span>ملف متجهي أصلي للمطابع الكبرى (Infinite Vector SVG)</span>
+                        </div>
+                        <p className="text-[11px] text-[#1F1F1C]/65">
+                          قابل للتكبير اللانهائي على جداريات A0 وما فوق بدون أي بكسلة.
+                        </p>
+                      </div>
+                      {activeExportKind === 'svg' ? (
+                        <Loader2 className="w-4 h-4 animate-spin text-[#9A6B2F] shrink-0" />
+                      ) : (
+                        <Download className="w-4 h-4 text-[#9A6B2F] shrink-0" />
+                      )}
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={Boolean(activeExportKind)}
+                      onClick={() => handleOfficialExport('png')}
+                      className="w-full text-right p-3.5 rounded-2xl bg-[#FAF7F2] hover:bg-[#F5F1E8] border border-[#D8C7B2] text-[#1F1F1C] transition-colors cursor-pointer disabled:opacity-60 flex items-center justify-between gap-3"
+                    >
+                      <div className="space-y-0.5 min-w-0">
+                        <div className="text-xs sm:text-[13px] font-display font-extrabold text-[#1F1F1C] flex items-center gap-2">
+                          <ImageIcon className="w-4 h-4 text-[#D97757] shrink-0" />
+                          <span>صورة فائقة الوضوح (Ultra-HD PNG 300 DPI)</span>
+                        </div>
+                        <p className="text-[11px] text-[#1F1F1C]/65">
+                          مثالية للمشاركة الفورية عبر واتساب الأسرة والعرض على الشاشات الكبيرة.
+                        </p>
+                      </div>
+                      {activeExportKind === 'png' ? (
+                        <Loader2 className="w-4 h-4 animate-spin text-[#D97757] shrink-0" />
+                      ) : (
+                        <Download className="w-4 h-4 text-[#D97757] shrink-0" />
+                      )}
+                    </button>
+                  </div>
+
+                  {/* Future Museum-Framed Print Fulfillment Card */}
+                  <div className="pt-3 border-t border-[#D8C7B2]">
+                    <div className="rounded-2xl bg-[#F5F1E8] border border-[#D8C7B2] p-3.5 flex items-start gap-3">
+                      <div className="w-9 h-9 rounded-xl bg-[#FAF3E1] border border-[#C8943A]/45 text-[#9A6B2F] flex items-center justify-center shrink-0">
+                        <Package className="w-4 h-4" />
+                      </div>
+                      <div className="space-y-1 min-w-0">
+                        <div className="text-xs font-display font-extrabold text-[#1F1F1C]">
+                          طلب طباعة متحفية مؤطرة وشحن لباب المنزل (قريباً في جذوري)
+                        </div>
+                        <p className="text-[11px] text-[#1F1F1C]/65 leading-relaxed">
+                          طباعة فاخرة على كانفس قطني أو ورق أرشيفي مذهب داخل برواز خشبي مصنّع يدوياً مع شحن مباشر لدول الخليج والعالم العربي.
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+          </aside>
+
+          {/* LEFT INTERACTIVE LIVE PREVIEW STAGE (ZOOM, PAN & LIVE TILING OVERLAY) */}
+          <section className="flex-1 min-w-0 min-h-[320px] bg-[#E8DED2] relative flex flex-col overflow-hidden">
+            {/* Floating Zoom / Pan / Fit Controls */}
+            <div className="px-4 py-2 bg-[#F5F1E8]/95 border-b border-[#D8C7B2] flex flex-wrap items-center justify-between gap-2 shrink-0 z-10">
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setZoom((z) => Math.max(0.45, Number((z - 0.15).toFixed(2))))}
+                  aria-label="تصغير المعاينة"
+                  className="w-8 h-8 rounded-lg bg-[#FAF7F2] hover:bg-[#E8DED2] border border-[#D8C7B2] text-[#1F1F1C] flex items-center justify-center cursor-pointer"
+                >
+                  <ZoomOut className="w-4 h-4" />
+                </button>
+                <span className="min-w-[52px] text-center font-mono text-xs font-bold text-[#1F1F1C] tabular-nums">
+                  {Math.round(zoom * 100)}%
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setZoom((z) => Math.min(3.5, Number((z + 0.2).toFixed(2))))}
+                  aria-label="تكبير المعاينة"
+                  className="w-8 h-8 rounded-lg bg-[#FAF7F2] hover:bg-[#E8DED2] border border-[#D8C7B2] text-[#1F1F1C] flex items-center justify-center cursor-pointer"
+                >
+                  <ZoomIn className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setZoom(1);
+                    setPan({ x: 0, y: 0 });
+                  }}
+                  className="h-8 px-2.5 rounded-lg bg-[#FAF7F2] hover:bg-[#E8DED2] border border-[#D8C7B2] text-[#1F1F1C] text-[11px] font-display font-bold inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <Maximize2 className="w-3.5 h-3.5 text-[#2E5239]" />
+                  <span>ملاءمة</span>
+                </button>
+                {(pan.x !== 0 || pan.y !== 0) && (
+                  <button
+                    type="button"
+                    onClick={() => setPan({ x: 0, y: 0 })}
+                    className="h-8 px-2 rounded-lg bg-[#FAF7F2] hover:bg-[#E8DED2] border border-[#D8C7B2] text-[#1F1F1C] text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    <span>توسيط</span>
+                  </button>
+                )}
+              </div>
+
+              <div className="flex items-center gap-2 text-[11px] text-[#1F1F1C]/70 font-display font-semibold">
+                <span className="inline-flex items-center gap-1">
+                  <Move className="w-3.5 h-3.5 text-[#9A6B2F]" />
+                  <span>اسحب اللوحة للتحريك</span>
+                </span>
+                <span aria-hidden="true">·</span>
+                <span className="inline-flex items-center gap-1 text-[#2E5239] font-bold">
+                  <ShieldCheck className="w-3.5 h-3.5" />
+                  <span>
+                    {paperSize.toUpperCase()} ({orientation === 'portrait' ? 'طولي' : 'عرضي'})
+                    {parsedTiling.totalSheets > 1 ? ` · شبكة ${tilingGrid}` : ''}
+                  </span>
+                </span>
+              </div>
+            </div>
+
+            {/* Interactive Poster Viewport */}
+            <div
+              onPointerDown={handlePointerDownCanvas}
+              onPointerMove={handlePointerMoveCanvas}
+              onPointerUp={handlePointerUpCanvas}
+              onPointerCancel={handlePointerUpCanvas}
+              onWheel={(e) => {
+                if (e.ctrlKey || e.metaKey) {
+                  e.preventDefault();
+                  const delta = e.deltaY < 0 ? 0.14 : -0.14;
+                  setZoom((z) =>
+                    Math.min(3.5, Math.max(0.45, Number((z + delta).toFixed(2))))
+                  );
+                }
+              }}
+              className={`flex-1 min-h-0 overflow-hidden flex items-center justify-center p-4 sm:p-6 select-none ${
+                isDraggingCanvas ? 'cursor-grabbing' : 'cursor-grab'
+              }`}
+            >
+              <div
+                style={{
+                  transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
+                  transformOrigin: 'center center',
+                }}
+                className="transition-transform duration-75 ease-out max-h-full max-w-full flex items-center justify-center"
+              >
+                <div className="bg-[#FAF7F2] rounded-lg shadow-2xl border border-[#C6B39A] overflow-hidden w-[min(78vw,640px)] lg:w-[min(48vw,680px)] max-h-[78vh] flex items-center justify-center">
+                  <HeritageTreePosterRenderer
+                    ref={posterSvgRef}
+                    template={template}
+                    root={mappedTree.root}
+                    rootAncestorsChain={ancestorsChain}
+                    metadata={posterMetadata}
+                    showGenerationYears={showDates}
+                    showTitles={showTitles}
+                    showDeceasedMarkers={showDeceasedMarkers}
+                    tilingOverlay={
+                      showTilingPreviewLines && parsedTiling.totalSheets > 1
+                        ? { cols: parsedTiling.cols, rows: parsedTiling.rows }
+                        : null
+                    }
+                    className="w-full h-full max-h-[78vh] block"
+                  />
+                </div>
+              </div>
+            </div>
+          </section>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export default FamilyTreePrintStudioModal;

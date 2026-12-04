@@ -1161,10 +1161,15 @@ export const TreeStudioSideInspector: React.FC<TreeStudioSideInspectorProps> = (
                 type="button"
                 data-testid="poster-tab-open-export-btn"
                 onClick={onOpenExportModal}
-                className="w-full py-2.5 px-4 rounded-xl bg-[#D97757] hover:bg-[#D97757]/90 text-[#F5F1E8] text-xs font-display font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer transition-colors shadow-sm"
+                className="w-full py-3 px-3.5 rounded-xl bg-[#2E5239] hover:bg-[#24422D] text-[#FAF7F2] border border-[#1E3A27] text-xs font-display font-extrabold inline-flex flex-col items-center justify-center gap-0.5 cursor-pointer transition-colors shadow-sm"
               >
-                <Printer className="w-4 h-4" />
-                <span>معاينة وتصدير البوستر (PDF / PNG)</span>
+                <span className="inline-flex items-center justify-center gap-2">
+                  <Printer className="w-4 h-4 text-[#E6C98F] shrink-0" />
+                  <span>استوديو تصميم وطباعة المشجرة الفاخرة</span>
+                </span>
+                <span className="text-[10px] font-bold text-[#FAF7F2]/80">
+                  7 قوالب تراثية · A4 – A0 · تقطيع لوحات متعددة
+                </span>
               </button>
 
               {(onExportJsonBackup || onImportJsonBackup) && (

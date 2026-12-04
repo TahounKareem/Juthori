@@ -103,6 +103,10 @@ export const JUTHORI_LAKE4_CLUSTERS_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/j
 export const JUTHORI_LAKE4_RUN_BATCH_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/lake4/run-harvest-batch`;
 export const JUTHORI_LAKE4_REVIEW_CLUSTER_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/lake4/review-cluster`;
 
+// Stage 4 — Heritage Family Tree Print Studio (Profiles, Sequential Editions & Official Document Codes)
+export const JUTHORI_TREE_STUDIO_PROFILE_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/tree-studio/profile`;
+export const JUTHORI_TREE_STUDIO_SAVE_OR_EXPORT_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/tree-studio/save-or-export`;
+
 export interface SafeJsonResult<T = unknown> {
   ok: boolean;
   status: number;
