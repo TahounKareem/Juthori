@@ -1641,7 +1641,7 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
     {
       id: 'central_library',
       icon: Library,
-      title: 'مكتبة المصادر',
+      title: 'مكتبة مصادر جذوري',
       description:
         'الكتالوج المركزي ثنائي الاتجاه مع آدم برايم وS3: إدارة المصادر والطبعات، رفع مجلدات PDF، ورادار الازدواجية.',
       liveCounterLabel: 'الكتالوج المركزي',
@@ -1740,7 +1740,14 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
     id: string;
     title: string;
     icon: React.ComponentType<{ className?: string }>;
-    layoutMode: 'two_col' | 'three_plus_two';
+    layoutMode: 'two_col' | 'three_plus_two' | 'single_col';
+    placement: 'full' | 'split_pair';
+    spineBorderClass: string;
+    iconBoxClass: string;
+    outerBorderClass: string;
+    cardHoverBorderClass: string;
+    isUnderPreparation?: boolean;
+    statusBadgeText?: string;
     windowIds: Array<Exclude<AdminModuleTab, 'command_hub' | 'billing_subscriptions'>>;
   }> = [
     {
@@ -1748,6 +1755,11 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
       title: 'العناية بالمشتركين والعمليات اليومية',
       icon: Headset,
       layoutMode: 'two_col',
+      placement: 'full',
+      spineBorderClass: 'border-r-[#C26D4A]',
+      iconBoxClass: 'bg-[#C26D4A]/12 border-[#C26D4A]/30 text-[#C26D4A]',
+      outerBorderClass: 'border-[#D8CBB8]',
+      cardHoverBorderClass: 'hover:border-[#C26D4A]',
       windowIds: ['orders_support', 'research_studio'],
     },
     {
@@ -1755,6 +1767,11 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
       title: 'المنظومة العلمية وإثراء شجرة آدم',
       icon: GitBranch,
       layoutMode: 'three_plus_two',
+      placement: 'full',
+      spineBorderClass: 'border-r-[#2D6A4F]',
+      iconBoxClass: 'bg-[#2D6A4F]/12 border-[#2D6A4F]/30 text-[#2D6A4F]',
+      outerBorderClass: 'border-[#D8CBB8]',
+      cardHoverBorderClass: 'hover:border-[#2D6A4F]',
       windowIds: [
         'central_library',
         'lake4_harvest_mine',
@@ -1764,18 +1781,42 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
       ],
     },
     {
-      id: 'editorial_governance',
-      title: 'التحرير المعرفي والحوكمة الإدارية',
+      id: 'governance_analytics',
+      title: 'الحوكمة الإدارية والتحليلات العليا',
       icon: ShieldCheck,
       layoutMode: 'two_col',
-      windowIds: ['knowledge_cms', 'users_rbac'],
+      placement: 'full',
+      spineBorderClass: 'border-r-[#335C67]',
+      iconBoxClass: 'bg-[#335C67]/12 border-[#335C67]/30 text-[#335C67]',
+      outerBorderClass: 'border-[#D8CBB8]',
+      cardHoverBorderClass: 'hover:border-[#335C67]',
+      windowIds: ['users_rbac', 'executive_reports'],
     },
     {
-      id: 'services_analytics',
-      title: 'الخدمات الموجهة والتحليلات العليا',
-      icon: BarChart3,
-      layoutMode: 'two_col',
-      windowIds: ['kashafi_studio', 'executive_reports'],
+      id: 'editorial_knowledge',
+      title: 'المنبر والتحرير المعرفي',
+      icon: PenTool,
+      layoutMode: 'single_col',
+      placement: 'split_pair',
+      spineBorderClass: 'border-r-[#B07D3B]',
+      iconBoxClass: 'bg-[#B07D3B]/12 border-[#B07D3B]/30 text-[#B07D3B]',
+      outerBorderClass: 'border-[#D8CBB8]',
+      cardHoverBorderClass: 'hover:border-[#B07D3B]',
+      windowIds: ['knowledge_cms'],
+    },
+    {
+      id: 'directed_services',
+      title: 'تطوير الخدمات الموجهة',
+      icon: Sparkles,
+      layoutMode: 'single_col',
+      placement: 'split_pair',
+      spineBorderClass: 'border-r-[#6D597A]',
+      iconBoxClass: 'bg-[#6D597A]/12 border-[#6D597A]/30 text-[#6D597A]',
+      outerBorderClass: 'border-dashed border-[#6D597A]/45',
+      cardHoverBorderClass: 'hover:border-[#6D597A]/70',
+      isUnderPreparation: true,
+      statusBadgeText: '⏳ قيد التجهيز للإطلاق',
+      windowIds: ['kashafi_studio'],
     },
   ];
 
@@ -2749,42 +2790,68 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
                 </p>
               </div>
 
-              {/* Framed Architectural Group Containers (RBAC-adaptive, Zero Empty Grid Slots) */}
+              {/* High-Contrast Architectural Zone Containers (3-Tier Surface Isolation, RBAC-adaptive) */}
               {(() => {
                 const renderHubWindowCard = (
-                  win: (typeof ALL_WORKSPACE_WINDOWS)[number]
+                  win: (typeof ALL_WORKSPACE_WINDOWS)[number],
+                  groupMeta: (typeof visibleWorkspaceGroups)[number]
                 ) => {
                   const IconComp = win.icon;
                   const isKnowledgeSingleHero =
                     win.id === 'knowledge_cms' &&
                     visibleWorkspaceWindows.length === 1;
+                  const isPrepCard = Boolean(groupMeta.isUnderPreparation);
 
                   return (
                     <div
                       key={win.id}
                       data-testid={`launchpad-window-card-${win.id}`}
                       onClick={() => setActiveTab(win.id)}
-                      className="group h-full bg-[#FFFEFA] border border-[#D8C7B2]/90 hover:border-[#D97757] rounded-2xl p-4 sm:p-5 transition-colors cursor-pointer flex flex-col justify-between gap-4"
+                      className={`group h-full bg-[#FFFFFF] rounded-2xl p-4 sm:p-5 transition-all cursor-pointer flex flex-col justify-between gap-4 shadow-[0_2px_10px_-2px_rgba(62,43,28,0.06)] hover:shadow-[0_8px_20px_-6px_rgba(62,43,28,0.11)] ${
+                        isPrepCard
+                          ? 'border border-dashed border-[#6D597A]/40 hover:border-[#6D597A]/75'
+                          : `border border-[#E5DEC9] ${groupMeta.cardHoverBorderClass}`
+                      }`}
                     >
                       <div className="space-y-2.5">
-                        <div className="flex items-center gap-3">
-                          {win.customLogoUrl ? (
-                            <div className="w-10 h-10 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] p-1 flex items-center justify-center shrink-0 overflow-hidden">
-                              <img
-                                src={win.customLogoUrl}
-                                alt={win.title}
-                                className="w-full h-full object-cover rounded-lg"
-                              />
-                            </div>
-                          ) : (
-                            <div className="w-10 h-10 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] text-[#D97757] flex items-center justify-center shrink-0">
-                              <IconComp className="w-5 h-5" />
-                            </div>
-                          )}
+                        <div className="flex items-start justify-between gap-2.5">
+                          <div className="flex items-center gap-3 min-w-0">
+                            {win.customLogoUrl ? (
+                              <div className="w-10 h-10 rounded-xl bg-[#FBF8F3] border border-[#E5DEC9] p-1 flex items-center justify-center shrink-0 overflow-hidden">
+                                <img
+                                  src={win.customLogoUrl}
+                                  alt={win.title}
+                                  className="w-full h-full object-cover rounded-lg"
+                                />
+                              </div>
+                            ) : (
+                              <div
+                                className={`w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 ${
+                                  isPrepCard
+                                    ? 'bg-[#F5F2F7] border-[#6D597A]/25 text-[#6D597A]'
+                                    : 'bg-[#FBF8F3] border-[#E5DEC9] text-[#D97757]'
+                                }`}
+                              >
+                                <IconComp className="w-5 h-5" />
+                              </div>
+                            )}
 
-                          <h4 className="text-sm sm:text-[15px] font-extrabold font-display text-[#1F1F1C] group-hover:text-[#D97757] transition-colors leading-snug">
-                            {win.title}
-                          </h4>
+                            <h4
+                              className={`text-sm sm:text-[15px] font-extrabold font-display transition-colors leading-snug ${
+                                isPrepCard
+                                  ? 'text-[#1F1F1C]/85 group-hover:text-[#6D597A]'
+                                  : 'text-[#1F1F1C] group-hover:text-[#D97757]'
+                              }`}
+                            >
+                              {win.title}
+                            </h4>
+                          </div>
+
+                          {isPrepCard && (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-lg bg-[#FDF6E7] border border-dashed border-[#B07D3B] text-[#8A5A19] text-[10.5px] font-display font-extrabold whitespace-nowrap shrink-0">
+                              ⏳ قيد التجهيز
+                            </span>
+                          )}
                         </div>
 
                         <p className="text-xs text-[#1F1F1C]/70 leading-relaxed line-clamp-2 min-h-[2.45rem]">
@@ -2792,8 +2859,14 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
                         </p>
                       </div>
 
-                      <div className="mt-auto space-y-2.5 pt-3 border-t border-[#EAE0D2]">
-                        <div className="flex items-center justify-between gap-2 bg-[#F5F1E8]/85 px-3 py-1.5 rounded-xl border border-[#E5D8C6]">
+                      <div className="mt-auto space-y-2.5 pt-3 border-t border-[#ECE4D6]">
+                        <div
+                          className={`flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl border ${
+                            isPrepCard
+                              ? 'bg-[#F7F4F9] border-[#E3DCE8]'
+                              : 'bg-[#F8F4EC] border-[#E8DEC9]'
+                          }`}
+                        >
                           <span className="text-[11px] font-semibold text-[#1F1F1C]/65 truncate">
                             {win.liveCounterLabel}
                           </span>
@@ -2822,9 +2895,15 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
                               e.stopPropagation();
                               setActiveTab(win.id);
                             }}
-                            className="flex-1 py-2 px-3.5 rounded-xl bg-[#D97757] hover:bg-[#C46546] text-[#F5F1E8] text-xs font-extrabold transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+                            className={`flex-1 py-2 px-3.5 rounded-xl text-xs font-extrabold transition-colors flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap ${
+                              isPrepCard
+                                ? 'bg-[#F3EFF6] hover:bg-[#E7E0ED] text-[#574662] border border-[#6D597A]/40'
+                                : 'bg-[#D97757] hover:bg-[#C46546] text-[#F5F1E8]'
+                            }`}
                           >
-                            <span>فتح اللوحة</span>
+                            <span>
+                              {isPrepCard ? 'معاينة مساحة التجهيز' : 'فتح اللوحة'}
+                            </span>
                             <ChevronLeft className="w-3.5 h-3.5" />
                           </button>
                         </div>
@@ -2833,72 +2912,119 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
                   );
                 };
 
-                const getAdaptiveColsClass = (count: number, maxCols: 2 | 3) => {
-                  if (count <= 1) return 'grid-cols-1';
-                  if (count === 2 || maxCols === 2) return 'grid-cols-1 md:grid-cols-2';
+                const getAdaptiveColsClass = (
+                  count: number,
+                  layoutMode: 'two_col' | 'three_plus_two' | 'single_col'
+                ) => {
+                  if (count <= 1 || layoutMode === 'single_col') return 'grid-cols-1';
+                  if (count === 2 || layoutMode === 'two_col')
+                    return 'grid-cols-1 md:grid-cols-2';
                   return 'grid-cols-1 md:grid-cols-3';
                 };
 
-                return (
-                  <div className="space-y-5">
-                    {visibleWorkspaceGroups.map((group) => {
-                      const GroupIcon = group.icon;
-                      const isFiveCardScientificSplit =
-                        group.layoutMode === 'three_plus_two' &&
-                        group.windows.length === 5;
-                      const isFourCardScientificSplit =
-                        group.layoutMode === 'three_plus_two' &&
-                        group.windows.length === 4;
+                const renderZoneSection = (
+                  group: (typeof visibleWorkspaceGroups)[number]
+                ) => {
+                  const GroupIcon = group.icon;
+                  const isFiveCardScientificSplit =
+                    group.layoutMode === 'three_plus_two' &&
+                    group.windows.length === 5;
+                  const isFourCardScientificSplit =
+                    group.layoutMode === 'three_plus_two' &&
+                    group.windows.length === 4;
 
-                      return (
-                        <section
-                          key={group.id}
-                          data-testid={`hub-group-${group.id}`}
-                          className="rounded-[20px] bg-white/45 border border-[#C29B76]/25 px-5 py-5 sm:px-6"
-                        >
-                          {/* Architectural Section Header */}
-                          <div className="flex items-center gap-2.5 pb-3.5 mb-4 border-b border-[#C29B76]/20">
-                            <span className="w-8 h-8 rounded-xl bg-[#D97757]/12 border border-[#D97757]/25 text-[#D97757] flex items-center justify-center shrink-0">
-                              <GroupIcon className="w-4 h-4" />
-                            </span>
-                            <h3 className="text-sm sm:text-[15px] font-extrabold font-display text-[#1F1F1C]">
-                              {group.title}
-                            </h3>
+                  return (
+                    <section
+                      key={group.id}
+                      data-testid={`hub-group-${group.id}`}
+                      className={`h-full rounded-[20px] border-[1.5px] ${group.outerBorderClass} border-r-[5px] ${group.spineBorderClass} [border-right-style:solid] shadow-[0_10px_28px_-8px_rgba(62,43,28,0.08)] overflow-hidden flex flex-col`}
+                    >
+                      {/* Distinct Top Header Band (#FBF8F3) */}
+                      <div className="bg-[#FBF8F3] border-b border-[#DFD3C3] px-[22px] py-[14px] flex flex-wrap items-center justify-between gap-2.5 shrink-0">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <span
+                            className={`w-8 h-8 rounded-xl border flex items-center justify-center shrink-0 ${group.iconBoxClass}`}
+                          >
+                            <GroupIcon className="w-4 h-4" />
+                          </span>
+                          <h3 className="text-sm sm:text-[15px] font-extrabold font-display text-[#1F1F1C]">
+                            {group.title}
+                          </h3>
+                        </div>
+
+                        {group.statusBadgeText && (
+                          <span className="inline-flex items-center px-2.5 py-1 rounded-lg bg-[#FDF6E7] border border-dashed border-[#B07D3B] text-[#8A5A19] text-[11px] font-display font-extrabold whitespace-nowrap shrink-0">
+                            {group.statusBadgeText}
+                          </span>
+                        )}
+                      </div>
+
+                      {/* Warm Sand Zone Well Surface (#EFE7DA) Elevating Pure-White Cards */}
+                      <div className="bg-[#EFE7DA] p-4 sm:p-5 flex-1 flex flex-col">
+                        {isFiveCardScientificSplit ? (
+                          <div className="space-y-4">
+                            {/* Top Row: 3 equal cards (33.3% each) */}
+                            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-stretch">
+                              {group.windows
+                                .slice(0, 3)
+                                .map((win) => renderHubWindowCard(win, group))}
+                            </div>
+                            {/* Bottom Row: 2 equal cards (50% / 50% full width) */}
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-stretch">
+                              {group.windows
+                                .slice(3, 5)
+                                .map((win) => renderHubWindowCard(win, group))}
+                            </div>
                           </div>
+                        ) : isFourCardScientificSplit ? (
+                          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-stretch flex-1">
+                            {group.windows.map((win) =>
+                              renderHubWindowCard(win, group)
+                            )}
+                          </div>
+                        ) : (
+                          <div
+                            className={`grid gap-4 items-stretch flex-1 ${getAdaptiveColsClass(
+                              group.windows.length,
+                              group.layoutMode
+                            )}`}
+                          >
+                            {group.windows.map((win) =>
+                              renderHubWindowCard(win, group)
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    </section>
+                  );
+                };
 
-                          {/* Symmetrical Bento Rows (Zero Empty Grid Slots across all RBAC roles) */}
-                          {isFiveCardScientificSplit ? (
-                            <div className="space-y-3.5">
-                              {/* Top Row: 3 equal cards (33.3% each) */}
-                              <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5 items-stretch">
-                                {group.windows
-                                  .slice(0, 3)
-                                  .map((win) => renderHubWindowCard(win))}
-                              </div>
-                              {/* Bottom Row: 2 equal cards (50% / 50% full width) */}
-                              <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 items-stretch">
-                                {group.windows
-                                  .slice(3, 5)
-                                  .map((win) => renderHubWindowCard(win))}
-                              </div>
-                            </div>
-                          ) : isFourCardScientificSplit ? (
-                            <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 items-stretch">
-                              {group.windows.map((win) => renderHubWindowCard(win))}
-                            </div>
-                          ) : (
-                            <div
-                              className={`grid gap-3.5 items-stretch ${getAdaptiveColsClass(
-                                group.windows.length,
-                                group.layoutMode === 'three_plus_two' ? 3 : 2
-                              )}`}
-                            >
-                              {group.windows.map((win) => renderHubWindowCard(win))}
-                            </div>
-                          )}
-                        </section>
-                      );
-                    })}
+                const fullWidthZones = visibleWorkspaceGroups.filter(
+                  (g) => g.placement === 'full'
+                );
+                const splitPairZones = visibleWorkspaceGroups.filter(
+                  (g) => g.placement === 'split_pair'
+                );
+
+                return (
+                  <div className="space-y-7">
+                    {/* Zones 1, 2, 3: Full-Width Architectural Zones */}
+                    {fullWidthZones.map((group) => renderZoneSection(group))}
+
+                    {/* Row 4: Two Completely Independent Side-by-Side Zones (Zones 4 & 5) */}
+                    {splitPairZones.length > 0 && (
+                      <div
+                        className={
+                          splitPairZones.length === 2
+                            ? 'grid grid-cols-1 lg:grid-cols-2 gap-7 items-stretch'
+                            : 'grid grid-cols-1'
+                        }
+                      >
+                        {splitPairZones.map((group) =>
+                          renderZoneSection(group)
+                        )}
+                      </div>
+                    )}
                   </div>
                 );
               })()}

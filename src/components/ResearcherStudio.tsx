@@ -3,6 +3,8 @@ import {
   BookOpen,
   CheckCircle2,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   ChevronUp,
   Circle,
   Compass,
@@ -13,6 +15,7 @@ import {
   GitFork,
   GitMerge,
   GripVertical,
+  Info,
   LayoutGrid,
   Leaf,
   Loader2,
@@ -1043,6 +1046,14 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
   >(1);
   const [showAllWorkflowStepsAtOnce, setShowAllWorkflowStepsAtOnce] =
     useState<boolean>(false);
+  const [isClientCommsDrawerOpen, setIsClientCommsDrawerOpen] =
+    useState<boolean>(false);
+  const [isHeaderLineageExpandedByTicket, setIsHeaderLineageExpandedByTicket] =
+    useState<Record<string, boolean>>({});
+  const [expandedEvidenceChainByKey, setExpandedEvidenceChainByKey] =
+    useState<Record<string, boolean>>({});
+  const [isDeepCompassAccordionOpen, setIsDeepCompassAccordionOpen] =
+    useState<boolean>(false);
 
   const handleExecuteDirectSearch = (e?: React.FormEvent) => {
     if (e) e.preventDefault();
@@ -1725,7 +1736,7 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
   const [activeTicketElapsedSeconds, setActiveTicketElapsedSeconds] =
     useState<number>(0);
   const [isDiagnosticDrawerOpen, setIsDiagnosticDrawerOpen] =
-    useState<boolean>(true);
+    useState<boolean>(false);
   const [isGeneratingP3Batch, setIsGeneratingP3Batch] =
     useState<boolean>(false);
 
@@ -4030,7 +4041,8 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
   // + PILLAR 2: P3 STRATEGIC SELECTION SCORE & REASONS BANNER
   // =========================================================================
   const renderGamifiedTicketOperationsWorkspace = (
-    ticket: ResearcherStudioTicket
+    ticket: ResearcherStudioTicket,
+    step1DeepCompassSlot?: React.ReactNode
   ) => {
     const liveNodes = getLivePreviewNodesForTicket(ticket);
     const allTicketEvidence: CorroboratingAlphaEvidence[] =
@@ -4480,57 +4492,82 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
             <span className="text-[11px] font-bold text-[#1F1F1C]/70 block mb-2">
               سلسلة نسب الأجداد في هذا المصدر (انقر على أي جد للفحص في شجرة آدم):
             </span>
-            <div className="flex flex-wrap items-center gap-1.5">
-              {displayChain.map((nodeName: string, nodeIdx: number) => {
-                const isInspected =
-                  inlineChainInspection?.ticketId === ticket.id &&
-                  inlineChainInspection?.sourceIdx === idx &&
-                  inlineChainInspection?.queriedName === nodeName;
-                const isAnalyzedRootNode = nodeIdx === 0;
-                return (
-                  <React.Fragment key={nodeIdx}>
+            {(() => {
+              const chainExpandKey = `${ticket.id}::ev-${idx}`;
+              const isChainExpanded = Boolean(
+                expandedEvidenceChainByKey[chainExpandKey]
+              );
+              const needsTruncation = displayChain.length > 8;
+              const visibleChain =
+                needsTruncation && !isChainExpanded
+                  ? displayChain.slice(0, 8)
+                  : displayChain;
+
+              return (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {visibleChain.map((nodeName: string, nodeIdx: number) => {
+                    const isInspected =
+                      inlineChainInspection?.ticketId === ticket.id &&
+                      inlineChainInspection?.sourceIdx === idx &&
+                      inlineChainInspection?.queriedName === nodeName;
+                    const isAnalyzedRootNode = nodeIdx === 0;
+                    return (
+                      <React.Fragment key={nodeIdx}>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleInspectChainNodeInAdam(
+                              ticket.id,
+                              idx,
+                              nodeName,
+                              [
+                                ...displayChain.slice(nodeIdx + 1),
+                                ticket.subRootName,
+                                ticket.motherTribeName,
+                              ].filter(Boolean)
+                            )
+                          }
+                          className={`px-2.5 py-1 rounded-lg text-xs font-bold border transition-all flex items-center gap-1.5 cursor-pointer ${
+                            isInspected
+                              ? 'bg-[#FFFFFF] text-[#D97757] border-[#D97757] ring-2 ring-[#D97757]/40 shadow-2xs font-extrabold'
+                              : isAnalyzedRootNode
+                              ? 'bg-[#FFFFFF] text-[#D97757] border-[#D97757] hover:border-[#D97757] font-extrabold'
+                              : 'bg-[#FAF7F2] hover:bg-[#E8DED2] text-[#1F1F1C] border-[#D8C7B2]'
+                          }`}
+                        >
+                          <span>{nodeName}</span>
+                          <span className="text-[10px] font-normal text-[#D97757]">
+                            🔍
+                          </span>
+                        </button>
+                        {nodeIdx < visibleChain.length - 1 && (
+                          <span className="text-[#D97757] text-xs font-bold px-0.5">
+                            ←
+                          </span>
+                        )}
+                      </React.Fragment>
+                    );
+                  })}
+
+                  {needsTruncation && (
                     <button
                       type="button"
                       onClick={() =>
-                        handleInspectChainNodeInAdam(
-                          ticket.id,
-                          idx,
-                          nodeName,
-                          [
-                            ...displayChain.slice(nodeIdx + 1),
-                            ticket.subRootName,
-                            ticket.motherTribeName,
-                          ].filter(Boolean)
-                        )
+                        setExpandedEvidenceChainByKey((prev) => ({
+                          ...prev,
+                          [chainExpandKey]: !prev[chainExpandKey],
+                        }))
                       }
-                      className={`px-2.5 py-1 rounded-lg text-xs font-bold border transition-all flex items-center gap-1.5 cursor-pointer ${
-                        isInspected
-                          ? 'bg-[#F5F1E8] text-[#D97757] border-[#D97757] ring-2 ring-[#D97757]/40 shadow-2xs font-extrabold'
-                          : isAnalyzedRootNode
-                          ? 'bg-[#F5F1E8] text-[#D97757] border-[#D97757] hover:border-[#D97757] font-extrabold'
-                          : 'bg-[#F5F1E8] hover:bg-[#E8DED2] text-[#1F1F1C] border-[#D8C7B2]'
-                      }`}
+                      className="px-2.5 py-1 rounded-lg bg-[#FAF3EC] hover:bg-[#F3E2D5] border border-[#D97757]/55 text-[#D97757] text-[11px] font-display font-extrabold cursor-pointer transition-colors tabular-nums"
                     >
-                      <span>{nodeName}</span>
-                      <span
-                        className={`text-[10px] font-normal ${
-                          isInspected
-                            ? 'text-[#D97757] font-bold'
-                            : 'text-[#D97757]'
-                        }`}
-                      >
-                        🔍 فحص
-                      </span>
+                      {isChainExpanded
+                        ? 'طيّ السلسلة'
+                        : `عرض كامل السلسلة (${displayChain.length})`}
                     </button>
-                    {nodeIdx < displayChain.length - 1 && (
-                      <span className="text-[#D97757] text-xs font-bold px-0.5">
-                        ←
-                      </span>
-                    )}
-                  </React.Fragment>
-                );
-              })}
-            </div>
+                  )}
+                </div>
+              );
+            })()}
           </div>
 
           {inlineChainInspection &&
@@ -4601,71 +4638,88 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
       );
     };
 
+    const WORKFLOW_STEPS = [
+      {
+        step: 1 as const,
+        shortTitle: 'الفحص والأدلة المرجعية',
+        title: '1. الفحص والأدلة المرجعية',
+        sub: `${allTicketEvidence.length} مصادر مرصودة`,
+        done: allTicketEvidence.length > 0,
+      },
+      {
+        step: 2 as const,
+        shortTitle: 'هندسة العمود وجسر شجرة آدم',
+        title: '2. هندسة العمود وجسر شجرة آدم',
+        sub: isBridgeConnected
+          ? 'متصل بشجرة آدم ✓'
+          : `${liveNodes.length} محطات في السلسلة`,
+        done: isBridgeConnected,
+      },
+      {
+        step: 3 as const,
+        shortTitle: 'إثراء العقدة والمصادر الهامشية',
+        title: '3. إثراء العقدة والمصادر الهامشية',
+        sub: `المصادر (${activeSourceIndices.length}) · الهامش (${verifiedLeadsCount}/${extractedLeads.length})`,
+        done: isStation2Completed && isStation3Completed,
+      },
+      {
+        step: 4 as const,
+        shortTitle: 'المعاينة النهائية والاعتماد',
+        title: '4. المعاينة النهائية والاعتماد',
+        sub: 'معاينة العمود النهائي',
+        done:
+          ticket.status === 'CLOSED_AND_ENRICHED' ||
+          ticket.status === 'merged_closed',
+      },
+    ];
+
+    const prevStepItem =
+      activeTicketWorkflowStep > 1
+        ? WORKFLOW_STEPS.find((s) => s.step === activeTicketWorkflowStep - 1)
+        : null;
+    const nextStepItem =
+      activeTicketWorkflowStep < 4
+        ? WORKFLOW_STEPS.find((s) => s.step === activeTicketWorkflowStep + 1)
+        : null;
+
     return (
       <div
         data-testid="gamified-ticket-operations-workspace"
-        className="rounded-3xl border border-[#D8C7B2] bg-[#F5F1E8]/60 p-5 sm:p-6 shadow-2xs space-y-5 relative"
+        className="space-y-4 relative"
       >
         {/* =========================================================
-            WORKFLOW TABS BAR (Simplified & Harmonized with Warm Heritage Theme)
+            GUIDED 4-STEP WORKFLOW STEPPER BAR (Strict Single Active Step Default)
         ========================================================= */}
-        <div className="rounded-2xl bg-[#F5F1E8] text-[#1F1F1C] p-4 space-y-3 border border-[#D8C7B2]">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <h4 className="text-sm font-extrabold font-display text-[#1F1F1C]">
-              مراحل معالجة البحث وتوثيق النسب
-            </h4>
-
+        <div className="rounded-2xl bg-[#FAF7F2] text-[#1F1F1C] p-3.5 space-y-2.5 border border-[#D8C7B2]">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setShowAllWorkflowStepsAtOnce((prev) => !prev)}
-                className="px-3 py-1.5 rounded-xl bg-[#F5F1E8] hover:bg-[#E8DED2]/70 border border-[#D8C7B2] text-[#D97757] text-[11px] font-bold cursor-pointer transition-all"
-              >
-                {showAllWorkflowStepsAtOnce
-                  ? 'وضع التبويبات المتسلسلة'
-                  : 'عرض كافة المراحل في صفحة واحدة'}
-              </button>
+              <h4 className="text-xs sm:text-sm font-extrabold font-display text-[#1F1F1C]">
+                مراحل معالجة البحث وتوثيق النسب
+              </h4>
               <span
                 data-testid="quest-progress-percentage"
-                className="px-3 py-1 rounded-xl bg-[#D97757] text-[#F5F1E8] font-mono text-xs font-extrabold"
+                className="px-2.5 py-0.5 rounded-lg bg-[#D97757]/12 border border-[#D97757]/35 text-[#D97757] font-mono text-[11px] font-extrabold tabular-nums"
               >
                 {questProgressPercent}% مكتمل
               </span>
             </div>
+
+            <button
+              type="button"
+              onClick={() => setShowAllWorkflowStepsAtOnce((prev) => !prev)}
+              className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold cursor-pointer transition-all ${
+                showAllWorkflowStepsAtOnce
+                  ? 'bg-[#1F1F1C] text-[#FAF7F2] border-[#1F1F1C]'
+                  : 'bg-[#F5F1E8] hover:bg-[#E8DED2] border-[#D8C7B2] text-[#1F1F1C]/75'
+              }`}
+            >
+              {showAllWorkflowStepsAtOnce ? 'العودة لعرض المرحلة النشطة' : 'عرض شامل'}
+            </button>
           </div>
 
           {/* 4-STEP SEQUENTIAL WORKFLOW TABS BAR */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 pt-1">
-            {[
-              {
-                step: 1 as const,
-                title: '1. الفحص والأدلة المرجعية',
-                sub: `${allTicketEvidence.length} مصادر مرصودة`,
-                done: allTicketEvidence.length > 0,
-              },
-              {
-                step: 2 as const,
-                title: '2. هندسة العمود وجسر آدم',
-                sub: isBridgeConnected
-                  ? 'متصل بشجرة آدم ✓'
-                  : `${liveNodes.length} محطات في السلسلة`,
-                done: isBridgeConnected,
-              },
-              {
-                step: 3 as const,
-                title: '3. إثراء العقدة والمصادر الهامشية',
-                sub: `المصادر (${activeSourceIndices.length}) · الهامش (${verifiedLeadsCount}/${extractedLeads.length})`,
-                done: isStation2Completed && isStation3Completed,
-              },
-              {
-                step: 4 as const,
-                title: '4. المعاينة النهائية والاعتماد',
-                sub: 'معاينة العمود النهائي',
-                done:
-                  ticket.status === 'CLOSED_AND_ENRICHED' ||
-                  ticket.status === 'merged_closed',
-              },
-            ].map((tabItem) => {
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+            {WORKFLOW_STEPS.map((tabItem) => {
               const isCurrent =
                 !showAllWorkflowStepsAtOnce &&
                 activeTicketWorkflowStep === tabItem.step;
@@ -4678,22 +4732,22 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                     setShowAllWorkflowStepsAtOnce(false);
                     setActiveTicketWorkflowStep(tabItem.step);
                   }}
-                  className={`rounded-xl px-3.5 py-2.5 border text-right transition-all cursor-pointer flex flex-col justify-between gap-1 ${
+                  className={`rounded-xl px-3 py-2 border text-right transition-all cursor-pointer flex flex-col justify-between gap-0.5 ${
                     isCurrent
-                      ? 'bg-[#D97757] text-[#F5F1E8] border-[#D97757] shadow-2xs'
-                      : 'bg-[#F5F1E8] border-[#D8C7B2] text-[#1F1F1C] hover:bg-[#E8DED2]/50 hover:border-[#D97757]'
+                      ? 'bg-[#D97757] text-[#F5F1E8] border-[#D97757] shadow-xs'
+                      : 'bg-[#FFFFFF] border-[#D8C7B2] text-[#1F1F1C] hover:bg-[#F5F1E8] hover:border-[#D97757]'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-1.5">
-                    <span className="text-xs font-extrabold">
+                    <span className="text-xs font-extrabold leading-snug">
                       {tabItem.title}
                     </span>
                     {tabItem.done && (
                       <span
-                        className={`text-[10px] font-mono font-extrabold px-1.5 py-0.5 rounded ${
+                        className={`text-[10px] font-mono font-extrabold px-1.5 py-0.5 rounded shrink-0 ${
                           isCurrent
                             ? 'bg-[#F5F1E8] text-[#D97757]'
-                            : 'bg-[#F5F1E8] text-[#D97757] border border-[#D8C7B2]'
+                            : 'bg-[#EDF5F0] text-[#2E5239] border border-[#2E5239]/25'
                         }`}
                       >
                         ✓
@@ -4701,10 +4755,10 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                     )}
                   </div>
                   <span
-                    className={`text-[10px] ${
+                    className={`text-[10.5px] tabular-nums ${
                       isCurrent
                         ? 'text-[#F5F1E8]/95 font-bold'
-                        : 'text-[#1F1F1C]/70 font-medium'
+                        : 'text-[#1F1F1C]/65 font-medium'
                     }`}
                   >
                     {tabItem.sub}
@@ -4717,178 +4771,26 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
 
         {/* ===================================================================
             WORKFLOW TAB 1: [1. الفحص والأدلة المرجعية]
+            Front & Center: Sources & Narratives — Followed by 2 Collapsed Accordions
         =================================================================== */}
         <div
           data-testid="workflow-step-1-panel"
           className={
             activeTicketWorkflowStep === 1 || showAllWorkflowStepsAtOnce
-              ? 'block space-y-5'
+              ? 'block space-y-4'
               : 'hidden'
           }
         >
-          {/* 1A: EMBEDDED DIAGNOSTIC DRAWER — كشّاف الأنساب */}
-          <div
-            data-testid="embedded-diagnostic-drawer"
-            className="rounded-2xl border border-[#D8C7B2] bg-[#F5F1E8] text-[#1F1F1C] overflow-hidden shadow-2xs"
-          >
-            <div
-              onClick={() => setIsDiagnosticDrawerOpen((prev) => !prev)}
-              className="p-4 flex flex-wrap items-center justify-between gap-3 cursor-pointer hover:bg-[#E8DED2]/50 transition-colors"
-            >
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-full bg-[#F5F1E8] p-0.5 border border-[#D97757] shadow-2xs shrink-0 flex items-center justify-center overflow-hidden">
-                  <img
-                    src="/assets/aistudio/Logo_Boslet_Alansab_8349b12d.jpg"
-                    alt="كشّاف الأنساب"
-                    className="w-full h-full object-cover rounded-full"
-                  />
-                </div>
-                <div className="space-y-1">
-                  <span className="text-xs sm:text-sm font-display font-extrabold text-[#1F1F1C] block">
-                    كشّاف الأنساب — ملخص الفحص التشخيصي المدمج
-                  </span>
-                  <div className="flex flex-wrap items-center gap-2 text-xs text-[#1F1F1C]/70">
-                    <span>
-                      المصادر الخام: <strong className="text-[#D97757]">{diagnosticCtx.rawSourcesCount}</strong>
-                    </span>
-                    <span>·</span>
-                    <span className="text-[#D97757] font-bold">
-                      عقدتا الجذر: {diagnosticCtx.rootBranchB2} ← {diagnosticCtx.rootTribeB0}
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              <button
-                type="button"
-                data-testid="toggle-embedded-diagnostic-drawer-btn"
-                className="px-3.5 py-1.5 rounded-xl bg-[#F5F1E8] hover:bg-[#E8DED2] border border-[#D8C7B2] text-[#D97757] text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
-              >
-                <span>
-                  {isDiagnosticDrawerOpen
-                    ? 'طيّ ملخص الفحص'
-                    : 'عرض ملخص الفحص'}
-                </span>
-                {isDiagnosticDrawerOpen ? (
-                  <ChevronUp className="w-4 h-4" />
-                ) : (
-                  <ChevronDown className="w-4 h-4" />
-                )}
-              </button>
-            </div>
-
-            {isDiagnosticDrawerOpen && (
-              <div className="p-4 pt-0 border-t border-[#D8C7B2] space-y-4 bg-[#F5F1E8]">
-                <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 pt-3">
-                  {/* 1. Raw Sources Summary inside Drawer (5 cols) */}
-                  <div className="lg:col-span-5 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] p-3.5 space-y-2.5">
-                    <div className="flex items-center justify-between">
-                      <h5 className="text-xs font-extrabold font-display text-[#D97757]">
-                        ملخص المصادر الخام المرصودة ({allTicketEvidence.length})
-                      </h5>
-                    </div>
-                    {allTicketEvidence.length === 0 ? (
-                      <div className="rounded-lg bg-[#F5F1E8] border border-[#D8C7B2] p-2.5 text-[11px] font-bold text-[#D97757]">
-                        بحث عميل بدون تطابق مباشر في المعاجم الحالية — موجه للتحقيق المعمق.
-                      </div>
-                    ) : (
-                      <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
-                        {allTicketEvidence.map((ev, eIdx) => {
-                          const lakeBadge = resolveResearcherDataLakeBadge(ev);
-                          const rawChainTokens = extractRawRecordAncestors(ev);
-                          return (
-                            <div
-                              key={ev.alpha_id || eIdx}
-                              className="rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] p-2.5 space-y-1.5"
-                            >
-                              <div className="flex flex-wrap items-center justify-between gap-1">
-                                <span className="px-2 py-0.5 rounded bg-[#F5F1E8] border border-[#D8C7B2] text-[#D97757] text-[10px] font-bold">
-                                  {formatAlphaReferenceBadge(ev)}
-                                </span>
-                                <span
-                                  className={`px-1.5 py-0.5 rounded text-[10px] font-extrabold border ${lakeBadge.colorClass}`}
-                                >
-                                  {lakeBadge.tag}
-                                </span>
-                              </div>
-                              <div className="text-[11px] text-[#1F1F1C] font-bold leading-relaxed">
-                                {rawChainTokens.join(' ← ')}
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-
-                  {/* 2. Pipeline Audit inside Drawer (7 cols) */}
-                  <div className="lg:col-span-7 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] p-3.5 space-y-2.5">
-                    <div className="flex items-center justify-between">
-                      <h5 className="text-xs font-extrabold font-display text-[#D97757]">
-                        سجل خطوات المعالجة والتحقق
-                      </h5>
-                      <span className="px-2 py-0.5 rounded bg-[#F5F1E8] border border-[#D8C7B2] text-[#D97757] font-mono text-[10px] font-bold">
-                        {diagnosticCtx.rootBranchB2} ← {diagnosticCtx.rootTribeB0}
-                      </span>
-                    </div>
-                    <ul className="space-y-1.5 text-[11px] text-[#1F1F1C] max-h-60 overflow-y-auto pr-1">
-                      {diagnosticCtx.pipelineAuditBullets.map((b, bIdx) => (
-                        <li
-                          key={bIdx}
-                          className="flex items-start gap-2 bg-[#F5F1E8] rounded-lg px-2.5 py-1.5 border border-[#D8C7B2]"
-                        >
-                          <span className="shrink-0">{b.icon}</span>
-                          <div>
-                            <strong className="text-[#D97757]">{b.title}:</strong>{' '}
-                            <span>{b.detail}</span>
-                          </div>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* 1B: Research Hypothesis Card */}
-          <div
-            data-testid="section1-ai-research-hypothesis-and-bridge"
-            className="rounded-2xl border border-[#D8C7B2] bg-[#F5F1E8] p-4 sm:p-5 shadow-2xs space-y-2.5"
-          >
-            <h4 className="text-sm font-extrabold font-display text-[#D97757]">
-              خلاصة القرائن الاستدلالية للباحث
-            </h4>
-
-            <div className="space-y-2">
-              {hypotheses.map((hyp, hIdx) => (
-                <div
-                  key={hIdx}
-                  className="rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] p-3 text-xs text-[#1F1F1C] leading-relaxed font-medium"
-                >
-                  {hyp}
-                </div>
-              ))}
-            </div>
-          </div>
-
-          {/* 1C: CONSENSUS WINNER & COMPETING PATHS COMPARISON */}
-          {renderConsensusAndCompetingPathsMatrix(
-            ticket.familyName,
-            ticket.corroboratingEvidence,
-            'ticket_inbox'
-          )}
-
-          {/* 1D: مصفوفة تفكيك ومقارنة المصادر والروايات */}
+          {/* 1A (PRIMARY FOCUS): مصفوفة تفكيك ومقارنة المصادر والروايات */}
           <div
             data-testid="lake2-corroborating-alpha-sources"
-            className="space-y-4"
+            className="space-y-3.5"
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h4 className="text-sm font-bold font-display text-[#1F1F1C]">
+              <h4 className="text-sm font-extrabold font-display text-[#1F1F1C]">
                 المصادر والروايات المرصودة ({allTicketEvidence.length} مصادر)
               </h4>
-              <span className="px-3 py-1 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] text-xs font-bold text-[#D97757]">
+              <span className="px-3 py-1 rounded-xl bg-[#FFFFFF] border border-[#D8C7B2] text-xs font-bold text-[#D97757] tabular-nums">
                 المصادر المعتمدة للتوثيق:{' '}
                 {getTicketIncludedIndices(ticket).length} من{' '}
                 {allTicketEvidence.length}
@@ -4896,16 +4798,16 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
             </div>
 
             {/* GROUP 1: مراجع مسار التوافق الأساسي */}
-            <div className="rounded-2xl border border-[#D97757]/50 bg-[#F5F1E8] p-4 space-y-3">
+            <div className="rounded-2xl border border-[#D97757]/55 bg-[#FAF7F2] p-4 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs sm:text-sm font-extrabold font-display text-[#1F1F1C]">
                   مراجع مسار التوافق الأساسي
                 </span>
-                <span className="px-2.5 py-0.5 rounded-full bg-[#D97757] text-[#F5F1E8] text-[11px] font-bold">
+                <span className="px-2.5 py-0.5 rounded-lg bg-[#D97757] text-[#F5F1E8] text-[11px] font-bold tabular-nums">
                   {winnerItems.length} مصادر متفقة
                 </span>
               </div>
-              <div className="space-y-3 max-h-[440px] overflow-y-auto pr-1">
+              <div className="space-y-3 max-h-[520px] overflow-y-auto pr-1">
                 {winnerItems.map(({ ev, originalIdx }) =>
                   renderEvidenceCard(ev, originalIdx)
                 )}
@@ -4914,16 +4816,16 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
 
             {/* GROUP 2: روايات وسجلات أخرى لنفس الاسم للمقارنة والتحقيق */}
             {competingItems.length > 0 && (
-              <div className="rounded-2xl border border-[#D8C7B2] bg-[#F5F1E8] p-4 space-y-3">
+              <div className="rounded-2xl border border-[#D8C7B2] bg-[#FAF7F2] p-4 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-xs sm:text-sm font-extrabold font-display text-[#D97757]">
                     روايات أخرى لنفس الاسم للمقارنة والتحقيق
                   </span>
-                  <span className="px-2.5 py-0.5 rounded-full bg-[#F5F1E8] border border-[#D8C7B2] text-[#D97757] text-[11px] font-bold">
+                  <span className="px-2.5 py-0.5 rounded-lg bg-[#F5F1E8] border border-[#D8C7B2] text-[#D97757] text-[11px] font-bold tabular-nums">
                     {competingItems.length} روايات موازية
                   </span>
                 </div>
-                <div className="space-y-3 max-h-[360px] overflow-y-auto pr-1">
+                <div className="space-y-3 max-h-[400px] overflow-y-auto pr-1">
                   {competingItems.map(({ ev, originalIdx }) =>
                     renderEvidenceCard(ev, originalIdx)
                   )}
@@ -4932,12 +4834,12 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
             )}
           </div>
 
-          {/* 1E: روافد البحيرة الثالثة والمشاريع الخاصة */}
+          {/* 1B: روافد البحيرة الثالثة والمشاريع الخاصة */}
           {ticket.lake3UnlinkedProjects &&
             ticket.lake3UnlinkedProjects.length > 0 && (
               <div
                 data-testid="lake3-unlinked-projects"
-                className="rounded-2xl border border-[#D8C7B2] bg-[#F5F1E8] p-4 space-y-3"
+                className="rounded-2xl border border-[#D8C7B2] bg-[#FAF7F2] p-4 space-y-3"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h4 className="text-xs sm:text-sm font-bold font-display text-[#1F1F1C]">
@@ -4955,8 +4857,8 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                         key={rec.record_id}
                         className={`rounded-xl border p-3.5 space-y-1.5 transition-all ${
                           isAttached
-                            ? 'bg-[#F5F1E8] border-[#D97757]'
-                            : 'bg-[#F5F1E8] border-[#D8C7B2]'
+                            ? 'bg-[#FFFFFF] border-[#D97757]'
+                            : 'bg-[#FFFFFF] border-[#D8C7B2]'
                         }`}
                       >
                         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -5008,11 +4910,7 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                                   rec.record_id
                                 )
                               }
-                              className={`px-3 py-1 rounded-xl text-[11px] font-bold cursor-pointer transition-all ${
-                                isAttached
-                                  ? 'bg-[#D97757] text-[#F5F1E8]'
-                                  : 'bg-[#D97757] hover:bg-[#D97757]/90 text-[#F5F1E8]'
-                              }`}
+                              className="px-3 py-1 rounded-xl bg-[#D97757] hover:bg-[#C46546] text-[#F5F1E8] text-[11px] font-bold cursor-pointer transition-all"
                             >
                               {isAttached
                                 ? '✓ تم الإلحاق بالمصادر المعتمدة'
@@ -5034,34 +4932,224 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                 </div>
               </div>
             )}
+
+          {/* 1C: COLLAPSED ACCORDION 1 — بوصلة الاستقصاء العميق (ترشيح مصادر إضافية) */}
+          {step1DeepCompassSlot && (
+            <div
+              data-testid="step1-deep-compass-accordion"
+              className="rounded-2xl border border-[#D8C7B2] bg-[#FAF7F2] overflow-hidden"
+            >
+              <button
+                type="button"
+                onClick={() => setIsDeepCompassAccordionOpen((prev) => !prev)}
+                className="w-full px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-right hover:bg-[#EFE7DA]/65 transition-colors cursor-pointer"
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span className="w-8 h-8 rounded-xl bg-[#D97757]/12 border border-[#D97757]/30 text-[#D97757] flex items-center justify-center shrink-0">
+                    <Compass className="w-4 h-4" />
+                  </span>
+                  <div className="min-w-0">
+                    <span className="text-xs sm:text-sm font-display font-extrabold text-[#1F1F1C] block">
+                      بوصلة الاستقصاء العميق (ترشيح مصادر إضافية ومقارنة المسارات)
+                    </span>
+                    <span className="text-[11px] text-[#1F1F1C]/65">
+                      افتح لترشيح كتب مرجعية إضافية أو اختبار مسارات نسبية بديلة
+                    </span>
+                  </div>
+                </div>
+                <span className="px-3 py-1 rounded-xl bg-[#FFFFFF] border border-[#D8C7B2] text-[#D97757] text-xs font-extrabold inline-flex items-center gap-1 shrink-0">
+                  <span>{isDeepCompassAccordionOpen ? 'طيّ البوصلة' : 'فتح البوصلة'}</span>
+                  {isDeepCompassAccordionOpen ? (
+                    <ChevronUp className="w-4 h-4" />
+                  ) : (
+                    <ChevronDown className="w-4 h-4" />
+                  )}
+                </span>
+              </button>
+
+              {isDeepCompassAccordionOpen && (
+                <div className="p-4 pt-3 border-t border-[#D8C7B2] space-y-4 bg-[#F5F1E8]/60">
+                  {step1DeepCompassSlot}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* 1D: COLLAPSED ACCORDION 2 — تفاصيل التشخيص الآلي ومصفوفة التوافق (كشّاف الأنساب) */}
+          <div
+            data-testid="embedded-diagnostic-drawer"
+            className="rounded-2xl border border-[#D8C7B2] bg-[#FAF7F2] text-[#1F1F1C] overflow-hidden"
+          >
+            <button
+              type="button"
+              data-testid="toggle-embedded-diagnostic-drawer-btn"
+              onClick={() => setIsDiagnosticDrawerOpen((prev) => !prev)}
+              className="w-full px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-right hover:bg-[#EFE7DA]/65 transition-colors cursor-pointer"
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-8 h-8 rounded-full bg-[#F5F1E8] p-0.5 border border-[#D97757] shrink-0 flex items-center justify-center overflow-hidden">
+                  <img
+                    src="/assets/aistudio/Logo_Boslet_Alansab_8349b12d.jpg"
+                    alt="كشّاف الأنساب"
+                    className="w-full h-full object-cover rounded-full"
+                  />
+                </div>
+                <div className="min-w-0">
+                  <span className="text-xs sm:text-sm font-display font-extrabold text-[#1F1F1C] block">
+                    تفاصيل التشخيص الآلي ومصفوفة التوافق (كشّاف الأنساب)
+                  </span>
+                  <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[#1F1F1C]/65 tabular-nums">
+                    <span>
+                      المصادر الخام: <strong className="text-[#D97757]">{diagnosticCtx.rawSourcesCount}</strong>
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span className="text-[#D97757] font-bold">
+                      عقدتا الجذر: {diagnosticCtx.rootBranchB2} ← {diagnosticCtx.rootTribeB0}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              <span className="px-3 py-1 rounded-xl bg-[#FFFFFF] border border-[#D8C7B2] text-[#D97757] text-xs font-extrabold inline-flex items-center gap-1 shrink-0">
+                <span>
+                  {isDiagnosticDrawerOpen ? 'طيّ التشخيص' : 'عرض التشخيص والمصفوفة'}
+                </span>
+                {isDiagnosticDrawerOpen ? (
+                  <ChevronUp className="w-4 h-4" />
+                ) : (
+                  <ChevronDown className="w-4 h-4" />
+                )}
+              </span>
+            </button>
+
+            {isDiagnosticDrawerOpen && (
+              <div className="p-4 border-t border-[#D8C7B2] space-y-4 bg-[#F5F1E8]/60">
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+                  {/* 1. Raw Sources Summary inside Drawer (5 cols) */}
+                  <div className="lg:col-span-5 rounded-xl bg-[#FFFFFF] border border-[#D8C7B2] p-3.5 space-y-2.5">
+                    <h5 className="text-xs font-extrabold font-display text-[#D97757]">
+                      ملخص المصادر الخام المرصودة ({allTicketEvidence.length})
+                    </h5>
+                    {allTicketEvidence.length === 0 ? (
+                      <div className="rounded-lg bg-[#FAF7F2] border border-[#D8C7B2] p-2.5 text-[11px] font-bold text-[#D97757]">
+                        بحث عميل بدون تطابق مباشر في المعاجم الحالية — موجه للتحقيق المعمق.
+                      </div>
+                    ) : (
+                      <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
+                        {allTicketEvidence.map((ev, eIdx) => {
+                          const lakeBadge = resolveResearcherDataLakeBadge(ev);
+                          const rawChainTokens = extractRawRecordAncestors(ev);
+                          return (
+                            <div
+                              key={ev.alpha_id || eIdx}
+                              className="rounded-xl bg-[#FAF7F2] border border-[#D8C7B2] p-2.5 space-y-1.5"
+                            >
+                              <div className="flex flex-wrap items-center justify-between gap-1">
+                                <span className="px-2 py-0.5 rounded bg-[#FFFFFF] border border-[#D8C7B2] text-[#D97757] text-[10px] font-bold">
+                                  {formatAlphaReferenceBadge(ev)}
+                                </span>
+                                <span
+                                  className={`px-1.5 py-0.5 rounded text-[10px] font-extrabold border ${lakeBadge.colorClass}`}
+                                >
+                                  {lakeBadge.tag}
+                                </span>
+                              </div>
+                              <div className="text-[11px] text-[#1F1F1C] font-bold leading-relaxed">
+                                {rawChainTokens.join(' ← ')}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* 2. Pipeline Audit inside Drawer (7 cols) */}
+                  <div className="lg:col-span-7 rounded-xl bg-[#FFFFFF] border border-[#D8C7B2] p-3.5 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <h5 className="text-xs font-extrabold font-display text-[#D97757]">
+                        سجل خطوات المعالجة والتحقق
+                      </h5>
+                      <span className="px-2 py-0.5 rounded bg-[#FAF7F2] border border-[#D8C7B2] text-[#D97757] font-mono text-[10px] font-bold">
+                        {diagnosticCtx.rootBranchB2} ← {diagnosticCtx.rootTribeB0}
+                      </span>
+                    </div>
+                    <ul className="space-y-1.5 text-[11px] text-[#1F1F1C] max-h-56 overflow-y-auto pr-1">
+                      {diagnosticCtx.pipelineAuditBullets.map((b, bIdx) => (
+                        <li
+                          key={bIdx}
+                          className="flex items-start gap-2 bg-[#FAF7F2] rounded-lg px-2.5 py-1.5 border border-[#D8C7B2]"
+                        >
+                          <span className="shrink-0">{b.icon}</span>
+                          <div>
+                            <strong className="text-[#D97757]">{b.title}:</strong>{' '}
+                            <span>{b.detail}</span>
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                </div>
+
+                {/* Research Hypotheses inside Diagnostic Accordion */}
+                <div
+                  data-testid="section1-ai-research-hypothesis-and-bridge"
+                  className="rounded-xl border border-[#D8C7B2] bg-[#FFFFFF] p-3.5 space-y-2"
+                >
+                  <h4 className="text-xs font-extrabold font-display text-[#D97757]">
+                    خلاصة القرائن الاستدلالية للباحث
+                  </h4>
+                  <div className="space-y-1.5">
+                    {hypotheses.map((hyp, hIdx) => (
+                      <div
+                        key={hIdx}
+                        className="rounded-lg bg-[#FAF7F2] border border-[#D8C7B2]/80 px-3 py-2 text-xs text-[#1F1F1C] leading-relaxed font-medium"
+                      >
+                        {hyp}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Consensus Winner & Competing Paths Matrix inside Diagnostic Accordion */}
+                {renderConsensusAndCompetingPathsMatrix(
+                  ticket.familyName,
+                  ticket.corroboratingEvidence,
+                  'ticket_inbox'
+                )}
+              </div>
+            )}
+          </div>
         </div>
 
         {/* ===================================================================
-            WORKFLOW TAB 2: [2. هندسة العمود وجسر آدم]
+            WORKFLOW TAB 2: [2. هندسة العمود وجسر شجرة آدم]
+            2-Column Compact Station Grid + Adam Bridge Card (Zero Duplicate Graft Panel)
         =================================================================== */}
         <div
           data-testid="workflow-step-2-panel"
           className={
             activeTicketWorkflowStep === 2 || showAllWorkflowStepsAtOnce
-              ? 'block space-y-5'
+              ? 'block space-y-4'
               : 'hidden'
           }
         >
           <div
             data-testid="workspace-station-1-lego-chain-builder"
-            className="rounded-2xl border border-[#D8C7B2] bg-[#F5F1E8] p-4 sm:p-5 space-y-4"
+            className="rounded-2xl border border-[#D8C7B2] bg-[#FAF7F2] p-4 sm:p-5 space-y-4"
           >
+            {/* Header + Add Station CTA */}
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#D8C7B2] pb-3">
               <div>
                 <h5 className="text-sm font-extrabold font-display text-[#1F1F1C]">
                   هندسة عمود النسب وجسر شجرة آدم
                 </h5>
                 <p className="text-[11px] text-[#1F1F1C]/70">
-                  عدّل اسم أي محطة أو كودها الهيكلي ونوع الرابط (بن / من)، أو أضف محطات جديدة
+                  عدّل اسم أي محطة أو رتبتها الهيكلية ونوع الرابط (بن / من)، أو أضف محطات جديدة بشبكة مدمجة
                 </p>
               </div>
               <div className="flex items-center gap-2">
-                <span className="px-2.5 py-1 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] text-[#D97757] text-xs font-bold">
+                <span className="px-2.5 py-1 rounded-xl bg-[#FFFFFF] border border-[#D8C7B2] text-[#D97757] text-xs font-bold tabular-nums">
                   {liveNodes.length} محطات
                 </span>
                 <button
@@ -5082,191 +5170,184 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                       [ticket.id]: nextNodes,
                     }));
                   }}
-                  className="px-3 py-1.5 rounded-xl bg-[#D97757] hover:bg-[#D97757]/90 text-[#F5F1E8] text-xs font-bold cursor-pointer flex items-center gap-1"
+                  className="px-3 py-1.5 rounded-xl bg-[#D97757] hover:bg-[#C46546] text-[#F5F1E8] text-xs font-bold cursor-pointer inline-flex items-center gap-1"
                 >
                   <Plus className="w-3.5 h-3.5" />
-                  <span>+ محطة جديدة</span>
+                  <span>محطة جديدة</span>
                 </button>
               </div>
             </div>
 
-            {/* Unified Interactive Chain Cards */}
-            <div className="rounded-2xl bg-[#F5F1E8] border border-[#D8C7B2] p-4 space-y-3.5">
-              <div className="flex flex-wrap items-center gap-2">
-                {liveNodes.map((node, nIdx) => (
-                  <React.Fragment key={node.id || nIdx}>
-                    <div
-                      data-testid={`lego-chain-chip-${nIdx}`}
-                      className="inline-flex flex-wrap items-center gap-1.5 p-2 rounded-2xl border border-[#D8C7B2] bg-[#F5F1E8] text-[#1F1F1C] text-xs font-bold shadow-2xs transition-all"
-                    >
-                      <span className="w-5 h-5 rounded-full bg-[#D97757] text-[#F5F1E8] font-mono text-[10px] font-bold flex items-center justify-center shrink-0">
-                        {nIdx + 1}
-                      </span>
-
-                      <input
-                        type="text"
-                        value={node.name}
-                        onChange={(e) =>
-                          handleUpdateLivePreviewNode(ticket, nIdx, {
-                            name: e.target.value,
-                          })
-                        }
-                        className="px-2 py-1 rounded-lg border border-[#D8C7B2] bg-[#F5F1E8] text-xs font-extrabold text-[#1F1F1C] w-28 sm:w-32 focus:outline-none focus:border-[#D97757]"
-                      />
-
-                      <select
-                        value={node.nodeCode || (nIdx === 0 ? 'FE0' : 'B1')}
-                        onChange={(e) =>
-                          handleUpdateLivePreviewNode(ticket, nIdx, {
-                            nodeCode: e.target.value,
-                          })
-                        }
-                        className="px-2 py-1 rounded-lg border border-[#D8C7B2] bg-[#F5F1E8] text-[#D97757] text-[11px] font-bold cursor-pointer"
-                        title="المستوى الهيكلي للمحطة"
-                      >
-                        {ARC_CODE_OPTIONS.map((opt) => (
-                          <option key={opt.value} value={opt.value}>
-                            {formatArcCodeWithArabicLabel(opt.value)}
-                          </option>
-                        ))}
-                      </select>
-
-                      <select
-                        value={node.relationType}
-                        onChange={(e) =>
-                          handleUpdateLivePreviewNode(ticket, nIdx, {
-                            relationType: e.target.value as 'bin' | 'aan',
-                          })
-                        }
-                        className="px-1.5 py-1 rounded-lg border border-[#D8C7B2] bg-[#F5F1E8] text-[#1F1F1C] text-[11px] font-bold cursor-pointer"
-                        title="نوع الرابط النسبي"
-                      >
-                        <option value="bin">بن</option>
-                        <option value="aan">من</option>
-                      </select>
-
-                      {nIdx > 0 && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            handleMoveLivePreviewNode(ticket, nIdx, 'up')
-                          }
-                          className="px-1.5 py-0.5 rounded bg-[#E8DED2] hover:bg-[#D8C7B2]/60 text-[#1F1F1C] text-[11px] cursor-pointer"
-                          title="تقديم المحطة"
-                        >
-                          →
-                        </button>
-                      )}
-                      {nIdx < liveNodes.length - 1 && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            handleMoveLivePreviewNode(ticket, nIdx, 'down')
-                          }
-                          className="px-1.5 py-0.5 rounded bg-[#E8DED2] hover:bg-[#D8C7B2]/60 text-[#1F1F1C] text-[11px] cursor-pointer"
-                          title="تأخير المحطة"
-                        >
-                          ←
-                        </button>
-                      )}
-
-                      {liveNodes.length > 2 && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            handleRemoveLivePreviewNode(ticket, nIdx)
-                          }
-                          className="w-5 h-5 rounded-full bg-[#E8DED2] hover:bg-[#D97757] text-[#D97757] hover:text-[#F5F1E8] flex items-center justify-center text-xs font-extrabold cursor-pointer transition-colors"
-                          title="حذف هذه العقدة من السلسلة"
-                        >
-                          ×
-                        </button>
-                      )}
-                    </div>
-                    {nIdx < liveNodes.length - 1 && (
-                      <span className="text-[#D97757] font-bold text-xs px-0.5">
-                        ←
-                      </span>
-                    )}
-                  </React.Fragment>
-                ))}
-              </div>
-
-              {/* Quick Input & Lake 3 Suggestions Bar */}
-              <div className="pt-3 border-t border-[#D8C7B2] flex flex-wrap items-center justify-between gap-3">
-                <div className="inline-flex items-center gap-1.5">
-                  <input
-                    type="text"
-                    value={quickAncestorInputByTicket[ticket.id] || ''}
-                    onChange={(e) =>
-                      setQuickAncestorInputByTicket((prev) => ({
-                        ...prev,
-                        [ticket.id]: e.target.value,
-                      }))
-                    }
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
-                        e.preventDefault();
-                        handleQuickAddChipToChain(
-                          quickAncestorInputByTicket[ticket.id] || ''
-                        );
-                      }
-                    }}
-                    placeholder="+ اكتب اسم جد واضغط Enter لإدراجه في السلسلة..."
-                    className="px-3 py-1.5 rounded-xl border border-[#D8C7B2] bg-[#F5F1E8] text-xs font-bold text-[#1F1F1C] focus:outline-none focus:border-[#D97757] w-64"
-                  />
-                  <button
-                    type="button"
-                    onClick={() =>
+            {/* Quick Add Input & Suggestions Bar (Placed cleanly at TOP of Station Grid) */}
+            <div className="rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] p-3 flex flex-wrap items-center justify-between gap-2.5">
+              <div className="flex flex-wrap items-center gap-1.5 flex-1 min-w-[240px]">
+                <input
+                  type="text"
+                  value={quickAncestorInputByTicket[ticket.id] || ''}
+                  onChange={(e) =>
+                    setQuickAncestorInputByTicket((prev) => ({
+                      ...prev,
+                      [ticket.id]: e.target.value,
+                    }))
+                  }
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
                       handleQuickAddChipToChain(
                         quickAncestorInputByTicket[ticket.id] || ''
-                      )
+                      );
                     }
-                    className="px-3 py-1.5 rounded-xl bg-[#D97757] hover:bg-[#D97757]/90 text-[#F5F1E8] text-xs font-bold cursor-pointer"
-                  >
-                    إدراج في السلسلة
-                  </button>
-                </div>
-
-                {lake3SuggestionNames.length > 0 && (
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="text-[11px] font-bold text-[#1F1F1C]/70">
-                      مقترحات سريعة:
-                    </span>
-                    {lake3SuggestionNames.map((sugName, sIdx) => (
-                      <button
-                        key={sIdx}
-                        type="button"
-                        onClick={() => handleQuickAddChipToChain(sugName)}
-                        className="px-2.5 py-0.5 rounded-lg bg-[#F5F1E8] hover:bg-[#E8DED2] border border-[#D8C7B2] text-[#D97757] text-[11px] font-bold cursor-pointer transition-all"
-                      >
-                        + {sugName}
-                      </button>
-                    ))}
-                  </div>
-                )}
+                  }}
+                  placeholder="+ اكتب اسم جد واضغط Enter لإدراجه في السلسلة..."
+                  className="flex-1 min-w-[200px] px-3 py-1.5 rounded-xl border border-[#D8C7B2] bg-[#FFFFFF] text-xs font-bold text-[#1F1F1C] focus:outline-none focus:border-[#D97757]"
+                />
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleQuickAddChipToChain(
+                      quickAncestorInputByTicket[ticket.id] || ''
+                    )
+                  }
+                  className="px-3 py-1.5 rounded-xl bg-[#D97757] hover:bg-[#C46546] text-[#F5F1E8] text-xs font-bold cursor-pointer whitespace-nowrap"
+                >
+                  إدراج في السلسلة
+                </button>
               </div>
+
+              {lake3SuggestionNames.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[11px] font-bold text-[#1F1F1C]/70">
+                    مقترحات سريعة:
+                  </span>
+                  {lake3SuggestionNames.map((sugName, sIdx) => (
+                    <button
+                      key={sIdx}
+                      type="button"
+                      onClick={() => handleQuickAddChipToChain(sugName)}
+                      className="px-2 py-0.5 rounded-lg bg-[#FFFFFF] hover:bg-[#EFE7DA] border border-[#D8C7B2] text-[#D97757] text-[11px] font-bold cursor-pointer transition-all"
+                    >
+                      + {sugName}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
 
-            {/* Unified Adam Tree Bridge & Instant Search Panel (Warm Heritage Theme) */}
+            {/* 2-COLUMN COMPACT STATION GRID (Cuts 33-row vertical stack by >50%) */}
+            <div className="grid grid-cols-1 xl:grid-cols-2 gap-2.5 max-h-[520px] overflow-y-auto pr-1">
+              {liveNodes.map((node, nIdx) => (
+                <div
+                  key={node.id || nIdx}
+                  data-testid={`lego-chain-chip-${nIdx}`}
+                  className="flex items-center gap-1.5 px-2.5 py-2 rounded-xl border border-[#D8C7B2] bg-[#FFFFFF] text-[#1F1F1C] text-xs font-bold shadow-[0_1px_4px_rgba(31,31,28,0.04)] hover:border-[#D97757]/70 transition-colors"
+                >
+                  <span className="w-6 h-6 rounded-lg bg-[#D97757] text-[#F5F1E8] font-mono text-[10.5px] font-extrabold flex items-center justify-center shrink-0 tabular-nums">
+                    {nIdx + 1}
+                  </span>
+
+                  <input
+                    type="text"
+                    value={node.name}
+                    onChange={(e) =>
+                      handleUpdateLivePreviewNode(ticket, nIdx, {
+                        name: e.target.value,
+                      })
+                    }
+                    className="flex-1 min-w-[90px] px-2 py-1 rounded-lg border border-[#D8C7B2] bg-[#FAF7F2] text-xs font-extrabold text-[#1F1F1C] focus:outline-none focus:border-[#D97757]"
+                  />
+
+                  <select
+                    value={node.nodeCode || (nIdx === 0 ? 'FE0' : 'B1')}
+                    onChange={(e) =>
+                      handleUpdateLivePreviewNode(ticket, nIdx, {
+                        nodeCode: e.target.value,
+                      })
+                    }
+                    className="px-1.5 py-1 rounded-lg border border-[#D8C7B2] bg-[#FAF7F2] text-[#D97757] text-[11px] font-bold cursor-pointer max-w-[112px]"
+                    title="المستوى الهيكلي للمحطة"
+                  >
+                    {ARC_CODE_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {formatArcCodeWithArabicLabel(opt.value)}
+                      </option>
+                    ))}
+                  </select>
+
+                  <select
+                    value={node.relationType}
+                    onChange={(e) =>
+                      handleUpdateLivePreviewNode(ticket, nIdx, {
+                        relationType: e.target.value as 'bin' | 'aan',
+                      })
+                    }
+                    className="px-1.5 py-1 rounded-lg border border-[#D8C7B2] bg-[#FAF7F2] text-[#1F1F1C] text-[11px] font-bold cursor-pointer shrink-0"
+                    title="نوع الرابط النسبي"
+                  >
+                    <option value="bin">بن</option>
+                    <option value="aan">من</option>
+                  </select>
+
+                  <div className="flex items-center gap-0.5 shrink-0">
+                    {nIdx > 0 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleMoveLivePreviewNode(ticket, nIdx, 'up')
+                        }
+                        className="w-6 h-6 rounded-md bg-[#F5F1E8] hover:bg-[#E8DED2] border border-[#D8C7B2]/70 text-[#1F1F1C] text-[11px] flex items-center justify-center cursor-pointer"
+                        title="تقديم المحطة"
+                      >
+                        ↑
+                      </button>
+                    )}
+                    {nIdx < liveNodes.length - 1 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleMoveLivePreviewNode(ticket, nIdx, 'down')
+                        }
+                        className="w-6 h-6 rounded-md bg-[#F5F1E8] hover:bg-[#E8DED2] border border-[#D8C7B2]/70 text-[#1F1F1C] text-[11px] flex items-center justify-center cursor-pointer"
+                        title="تأخير المحطة"
+                      >
+                        ↓
+                      </button>
+                    )}
+                    {liveNodes.length > 2 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleRemoveLivePreviewNode(ticket, nIdx)
+                        }
+                        className="w-6 h-6 rounded-md bg-[#FDF3EF] hover:bg-[#D97757] text-[#D97757] hover:text-[#F5F1E8] border border-[#D97757]/35 flex items-center justify-center text-xs font-extrabold cursor-pointer transition-colors"
+                        title="حذف هذه العقدة من السلسلة"
+                      >
+                        ×
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {/* Unified Adam Tree Bridge & Instant Search Panel (No Duplicate Graft Panel) */}
             <div
               data-testid="lake1-suggested-adam-bridge"
-              className="rounded-2xl border border-[#D97757]/50 bg-[#F5F1E8] text-[#1F1F1C] p-4 sm:p-5 shadow-2xs space-y-4"
+              className="rounded-2xl border border-[#D97757]/55 bg-[#FFFFFF] text-[#1F1F1C] p-4 sm:p-5 shadow-2xs space-y-3.5"
             >
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="space-y-1">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="px-2.5 py-0.5 rounded-full bg-[#F5F1E8] border border-[#D8C7B2] text-[#D97757] text-[11px] font-bold">
+                    <span className="px-2.5 py-0.5 rounded-lg bg-[#FAF3EC] border border-[#D97757]/40 text-[#D97757] text-[11px] font-bold">
                       جسر شجرة آدم المقترح
                     </span>
                     {ticket.suggestedAdamBridge && (
-                      <span className="px-2.5 py-0.5 rounded-full bg-[#F5F1E8] border border-[#D8C7B2] text-[#D97757] font-mono text-[11px] font-bold">
+                      <span className="px-2.5 py-0.5 rounded-lg bg-[#FAF7F2] border border-[#D8C7B2] text-[#D97757] font-mono text-[11px] font-bold">
                         العقدة #{ticket.suggestedAdamBridge.adam_node_id} (
                         {ticket.suggestedAdamBridge.matched_station_name})
                       </span>
                     )}
                   </div>
-                  <h4 className="text-sm sm:text-base font-bold font-display text-[#1F1F1C]">
+                  <h4 className="text-sm sm:text-base font-extrabold font-display text-[#1F1F1C]">
                     نقطة الالتقاء في شجرة آدم والاتصال الكامل حتى آدم عليه السلام
                   </h4>
                 </div>
@@ -5291,9 +5372,20 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                         ticket,
                       });
                     }}
-                    className="px-3.5 py-2 rounded-xl bg-[#FAF7F2] hover:bg-[#E8DED2] border border-[#D97757] text-[#D97757] text-xs font-extrabold cursor-pointer transition-all flex items-center gap-1.5"
+                    className="px-3 py-2 rounded-xl bg-[#FAF7F2] hover:bg-[#E8DED2] border border-[#D97757] text-[#D97757] text-xs font-extrabold cursor-pointer transition-all inline-flex items-center gap-1.5"
                   >
                     <span>🌳 استعراض موقع الالتقاء في شجرة آدم</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowAllWorkflowStepsAtOnce(false);
+                      setActiveTicketWorkflowStep(4);
+                    }}
+                    className="px-3 py-2 rounded-xl bg-[#F5F1E8] hover:bg-[#E8DED2] border border-[#D8C7B2] text-[#1F1F1C] text-xs font-extrabold cursor-pointer transition-all inline-flex items-center gap-1.5"
+                  >
+                    <span>معاينة التحام السلسلة بشجرة آدم</span>
                   </button>
 
                   <button
@@ -5315,11 +5407,7 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                         }) بشجرة آدم بنجاح ✓`
                       );
                     }}
-                    className={`px-4 py-2 rounded-xl text-xs font-extrabold cursor-pointer transition-all flex items-center gap-1.5 shadow-2xs ${
-                      isBridgeConnected
-                        ? 'bg-[#D97757] text-[#F5F1E8]'
-                        : 'bg-[#D97757] hover:bg-[#D97757]/90 text-[#F5F1E8]'
-                    }`}
+                    className="px-4 py-2 rounded-xl bg-[#D97757] hover:bg-[#C46546] text-[#F5F1E8] text-xs font-extrabold cursor-pointer transition-all inline-flex items-center gap-1.5 shadow-2xs"
                   >
                     <Sparkles className="w-4 h-4" />
                     <span>
@@ -5332,9 +5420,9 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
               </div>
 
               {ticket.suggestedAdamBridge && (
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
-                  <div className="rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] p-3">
-                    <span className="text-[#1F1F1C]/70 block text-[11px]">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
+                  <div className="rounded-xl bg-[#FAF7F2] border border-[#D8C7B2] p-3">
+                    <span className="text-[#1F1F1C]/65 block text-[11px]">
                       المحطة المطابقة من عمود العائلة:
                     </span>
                     <span className="font-extrabold text-[#D97757] text-sm">
@@ -5342,11 +5430,11 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                     </span>
                   </div>
 
-                  <div className="sm:col-span-2 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] p-3">
-                    <span className="text-[#1F1F1C]/70 block text-[11px]">
+                  <div className="sm:col-span-2 rounded-xl bg-[#FAF7F2] border border-[#D8C7B2] p-3">
+                    <span className="text-[#1F1F1C]/65 block text-[11px]">
                       عقدة شجرة آدم المكتشفة وسلسلة اتصالها المباشر:
                     </span>
-                    <span className="font-mono font-bold text-[#1F1F1C] text-xs sm:text-sm">
+                    <span className="font-mono font-bold text-[#1F1F1C] text-xs">
                       {ticket.suggestedAdamBridge.adam_node_id}:{' '}
                       {ticket.suggestedAdamBridge.adam_chain_preview}
                     </span>
@@ -5354,7 +5442,7 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                 </div>
               )}
 
-              <div className="rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] p-3 text-xs space-y-1">
+              <div className="rounded-xl bg-[#FAF7F2] border border-[#D8C7B2] p-3 text-xs space-y-1">
                 <span className="text-[#D97757] font-bold block">
                   الاتصال الكامل حتى آدم عليه السلام:
                 </span>
@@ -5366,26 +5454,7 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                 </p>
               </div>
 
-              <GamifiedLineageGraftPanel
-                ticketFamilyName={ticket.familyName}
-                liveStations={liveNodes}
-                adamNodes={adamGraphNodes}
-                activeBridgePreview={activeBridgePreview}
-                rawUserTreeSampleNames={
-                  ticket.silentInternalDossier?.userTreeSummary?.sampleNames || []
-                }
-                onOpenAdamDiff={(nodeName) => {
-                  const res = inspectNameInAdamMasterTree(nodeName, adamGraphNodes);
-                  setAdamDiffDrawerState({
-                    isOpen: true,
-                    queriedName: nodeName,
-                    matchedNode: res.matchedNode,
-                    ticket,
-                  });
-                }}
-              />
-
-              <div className="pt-2 border-t border-[#D8C7B2] flex flex-wrap items-center gap-2">
+              <div className="pt-2 border-t border-[#EAE0D2] flex flex-wrap items-center gap-2">
                 <input
                   type="text"
                   value={quickAdamBridgeSearchByTicket[ticket.id] || ''}
@@ -5396,7 +5465,7 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                     }))
                   }
                   placeholder="🔍 أو ابحث عن عقدة أخرى في شجرة آدم للربط المباشر..."
-                  className="px-3 py-1.5 rounded-lg bg-[#F5F1E8] border border-[#D8C7B2] text-[#1F1F1C] placeholder:text-[#1F1F1C]/70 text-xs focus:outline-none focus:border-[#D97757] w-80"
+                  className="px-3 py-1.5 rounded-lg bg-[#FAF7F2] border border-[#D8C7B2] text-[#1F1F1C] placeholder:text-[#1F1F1C]/60 text-xs focus:outline-none focus:border-[#D97757] w-full sm:w-80"
                 />
                 {quickAdamMatches.map((mNode) => (
                   <button
@@ -5423,7 +5492,7 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                         `تم ربط السلسلة بعقدة شجرة آدم: ${mNode.name} (#${mNode.node_id}) ✓`
                       );
                     }}
-                    className="px-2.5 py-1 rounded-lg bg-[#F5F1E8] hover:bg-[#E8DED2] border border-[#D8C7B2] text-[#D97757] text-[11px] font-bold cursor-pointer"
+                    className="px-2.5 py-1 rounded-lg bg-[#FAF7F2] hover:bg-[#E8DED2] border border-[#D8C7B2] text-[#D97757] text-[11px] font-bold cursor-pointer"
                   >
                     ربط بـ {mNode.name} ({mNode.arc_code})
                   </button>
@@ -5435,27 +5504,26 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
 
         {/* ===================================================================
             WORKFLOW TAB 3: [3. إثراء العقدة والمصادر الهامشية]
+            Balanced 2-Column Side-by-Side Layout with Scroll-Capped Pill Lists
         =================================================================== */}
         <div
           data-testid="workflow-step-3-panel"
           className={
             activeTicketWorkflowStep === 3 || showAllWorkflowStepsAtOnce
-              ? 'block space-y-5'
+              ? 'block space-y-4'
               : 'hidden'
           }
         >
-          <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
-            {/* RIGHT COLUMN (6 COLS): STATION 2 — NODE ENRICHMENT */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-start">
+            {/* RIGHT COLUMN: STATION 2 — NODE ENRICHMENT */}
             <div
               data-testid="workspace-station-2-node-enrichment"
-              className="xl:col-span-6 rounded-2xl border border-[#D8C7B2] bg-[#F5F1E8] p-4 sm:p-5 space-y-4"
+              className="rounded-2xl border border-[#D8C7B2] bg-[#FAF7F2] p-4 sm:p-5 space-y-4"
             >
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#D8C7B2] pb-3">
-                <div>
-                  <h5 className="text-sm font-extrabold font-display text-[#1F1F1C]">
-                    إثراء العقدة بالمصادر والفروع والمواضع
-                  </h5>
-                </div>
+                <h5 className="text-sm font-extrabold font-display text-[#1F1F1C]">
+                  إثراء العقدة بالمصادر والفروع والمواضع
+                </h5>
 
                 <button
                   type="button"
@@ -5471,11 +5539,7 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                       `تم اعتماد إثراء العقدة بـ (${activeSourceIndices.length}) مصادر أساسية و(${activeBranchPills.length}) فروع و(${activeLocationPills.length}) مواضع جغرافية ✓`
                     );
                   }}
-                  className={`px-3.5 py-1.5 rounded-xl text-xs font-extrabold cursor-pointer transition-all shadow-2xs ${
-                    isStation2Completed
-                      ? 'bg-[#D97757] text-[#F5F1E8]'
-                      : 'bg-[#D97757] hover:bg-[#D97757]/90 text-[#F5F1E8]'
-                  }`}
+                  className="px-3.5 py-1.5 rounded-xl bg-[#D97757] hover:bg-[#C46546] text-[#F5F1E8] text-xs font-extrabold cursor-pointer transition-all shadow-2xs"
                 >
                   {isStation2Completed
                     ? '✓ تم اعتماد عناصر الإثراء'
@@ -5484,12 +5548,12 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
               </div>
 
               <div className="space-y-3">
-                <div className="rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] p-3 space-y-2">
-                  <span className="text-xs font-extrabold text-[#1F1F1C] block">
+                <div className="rounded-xl bg-[#FFFFFF] border border-[#D8C7B2] p-3 space-y-2">
+                  <span className="text-xs font-extrabold text-[#1F1F1C] block tabular-nums">
                     المصادر الأساسية ({activeSourceIndices.length}/
                     {allTicketEvidence.length}):
                   </span>
-                  <div className="flex flex-wrap gap-1.5">
+                  <div className="flex flex-wrap gap-1.5 max-h-40 overflow-y-auto pr-1">
                     {allTicketEvidence.map((ev, idx) => {
                       const isSelected = activeSourceIndices.includes(idx);
                       return (
@@ -5499,8 +5563,8 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                           onClick={() => toggleSourceInclusion(ticket, idx)}
                           className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border cursor-pointer transition-all text-right ${
                             isSelected
-                              ? 'bg-[#F5F1E8] border-[#D97757] text-[#D97757]'
-                              : 'bg-[#F5F1E8] border-[#D8C7B2] text-[#1F1F1C]/70'
+                              ? 'bg-[#FAF3EC] border-[#D97757] text-[#D97757]'
+                              : 'bg-[#FAF7F2] border-[#D8C7B2] text-[#1F1F1C]/70'
                           }`}
                         >
                           {isSelected ? '✓ ' : '+ '}
@@ -5512,16 +5576,16 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div className="rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] p-3 space-y-2">
-                    <span className="text-xs font-extrabold text-[#1F1F1C] block">
+                  <div className="rounded-xl bg-[#FFFFFF] border border-[#D8C7B2] p-3 space-y-2">
+                    <span className="text-xs font-extrabold text-[#1F1F1C] block tabular-nums">
                       الفروع الأبناء المستخرجة ({activeBranchPills.length}):
                     </span>
                     {allCandidateBranches.length === 0 ? (
-                      <span className="text-[11px] text-[#1F1F1C]/70 block">
+                      <span className="text-[11px] text-[#1F1F1C]/65 block">
                         لا توجد فروع فرعية إضافية مسجلة في النص الخام
                       </span>
                     ) : (
-                      <div className="flex flex-wrap gap-1.5">
+                      <div className="flex flex-wrap gap-1.5 max-h-64 overflow-y-auto pr-1">
                         {allCandidateBranches.map((br, bIdx) => {
                           const isSelected = activeBranchPills.includes(br);
                           return (
@@ -5542,8 +5606,8 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                               }}
                               className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border cursor-pointer transition-all ${
                                 isSelected
-                                  ? 'bg-[#F5F1E8] border-[#D97757] text-[#D97757]'
-                                  : 'bg-[#F5F1E8] border-[#D8C7B2] text-[#1F1F1C]/70'
+                                  ? 'bg-[#FAF3EC] border-[#D97757] text-[#D97757]'
+                                  : 'bg-[#FAF7F2] border-[#D8C7B2] text-[#1F1F1C]/70'
                               }`}
                             >
                               {isSelected ? '✓ ' : '+ '}
@@ -5555,11 +5619,11 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                     )}
                   </div>
 
-                  <div className="rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] p-3 space-y-2">
-                    <span className="text-xs font-extrabold text-[#1F1F1C] block">
+                  <div className="rounded-xl bg-[#FFFFFF] border border-[#D8C7B2] p-3 space-y-2">
+                    <span className="text-xs font-extrabold text-[#1F1F1C] block tabular-nums">
                       المواضع الجغرافية ({activeLocationPills.length}):
                     </span>
-                    <div className="flex flex-wrap gap-1.5">
+                    <div className="flex flex-wrap gap-1.5 max-h-64 overflow-y-auto pr-1">
                       {allCandidateLocations.map((loc, lIdx) => {
                         const isSelected = activeLocationPills.includes(loc);
                         return (
@@ -5580,8 +5644,8 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                             }}
                             className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border cursor-pointer transition-all ${
                               isSelected
-                                ? 'bg-[#F5F1E8] border-[#D97757] text-[#D97757]'
-                                : 'bg-[#F5F1E8] border-[#D8C7B2] text-[#1F1F1C]/70'
+                                ? 'bg-[#FAF3EC] border-[#D97757] text-[#D97757]'
+                                : 'bg-[#FAF7F2] border-[#D8C7B2] text-[#1F1F1C]/70'
                             }`}
                           >
                             {isSelected ? '✓ 📍 ' : '+ 📍 '}
@@ -5593,12 +5657,12 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                   </div>
                 </div>
 
-                {/* Extra Enrichment Fields integrated directly into the right column */}
-                <div className="bg-[#F5F1E8] rounded-xl border border-[#D8C7B2] p-3.5 space-y-2.5">
+                {/* Extra Enrichment Fields */}
+                <div className="bg-[#FFFFFF] rounded-xl border border-[#D8C7B2] p-3.5 space-y-2">
                   <h5 className="text-xs font-extrabold text-[#1F1F1C]">
                     بيانات الإثراء الإضافية للسجل (فروع شقيقة، أعلام، انتشار جغرافي):
                   </h5>
-                  <div className="grid grid-cols-1 gap-2.5">
+                  <div className="grid grid-cols-1 gap-2">
                     <input
                       type="text"
                       value={enrichmentBranchesInput}
@@ -5606,7 +5670,7 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                         setEnrichmentBranchesInput(e.target.value)
                       }
                       placeholder="فروع شقيقة (مفصولة بفاصلة)..."
-                      className="px-3 py-2 rounded-xl border border-[#D8C7B2] bg-[#F5F1E8] text-xs font-bold"
+                      className="px-3 py-2 rounded-xl border border-[#D8C7B2] bg-[#FAF7F2] text-xs font-bold focus:outline-none focus:border-[#D97757]"
                     />
                     <input
                       type="text"
@@ -5615,7 +5679,7 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                         setEnrichmentNotablesInput(e.target.value)
                       }
                       placeholder="أعلام وشخصيات بارزة..."
-                      className="px-3 py-2 rounded-xl border border-[#D8C7B2] bg-[#F5F1E8] text-xs font-bold"
+                      className="px-3 py-2 rounded-xl border border-[#D8C7B2] bg-[#FAF7F2] text-xs font-bold focus:outline-none focus:border-[#D97757]"
                     />
                     <input
                       type="text"
@@ -5624,36 +5688,34 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                         setEnrichmentLocationsInput(e.target.value)
                       }
                       placeholder="الانتشار الجغرافي الإضافي..."
-                      className="px-3 py-2 rounded-xl border border-[#D8C7B2] bg-[#F5F1E8] text-xs font-bold"
+                      className="px-3 py-2 rounded-xl border border-[#D8C7B2] bg-[#FAF7F2] text-xs font-bold focus:outline-none focus:border-[#D97757]"
                     />
                   </div>
                 </div>
               </div>
             </div>
 
-            {/* LEFT COLUMN (6 COLS): STATION 3 — SECONDARY SOURCES & ADAM PRIME SYNC */}
+            {/* LEFT COLUMN: STATION 3 — SECONDARY SOURCES & ADAM PRIME SYNC */}
             <div
               data-testid="workspace-station-3-secondary-sources-adam-prime"
-              className="xl:col-span-6 rounded-2xl border border-[#D8C7B2] bg-[#F5F1E8] p-4 sm:p-5 space-y-4"
+              className="rounded-2xl border border-[#D8C7B2] bg-[#FAF7F2] p-4 sm:p-5 space-y-4"
             >
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#D8C7B2] pb-3">
-                <div>
-                  <h5 className="text-sm font-extrabold font-display text-[#1F1F1C]">
-                    توثيق المصادر الإضافية والهامشية
-                  </h5>
-                </div>
+                <h5 className="text-sm font-extrabold font-display text-[#1F1F1C]">
+                  توثيق المصادر الإضافية والهامشية
+                </h5>
 
-                <span className="px-3 py-1 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] text-[#D97757] text-xs font-bold">
+                <span className="px-3 py-1 rounded-xl bg-[#FFFFFF] border border-[#D8C7B2] text-[#D97757] text-xs font-bold tabular-nums">
                   الموثق: {verifiedLeadsCount} من {extractedLeads.length}
                 </span>
               </div>
 
               {extractedLeads.length === 0 ? (
-                <div className="rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] p-4 text-xs font-bold text-[#1F1F1C]/70">
+                <div className="rounded-xl bg-[#FFFFFF] border border-[#D8C7B2] p-4 text-xs font-bold text-[#1F1F1C]/65">
                   لا توجد إحالات هامشية معلقة لهذه التذكرة.
                 </div>
               ) : (
-                <div className="grid grid-cols-1 gap-3">
+                <div className="grid grid-cols-1 gap-3 max-h-[600px] overflow-y-auto pr-1">
                   {extractedLeads.map((lead, lIdx) => {
                     const leadKey = `ticket_inbox-${lead.linked_alpha_id}-${lIdx}`;
                     const isVerified =
@@ -5690,30 +5752,30 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                       <div
                         key={leadKey}
                         data-testid={`ticket-secondary-source-card-${lIdx}`}
-                        className={`rounded-2xl border p-4 transition-all space-y-3 ${
+                        className={`rounded-2xl border p-3.5 transition-all space-y-3 bg-[#FFFFFF] ${
                           isVerified
-                            ? 'bg-[#F5F1E8] border-[#D97757] shadow-2xs'
-                            : 'bg-[#F5F1E8] border-[#D8C7B2] hover:border-[#D97757]'
+                            ? 'border-[#D97757] shadow-2xs'
+                            : 'border-[#D8C7B2] hover:border-[#D97757]'
                         }`}
                       >
                         <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="flex flex-wrap items-center gap-2">
+                          <div className="flex flex-wrap items-center gap-1.5">
                             <span className="text-xs sm:text-sm font-extrabold text-[#1F1F1C]">
                               {lead.extracted_book_title || autoMatch.title}
                             </span>
-                            <span className="px-2 py-0.5 rounded bg-[#F5F1E8] border border-[#D8C7B2] text-[#D97757] font-mono text-xs font-bold">
+                            <span className="px-2 py-0.5 rounded bg-[#FAF7F2] border border-[#D8C7B2] text-[#D97757] font-mono text-[11px] font-bold">
                               ج: {lead.extracted_volume || '—'}
                             </span>
-                            <span className="px-2 py-0.5 rounded bg-[#F5F1E8] border border-[#D8C7B2] text-[#D97757] font-mono text-xs font-bold">
+                            <span className="px-2 py-0.5 rounded bg-[#FAF7F2] border border-[#D8C7B2] text-[#D97757] font-mono text-[11px] font-bold">
                               ص: {lead.extracted_page || '—'}
                             </span>
                           </div>
 
                           <span
-                            className={`px-3 py-1 rounded-full text-xs font-extrabold border ${
+                            className={`px-2.5 py-0.5 rounded-lg text-[11px] font-extrabold border ${
                               isVerified
                                 ? 'bg-[#D97757] text-[#F5F1E8] border-[#D97757]'
-                                : 'bg-[#F5F1E8] text-[#D97757] border-[#D8C7B2]'
+                                : 'bg-[#FAF7F2] text-[#D97757] border-[#D8C7B2]'
                             }`}
                           >
                             {isVerified
@@ -5723,7 +5785,7 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                         </div>
 
                         {isSearchOpen && (
-                          <div className="rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] p-2.5 flex flex-wrap items-center gap-2">
+                          <div className="rounded-xl bg-[#FAF7F2] border border-[#D8C7B2] p-2.5 flex flex-wrap items-center gap-2">
                             <input
                               type="text"
                               value={oneWordQueryByLeadKey[leadKey] || ''}
@@ -5734,7 +5796,7 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                                 }))
                               }
                               placeholder="ابحث بكلمة واحدة في سجل المراجع الموحد (مثال: النويري، القلقشندي)..."
-                              className="px-3 py-1 rounded-lg border border-[#D8C7B2] bg-[#F5F1E8] text-xs font-bold w-64"
+                              className="px-3 py-1 rounded-lg border border-[#D8C7B2] bg-[#FFFFFF] text-xs font-bold flex-1 min-w-[200px]"
                             />
                             {compactSearchMatches.map((reg) => (
                               <button
@@ -5758,9 +5820,9 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                           </div>
                         )}
 
-                        <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[#D8C7B2]">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="text-[11px] font-bold text-[#1F1F1C]/70 ml-1">
+                        <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2 border-t border-[#EAE0D2]">
+                          <div className="flex flex-wrap items-center gap-1">
+                            <span className="text-[11px] font-bold text-[#1F1F1C]/65 ml-1">
                               سعر الإتاحة:
                             </span>
                             {[
@@ -5781,10 +5843,10 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                                       [leadKey]: priceOpt.value,
                                     }))
                                   }
-                                  className={`px-3 py-1 rounded-xl text-xs font-extrabold border cursor-pointer transition-all ${
+                                  className={`px-2.5 py-1 rounded-lg text-[11px] font-extrabold border cursor-pointer transition-all ${
                                     isSelectedPrice
-                                      ? 'bg-[#D97757] border-[#D97757] text-[#F5F1E8] shadow-2xs'
-                                      : 'bg-[#F5F1E8] border-[#D8C7B2] text-[#1F1F1C] hover:bg-[#E8DED2]'
+                                      ? 'bg-[#D97757] border-[#D97757] text-[#F5F1E8]'
+                                      : 'bg-[#FAF7F2] border-[#D8C7B2] text-[#1F1F1C] hover:bg-[#E8DED2]'
                                   }`}
                                 >
                                   {priceOpt.label}
@@ -5800,7 +5862,7 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                                   [leadKey]: !prev[leadKey],
                                 }))
                               }
-                              className="px-2.5 py-1 rounded-xl border border-[#D8C7B2] bg-[#F5F1E8] hover:bg-[#E8DED2] text-[11px] text-[#1F1F1C]/70 font-bold cursor-pointer mr-1"
+                              className="px-2 py-1 rounded-lg border border-[#D8C7B2] bg-[#FAF7F2] hover:bg-[#E8DED2] text-[11px] text-[#1F1F1C]/75 font-bold cursor-pointer mr-1"
                             >
                               🔍 بحث
                             </button>
@@ -5817,13 +5879,9 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                               )
                             }
                             data-testid={`verify-and-attach-btn-${lIdx}`}
-                            className={`px-4 py-2 rounded-xl text-xs font-extrabold cursor-pointer transition-all shadow-2xs flex items-center gap-1.5 ${
-                              isVerified
-                                ? 'bg-[#D97757] text-[#F5F1E8]'
-                                : 'bg-[#D97757] hover:bg-[#D97757]/90 text-[#F5F1E8]'
-                            }`}
+                            className="px-3.5 py-1.5 rounded-xl bg-[#D97757] hover:bg-[#C46546] text-[#F5F1E8] text-xs font-extrabold cursor-pointer transition-all inline-flex items-center gap-1.5"
                           >
-                            <Sparkles className="w-4 h-4 shrink-0" />
+                            <Sparkles className="w-3.5 h-3.5 shrink-0" />
                             <span>
                               {verifyingLeadKey === leadKey
                                 ? 'جارٍ التوثيق...'
@@ -5848,63 +5906,67 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
 
         {/* ===================================================================
             WORKFLOW TAB 4: [4. المعاينة النهائية والاعتماد]
+            4 KPI Cards + Adam Tree Constitutional Shield + Single Unified Graft Panel
         =================================================================== */}
         <div
           data-testid="workflow-step-4-panel"
           className={
             activeTicketWorkflowStep === 4 || showAllWorkflowStepsAtOnce
-              ? 'block space-y-5'
+              ? 'block space-y-4'
               : 'hidden'
           }
         >
           <div
             data-testid="section4-live-final-column-preview"
-            className="rounded-3xl border border-[#D8C7B2] bg-[#F5F1E8] p-5 space-y-5 shadow-2xs"
+            className="rounded-2xl border border-[#D8C7B2] bg-[#FAF7F2] p-4 sm:p-5 space-y-4"
           >
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#D8C7B2] pb-3">
-              <div>
-                <h4 className="text-sm sm:text-base font-extrabold font-display text-[#1F1F1C]">
-                  المعاينة النهائية لعمود النسب المدمج لعائلة ({ticket.familyName})
-                </h4>
-              </div>
+              <h4 className="text-sm sm:text-base font-extrabold font-display text-[#1F1F1C]">
+                المعاينة النهائية لعمود النسب المدمج لعائلة ({ticket.familyName})
+              </h4>
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-[#FAF3E1] border border-[#C8943A]/70 text-[#8C5A14] text-[11px] font-display font-extrabold">
+                <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                <span>جدار حماية شجرة آدم مفعّل — يُرحّل للتصديق السيادي</span>
+              </span>
             </div>
 
-            {/* Quick Executive Summary of Completed Work in Ticket */}
+            {/* 4 Executive Summary KPI Cards */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
-              <div className="rounded-2xl bg-[#F5F1E8] border border-[#D8C7B2] p-3.5 space-y-1">
-                <span className="text-[#1F1F1C]/70 text-[11px] block">
+              <div className="rounded-xl bg-[#FFFFFF] border border-[#D8C7B2] p-3.5 space-y-1">
+                <span className="text-[#1F1F1C]/65 text-[11px] block">
                   محطات السلسلة المخيطة
                 </span>
-                <span className="text-base font-extrabold text-[#D97757] font-mono">
+                <span className="text-base font-extrabold text-[#D97757] font-mono tabular-nums">
                   {liveNodes.length} محطات موثقة
                 </span>
               </div>
-              <div className="rounded-2xl bg-[#F5F1E8] border border-[#D8C7B2] p-3.5 space-y-1">
-                <span className="text-[#1F1F1C]/70 text-[11px] block">
+              <div className="rounded-xl bg-[#FFFFFF] border border-[#D8C7B2] p-3.5 space-y-1">
+                <span className="text-[#1F1F1C]/65 text-[11px] block">
                   المراجع الأساسية المعتمدة
                 </span>
-                <span className="text-base font-extrabold text-[#D97757] font-mono">
+                <span className="text-base font-extrabold text-[#D97757] font-mono tabular-nums">
                   {activeSourceIndices.length} من {allTicketEvidence.length} مراجع
                 </span>
               </div>
-              <div className="rounded-2xl bg-[#F5F1E8] border border-[#D8C7B2] p-3.5 space-y-1">
-                <span className="text-[#1F1F1C]/70 text-[11px] block">
+              <div className="rounded-xl bg-[#FFFFFF] border border-[#D8C7B2] p-3.5 space-y-1">
+                <span className="text-[#1F1F1C]/65 text-[11px] block">
                   الفروع والمواضع المفعّلة
                 </span>
-                <span className="text-base font-extrabold text-[#1F1F1C] font-mono">
+                <span className="text-base font-extrabold text-[#1F1F1C] font-mono tabular-nums">
                   {activeBranchPills.length} فرع · {activeLocationPills.length} موضع
                 </span>
               </div>
-              <div className="rounded-2xl bg-[#F5F1E8] border border-[#D8C7B2] p-3.5 space-y-1">
-                <span className="text-[#1F1F1C]/70 text-[11px] block">
+              <div className="rounded-xl bg-[#FFFFFF] border border-[#D8C7B2] p-3.5 space-y-1">
+                <span className="text-[#1F1F1C]/65 text-[11px] block">
                   المصادر الهامشية الموثقة
                 </span>
-                <span className="text-base font-extrabold text-[#D97757] font-mono">
+                <span className="text-base font-extrabold text-[#D97757] font-mono tabular-nums">
                   {verifiedLeadsCount} من {extractedLeads.length} موثق
                 </span>
               </div>
             </div>
 
+            {/* SINGLE UNIFIED LINEAGE GRAFT PANEL (Zero Duplication) */}
             <GamifiedLineageGraftPanel
               ticketFamilyName={ticket.familyName}
               liveStations={liveNodes}
@@ -5927,53 +5989,88 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
         </div>
 
         {/* ===================================================================
-            STICKY ACTION FOOTER (Role-Aware · Zero Technical Jargon)
+            STICKY BOTTOM WORKBENCH BAR (Step Navigation Right + Final Decisions Left)
         =================================================================== */}
         <div
           data-testid="sticky-ticket-action-footer"
-          className="sticky bottom-2 z-20 rounded-2xl border border-[#D8C7B2] bg-[#F5F1E8]/95 backdrop-blur-md p-3.5 sm:p-4 shadow-md space-y-3"
+          className="sticky bottom-0 z-30 rounded-2xl border border-[#D8C7B2] bg-[#FAF6EE]/95 backdrop-blur-md px-4 py-3 shadow-[0_-8px_24px_-12px_rgba(31,31,28,0.16)] space-y-3"
         >
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-            {isResearchManagerOrAdmin ? (
-              <>
-                <button
-                  type="button"
-                  onClick={() => handleActionAApproveAndLinkToAdam(ticket)}
-                  className="p-3 rounded-xl bg-[#D97757] hover:bg-[#C66546] text-[#F5F1E8] text-xs font-extrabold flex items-center justify-center gap-1.5 shadow-2xs transition-all cursor-pointer"
-                >
-                  <span>✓ اعتماد الربط وإثراء شجرة آدم وإغلاق التذكرة</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => handleActionBEnrichExistingAdamNode(ticket)}
-                  className="p-3 rounded-xl bg-[#FAF7F2] hover:bg-[#E8DED2] text-[#D97757] border border-[#D97757] text-xs font-extrabold flex items-center justify-center gap-1.5 shadow-2xs transition-all cursor-pointer"
-                >
-                  <span>✨ اعتماد إثراء المراجع والفروع فقط</span>
-                </button>
-              </>
-            ) : (
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            {/* RIGHT SIDE: Quick Step Navigation */}
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                onClick={() => handleResearcherSubmitForManagerReview(ticket)}
-                className="sm:col-span-2 p-3 rounded-xl bg-[#D97757] hover:bg-[#C66546] text-[#F5F1E8] text-xs font-extrabold flex items-center justify-center gap-1.5 shadow-2xs transition-all cursor-pointer"
+                disabled={!prevStepItem || showAllWorkflowStepsAtOnce}
+                onClick={() => {
+                  if (prevStepItem) {
+                    setShowAllWorkflowStepsAtOnce(false);
+                    setActiveTicketWorkflowStep(prevStepItem.step);
+                  }
+                }}
+                className="min-h-[38px] px-3 py-1.5 rounded-xl bg-[#FFFFFF] hover:bg-[#EFE7DA] border border-[#D8C7B2] text-[#1F1F1C] text-xs font-extrabold inline-flex items-center gap-1 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
               >
-                <span>📤 رفع تجهيز الربط والمصادر لمدير البحوث للمراجعة</span>
+                <ChevronRight className="w-3.5 h-3.5 text-[#D97757]" />
+                <span>المرحلة السابقة</span>
               </button>
-            )}
 
-            <button
-              type="button"
-              onClick={() => setShowClarificationBox((prev) => !prev)}
-              className="p-3 rounded-xl bg-[#F5F1E8] hover:bg-[#E8DED2] text-[#1F1F1C] border border-[#D8C7B2] text-xs font-extrabold flex items-center justify-center gap-1.5 shadow-2xs transition-all cursor-pointer"
-            >
-              <span>💬 طلب إيضاح أو وثيقة من العميل</span>
-            </button>
+              {nextStepItem && !showAllWorkflowStepsAtOnce && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowAllWorkflowStepsAtOnce(false);
+                    setActiveTicketWorkflowStep(nextStepItem.step);
+                  }}
+                  className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[#EFE7DA] hover:bg-[#E5D8C6] border border-[#D8C7B2] text-[#1F1F1C] text-xs font-extrabold inline-flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap"
+                >
+                  <span>المرحلة التالية: {nextStepItem.shortTitle}</span>
+                  <ChevronLeft className="w-3.5 h-3.5 text-[#D97757]" />
+                </button>
+              )}
+            </div>
+
+            {/* LEFT SIDE: Always-Visible Final Decision Controls */}
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setShowClarificationBox((prev) => !prev)}
+                className="min-h-[38px] px-3 py-1.5 rounded-xl bg-[#FFFFFF] hover:bg-[#EFE7DA] text-[#1F1F1C] border border-[#D8C7B2] text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer whitespace-nowrap"
+              >
+                <span>💬 طلب إيضاح أو وثيقة من العميل</span>
+              </button>
+
+              {isResearchManagerOrAdmin ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => handleActionBEnrichExistingAdamNode(ticket)}
+                    className="min-h-[38px] px-3 py-1.5 rounded-xl bg-[#FAF7F2] hover:bg-[#EFE7DA] text-[#D97757] border border-[#D97757] text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer whitespace-nowrap"
+                  >
+                    <span>✨ اعتماد إثراء المراجع والفروع فقط</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => handleActionAApproveAndLinkToAdam(ticket)}
+                    className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[#D97757] hover:bg-[#C46546] text-[#F5F1E8] text-xs font-extrabold inline-flex items-center justify-center gap-1.5 shadow-2xs transition-all cursor-pointer whitespace-nowrap"
+                  >
+                    <span>✓ اعتماد الربط وإثراء شجرة آدم وإغلاق التذكرة</span>
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => handleResearcherSubmitForManagerReview(ticket)}
+                  className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[#D97757] hover:bg-[#C46546] text-[#F5F1E8] text-xs font-extrabold inline-flex items-center justify-center gap-1.5 shadow-2xs transition-all cursor-pointer whitespace-nowrap"
+                >
+                  <span>📤 رفع تجهيز الربط والمصادر لمدير البحوث للمراجعة</span>
+                </button>
+              )}
+            </div>
           </div>
 
           {/* INLINE CLARIFICATION BOX FOR ACTION C */}
           {showClarificationBox && (
-            <div className="pt-2 border-t border-[#D8C7B2] space-y-2.5">
+            <div className="pt-2.5 border-t border-[#D8C7B2] space-y-2.5">
               <label className="block text-xs font-bold text-[#1F1F1C]">
                 اكتب رسالة الاستيضاح التي ستصل فوراً إلى إشعارات العميل ({ticket.clientName}):
               </label>
@@ -5982,20 +6079,20 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                 value={clarificationMessage}
                 onChange={(e) => setClarificationMessage(e.target.value)}
                 placeholder="مثال: نرجو تزويدنا باسم الجد الرابع أو وثيقة المشجرة العائلية لحسم الالتقاء..."
-                className="w-full p-2.5 rounded-xl border border-[#D8C7B2] bg-[#F5F1E8] text-xs"
+                className="w-full p-2.5 rounded-xl border border-[#D8C7B2] bg-[#FFFFFF] text-xs focus:outline-none focus:border-[#D97757]"
               />
               <div className="flex justify-end gap-2">
                 <button
                   type="button"
                   onClick={() => setShowClarificationBox(false)}
-                  className="px-3 py-1.5 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] text-xs font-bold cursor-pointer"
+                  className="px-3 py-1.5 rounded-xl bg-[#FFFFFF] border border-[#D8C7B2] text-xs font-bold cursor-pointer"
                 >
                   إلغاء
                 </button>
                 <button
                   type="button"
                   onClick={() => handleActionCRequestClarification(ticket)}
-                  className="px-4 py-1.5 rounded-xl bg-[#D97757] text-[#F5F1E8] text-xs font-bold cursor-pointer"
+                  className="px-4 py-1.5 rounded-xl bg-[#D97757] hover:bg-[#C46546] text-[#F5F1E8] text-xs font-bold cursor-pointer"
                 >
                   إرسال الاستفسار للعميل وتحديث التذكرة ✓
                 </button>
@@ -12063,60 +12160,60 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
             (Exact Same Dimensions, Layout & Unified Warm Heritage Colors as
              "بوصلة الجذور" and "شجرة آدم للأجداد")
         =================================================================== */}
+        {/* ===================================================================
+            COMPACT COMMAND HEADER: "مرصد البحوث" + 3 MAIN SUB-TABS (ONE ROW)
+        =================================================================== */}
         {(activeSubTab === 'ticket_inbox' ||
           activeSubTab === 'kashafi_orders' ||
           activeSubTab === 'sources_diagnostic') && (
           <div
             data-testid="research-observatory-identity-header"
-            className="bg-gradient-to-l from-[#F5F1E8] via-[#F5F1E8] to-[#E8DED2]/80 text-[#1F1F1C] rounded-3xl p-5 border-2 border-[#D97757]/70 shadow-sm flex flex-wrap items-center justify-between gap-4 mb-6"
+            className="bg-[#FAF7F2] text-[#1F1F1C] rounded-2xl px-4 py-3 border border-[#D8C7B2] shadow-2xs flex flex-wrap items-center justify-between gap-3 mb-3"
           >
-            <div className="flex items-center gap-4">
-              <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-full bg-[#F5F1E8] p-1.5 shadow-sm border-2 border-[#D97757] shrink-0 flex items-center justify-center overflow-hidden">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-10 h-10 rounded-full bg-[#F5F1E8] p-0.5 shadow-2xs border-2 border-[#D97757] shrink-0 flex items-center justify-center overflow-hidden">
                 <img
                   src="/assets/aistudio/Logo_Boslet_Alansab_8349b12d.jpg"
                   alt="كشّاف الأنساب"
                   className="w-full h-full object-cover rounded-full"
                 />
               </div>
-              <div>
+              <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="px-2.5 py-0.5 rounded-full bg-[#F5F1E8] border border-[#D97757]/60 text-[#D97757] text-[10px] font-extrabold tracking-wider">
+                  <h2 className="text-sm sm:text-base font-extrabold font-display text-[#1F1F1C] truncate">
+                    مرصد البحوث — غرفة عمليات الباحثين
+                  </h2>
+                  <span className="px-2 py-0.5 rounded-md bg-[#F5F1E8] border border-[#D97757]/50 text-[#D97757] text-[10px] font-extrabold">
                     كشّاف الأنساب
                   </span>
                   {activeStaffMember?.role && (
-                    <span className="px-2.5 py-0.5 rounded-full bg-[#FAF7F2] border border-[#D8C7B2] text-[#1F1F1C] text-[10px] font-bold">
+                    <span className="px-2 py-0.5 rounded-md bg-[#F5F1E8] border border-[#D8C7B2] text-[#1F1F1C]/80 text-[10px] font-bold">
                       {activeStaffMember.role}
                     </span>
                   )}
                 </div>
-                <h2 className="text-lg sm:text-xl font-extrabold font-display mt-1 text-[#1F1F1C]">
-                  مرصد البحوث — غرفة عمليات الباحثين
-                </h2>
-                <p className="text-xs text-[#1F1F1C]/70 mt-0.5 font-medium">
-                  منصة العمل الموحدة للباحثين ومدير البحوث: التحقيق المرجعي، إثراء كشّافي، وربط السلاسل التاريخية بشجرة آدم.
-                </p>
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
                 onClick={() => {
                   setActiveSubTab('ticket_inbox');
                   onSelectPortalSection?.('research_studio');
                 }}
-                className={`px-4 py-2 rounded-xl text-xs font-extrabold transition-all flex items-center gap-2 cursor-pointer ${
+                className={`px-3 py-1.5 rounded-xl text-xs font-extrabold transition-all flex items-center gap-1.5 cursor-pointer ${
                   activeSubTab === 'ticket_inbox'
                     ? 'bg-[#D97757] text-[#F5F1E8] shadow-2xs'
-                    : 'bg-[#F5F1E8] text-[#D97757] hover:bg-[#E8DED2] border border-[#D97757]/50'
+                    : 'bg-[#F5F1E8] text-[#D97757] hover:bg-[#E8DED2] border border-[#D97757]/40'
                 }`}
               >
                 <span>التذاكر البحثية</span>
                 <span
-                  className={`px-2 py-0.5 rounded-md text-[10px] font-mono font-bold ${
+                  className={`px-1.5 py-0.5 rounded-md text-[10px] font-mono font-bold tabular-nums ${
                     activeSubTab === 'ticket_inbox'
                       ? 'bg-[#F5F1E8]/25 text-[#F5F1E8]'
-                      : 'bg-[#F5F1E8] text-[#D97757] border border-[#D97757]/40'
+                      : 'bg-[#FAF7F2] text-[#D97757] border border-[#D97757]/35'
                   }`}
                 >
                   {
@@ -12133,14 +12230,14 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                 type="button"
                 data-testid="researcher-kashafi-orders-subtab-btn"
                 onClick={() => setActiveSubTab('kashafi_orders')}
-                className={`px-4 py-2 rounded-xl text-xs font-extrabold transition-all flex items-center gap-2 cursor-pointer ${
+                className={`px-3 py-1.5 rounded-xl text-xs font-extrabold transition-all flex items-center gap-1.5 cursor-pointer ${
                   activeSubTab === 'kashafi_orders'
                     ? 'bg-[#D97757] text-[#F5F1E8] shadow-2xs'
-                    : 'bg-[#F5F1E8] text-[#D97757] hover:bg-[#E8DED2] border border-[#D97757]/50'
+                    : 'bg-[#F5F1E8] text-[#D97757] hover:bg-[#E8DED2] border border-[#D97757]/40'
                 }`}
               >
                 <JUTHORI_SERVICE_ICONS.kashafi
-                  className={`w-4 h-4 shrink-0 ${
+                  className={`w-3.5 h-3.5 shrink-0 ${
                     activeSubTab === 'kashafi_orders'
                       ? 'text-[#F5F1E8]'
                       : 'text-[#D97757]'
@@ -12149,7 +12246,7 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                 <span>طلبات وإثراء كشّافي</span>
                 {openKashafiOrdersCount > 0 && (
                   <span
-                    className={`px-2 py-0.5 rounded-md text-[10px] font-mono font-extrabold ${
+                    className={`px-1.5 py-0.5 rounded-md text-[10px] font-mono font-extrabold tabular-nums ${
                       activeSubTab === 'kashafi_orders'
                         ? 'bg-[#F5F1E8]/25 text-[#F5F1E8]'
                         : 'bg-[#D97757] text-[#F5F1E8]'
@@ -12164,20 +12261,20 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                 type="button"
                 data-testid="researcher-sources-diagnostic-subtab-btn"
                 onClick={() => setActiveSubTab('sources_diagnostic')}
-                className={`px-4 py-2 rounded-xl text-xs font-extrabold transition-all flex items-center gap-2 cursor-pointer ${
+                className={`px-3 py-1.5 rounded-xl text-xs font-extrabold transition-all flex items-center gap-1.5 cursor-pointer ${
                   activeSubTab === 'sources_diagnostic'
                     ? 'bg-[#D97757] text-[#F5F1E8] shadow-2xs'
-                    : 'bg-[#F5F1E8] text-[#D97757] hover:bg-[#E8DED2] border border-[#D97757]/50'
+                    : 'bg-[#F5F1E8] text-[#D97757] hover:bg-[#E8DED2] border border-[#D97757]/40'
                 }`}
               >
                 <BookOpen
-                  className={`w-4 h-4 shrink-0 ${
+                  className={`w-3.5 h-3.5 shrink-0 ${
                     activeSubTab === 'sources_diagnostic'
                       ? 'text-[#F5F1E8]'
                       : 'text-[#D97757]'
                   }`}
                 />
-                <span>📚 فهرس وفاحص مصادر السيرفر</span>
+                <span>فهرس وفاحص مصادر السيرفر</span>
               </button>
             </div>
           </div>
@@ -12185,23 +12282,21 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
 
         {/* ===================================================================
             SUB-TAB 2: التذاكر البحثية (مرصد البحوث — غرفة عمليات الباحثين)
-            Unified Warm Heritage Ivory & Terracotta Visual Identity (KPI Bar Removed)
+            Compact Track Filter Strip + Guided 4-Step Workbench
         =================================================================== */}
         {activeSubTab === 'ticket_inbox' && (
-          <div className="space-y-4">
-            {/* ===================================================================
-                5 CLEAR NON-OVERLAPPING OBSERVATORY TRACKS + CONSTITUTIONAL GUARD
-            =================================================================== */}
-            <div className="bg-[#FAF7F2] rounded-2xl border border-[#D8C7B2] p-3.5 space-y-3 shadow-2xs">
-              <div className="flex flex-wrap items-center justify-between gap-2.5">
-                <div className="flex flex-wrap items-center gap-2">
-                  {/* Collapse / Expand Queue Sidebar Button (only for ticket-list tracks) */}
+          <div className="space-y-3.5">
+            {/* COMPACT TRACK FILTERS BAR + HOVERABLE CONSTITUTIONAL TOOLTIP */}
+            <div className="bg-[#FAF7F2] rounded-2xl border border-[#D8C7B2] px-3 py-2.5 shadow-2xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {/* Collapse / Expand Queue Sidebar Button */}
                   {inboxCategoryFilter !== 'P4_LAKE4_MULTI_SOURCE_HARVEST' && (
                     <button
                       type="button"
                       data-testid="toggle-queue-sidebar-btn"
                       onClick={() => setIsQueueSidebarCollapsed((prev) => !prev)}
-                      className={`px-3 py-2 rounded-xl text-xs font-extrabold transition-all flex items-center gap-1.5 cursor-pointer border whitespace-nowrap ${
+                      className={`px-2.5 py-1.5 rounded-lg text-[11px] font-extrabold transition-all flex items-center gap-1 cursor-pointer border whitespace-nowrap ${
                         isQueueSidebarCollapsed
                           ? 'bg-[#D97757] text-[#F5F1E8] border-[#D97757]'
                           : 'bg-[#F5F1E8] text-[#1F1F1C] hover:bg-[#E8DED2] border-[#D8C7B2]'
@@ -12220,19 +12315,19 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                     type="button"
                     data-testid="queue-filter-all-priority"
                     onClick={() => setInboxCategoryFilter('ALL_PRIORITY_SORTED')}
-                    className={`px-3 py-2 rounded-xl text-xs font-extrabold transition-all flex items-center gap-1.5 cursor-pointer border whitespace-nowrap ${
+                    className={`px-2.5 py-1.5 rounded-lg text-[11px] font-extrabold transition-all flex items-center gap-1 cursor-pointer border whitespace-nowrap ${
                       inboxCategoryFilter === 'ALL_PRIORITY_SORTED'
                         ? 'bg-[#1F1F1C] text-[#FAF7F2] border-[#1F1F1C] shadow-2xs'
                         : 'bg-[#F5F1E8] text-[#1F1F1C] hover:bg-[#E8DED2] border-[#D8C7B2]'
                     }`}
                   >
                     <span>⚡ كل المسارات</span>
-                    <span className="px-1.5 py-0.5 rounded-md text-[10px] font-mono tabular-nums bg-black/10">
+                    <span className="px-1.5 py-0.5 rounded text-[10px] font-mono tabular-nums bg-black/10">
                       {tickets.length}
                     </span>
                   </button>
 
-                  {/* TRACK 1: 🔴 P1 — Client Deep Investigation */}
+                  {/* TRACK 1: 🔴 P1 */}
                   <button
                     type="button"
                     data-testid="queue-filter-p1"
@@ -12244,15 +12339,15 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                       );
                       if (firstMatch) setSelectedTicketId(firstMatch.id);
                     }}
-                    className={`px-3 py-2 rounded-xl text-xs font-extrabold transition-all flex items-center gap-1.5 cursor-pointer border whitespace-nowrap ${
+                    className={`px-2.5 py-1.5 rounded-lg text-[11px] font-extrabold transition-all flex items-center gap-1 cursor-pointer border whitespace-nowrap ${
                       inboxCategoryFilter === 'P1_CLIENT_UNMATCHED' ||
                       inboxCategoryFilter === 'DIRECT_CUSTOMER_TICKETS'
                         ? OBSERVATORY_TRACK_META.P1_CLIENT_UNMATCHED.activeTabClass
                         : OBSERVATORY_TRACK_META.P1_CLIENT_UNMATCHED.inactiveTabClass
                     }`}
                   >
-                    <span>🔴 P1 — تحقيق تأسيسي لعميل</span>
-                    <span className="px-1.5 py-0.5 rounded-md text-[10px] font-mono tabular-nums bg-black/10">
+                    <span>🔴 P1 عميل</span>
+                    <span className="px-1.5 py-0.5 rounded text-[10px] font-mono tabular-nums bg-black/10">
                       {
                         tickets.filter(
                           (t) =>
@@ -12262,7 +12357,7 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                     </span>
                   </button>
 
-                  {/* TRACK 2: 🟠 P2 — Client Confirmed Enrichment */}
+                  {/* TRACK 2: 🟠 P2 Client Bridge */}
                   <button
                     type="button"
                     data-testid="queue-filter-p2"
@@ -12274,14 +12369,14 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                       );
                       if (firstMatch) setSelectedTicketId(firstMatch.id);
                     }}
-                    className={`px-3 py-2 rounded-xl text-xs font-extrabold transition-all flex items-center gap-1.5 cursor-pointer border whitespace-nowrap ${
+                    className={`px-2.5 py-1.5 rounded-lg text-[11px] font-extrabold transition-all flex items-center gap-1 cursor-pointer border whitespace-nowrap ${
                       inboxCategoryFilter === 'P2_CLIENT_ADAM_BRIDGE'
                         ? OBSERVATORY_TRACK_META.P2_CLIENT_ADAM_BRIDGE.activeTabClass
                         : OBSERVATORY_TRACK_META.P2_CLIENT_ADAM_BRIDGE.inactiveTabClass
                     }`}
                   >
-                    <span>🟠 P2 — توثيق ربط معتمد من عميل</span>
-                    <span className="px-1.5 py-0.5 rounded-md text-[10px] font-mono tabular-nums bg-black/10">
+                    <span>🟠 P2 ربط عميل</span>
+                    <span className="px-1.5 py-0.5 rounded text-[10px] font-mono tabular-nums bg-black/10">
                       {
                         tickets.filter(
                           (t) =>
@@ -12292,7 +12387,7 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                     </span>
                   </button>
 
-                  {/* TRACK 3: 🟣 P2 — Manager / Compass Directive */}
+                  {/* TRACK 3: 🟣 P2 Assigned */}
                   <button
                     type="button"
                     data-testid="queue-filter-assigned"
@@ -12304,14 +12399,14 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                       );
                       if (firstMatch) setSelectedTicketId(firstMatch.id);
                     }}
-                    className={`px-3 py-2 rounded-xl text-xs font-extrabold transition-all flex items-center gap-1.5 cursor-pointer border whitespace-nowrap ${
+                    className={`px-2.5 py-1.5 rounded-lg text-[11px] font-extrabold transition-all flex items-center gap-1 cursor-pointer border whitespace-nowrap ${
                       inboxCategoryFilter === 'ASSIGNED_RESEARCH'
                         ? OBSERVATORY_TRACK_META.ASSIGNED_RESEARCH.activeTabClass
                         : OBSERVATORY_TRACK_META.ASSIGNED_RESEARCH.inactiveTabClass
                     }`}
                   >
-                    <span>🟣 P2 — استقصاء تكليفي من الإدارة</span>
-                    <span className="px-1.5 py-0.5 rounded-md text-[10px] font-mono tabular-nums bg-black/10">
+                    <span>🟣 P2 تكليفي</span>
+                    <span className="px-1.5 py-0.5 rounded text-[10px] font-mono tabular-nums bg-black/10">
                       {
                         tickets.filter(
                           (t) =>
@@ -12321,7 +12416,7 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                     </span>
                   </button>
 
-                  {/* TRACK 4: 🔵 P3 — Alpha / Lake 3 Proactive */}
+                  {/* TRACK 4: 🔵 P3 Proactive */}
                   <button
                     type="button"
                     data-testid="queue-filter-p3"
@@ -12334,14 +12429,14 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                       );
                       if (firstMatch) setSelectedTicketId(firstMatch.id);
                     }}
-                    className={`px-3 py-2 rounded-xl text-xs font-extrabold transition-all flex items-center gap-1.5 cursor-pointer border whitespace-nowrap ${
+                    className={`px-2.5 py-1.5 rounded-lg text-[11px] font-extrabold transition-all flex items-center gap-1 cursor-pointer border whitespace-nowrap ${
                       inboxCategoryFilter === 'P3_PROACTIVE_ALPHA_ENRICHMENT'
                         ? OBSERVATORY_TRACK_META.P3_PROACTIVE_ALPHA_ENRICHMENT.activeTabClass
                         : OBSERVATORY_TRACK_META.P3_PROACTIVE_ALPHA_ENRICHMENT.inactiveTabClass
                     }`}
                   >
-                    <span>🔵 P3 — إثراء استباقي (ألفا وبحيرة 3)</span>
-                    <span className="px-1.5 py-0.5 rounded-md text-[10px] font-mono tabular-nums bg-black/10">
+                    <span>🔵 P3 استباقي</span>
+                    <span className="px-1.5 py-0.5 rounded text-[10px] font-mono tabular-nums bg-black/10">
                       {
                         tickets.filter(
                           (t) =>
@@ -12352,21 +12447,21 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                     </span>
                   </button>
 
-                  {/* TRACK 5: 🟢 P4 — Data Lake 4 Multi-Source Harvest */}
+                  {/* TRACK 5: 🟢 P4 Data Lake 4 */}
                   <button
                     type="button"
                     data-testid="queue-filter-p4-lake4"
                     onClick={() =>
                       setInboxCategoryFilter('P4_LAKE4_MULTI_SOURCE_HARVEST')
                     }
-                    className={`px-3 py-2 rounded-xl text-xs font-extrabold transition-all flex items-center gap-1.5 cursor-pointer border whitespace-nowrap ${
+                    className={`px-2.5 py-1.5 rounded-lg text-[11px] font-extrabold transition-all flex items-center gap-1 cursor-pointer border whitespace-nowrap ${
                       inboxCategoryFilter === 'P4_LAKE4_MULTI_SOURCE_HARVEST'
                         ? OBSERVATORY_TRACK_META.P4_LAKE4_MULTI_SOURCE_HARVEST.activeTabClass
                         : OBSERVATORY_TRACK_META.P4_LAKE4_MULTI_SOURCE_HARVEST.inactiveTabClass
                     }`}
                   >
-                    <span>🟢 P4 — منجم الحصاد الآلي (Data Lake 4)</span>
-                    <span className="px-1.5 py-0.5 rounded-md text-[10px] font-mono tabular-nums bg-black/10">
+                    <span>🟢 P4 منجم الحصاد</span>
+                    <span className="px-1.5 py-0.5 rounded text-[10px] font-mono tabular-nums bg-black/10">
                       {lake4ProactiveReadyCount}
                     </span>
                   </button>
@@ -12382,61 +12477,78 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                       );
                       if (firstMatch) setSelectedTicketId(firstMatch.id);
                     }}
-                    className={`px-3 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer border whitespace-nowrap ${
+                    className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition-all flex items-center gap-1 cursor-pointer border whitespace-nowrap ${
                       inboxCategoryFilter === 'CUSTOMER_MESSAGES'
                         ? 'bg-[#D97757] text-[#FAF7F2] border-[#D97757] shadow-2xs'
                         : 'bg-[#F5F1E8] text-[#1F1F1C]/80 hover:bg-[#E8DED2] border-[#D8C7B2]'
                     }`}
                   >
-                    <span>💬 مراسلات ومرفقات العملاء</span>
-                    <span className="px-1.5 py-0.5 rounded-md text-[10px] font-mono tabular-nums bg-black/10">
+                    <span>💬 مراسلات العملاء</span>
+                    <span className="px-1.5 py-0.5 rounded text-[10px] font-mono tabular-nums bg-black/10">
                       {tickets.filter((t) => hasCustomerCorrespondence(t)).length}
                     </span>
                   </button>
                 </div>
 
-                {inboxCategoryFilter !== 'P4_LAKE4_MULTI_SOURCE_HARVEST' && (
-                  <button
-                    type="button"
-                    disabled={isGeneratingP3Batch}
-                    onClick={() => handleAutoRefillNextP3Tickets(3)}
-                    data-testid="auto-generate-p3-batch-btn"
-                    className="px-3.5 py-2 rounded-xl bg-[#F5F1E8] hover:bg-[#E8DED2] text-[#1E4E79] border border-[#B4CDE2] text-xs font-extrabold cursor-pointer transition-all flex items-center gap-1.5 shadow-2xs whitespace-nowrap"
-                  >
-                    <span>
-                      {isGeneratingP3Batch
-                        ? 'جارٍ التوليد...'
-                        : '🔄 توليد دفعة P3 استباقية'}
-                    </span>
-                  </button>
-                )}
-              </div>
+                {/* Right-side compact utility actions + Constitutional Hover Tooltip */}
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {inboxCategoryFilter !== 'P4_LAKE4_MULTI_SOURCE_HARVEST' && (
+                    <button
+                      type="button"
+                      disabled={isGeneratingP3Batch}
+                      onClick={() => handleAutoRefillNextP3Tickets(3)}
+                      data-testid="auto-generate-p3-batch-btn"
+                      className="px-2.5 py-1.5 rounded-lg bg-[#F5F1E8] hover:bg-[#E8DED2] text-[#1E4E79] border border-[#B4CDE2] text-[11px] font-extrabold cursor-pointer transition-all flex items-center gap-1 whitespace-nowrap"
+                    >
+                      <span>
+                        {isGeneratingP3Batch
+                          ? 'جارٍ التوليد...'
+                          : '+ توليد دفعة P3 استباقية'}
+                      </span>
+                    </button>
+                  )}
 
-              {/* Constitutional Guarantee Strip across ALL 5 Tracks */}
-              <div className="pt-2.5 border-t border-[#D8C7B2]/70 flex flex-wrap items-center justify-between gap-2 text-[11.5px] text-[#1F1F1C]/75">
-                <div className="flex items-center gap-1.5">
-                  <ShieldCheck className="w-3.5 h-3.5 text-[#9A6B2F] shrink-0" />
-                  <span>
-                    <strong className="text-[#1F1F1C]">
-                      قاعدة دستورية موحّدة في المسارات الخمسة:
-                    </strong>{' '}
-                    أي حزمة إثراء لشجرة آدم تنتج من أي مسار تمر وجوباً عبر طابور{' '}
-                    <strong className="text-[#9A6B2F]">
-                      «👑 التصديق السيادي لإثراء شجرة آدم»
-                    </strong>{' '}
-                    قبل الكتابة في <code className="font-mono text-[11px]">AdamNode</code>.
-                  </span>
+                  {onOpenSovereignApproval && (
+                    <button
+                      type="button"
+                      onClick={onOpenSovereignApproval}
+                      className="px-2.5 py-1.5 rounded-lg bg-[#FDF8EC] hover:bg-[#F6E9CB] border border-[#D8B979] text-[11px] font-display font-extrabold text-[#9A6B2F] cursor-pointer inline-flex items-center gap-1 whitespace-nowrap transition-colors"
+                    >
+                      <Crown className="w-3.5 h-3.5" />
+                      <span>طابور التصديق السيادي</span>
+                    </button>
+                  )}
+
+                  {/* Compact Constitutional Rule Hover Tooltip Badge */}
+                  <div className="relative group">
+                    <button
+                      type="button"
+                      aria-label="القاعدة الدستورية الموحّدة في المسارات الخمسة"
+                      className="px-2 py-1.5 rounded-lg bg-[#F5F1E8] hover:bg-[#E8DED2] border border-[#D8C7B2] text-[#9A6B2F] text-[11px] font-bold inline-flex items-center gap-1 cursor-help whitespace-nowrap"
+                    >
+                      <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                      <Info className="w-3 h-3 opacity-75 shrink-0" />
+                    </button>
+                    <div className="pointer-events-none opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-150 absolute left-0 top-full mt-2 w-80 sm:w-96 z-40 rounded-2xl bg-[#1F1F1C] text-[#FAF7F2] p-3.5 shadow-xl border border-[#D97757]/50 text-[11.5px] leading-relaxed text-right">
+                      <div className="flex items-center gap-1.5 font-display font-extrabold text-[#F3B99D] mb-1">
+                        <ShieldCheck className="w-4 h-4 shrink-0" />
+                        <span>قاعدة دستورية موحّدة في المسارات الخمسة</span>
+                      </div>
+                      <p className="text-[#FAF7F2]/90">
+                        أي حزمة إثراء لشجرة آدم تنتج من أي مسار تمر وجوباً عبر
+                        طابور{' '}
+                        <strong className="text-[#F3D18A]">
+                          «👑 التصديق السيادي لإثراء شجرة آدم»
+                        </strong>{' '}
+                        قبل الكتابة في{' '}
+                        <code className="font-mono text-[10.5px] bg-white/10 px-1 py-0.5 rounded">
+                          AdamNode
+                        </code>
+                        .
+                      </p>
+                    </div>
+                  </div>
                 </div>
-                {onOpenSovereignApproval && (
-                  <button
-                    type="button"
-                    onClick={onOpenSovereignApproval}
-                    className="text-[11px] font-display font-extrabold text-[#9A6B2F] hover:underline cursor-pointer inline-flex items-center gap-1 whitespace-nowrap"
-                  >
-                    <Crown className="w-3.5 h-3.5" />
-                    <span>فتح طابور التصديق السيادي</span>
-                  </button>
-                )}
               </div>
             </div>
 
@@ -12455,12 +12567,12 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
             /* ===================================================================
                 MAIN GRID: STICKY COLLAPSIBLE QUEUE (RIGHT) + TICKET WORKBENCH (LEFT)
             =================================================================== */
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
               {/* RIGHT COLUMN (4 COLS WHEN EXPANDED): STICKY TICKET QUEUE SIDEBAR */}
               {!isQueueSidebarCollapsed && (
                 <div
                   data-testid="sticky-ticket-queue-sidebar"
-                  className="lg:col-span-4 bg-[#F5F1E8] rounded-3xl border border-[#D8C7B2] shadow-2xs overflow-hidden max-h-[48vh] lg:sticky lg:top-4 lg:max-h-[85vh] flex flex-col"
+                  className="lg:col-span-4 bg-[#F5F1E8] rounded-2xl border border-[#D8C7B2] shadow-2xs overflow-hidden max-h-[48vh] lg:sticky lg:top-4 lg:max-h-[calc(100vh-32px)] flex flex-col"
                 >
                   <div className="p-3.5 bg-[#F5F1E8] text-[#1F1F1C] border-b border-[#D8C7B2] flex items-center justify-between gap-2 shrink-0">
                     <h3 className="text-xs sm:text-sm font-extrabold font-display text-[#1F1F1C]">
@@ -12624,37 +12736,21 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                 } space-y-5 transition-all`}
               >
                 {selectedTicket ? (
-                  <div className="bg-[#F5F1E8] rounded-3xl border border-[#D8C7B2] shadow-2xs overflow-hidden">
-                    {/* COMPACT TICKET HEADER (Warm Heritage Theme) */}
-                    <div className="bg-[#F5F1E8] text-[#1F1F1C] border-b border-[#D8C7B2] p-4 sm:p-5">
-                      <div className="flex flex-wrap items-center justify-between gap-3 mb-2">
-                        <div className="flex flex-wrap items-center gap-2">
+                  <div className="bg-[#F5F1E8] rounded-2xl border border-[#D8C7B2] shadow-2xs">
+                    {/* CLEAN 3-LINE TICKET HEADER + INLINE LIFECYCLE STAGES + COMMS DRAWER BUTTON */}
+                    <div className="bg-[#FAF7F2] text-[#1F1F1C] border-b border-[#D8C7B2] rounded-t-2xl p-4 space-y-2.5">
+                      {/* Row 1: Track / Plan / Location badges + Quick Assignment + Comms Drawer Trigger */}
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-1.5">
                           {isQueueSidebarCollapsed && (
                             <button
                               type="button"
                               onClick={() => setIsQueueSidebarCollapsed(false)}
-                              className="px-3 py-1 rounded-lg bg-[#D97757] text-[#F5F1E8] text-xs font-extrabold cursor-pointer flex items-center gap-1"
+                              className="px-2.5 py-1 rounded-lg bg-[#D97757] text-[#F5F1E8] text-[11px] font-extrabold cursor-pointer flex items-center gap-1"
                             >
                               <span>إظهار تذاكر البحوث</span>
                             </button>
                           )}
-                          {(() => {
-                            const headerPlan =
-                              resolveCustomerPlanBadgeForTicket(selectedTicket);
-                            if (!headerPlan) return null;
-                            return (
-                              <span
-                                className={`px-2.5 py-1 rounded-md text-xs font-extrabold border ${
-                                  headerPlan.isPremium
-                                    ? 'bg-[#FAF3EC] border-[#D97757] text-[#D97757]'
-                                    : 'bg-[#FAF7F2] border-[#D8C7B2] text-[#1F1F1C]'
-                                }`}
-                              >
-                                {headerPlan.isPremium ? '✦ ' : ''}
-                                {headerPlan.label}
-                              </span>
-                            );
-                          })()}
                           {(() => {
                             const activeTrackMeta =
                               OBSERVATORY_TRACK_META[
@@ -12662,24 +12758,41 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                               ];
                             return (
                               <span
-                                className={`px-2.5 py-1 rounded-md text-xs font-display font-extrabold border ${activeTrackMeta.badgeClass}`}
+                                className={`px-2 py-0.5 rounded-md text-[11px] font-display font-extrabold border ${activeTrackMeta.badgeClass}`}
                               >
                                 {activeTrackMeta.fullLabel}
                               </span>
                             );
                           })()}
-                          <span className="px-2.5 py-1 rounded-md bg-[#F5F1E8] border border-[#D8C7B2] text-[#1F1F1C] text-xs font-bold">
-                            📍 النطاق / الموطن:{' '}
+                          {(() => {
+                            const headerPlan =
+                              resolveCustomerPlanBadgeForTicket(selectedTicket);
+                            if (!headerPlan) return null;
+                            return (
+                              <span
+                                className={`px-2 py-0.5 rounded-md text-[11px] font-extrabold border ${
+                                  headerPlan.isPremium
+                                    ? 'bg-[#FAF3EC] border-[#D97757] text-[#D97757]'
+                                    : 'bg-[#F5F1E8] border-[#D8C7B2] text-[#1F1F1C]'
+                                }`}
+                              >
+                                {headerPlan.isPremium ? '✦ ' : ''}
+                                {headerPlan.label}
+                              </span>
+                            );
+                          })()}
+                          <span className="px-2 py-0.5 rounded-md bg-[#F5F1E8] border border-[#D8C7B2] text-[#1F1F1C] text-[11px] font-bold">
+                            📍{' '}
                             {selectedTicket.searchLocation ||
                               selectedTicket.locationLabel}
                           </span>
                           {(resolveTicketPriorityTier(selectedTicket) ===
                             'ASSIGNED_RESEARCH' ||
                             selectedTicket.assignedResearcherName) && (
-                            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-md bg-[#F5F1E8] border border-[#D8C7B2] text-[#1F1F1C] text-xs font-extrabold">
-                              <span className="w-2 h-2 rounded-full bg-[#D97757] shrink-0" />
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#F5F1E8] border border-[#D8C7B2] text-[#1F1F1C] text-[11px] font-extrabold">
+                              <span className="w-1.5 h-1.5 rounded-full bg-[#D97757] shrink-0" />
                               <span>
-                                👤 مسندة إلى:{' '}
+                                👤{' '}
                                 {selectedTicket.assignedResearcherName ||
                                   'مدير البحوث'}
                               </span>
@@ -12687,14 +12800,12 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                           )}
                         </div>
 
-                        {/* 1-Click Quick Researcher Assignment Dropdown (Research Manager / Admin) */}
-                        {isResearchManagerOrAdmin &&
-                          assignableResearchers.length > 0 && (
-                            <div className="flex items-center gap-2">
-                              <label className="text-[11px] font-bold text-[#1F1F1C]/70">
-                                إسناد سريع:
-                              </label>
+                        <div className="flex flex-wrap items-center gap-2">
+                          {/* 1-Click Quick Researcher Assignment Dropdown (Research Manager / Admin) */}
+                          {isResearchManagerOrAdmin &&
+                            assignableResearchers.length > 0 && (
                               <select
+                                aria-label="إسناد سريع لباحث مختص"
                                 value={selectedTicket.assignedResearcherId || ''}
                                 disabled={
                                   assigningTicketId === selectedTicket.id
@@ -12707,30 +12818,118 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                                     );
                                   }
                                 }}
-                                className="px-2.5 py-1.5 rounded-xl bg-[#FAF7F2] border border-[#D8C7B2] text-xs font-bold text-[#1F1F1C] focus:outline-none focus:border-[#D97757] cursor-pointer"
+                                className="px-2.5 py-1.5 rounded-lg bg-[#F5F1E8] border border-[#D8C7B2] text-[11px] font-bold text-[#1F1F1C] focus:outline-none focus:border-[#D97757] cursor-pointer"
                               >
-                                <option value="">
-                                  اختر باحثاً مختصاً للإسناد...
-                                </option>
+                                <option value="">إسناد سريع لباحث...</option>
                                 {assignableResearchers.map((staff) => (
                                   <option key={staff.id} value={staff.id}>
                                     {staff.name} ({staff.role})
                                   </option>
                                 ))}
                               </select>
+                            )}
+
+                          {/* Client Comms & Dossier Slide-Over Drawer Trigger Button */}
+                          {(() => {
+                            const canOpenCommsDrawer =
+                              (Boolean(selectedTicket.firestoreDocId) &&
+                                selectedTicket.userId !==
+                                  'system_proactive_miner' &&
+                                (resolveTicketPriorityTier(selectedTicket) !==
+                                  'P3_PROACTIVE_ALPHA_ENRICHMENT' ||
+                                  hasCustomerCorrespondence(selectedTicket))) ||
+                              Boolean(selectedTicket.silentInternalDossier) ||
+                              (selectedTicket.messages?.length || 0) > 0 ||
+                              (selectedTicket.attachments?.length || 0) > 0;
+                            if (!canOpenCommsDrawer) return null;
+                            const msgCount =
+                              selectedTicket.messages?.length || 0;
+                            const attCount =
+                              selectedTicket.attachments?.length || 0;
+                            const hasNewCustomerMsg =
+                              hasPendingCustomerReply(selectedTicket);
+                            return (
+                              <button
+                                type="button"
+                                data-testid="open-client-comms-drawer-btn"
+                                onClick={() => setIsClientCommsDrawerOpen(true)}
+                                className={`relative px-3 py-1.5 rounded-xl text-[11px] font-display font-extrabold border transition-all cursor-pointer inline-flex items-center gap-1.5 whitespace-nowrap ${
+                                  hasNewCustomerMsg
+                                    ? 'bg-[#D97757] hover:bg-[#C46546] text-[#FAF7F2] border-[#D97757] shadow-2xs'
+                                    : 'bg-[#F5F1E8] hover:bg-[#E8DED2] text-[#1F1F1C] border-[#D97757]/60'
+                                }`}
+                              >
+                                {hasNewCustomerMsg && (
+                                  <span className="w-2 h-2 rounded-full bg-[#FAF7F2] animate-pulse shrink-0" />
+                                )}
+                                <MessageSquare className="w-3.5 h-3.5 shrink-0" />
+                                <span>
+                                  مراسلة العميل والمرفقات ({msgCount})
+                                </span>
+                                {attCount > 0 && (
+                                  <span
+                                    className={`px-1.5 py-0.5 rounded text-[10px] font-mono tabular-nums ${
+                                      hasNewCustomerMsg
+                                        ? 'bg-black/15 text-[#FAF7F2]'
+                                        : 'bg-[#E8DED2] text-[#D97757]'
+                                    }`}
+                                  >
+                                    📎 {attCount}
+                                  </span>
+                                )}
+                              </button>
+                            );
+                          })()}
+                        </div>
+                      </div>
+
+                      {/* Row 2: Clean Title + Inline Lifecycle Stage Buttons */}
+                      <div className="flex flex-wrap items-center justify-between gap-2.5">
+                        <h3 className="text-base sm:text-lg font-extrabold font-display text-[#1F1F1C]">
+                          {formatCleanTicketTitle(selectedTicket.title)}
+                        </h3>
+
+                        {Boolean(selectedTicket.firestoreDocId) &&
+                          selectedTicket.userId !== 'system_proactive_miner' && (
+                            <div className="flex flex-wrap items-center gap-1">
+                              {TICKET_LIFECYCLE_STAGES.map((stItem) => {
+                                const currentStage =
+                                  selectedTicket.lifecycleStage || 'OPEN';
+                                const isCurrent = currentStage === stItem.stage;
+                                return (
+                                  <button
+                                    key={stItem.stage}
+                                    type="button"
+                                    disabled={
+                                      updatingStageTicketId === selectedTicket.id
+                                    }
+                                    onClick={() =>
+                                      handleQuickUpdateTicketLifecycleStage(
+                                        selectedTicket,
+                                        stItem.stage
+                                      )
+                                    }
+                                    title={stItem.detailAr}
+                                    className={`px-2 py-1 rounded-lg text-[10.5px] font-bold border transition-all cursor-pointer disabled:opacity-50 ${
+                                      isCurrent
+                                        ? 'bg-[#D97757] text-[#F5F1E8] border-[#D97757] shadow-2xs'
+                                        : 'bg-[#F5F1E8] hover:bg-[#E8DED2] text-[#1F1F1C]/75 border-[#D8C7B2]'
+                                    }`}
+                                  >
+                                    {stItem.shortAr}
+                                  </button>
+                                );
+                              })}
                             </div>
                           )}
                       </div>
 
-                      <h3 className="text-base sm:text-lg font-extrabold font-display text-[#1F1F1C]">
-                        {formatCleanTicketTitle(selectedTicket.title)}
-                      </h3>
-
+                      {/* Row 3: Compact Lineage Summary (First 3 ← +N middle ← Last 2) */}
                       {selectedTicket.fullStitchedLineage &&
                         selectedTicket.fullStitchedLineage.length > 0 && (
-                          <div className="mt-2.5 flex flex-wrap items-center gap-1.5 text-xs">
-                            <span className="font-bold text-[#1F1F1C]/70">
-                              السلسلة المخيطة:
+                          <div className="flex flex-wrap items-center gap-1.5 text-xs pt-0.5">
+                            <span className="font-bold text-[#1F1F1C]/65 text-[11px]">
+                              ملخص السلسلة:
                             </span>
                             {(() => {
                               const firstStation =
@@ -12749,34 +12948,129 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                                     },
                                     ...selectedTicket.fullStitchedLineage,
                                   ];
+                              const isExpanded = Boolean(
+                                isHeaderLineageExpandedByTicket[selectedTicket.id]
+                              );
+                              const shouldTruncate =
+                                stationsToRender.length > 5 && !isExpanded;
 
-                              return stationsToRender.map((st, idx) => (
-                                <React.Fragment key={st.id || idx}>
-                                  {idx > 0 && (
-                                    <span className="text-[#D97757] font-bold px-0.5">
+                              const renderStationChip = (
+                                st: { id?: string; name: string; code?: string },
+                                isRoot: boolean,
+                                keyVal: string | number
+                              ) => (
+                                <span
+                                  key={keyVal}
+                                  className={
+                                    isRoot
+                                      ? 'px-2 py-0.5 rounded-md bg-[#F5F1E8] border border-[#D97757] text-[#D97757] font-extrabold text-[11.5px]'
+                                      : 'px-2 py-0.5 rounded-md bg-[#F5F1E8] border border-[#D8C7B2] text-[#1F1F1C] font-bold text-[11.5px]'
+                                  }
+                                >
+                                  {st.name}{' '}
+                                  <span className="text-[10px] text-[#1F1F1C]/60">
+                                    ({formatArcCodeWithArabicLabel(st.code)})
+                                  </span>
+                                </span>
+                              );
+
+                              if (shouldTruncate) {
+                                const headStations = stationsToRender.slice(0, 3);
+                                const tailStations = stationsToRender.slice(-2);
+                                const hiddenCount = stationsToRender.length - 5;
+                                return (
+                                  <>
+                                    {headStations.map((st, idx) => (
+                                      <React.Fragment
+                                        key={st.id || `head-${idx}`}
+                                      >
+                                        {idx > 0 && (
+                                          <span className="text-[#D97757] font-bold">
+                                            ←
+                                          </span>
+                                        )}
+                                        {renderStationChip(
+                                          st,
+                                          idx === 0,
+                                          st.id || `head-chip-${idx}`
+                                        )}
+                                      </React.Fragment>
+                                    ))}
+                                    <span className="text-[#D97757] font-bold">
                                       ←
                                     </span>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setIsHeaderLineageExpandedByTicket(
+                                          (prev) => ({
+                                            ...prev,
+                                            [selectedTicket.id]: true,
+                                          })
+                                        )
+                                      }
+                                      className="px-2.5 py-0.5 rounded-md bg-[#EFE7DA] hover:bg-[#E8DED2] border border-[#D97757]/50 text-[#D97757] text-[11px] font-extrabold cursor-pointer transition-colors"
+                                    >
+                                      +{hiddenCount} محطة وسطى
+                                    </button>
+                                    {tailStations.map((st, idx) => (
+                                      <React.Fragment
+                                        key={st.id || `tail-${idx}`}
+                                      >
+                                        <span className="text-[#D97757] font-bold">
+                                          ←
+                                        </span>
+                                        {renderStationChip(
+                                          st,
+                                          false,
+                                          st.id || `tail-chip-${idx}`
+                                        )}
+                                      </React.Fragment>
+                                    ))}
+                                  </>
+                                );
+                              }
+
+                              return (
+                                <>
+                                  {stationsToRender.map((st, idx) => (
+                                    <React.Fragment key={st.id || idx}>
+                                      {idx > 0 && (
+                                        <span className="text-[#D97757] font-bold">
+                                          ←
+                                        </span>
+                                      )}
+                                      {renderStationChip(
+                                        st,
+                                        idx === 0,
+                                        st.id || `full-chip-${idx}`
+                                      )}
+                                    </React.Fragment>
+                                  ))}
+                                  {stationsToRender.length > 5 && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setIsHeaderLineageExpandedByTicket(
+                                          (prev) => ({
+                                            ...prev,
+                                            [selectedTicket.id]: false,
+                                          })
+                                        )
+                                      }
+                                      className="px-2 py-0.5 rounded-md bg-[#E8DED2] hover:bg-[#D8C7B2] text-[#1F1F1C] text-[10.5px] font-bold cursor-pointer"
+                                    >
+                                      طيّ السلسلة
+                                    </button>
                                   )}
-                                  <span
-                                    className={
-                                      idx === 0
-                                        ? 'px-2.5 py-0.5 rounded-md bg-[#F5F1E8] border border-[#D97757] text-[#D97757] font-extrabold shadow-2xs'
-                                        : 'px-2 py-0.5 rounded-md bg-[#F5F1E8] border border-[#D8C7B2] text-[#1F1F1C] font-bold'
-                                    }
-                                  >
-                                    {st.name}{' '}
-                                    <span className="text-[10px] text-[#1F1F1C]/65">
-                                      ({formatArcCodeWithArabicLabel(st.code)})
-                                    </span>
-                                  </span>
-                                </React.Fragment>
-                              ));
+                                </>
+                              );
                             })()}
                           </div>
                         )}
                     </div>
 
-                    <div className="p-4 sm:p-6 space-y-5">
+                    <div className="p-4 sm:p-5 space-y-4">
                       {sovereignCompletionBanner && (
                         <SovereignCompletionCard
                           familyName={sovereignCompletionBanner.familyName}
@@ -12805,664 +13099,8 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                           onDismiss={() => setSovereignCompletionBanner(null)}
                         />
                       )}
-                      {/* ==========================================================
-                          CUSTOMER CORRESPONDENCE, ATTACHMENTS & LIFECYCLE PANEL
-                          (For Research Manager & Assigned Researchers)
-                         ========================================================== */}
-                      {(Boolean(selectedTicket.firestoreDocId) &&
-                        selectedTicket.userId !== 'system_proactive_miner' &&
-                        (resolveTicketPriorityTier(selectedTicket) !==
-                          'P3_PROACTIVE_ALPHA_ENRICHMENT' ||
-                          hasCustomerCorrespondence(selectedTicket))) && (
-                        <div
-                          data-testid="staff-customer-correspondence-panel"
-                          className="rounded-2xl bg-[#F5F1E8] border-2 border-[#D8C7B2]/70 p-4 sm:p-5 space-y-4 shadow-2xs"
-                        >
-                          {/* Panel Header + Quick Stage Switcher */}
-                          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#D8C7B2] pb-3">
-                            <div className="space-y-1">
-                              <div className="flex flex-wrap items-center gap-2">
-                                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#E8DED2] border border-[#D8C7B2] text-[#D97757] text-xs font-display font-bold">
-                                  <MessageSquare className="w-3.5 h-3.5 text-[#D97757]" />
-                                  <span>
-                                    سجل مراسلات العميل وإجراءات حالة التذكرة
-                                  </span>
-                                </span>
-                                {selectedTicket.priorityTag ===
-                                  'PRIORITY_REGISTRAR' && (
-                                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#E8DED2] border border-[#D8C7B2] text-[11px] font-bold text-[#D97757]">
-                                    <ShieldCheck className="w-3.5 h-3.5 text-[#D97757]" />
-                                    <span>أولوية أمين السجل</span>
-                                  </span>
-                                )}
-                                {hasPendingCustomerReply(selectedTicket) && (
-                                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#E8DED2] border border-[#D8C7B2] text-[11px] font-extrabold text-[#1F1F1C]">
-                                    <span>🔔 رد جديد من العميل بانتظار المراجعة</span>
-                                  </span>
-                                )}
-                              </div>
-                              <p className="text-xs text-[#1F1F1C]/70">
-                                العميل:{' '}
-                                <strong className="text-[#1F1F1C]">
-                                  {selectedTicket.clientName || 'مشترك الباقة السنوية'}
-                                </strong>
-                                {selectedTicket.clientEmail
-                                  ? ` · ${selectedTicket.clientEmail}`
-                                  : ''}
-                                {selectedTicket.clientPhone
-                                  ? ` · ${selectedTicket.clientPhone}`
-                                  : ''}{' '}
-                                · تتزامن كافة الردود وتغييرات الحالة فوراً مع صفحة «مرصد البحوث» في حساب العميل.
-                              </p>
-                            </div>
 
-                            {/* 5-Stage Quick Switcher for Research Manager & Researchers */}
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              {TICKET_LIFECYCLE_STAGES.map((stItem) => {
-                                const currentStage =
-                                  selectedTicket.lifecycleStage || 'OPEN';
-                                const isCurrent = currentStage === stItem.stage;
-                                return (
-                                  <button
-                                    key={stItem.stage}
-                                    type="button"
-                                    disabled={
-                                      updatingStageTicketId === selectedTicket.id
-                                    }
-                                    onClick={() =>
-                                      handleQuickUpdateTicketLifecycleStage(
-                                        selectedTicket,
-                                        stItem.stage
-                                      )
-                                    }
-                                    title={stItem.detailAr}
-                                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-all cursor-pointer disabled:opacity-50 ${
-                                      isCurrent
-                                        ? 'bg-[#D97757] text-[#F5F1E8] border-[#D97757] shadow-2xs'
-                                        : 'bg-[#F5F1E8] hover:bg-[#E8DED2] text-[#1F1F1C]/70 border-[#D8C7B2]'
-                                    }`}
-                                  >
-                                    {stItem.shortAr}
-                                  </button>
-                                );
-                              })}
-                            </div>
-                          </div>
-
-                          {/* Silent Internal Research Ticket 6-Part Dossier (Scenarios A Disputed / B Unresolved / C No Match) */}
-                          {selectedTicket.silentInternalDossier && (
-                            <div
-                              data-testid="researcher-silent-internal-dossier"
-                              className="rounded-2xl bg-[#FAF7F2] border border-[#D8C7B2] p-4 sm:p-5 space-y-4 text-right"
-                            >
-                              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E8DED2] pb-3">
-                                <div className="flex items-center gap-2">
-                                  <FileText className="w-4 h-4 text-[#D97757] shrink-0" />
-                                  <span className="text-xs sm:text-sm font-display font-extrabold text-[#1F1F1C]">
-                                    ملف الحالة البحثي الداخلي (تذكرة صامتة)
-                                  </span>
-                                </div>
-                                <span className="inline-flex items-center px-2.5 py-1 rounded-lg bg-[#E8DED2] border border-[#D8C7B2] text-[11px] font-display font-bold text-[#D97757]">
-                                  {
-                                    selectedTicket.silentInternalDossier
-                                      .caseOriginLabelAr
-                                  }
-                                </span>
-                              </div>
-
-                              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs text-[#1F1F1C]/85">
-                                {/* 1. Original User Data + Round 2 */}
-                                <div className="rounded-xl bg-[#FDFBF7] border border-[#E8DED2] p-3 space-y-1.5">
-                                  <div className="font-display font-bold text-[#D97757]">
-                                    1. بيانات المستخدم الأصلية وإجابات الجولة
-                                    الثانية
-                                  </div>
-                                  <div>
-                                    الاسم:{' '}
-                                    <strong className="text-[#1F1F1C]">
-                                      {selectedTicket.silentInternalDossier
-                                        .originalUserData.fullName ||
-                                        [
-                                          selectedTicket.silentInternalDossier
-                                            .originalUserData.firstName,
-                                          selectedTicket.silentInternalDossier
-                                            .originalUserData.fatherName,
-                                          selectedTicket.silentInternalDossier
-                                            .originalUserData.grandfatherName,
-                                          selectedTicket.silentInternalDossier
-                                            .originalUserData.familyName,
-                                        ]
-                                          .filter(Boolean)
-                                          .join(' ')}
-                                    </strong>
-                                  </div>
-                                  <div>
-                                    الموطن:{' '}
-                                    <strong className="text-[#1F1F1C]">
-                                      {selectedTicket.silentInternalDossier
-                                        .originalUserData.originCountry || '—'}
-                                      {selectedTicket.silentInternalDossier
-                                        .originalUserData.originRegion
-                                        ? ` · ${selectedTicket.silentInternalDossier.originalUserData.originRegion}`
-                                        : ''}
-                                    </strong>
-                                  </div>
-                                  {(selectedTicket.silentInternalDossier
-                                    .originalUserData.branchName ||
-                                    selectedTicket.silentInternalDossier
-                                      .originalUserData.tribeName) && (
-                                    <div>
-                                      الفرع / القبيلة:{' '}
-                                      <strong className="text-[#1F1F1C]">
-                                        {[
-                                          selectedTicket.silentInternalDossier
-                                            .originalUserData.branchName,
-                                          selectedTicket.silentInternalDossier
-                                            .originalUserData.tribeName,
-                                        ]
-                                          .filter(Boolean)
-                                          .join(' — ')}
-                                      </strong>
-                                    </div>
-                                  )}
-                                  {selectedTicket.silentInternalDossier
-                                    .round2Answers && (
-                                    <div className="pt-1.5 mt-1.5 border-t border-[#E8DED2] space-y-1">
-                                      <div className="text-[11px] font-bold text-[#1F1F1C]">
-                                        إجابات تضييق النطاق (Round 2):
-                                      </div>
-                                      {selectedTicket.silentInternalDossier
-                                        .round2Answers.highestKnownAncestor && (
-                                        <div>
-                                          • الجد الأعلى:{' '}
-                                          {
-                                            selectedTicket.silentInternalDossier
-                                              .round2Answers
-                                              .highestKnownAncestor
-                                          }
-                                        </div>
-                                      )}
-                                      {selectedTicket.silentInternalDossier
-                                        .round2Answers
-                                        .preciseOriginLocality && (
-                                        <div>
-                                          • البلدة / المنطقة الدقيقة:{' '}
-                                          {
-                                            selectedTicket.silentInternalDossier
-                                              .round2Answers
-                                              .preciseOriginLocality
-                                          }
-                                        </div>
-                                      )}
-                                      {selectedTicket.silentInternalDossier
-                                        .round2Answers
-                                        .familyBranchOrSubtribe && (
-                                        <div>
-                                          • الفرع / الفخذ:{' '}
-                                          {
-                                            selectedTicket.silentInternalDossier
-                                              .round2Answers
-                                              .familyBranchOrSubtribe
-                                          }
-                                        </div>
-                                      )}
-                                      {selectedTicket.silentInternalDossier
-                                        .round2Answers.alternateFamilyName && (
-                                        <div>
-                                          • اسم أو شهرة سابقة:{' '}
-                                          {
-                                            selectedTicket.silentInternalDossier
-                                              .round2Answers.alternateFamilyName
-                                          }
-                                        </div>
-                                      )}
-                                    </div>
-                                  )}
-                                </div>
-
-                                {/* 2 & 3. Round 1 Summary & Tested Criteria */}
-                                <div className="rounded-xl bg-[#FDFBF7] border border-[#E8DED2] p-3 space-y-1.5">
-                                  <div className="font-display font-bold text-[#D97757]">
-                                    2 و 3. ملخص الجولة الأولى ومعايير المطابقة
-                                  </div>
-                                  <p className="leading-relaxed">
-                                    {selectedTicket.silentInternalDossier
-                                      .round1Summary?.summaryLabel ||
-                                      selectedTicket.silentInternalDossier
-                                        .round1Summary?.outcome}
-                                  </p>
-                                  {selectedTicket.silentInternalDossier
-                                    .disputedCandidateLabel && (
-                                    <div className="text-[#D97757] font-bold">
-                                      الاتصال المعترض عليه:{' '}
-                                      {
-                                        selectedTicket.silentInternalDossier
-                                          .disputedCandidateLabel
-                                      }
-                                    </div>
-                                  )}
-                                  {selectedTicket.silentInternalDossier
-                                    .testedMatchingCriteria &&
-                                    selectedTicket.silentInternalDossier
-                                      .testedMatchingCriteria.length > 0 && (
-                                      <div className="pt-1.5 mt-1.5 border-t border-[#E8DED2] space-y-0.5">
-                                        <div className="text-[11px] font-bold text-[#1F1F1C]">
-                                          المعايير المختبرة آلياً:
-                                        </div>
-                                        {selectedTicket.silentInternalDossier.testedMatchingCriteria.map(
-                                          (cr: string, i: number) => (
-                                            <div key={i}>• {cr}</div>
-                                          )
-                                        )}
-                                      </div>
-                                    )}
-                                </div>
-
-                                {/* 4. User Family Tree Info */}
-                                <div className="rounded-xl bg-[#FDFBF7] border border-[#E8DED2] p-3 space-y-1">
-                                  <div className="font-display font-bold text-[#D97757]">
-                                    4. معلومات شجرة المستخدم («شجرتي»)
-                                  </div>
-                                  <div>
-                                    عدد الأفراد المدخلين:{' '}
-                                    <strong className="text-[#1F1F1C]">
-                                      {selectedTicket.silentInternalDossier
-                                        .userTreeSummary?.totalNodes ?? 0}
-                                    </strong>
-                                  </div>
-                                  {selectedTicket.silentInternalDossier
-                                    .userTreeSummary?.sampleNames &&
-                                    selectedTicket.silentInternalDossier
-                                      .userTreeSummary.sampleNames.length >
-                                      0 && (
-                                      <div className="text-[#1F1F1C]/75 leading-relaxed">
-                                        أسماء بارزة:{' '}
-                                        {selectedTicket.silentInternalDossier.userTreeSummary.sampleNames.join(
-                                          '، '
-                                        )}
-                                      </div>
-                                    )}
-                                </div>
-
-                                {/* 5 & 6. Candidate Roots & Case Timestamp */}
-                                <div className="rounded-xl bg-[#FDFBF7] border border-[#E8DED2] p-3 space-y-1">
-                                  <div className="font-display font-bold text-[#D97757]">
-                                    5 و 6. الجذور المرشحة وتاريخ الحالة
-                                  </div>
-                                  {selectedTicket.silentInternalDossier
-                                    .candidateRootsAndHits &&
-                                  selectedTicket.silentInternalDossier
-                                    .candidateRootsAndHits.length > 0 ? (
-                                    <div className="space-y-0.5">
-                                      {selectedTicket.silentInternalDossier.candidateRootsAndHits.map(
-                                        (hit, i: number) => (
-                                          <div key={i}>
-                                            •{' '}
-                                            {[
-                                              hit.rootBranch,
-                                              hit.rootTribe,
-                                              hit.geographicScope,
-                                              hit.citation,
-                                            ]
-                                              .filter(Boolean)
-                                              .join(' — ')}
-                                          </div>
-                                        )
-                                      )}
-                                    </div>
-                                  ) : (
-                                    <div className="text-[#1F1F1C]/65">
-                                      لا توجد جذور مرشحة آلياً حتى الآن
-                                    </div>
-                                  )}
-                                  <div className="pt-1.5 mt-1.5 border-t border-[#E8DED2] text-[11px] text-[#1F1F1C]/65">
-                                    تاريخ تسجيل الحالة:{' '}
-                                    <span dir="ltr" className="font-mono">
-                                      {new Date(
-                                        selectedTicket.silentInternalDossier.createdAt
-                                      ).toLocaleString('ar-SA')}
-                                    </span>
-                                  </div>
-                                </div>
-                              </div>
-
-                              {/* 7. خيوط الرصد المضافة من العميل عبر كشّافي */}
-                              {selectedTicket.silentInternalDossier
-                                .kashafiDiscoveryClues &&
-                                selectedTicket.silentInternalDossier
-                                  .kashafiDiscoveryClues.length > 0 && (
-                                  <div className="rounded-xl bg-[#FDFBF7] border border-[#D97757]/40 p-3.5 space-y-2">
-                                    <div className="font-display font-bold text-xs text-[#D97757] flex items-center justify-between gap-2">
-                                      <span>
-                                        ✦ خيوط الرصد المضافة من العميل عبر كشّافي
-                                      </span>
-                                      <span className="font-mono text-[11px] bg-[#F5F1E8] border border-[#D8C7B2] px-2 py-0.5 rounded text-[#1F1F1C]">
-                                        {
-                                          selectedTicket.silentInternalDossier
-                                            .kashafiDiscoveryClues.length
-                                        }
-                                      </span>
-                                    </div>
-                                    <div className="space-y-1.5">
-                                      {selectedTicket.silentInternalDossier.kashafiDiscoveryClues.map(
-                                        (clue) => (
-                                          <div
-                                            key={clue.id}
-                                            className="rounded-lg bg-[#FAF7F2] border border-[#E8DED2] px-3 py-2 flex flex-wrap items-start justify-between gap-2 text-xs"
-                                          >
-                                            <div className="space-y-0.5">
-                                              <span className="text-[11px] font-display font-bold text-[#D97757]">
-                                                {clue.clueTypeLabelAr}:
-                                              </span>{' '}
-                                              <span className="text-[#1F1F1C] font-medium">
-                                                {clue.content}
-                                              </span>
-                                            </div>
-                                            {clue.createdAt && (
-                                              <span
-                                                dir="ltr"
-                                                className="text-[10px] font-mono text-[#1F1F1C]/55 shrink-0"
-                                              >
-                                                {new Date(
-                                                  clue.createdAt
-                                                ).toLocaleDateString('ar-SA')}
-                                              </span>
-                                            )}
-                                          </div>
-                                        )
-                                      )}
-                                    </div>
-                                  </div>
-                                )}
-                            </div>
-                          )}
-
-                          {/* Customer Supporting Attachments (Vault & Uploaded Files) */}
-                          {selectedTicket.attachments &&
-                            selectedTicket.attachments.length > 0 && (
-                              <div className="space-y-2">
-                                <div className="text-xs font-bold text-[#D97757] flex items-center gap-1.5">
-                                  <Paperclip className="w-3.5 h-3.5 text-[#D97757]" />
-                                  <span>
-                                    الوثائق والمشجرات المرفقة من العميل (
-                                    {selectedTicket.attachments.length}):
-                                  </span>
-                                </div>
-                                <div className="flex flex-wrap gap-2">
-                                  {selectedTicket.attachments.map((att) => {
-                                    const imgSrc =
-                                      att.fileUrl || att.thumbnailUrl || '';
-                                    return (
-                                      <button
-                                        key={att.id}
-                                        type="button"
-                                        onClick={() =>
-                                          setPreviewCustomerAttachment(att)
-                                        }
-                                        className="inline-flex items-center gap-2 rounded-xl bg-[#F5F1E8] hover:bg-[#E8DED2] border border-[#D97757]/45 px-3 py-2 text-right transition-colors cursor-pointer shadow-2xs"
-                                      >
-                                        {imgSrc &&
-                                        (imgSrc.startsWith('data:image') ||
-                                          imgSrc.startsWith('https://')) ? (
-                                          <img
-                                            src={att.thumbnailUrl || imgSrc}
-                                            alt={att.title}
-                                            className="w-9 h-9 rounded-lg object-cover border border-[#D8C7B2] shrink-0"
-                                          />
-                                        ) : (
-                                          <div className="w-9 h-9 rounded-lg bg-[#F5F1E8] flex items-center justify-center text-[#D97757] shrink-0">
-                                            <FileText className="w-4 h-4" />
-                                          </div>
-                                        )}
-                                        <div className="min-w-0">
-                                          <div className="text-xs font-bold text-[#1F1F1C] max-w-[180px] truncate">
-                                            {att.title}
-                                          </div>
-                                          <div className="text-[10px] text-[#D97757]">
-                                            {att.sourceType === 'vault_ref'
-                                              ? 'مرفق من خزانة العميل · اضغط للمعاينة'
-                                              : 'مرفق مرفوع من العميل · اضغط للمعاينة'}
-                                          </div>
-                                        </div>
-                                      </button>
-                                    );
-                                  })}
-                                </div>
-                              </div>
-                            )}
-
-                          {/* Chronological Correspondence Thread */}
-                          <div className="space-y-2">
-                            <div className="text-xs font-bold text-[#1F1F1C]">
-                              خيط المراسلات المتبادلة مع العميل (
-                              {selectedTicket.messages?.length || 0}):
-                            </div>
-                            {!selectedTicket.messages ||
-                            selectedTicket.messages.length === 0 ? (
-                              <div className="rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] p-3 text-xs text-[#1F1F1C]/70">
-                                لا توجد رسائل متبادلة بعد على هذه التذكرة. يمكنك إرسال استفسار أو طلب وثيقة إضافية من العميل أدناه، وسيظهر رده ومرفقاته هنا مباشرةً.
-                              </div>
-                            ) : (
-                              <div className="space-y-2.5 max-h-72 overflow-y-auto pr-1">
-                                {selectedTicket.messages.map((msg) => {
-                                  const isCustomerMsg =
-                                    msg.senderRole === 'customer';
-                                  return (
-                                    <div
-                                      key={msg.id}
-                                      className={`rounded-xl p-3 border text-xs space-y-1.5 ${
-                                        isCustomerMsg
-                                          ? 'bg-[#F5F1E8]/70 border-[#D8C7B2] text-[#1F1F1C]'
-                                          : 'bg-[#F5F1E8] border-[#D97757]/40 text-[#1F1F1C]'
-                                      }`}
-                                    >
-                                      <div className="flex flex-wrap items-center justify-between gap-2">
-                                        <span className="font-extrabold flex items-center gap-1.5">
-                                          <span
-                                            className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                                              isCustomerMsg
-                                                ? 'bg-[#D97757] text-[#F5F1E8]'
-                                                : 'bg-[#E8DED2] border border-[#D8C7B2] text-[#D97757]'
-                                            }`}
-                                          >
-                                            {isCustomerMsg
-                                              ? 'رد العميل'
-                                              : 'مرصد البحوث'}
-                                          </span>
-                                          <span>{msg.senderName}</span>
-                                        </span>
-                                        <span className="text-[11px] text-[#1F1F1C]/70">
-                                          {new Date(
-                                            msg.createdAt
-                                          ).toLocaleString('ar-SA', {
-                                            dateStyle: 'short',
-                                            timeStyle: 'short',
-                                          })}
-                                        </span>
-                                      </div>
-                                      <p className="leading-relaxed whitespace-pre-wrap">
-                                        {msg.body}
-                                      </p>
-                                      {msg.attachments &&
-                                        msg.attachments.length > 0 && (
-                                          <div className="flex flex-wrap gap-1.5 pt-1">
-                                            {msg.attachments.map((att) => (
-                                              <button
-                                                key={att.id}
-                                                type="button"
-                                                onClick={() =>
-                                                  setPreviewCustomerAttachment(
-                                                    att
-                                                  )
-                                                }
-                                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#F5F1E8] border border-[#D97757]/40 text-[11px] font-bold text-[#D97757] hover:bg-[#E8DED2] cursor-pointer"
-                                              >
-                                                <Paperclip className="w-3 h-3 text-[#D97757]" />
-                                                <span>{att.title}</span>
-                                              </button>
-                                            ))}
-                                          </div>
-                                        )}
-                                    </div>
-                                  );
-                                })}
-                              </div>
-                            )}
-                          </div>
-
-                          {/* Researcher / Research Manager Reply Composer + 4 Smart Scholarly Macros */}
-                          <div className="rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] p-3.5 space-y-3">
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                              <label className="block text-xs font-bold text-[#1F1F1C]">
-                                إرسال رد أو استفسار أرشيفي للعميل باسم (
-                                {activeStaffMember?.name ||
-                                  selectedTicket.assignedResearcherName ||
-                                  'مدير البحوث — مرصد جذوري'}
-                                ):
-                              </label>
-                              <span className="text-[11px] text-[#1F1F1C]/65 font-semibold">
-                                قوالب ردود علمية سريعة:
-                              </span>
-                            </div>
-
-                            {/* 4 Smart Scholarly Macros */}
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              {(
-                                [
-                                  {
-                                    id: 'verified_lineage_macro',
-                                    label: 'قالب ربط موثق',
-                                  },
-                                  {
-                                    id: 'partial_overlap_macro',
-                                    label: 'قالب تقاطع جزئي',
-                                  },
-                                  {
-                                    id: 'request_document_macro',
-                                    label: 'قالب طلب إيضاح/وثيقة',
-                                  },
-                                  {
-                                    id: 'insufficient_sources_macro',
-                                    label: 'قالب عدم كفاية المصادر',
-                                  },
-                                ] as Array<{
-                                  id: ScholarlyMacroId;
-                                  label: string;
-                                }>
-                              ).map((macro) => (
-                                <button
-                                  key={macro.id}
-                                  type="button"
-                                  onClick={() => {
-                                    const generated =
-                                      generateSmartScholarlyMacro(macro.id, {
-                                        familyName: selectedTicket.familyName,
-                                        branchName: selectedTicket.subRootName,
-                                        motherTribe:
-                                          selectedTicket.motherTribeName,
-                                        region: selectedTicket.locationLabel,
-                                        sourcesText: (
-                                          selectedTicket.corroboratingEvidence ||
-                                          []
-                                        )
-                                          .slice(0, 2)
-                                          .map((e) => e.source_book)
-                                          .filter(Boolean)
-                                          .join('، '),
-                                      });
-                                    const text =
-                                      generated.clientQuestionText ||
-                                      generated.scholarlyNotes;
-                                    setStaffReplyDraftByTicket((prev) => ({
-                                      ...prev,
-                                      [selectedTicket.id]: text,
-                                    }));
-                                  }}
-                                  className="px-2.5 py-1 rounded-lg bg-[#FAF7F2] hover:bg-[#E8DED2] border border-[#D8C7B2] text-[#1F1F1C] text-[11px] font-bold cursor-pointer transition-colors"
-                                >
-                                  ✦ {macro.label}
-                                </button>
-                              ))}
-                            </div>
-
-                            <textarea
-                              rows={3}
-                              value={
-                                staffReplyDraftByTicket[selectedTicket.id] || ''
-                              }
-                              onChange={(e) =>
-                                setStaffReplyDraftByTicket((prev) => ({
-                                  ...prev,
-                                  [selectedTicket.id]: e.target.value,
-                                }))
-                              }
-                              placeholder="اكتب ردك على استفسار العميل، أو اختر أحد القوالب العلمية الجاهزة أعلاه..."
-                              className="w-full rounded-xl bg-[#FAF7F2] border border-[#D97757]/45 p-2.5 text-xs text-[#1F1F1C] focus:outline-none focus:border-[#D97757]"
-                            />
-                            <div className="flex flex-wrap items-center justify-end gap-2">
-                              <button
-                                type="button"
-                                disabled={
-                                  sendingStaffReplyTicketId ===
-                                    selectedTicket.id ||
-                                  !(
-                                    staffReplyDraftByTicket[
-                                      selectedTicket.id
-                                    ] || ''
-                                  ).trim()
-                                }
-                                onClick={() =>
-                                  handleSendStaffCorrespondence(
-                                    selectedTicket,
-                                    'request_needs_info'
-                                  )
-                                }
-                                className="px-3.5 py-2 rounded-xl bg-[#FAF7F2] hover:bg-[#E8DED2] border border-[#D97757] text-[#D97757] text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-                              >
-                                {sendingStaffReplyTicketId ===
-                                selectedTicket.id ? (
-                                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                                ) : (
-                                  <MessageSquare className="w-3.5 h-3.5" />
-                                )}
-                                <span>طلب استكمال بيانات أو وثائق من العميل</span>
-                              </button>
-                              <button
-                                type="button"
-                                disabled={
-                                  sendingStaffReplyTicketId ===
-                                    selectedTicket.id ||
-                                  !(
-                                    staffReplyDraftByTicket[
-                                      selectedTicket.id
-                                    ] || ''
-                                  ).trim()
-                                }
-                                onClick={() =>
-                                  handleSendStaffCorrespondence(
-                                    selectedTicket,
-                                    'reply_in_review'
-                                  )
-                                }
-                                className="px-4 py-2 rounded-xl bg-[#D97757] hover:bg-[#C46546] text-[#F5F1E8] text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-                              >
-                                {sendingStaffReplyTicketId ===
-                                selectedTicket.id ? (
-                                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                                ) : (
-                                  <Send className="w-3.5 h-3.5" />
-                                )}
-                                <span>إرسال رد ومتابعة الفحص</span>
-                              </button>
-                            </div>
-                          </div>
-                        </div>
-                      )}
-
-                      {/* ==========================================================
-                          MULTI-TRACK COMPARISON MATRIX (Fixes Single-Path Hijacking)
-                          Shown when ticket carries multiple candidate tracks from Roots Compass
-                         ========================================================== */}
+                      {/* Build Deep Compass + Multi-Track Comparison node to inject into Step 1 Collapsed Accordion */}
                       {(() => {
                         const tracks = selectedTicket.candidateTracks || [];
                         const activeTrackId =
@@ -13477,8 +13115,6 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                           selectedTicket.locationLabel ||
                           '';
 
-                        // Pass ONLY original search location neutrally when multiple tracks exist
-                        // and researcher has NOT explicitly picked a track to test!
                         const compassTribeHint = activeTrack
                           ? activeTrack.mother_tribe || ''
                           : hasMultiTracks
@@ -13498,12 +13134,12 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                               ...(selectedTicket.fullAdamSpineStations || []),
                             ];
 
-                        return (
-                          <>
+                        const step1DeepCompassSlot = (
+                          <div className="space-y-4">
                             {tracks.length > 0 && (
                               <section
                                 data-testid="candidate-tracks-comparison-matrix"
-                                className="rounded-2xl bg-[#FAF7F2] border border-[#D8C7B2] p-4 sm:p-5 space-y-3.5"
+                                className="rounded-2xl bg-[#FAF7F2] border border-[#D8C7B2] p-4 space-y-3"
                               >
                                 <div className="flex flex-wrap items-start justify-between gap-2.5">
                                   <div className="space-y-1">
@@ -13727,11 +13363,14 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                                 });
                               }}
                             />
-                          </>
+                          </div>
+                        );
+
+                        return renderGamifiedTicketOperationsWorkspace(
+                          selectedTicket,
+                          step1DeepCompassSlot
                         );
                       })()}
-
-                      {renderGamifiedTicketOperationsWorkspace(selectedTicket)}
                     </div>
                   </div>
                 ) : (
@@ -13762,10 +13401,675 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
             </div>
             )}
 
+            {/* ===================================================================
+                SLIDE-OVER DRAWER: CUSTOMER CORRESPONDENCE, DOSSIER & ATTACHMENTS
+            =================================================================== */}
+            {isClientCommsDrawerOpen && selectedTicket && (
+              <div
+                data-testid="client-comms-slideover-backdrop"
+                onClick={() => setIsClientCommsDrawerOpen(false)}
+                className="fixed inset-0 z-50 bg-[#1F1F1C]/50 backdrop-blur-[2px] flex justify-end"
+                role="dialog"
+                aria-modal="true"
+              >
+                <div
+                  data-testid="staff-customer-correspondence-panel"
+                  onClick={(e) => e.stopPropagation()}
+                  className="w-full max-w-2xl bg-[#FAF7F2] h-full shadow-2xl border-r border-[#D8C7B2] flex flex-col overflow-hidden text-right"
+                >
+                  {/* Sticky Drawer Header */}
+                  <div className="shrink-0 bg-[#F5F1E8] border-b border-[#D8C7B2] p-4 space-y-2.5">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="space-y-1 min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#E8DED2] border border-[#D8C7B2] text-[#D97757] text-xs font-display font-extrabold">
+                            <MessageSquare className="w-3.5 h-3.5 text-[#D97757]" />
+                            <span>
+                              سجل مراسلات العميل، الملف الداخلي، والمرفقات
+                            </span>
+                          </span>
+                          {selectedTicket.priorityTag ===
+                            'PRIORITY_REGISTRAR' && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[#E8DED2] border border-[#D8C7B2] text-[11px] font-bold text-[#D97757]">
+                              <ShieldCheck className="w-3.5 h-3.5 text-[#D97757]" />
+                              <span>أولوية أمين السجل</span>
+                            </span>
+                          )}
+                          {hasPendingCustomerReply(selectedTicket) && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[#D97757] text-[#FAF7F2] text-[11px] font-extrabold">
+                              <span>🔔 رد جديد بانتظار المراجعة</span>
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs text-[#1F1F1C]/75">
+                          العميل:{' '}
+                          <strong className="text-[#1F1F1C]">
+                            {selectedTicket.clientName || 'مشترك جذوري'}
+                          </strong>
+                          {selectedTicket.clientEmail
+                            ? ` · ${selectedTicket.clientEmail}`
+                            : ''}
+                          {selectedTicket.clientPhone
+                            ? ` · ${selectedTicket.clientPhone}`
+                            : ''}
+                        </p>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => setIsClientCommsDrawerOpen(false)}
+                        aria-label="إغلاق لوحة مراسلات العميل"
+                        className="w-8 h-8 rounded-xl bg-[#FAF7F2] hover:bg-[#E8DED2] border border-[#D8C7B2] flex items-center justify-center text-[#1F1F1C] cursor-pointer shrink-0"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+
+                    {/* Lifecycle Quick Stage Switcher inside Drawer */}
+                    {Boolean(selectedTicket.firestoreDocId) &&
+                      selectedTicket.userId !== 'system_proactive_miner' && (
+                        <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-[#D8C7B2]/60">
+                          <span className="text-[11px] font-bold text-[#1F1F1C]/65 ml-1">
+                            حالة التذكرة:
+                          </span>
+                          {TICKET_LIFECYCLE_STAGES.map((stItem) => {
+                            const currentStage =
+                              selectedTicket.lifecycleStage || 'OPEN';
+                            const isCurrent = currentStage === stItem.stage;
+                            return (
+                              <button
+                                key={stItem.stage}
+                                type="button"
+                                disabled={
+                                  updatingStageTicketId === selectedTicket.id
+                                }
+                                onClick={() =>
+                                  handleQuickUpdateTicketLifecycleStage(
+                                    selectedTicket,
+                                    stItem.stage
+                                  )
+                                }
+                                title={stItem.detailAr}
+                                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-all cursor-pointer disabled:opacity-50 ${
+                                  isCurrent
+                                    ? 'bg-[#D97757] text-[#F5F1E8] border-[#D97757] shadow-2xs'
+                                    : 'bg-[#FAF7F2] hover:bg-[#E8DED2] text-[#1F1F1C]/75 border-[#D8C7B2]'
+                                }`}
+                              >
+                                {stItem.shortAr}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                  </div>
+
+                  {/* Scrollable Drawer Body: Silent Dossier + Attachments + Messages Thread */}
+                  <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4">
+                    {/* Silent Internal Research Ticket 6-Part Dossier */}
+                    {selectedTicket.silentInternalDossier && (
+                      <div
+                        data-testid="researcher-silent-internal-dossier"
+                        className="rounded-2xl bg-[#F5F1E8] border border-[#D8C7B2] p-4 space-y-3.5 text-right"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E8DED2] pb-2.5">
+                          <div className="flex items-center gap-2">
+                            <FileText className="w-4 h-4 text-[#D97757] shrink-0" />
+                            <span className="text-xs sm:text-sm font-display font-extrabold text-[#1F1F1C]">
+                              ملف الحالة البحثي الداخلي (تذكرة صامتة)
+                            </span>
+                          </div>
+                          <span className="inline-flex items-center px-2.5 py-0.5 rounded-lg bg-[#E8DED2] border border-[#D8C7B2] text-[11px] font-display font-bold text-[#D97757]">
+                            {
+                              selectedTicket.silentInternalDossier
+                                .caseOriginLabelAr
+                            }
+                          </span>
+                        </div>
+
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs text-[#1F1F1C]/85">
+                          {/* 1. Original User Data + Round 2 */}
+                          <div className="rounded-xl bg-[#FDFBF7] border border-[#E8DED2] p-3 space-y-1.5">
+                            <div className="font-display font-bold text-[#D97757]">
+                              1. بيانات المستخدم الأصلية وإجابات الجولة الثانية
+                            </div>
+                            <div>
+                              الاسم:{' '}
+                              <strong className="text-[#1F1F1C]">
+                                {selectedTicket.silentInternalDossier
+                                  .originalUserData.fullName ||
+                                  [
+                                    selectedTicket.silentInternalDossier
+                                      .originalUserData.firstName,
+                                    selectedTicket.silentInternalDossier
+                                      .originalUserData.fatherName,
+                                    selectedTicket.silentInternalDossier
+                                      .originalUserData.grandfatherName,
+                                    selectedTicket.silentInternalDossier
+                                      .originalUserData.familyName,
+                                  ]
+                                    .filter(Boolean)
+                                    .join(' ')}
+                              </strong>
+                            </div>
+                            <div>
+                              الموطن:{' '}
+                              <strong className="text-[#1F1F1C]">
+                                {selectedTicket.silentInternalDossier
+                                  .originalUserData.originCountry || '—'}
+                                {selectedTicket.silentInternalDossier
+                                  .originalUserData.originRegion
+                                  ? ` · ${selectedTicket.silentInternalDossier.originalUserData.originRegion}`
+                                  : ''}
+                              </strong>
+                            </div>
+                            {(selectedTicket.silentInternalDossier
+                              .originalUserData.branchName ||
+                              selectedTicket.silentInternalDossier
+                                .originalUserData.tribeName) && (
+                              <div>
+                                الفرع / القبيلة:{' '}
+                                <strong className="text-[#1F1F1C]">
+                                  {[
+                                    selectedTicket.silentInternalDossier
+                                      .originalUserData.branchName,
+                                    selectedTicket.silentInternalDossier
+                                      .originalUserData.tribeName,
+                                  ]
+                                    .filter(Boolean)
+                                    .join(' — ')}
+                                </strong>
+                              </div>
+                            )}
+                            {selectedTicket.silentInternalDossier
+                              .round2Answers && (
+                              <div className="pt-1.5 mt-1.5 border-t border-[#E8DED2] space-y-1">
+                                <div className="text-[11px] font-bold text-[#1F1F1C]">
+                                  إجابات تضييق النطاق (Round 2):
+                                </div>
+                                {selectedTicket.silentInternalDossier
+                                  .round2Answers.highestKnownAncestor && (
+                                  <div>
+                                    • الجد الأعلى:{' '}
+                                    {
+                                      selectedTicket.silentInternalDossier
+                                        .round2Answers.highestKnownAncestor
+                                    }
+                                  </div>
+                                )}
+                                {selectedTicket.silentInternalDossier
+                                  .round2Answers.preciseOriginLocality && (
+                                  <div>
+                                    • البلدة / المنطقة الدقيقة:{' '}
+                                    {
+                                      selectedTicket.silentInternalDossier
+                                        .round2Answers.preciseOriginLocality
+                                    }
+                                  </div>
+                                )}
+                                {selectedTicket.silentInternalDossier
+                                  .round2Answers.familyBranchOrSubtribe && (
+                                  <div>
+                                    • الفرع / الفخذ:{' '}
+                                    {
+                                      selectedTicket.silentInternalDossier
+                                        .round2Answers.familyBranchOrSubtribe
+                                    }
+                                  </div>
+                                )}
+                                {selectedTicket.silentInternalDossier
+                                  .round2Answers.alternateFamilyName && (
+                                  <div>
+                                    • اسم أو شهرة سابقة:{' '}
+                                    {
+                                      selectedTicket.silentInternalDossier
+                                        .round2Answers.alternateFamilyName
+                                    }
+                                  </div>
+                                )}
+                              </div>
+                            )}
+                          </div>
+
+                          {/* 2 & 3. Round 1 Summary & Tested Criteria */}
+                          <div className="rounded-xl bg-[#FDFBF7] border border-[#E8DED2] p-3 space-y-1.5">
+                            <div className="font-display font-bold text-[#D97757]">
+                              2 و 3. ملخص الجولة الأولى ومعايير المطابقة
+                            </div>
+                            <p className="leading-relaxed">
+                              {selectedTicket.silentInternalDossier
+                                .round1Summary?.summaryLabel ||
+                                selectedTicket.silentInternalDossier
+                                  .round1Summary?.outcome}
+                            </p>
+                            {selectedTicket.silentInternalDossier
+                              .disputedCandidateLabel && (
+                              <div className="text-[#D97757] font-bold">
+                                الاتصال المعترض عليه:{' '}
+                                {
+                                  selectedTicket.silentInternalDossier
+                                    .disputedCandidateLabel
+                                }
+                              </div>
+                            )}
+                            {selectedTicket.silentInternalDossier
+                              .testedMatchingCriteria &&
+                              selectedTicket.silentInternalDossier
+                                .testedMatchingCriteria.length > 0 && (
+                                <div className="pt-1.5 mt-1.5 border-t border-[#E8DED2] space-y-0.5">
+                                  <div className="text-[11px] font-bold text-[#1F1F1C]">
+                                    المعايير المختبرة آلياً:
+                                  </div>
+                                  {selectedTicket.silentInternalDossier.testedMatchingCriteria.map(
+                                    (cr: string, i: number) => (
+                                      <div key={i}>• {cr}</div>
+                                    )
+                                  )}
+                                </div>
+                              )}
+                          </div>
+
+                          {/* 4. User Family Tree Info */}
+                          <div className="rounded-xl bg-[#FDFBF7] border border-[#E8DED2] p-3 space-y-1">
+                            <div className="font-display font-bold text-[#D97757]">
+                              4. معلومات شجرة المستخدم («شجرتي»)
+                            </div>
+                            <div>
+                              عدد الأفراد المدخلين:{' '}
+                              <strong className="text-[#1F1F1C]">
+                                {selectedTicket.silentInternalDossier
+                                  .userTreeSummary?.totalNodes ?? 0}
+                              </strong>
+                            </div>
+                            {selectedTicket.silentInternalDossier
+                              .userTreeSummary?.sampleNames &&
+                              selectedTicket.silentInternalDossier
+                                .userTreeSummary.sampleNames.length > 0 && (
+                                <div className="text-[#1F1F1C]/75 leading-relaxed">
+                                  أسماء بارزة:{' '}
+                                  {selectedTicket.silentInternalDossier.userTreeSummary.sampleNames.join(
+                                    '، '
+                                  )}
+                                </div>
+                              )}
+                          </div>
+
+                          {/* 5 & 6. Candidate Roots & Case Timestamp */}
+                          <div className="rounded-xl bg-[#FDFBF7] border border-[#E8DED2] p-3 space-y-1">
+                            <div className="font-display font-bold text-[#D97757]">
+                              5 و 6. الجذور المرشحة وتاريخ الحالة
+                            </div>
+                            {selectedTicket.silentInternalDossier
+                              .candidateRootsAndHits &&
+                            selectedTicket.silentInternalDossier
+                              .candidateRootsAndHits.length > 0 ? (
+                              <div className="space-y-0.5">
+                                {selectedTicket.silentInternalDossier.candidateRootsAndHits.map(
+                                  (hit, i: number) => (
+                                    <div key={i}>
+                                      •{' '}
+                                      {[
+                                        hit.rootBranch,
+                                        hit.rootTribe,
+                                        hit.geographicScope,
+                                        hit.citation,
+                                      ]
+                                        .filter(Boolean)
+                                        .join(' — ')}
+                                    </div>
+                                  )
+                                )}
+                              </div>
+                            ) : (
+                              <div className="text-[#1F1F1C]/65">
+                                لا توجد جذور مرشحة آلياً حتى الآن
+                              </div>
+                            )}
+                            <div className="pt-1.5 mt-1.5 border-t border-[#E8DED2] text-[11px] text-[#1F1F1C]/65">
+                              تاريخ تسجيل الحالة:{' '}
+                              <span dir="ltr" className="font-mono">
+                                {new Date(
+                                  selectedTicket.silentInternalDossier.createdAt
+                                ).toLocaleString('ar-SA')}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* 7. خيوط الرصد المضافة من العميل عبر كشّافي */}
+                        {selectedTicket.silentInternalDossier
+                          .kashafiDiscoveryClues &&
+                          selectedTicket.silentInternalDossier
+                            .kashafiDiscoveryClues.length > 0 && (
+                            <div className="rounded-xl bg-[#FDFBF7] border border-[#D97757]/40 p-3 space-y-2">
+                              <div className="font-display font-bold text-xs text-[#D97757] flex items-center justify-between gap-2">
+                                <span>
+                                  ✦ خيوط الرصد المضافة من العميل عبر كشّافي
+                                </span>
+                                <span className="font-mono text-[11px] bg-[#F5F1E8] border border-[#D8C7B2] px-2 py-0.5 rounded text-[#1F1F1C]">
+                                  {
+                                    selectedTicket.silentInternalDossier
+                                      .kashafiDiscoveryClues.length
+                                  }
+                                </span>
+                              </div>
+                              <div className="space-y-1.5">
+                                {selectedTicket.silentInternalDossier.kashafiDiscoveryClues.map(
+                                  (clue) => (
+                                    <div
+                                      key={clue.id}
+                                      className="rounded-lg bg-[#FAF7F2] border border-[#E8DED2] px-3 py-2 flex flex-wrap items-start justify-between gap-2 text-xs"
+                                    >
+                                      <div className="space-y-0.5">
+                                        <span className="text-[11px] font-display font-bold text-[#D97757]">
+                                          {clue.clueTypeLabelAr}:
+                                        </span>{' '}
+                                        <span className="text-[#1F1F1C] font-medium">
+                                          {clue.content}
+                                        </span>
+                                      </div>
+                                      {clue.createdAt && (
+                                        <span
+                                          dir="ltr"
+                                          className="text-[10px] font-mono text-[#1F1F1C]/55 shrink-0"
+                                        >
+                                          {new Date(
+                                            clue.createdAt
+                                          ).toLocaleDateString('ar-SA')}
+                                        </span>
+                                      )}
+                                    </div>
+                                  )
+                                )}
+                              </div>
+                            </div>
+                          )}
+                      </div>
+                    )}
+
+                    {/* Customer Supporting Attachments (Vault & Uploaded Files) */}
+                    {selectedTicket.attachments &&
+                      selectedTicket.attachments.length > 0 && (
+                        <div className="space-y-2">
+                          <div className="text-xs font-bold text-[#D97757] flex items-center gap-1.5">
+                            <Paperclip className="w-3.5 h-3.5 text-[#D97757]" />
+                            <span>
+                              الوثائق والمشجرات المرفقة من العميل (
+                              {selectedTicket.attachments.length}):
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap gap-2">
+                            {selectedTicket.attachments.map((att) => {
+                              const imgSrc =
+                                att.fileUrl || att.thumbnailUrl || '';
+                              return (
+                                <button
+                                  key={att.id}
+                                  type="button"
+                                  onClick={() =>
+                                    setPreviewCustomerAttachment(att)
+                                  }
+                                  className="inline-flex items-center gap-2 rounded-xl bg-[#F5F1E8] hover:bg-[#E8DED2] border border-[#D97757]/45 px-3 py-2 text-right transition-colors cursor-pointer shadow-2xs"
+                                >
+                                  {imgSrc &&
+                                  (imgSrc.startsWith('data:image') ||
+                                    imgSrc.startsWith('https://')) ? (
+                                    <img
+                                      src={att.thumbnailUrl || imgSrc}
+                                      alt={att.title}
+                                      className="w-9 h-9 rounded-lg object-cover border border-[#D8C7B2] shrink-0"
+                                    />
+                                  ) : (
+                                    <div className="w-9 h-9 rounded-lg bg-[#FAF7F2] flex items-center justify-center text-[#D97757] shrink-0">
+                                      <FileText className="w-4 h-4" />
+                                    </div>
+                                  )}
+                                  <div className="min-w-0">
+                                    <div className="text-xs font-bold text-[#1F1F1C] max-w-[180px] truncate">
+                                      {att.title}
+                                    </div>
+                                    <div className="text-[10px] text-[#D97757]">
+                                      {att.sourceType === 'vault_ref'
+                                        ? 'مرفق من خزانة العميل · اضغط للمعاينة'
+                                        : 'مرفق مرفوع من العميل · اضغط للمعاينة'}
+                                    </div>
+                                  </div>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+
+                    {/* Chronological Correspondence Thread */}
+                    <div className="space-y-2">
+                      <div className="text-xs font-bold text-[#1F1F1C]">
+                        خيط المراسلات المتبادلة مع العميل (
+                        {selectedTicket.messages?.length || 0}):
+                      </div>
+                      {!selectedTicket.messages ||
+                      selectedTicket.messages.length === 0 ? (
+                        <div className="rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] p-3.5 text-xs text-[#1F1F1C]/70 leading-relaxed">
+                          لا توجد رسائل متبادلة بعد على هذه التذكرة. يمكنك إرسال
+                          استفسار أو طلب وثيقة إضافية من العميل أدناه، وسيظهر رده
+                          ومرفقاته هنا مباشرةً.
+                        </div>
+                      ) : (
+                        <div className="space-y-2.5">
+                          {selectedTicket.messages.map((msg) => {
+                            const isCustomerMsg = msg.senderRole === 'customer';
+                            return (
+                              <div
+                                key={msg.id}
+                                className={`rounded-xl p-3 border text-xs space-y-1.5 ${
+                                  isCustomerMsg
+                                    ? 'bg-[#FFFFFF] border-[#D8C7B2] text-[#1F1F1C]'
+                                    : 'bg-[#F5F1E8] border-[#D97757]/40 text-[#1F1F1C]'
+                                }`}
+                              >
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <span className="font-extrabold flex items-center gap-1.5">
+                                    <span
+                                      className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                                        isCustomerMsg
+                                          ? 'bg-[#D97757] text-[#F5F1E8]'
+                                          : 'bg-[#E8DED2] border border-[#D8C7B2] text-[#D97757]'
+                                      }`}
+                                    >
+                                      {isCustomerMsg
+                                        ? 'رد العميل'
+                                        : 'مرصد البحوث'}
+                                    </span>
+                                    <span>{msg.senderName}</span>
+                                  </span>
+                                  <span className="text-[11px] text-[#1F1F1C]/65">
+                                    {new Date(msg.createdAt).toLocaleString(
+                                      'ar-SA',
+                                      {
+                                        dateStyle: 'short',
+                                        timeStyle: 'short',
+                                      }
+                                    )}
+                                  </span>
+                                </div>
+                                <p className="leading-relaxed whitespace-pre-wrap">
+                                  {msg.body}
+                                </p>
+                                {msg.attachments &&
+                                  msg.attachments.length > 0 && (
+                                    <div className="flex flex-wrap gap-1.5 pt-1">
+                                      {msg.attachments.map((att) => (
+                                        <button
+                                          key={att.id}
+                                          type="button"
+                                          onClick={() =>
+                                            setPreviewCustomerAttachment(att)
+                                          }
+                                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#FAF7F2] border border-[#D97757]/40 text-[11px] font-bold text-[#D97757] hover:bg-[#E8DED2] cursor-pointer"
+                                        >
+                                          <Paperclip className="w-3 h-3 text-[#D97757]" />
+                                          <span>{att.title}</span>
+                                        </button>
+                                      ))}
+                                    </div>
+                                  )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Sticky Drawer Footer: Composer + 4 Smart Scholarly Macros */}
+                  {Boolean(selectedTicket.firestoreDocId) &&
+                    selectedTicket.userId !== 'system_proactive_miner' && (
+                      <div className="shrink-0 bg-[#F5F1E8] border-t border-[#D8C7B2] p-4 space-y-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <label className="block text-xs font-bold text-[#1F1F1C]">
+                            إرسال رد باسم (
+                            {activeStaffMember?.name ||
+                              selectedTicket.assignedResearcherName ||
+                              'مدير البحوث — مرصد جذوري'}
+                            ):
+                          </label>
+                          <span className="text-[10.5px] text-[#1F1F1C]/65 font-semibold">
+                            قوالب ردود علمية سريعة:
+                          </span>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {(
+                            [
+                              {
+                                id: 'verified_lineage_macro',
+                                label: 'قالب ربط موثق',
+                              },
+                              {
+                                id: 'partial_overlap_macro',
+                                label: 'قالب تقاطع جزئي',
+                              },
+                              {
+                                id: 'request_document_macro',
+                                label: 'قالب طلب إيضاح/وثيقة',
+                              },
+                              {
+                                id: 'insufficient_sources_macro',
+                                label: 'قالب عدم كفاية المصادر',
+                              },
+                            ] as Array<{
+                              id: ScholarlyMacroId;
+                              label: string;
+                            }>
+                          ).map((macro) => (
+                            <button
+                              key={macro.id}
+                              type="button"
+                              onClick={() => {
+                                const generated = generateSmartScholarlyMacro(
+                                  macro.id,
+                                  {
+                                    familyName: selectedTicket.familyName,
+                                    branchName: selectedTicket.subRootName,
+                                    motherTribe: selectedTicket.motherTribeName,
+                                    region: selectedTicket.locationLabel,
+                                    sourcesText: (
+                                      selectedTicket.corroboratingEvidence || []
+                                    )
+                                      .slice(0, 2)
+                                      .map((e) => e.source_book)
+                                      .filter(Boolean)
+                                      .join('، '),
+                                  }
+                                );
+                                const text =
+                                  generated.clientQuestionText ||
+                                  generated.scholarlyNotes;
+                                setStaffReplyDraftByTicket((prev) => ({
+                                  ...prev,
+                                  [selectedTicket.id]: text,
+                                }));
+                              }}
+                              className="px-2.5 py-1 rounded-lg bg-[#FAF7F2] hover:bg-[#E8DED2] border border-[#D8C7B2] text-[#1F1F1C] text-[11px] font-bold cursor-pointer transition-colors"
+                            >
+                              ✦ {macro.label}
+                            </button>
+                          ))}
+                        </div>
+
+                        <textarea
+                          rows={3}
+                          value={
+                            staffReplyDraftByTicket[selectedTicket.id] || ''
+                          }
+                          onChange={(e) =>
+                            setStaffReplyDraftByTicket((prev) => ({
+                              ...prev,
+                              [selectedTicket.id]: e.target.value,
+                            }))
+                          }
+                          placeholder="اكتب ردك على استفسار العميل، أو اختر أحد القوالب العلمية الجاهزة أعلاه..."
+                          className="w-full rounded-xl bg-[#FAF7F2] border border-[#D97757]/45 p-2.5 text-xs text-[#1F1F1C] focus:outline-none focus:border-[#D97757]"
+                        />
+
+                        <div className="flex flex-wrap items-center justify-end gap-2">
+                          <button
+                            type="button"
+                            disabled={
+                              sendingStaffReplyTicketId === selectedTicket.id ||
+                              !(
+                                staffReplyDraftByTicket[selectedTicket.id] || ''
+                              ).trim()
+                            }
+                            onClick={() =>
+                              handleSendStaffCorrespondence(
+                                selectedTicket,
+                                'request_needs_info'
+                              )
+                            }
+                            className="px-3 py-2 rounded-xl bg-[#FAF7F2] hover:bg-[#E8DED2] border border-[#D97757] text-[#D97757] text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                          >
+                            {sendingStaffReplyTicketId === selectedTicket.id ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <MessageSquare className="w-3.5 h-3.5" />
+                            )}
+                            <span>طلب استكمال بيانات أو وثائق من العميل</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={
+                              sendingStaffReplyTicketId === selectedTicket.id ||
+                              !(
+                                staffReplyDraftByTicket[selectedTicket.id] || ''
+                              ).trim()
+                            }
+                            onClick={() =>
+                              handleSendStaffCorrespondence(
+                                selectedTicket,
+                                'reply_in_review'
+                              )
+                            }
+                            className="px-4 py-2 rounded-xl bg-[#D97757] hover:bg-[#C46546] text-[#F5F1E8] text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                          >
+                            {sendingStaffReplyTicketId === selectedTicket.id ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <Send className="w-3.5 h-3.5" />
+                            )}
+                            <span>إرسال رد ومتابعة الفحص</span>
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                </div>
+              </div>
+            )}
+
             {/* Lightbox Preview Modal for Customer Supporting Attachments */}
             {previewCustomerAttachment && (
               <div
-                className="fixed inset-0 z-50 bg-[#1F1F1C]/75 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
+                className="fixed inset-0 z-[60] bg-[#1F1F1C]/75 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
                 role="dialog"
                 aria-modal="true"
               >
