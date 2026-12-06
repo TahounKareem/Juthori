@@ -46,6 +46,10 @@ import {
   SilentGeoMetadata,
 } from '../types/juthori';
 import {
+  PASSWORD_POLICY_ERROR_AR,
+  evaluatePasswordPolicy,
+} from '../utils/passwordValidation';
+import {
   BillingCycle,
   SUBSCRIPTION_PLANS,
   formatPlanPriceUsd,
@@ -360,8 +364,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
       errors.email = 'يرجى إدخال بريد إلكتروني صحيح.';
     }
-    if (!form.password || form.password.length < 6) {
-      errors.password = 'كلمة المرور يجب أن تتكون من 6 أحرف على الأقل.';
+    if (!evaluatePasswordPolicy(form.password || '').isValid) {
+      errors.password = PASSWORD_POLICY_ERROR_AR;
     }
     if (!form.agreedToTerms) {
       errors.agreedToTerms =
@@ -1257,7 +1261,12 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                         onChange={(e) =>
                           handleFieldChange('firstName', e.target.value)
                         }
-                        className="w-full h-10 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] px-3 text-sm text-[#1F1F1C] focus:outline-none focus:bg-[#FDFBF7] focus:border-[#D97757]"
+                        aria-invalid={Boolean(validationErrors.firstName)}
+                        className={`w-full h-10 rounded-xl border px-3 text-sm text-[#1F1F1C] focus:outline-none ${
+                          validationErrors.firstName
+                            ? 'bg-[#FFF8F7] border-[#C8372D] focus:border-[#C8372D]'
+                            : 'bg-[#F5F1E8] border-[#D8C7B2] focus:bg-[#FDFBF7] focus:border-[#D97757]'
+                        }`}
                       />
                     </div>
 
@@ -1298,7 +1307,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     </div>
                   </div>
                   {validationErrors.firstName && (
-                    <p className="mt-1 text-[11px] text-[#D97757] font-semibold">
+                    <p className="mt-1 text-[11px] text-[#C8372D] font-semibold">
                       {validationErrors.firstName}
                     </p>
                   )}
@@ -1320,7 +1329,12 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                         onChange={(e) =>
                           handleFieldChange('familyName', e.target.value)
                         }
-                        className="w-full h-10 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] px-3 text-sm text-[#1F1F1C] focus:outline-none focus:bg-[#FDFBF7] focus:border-[#D97757]"
+                        aria-invalid={Boolean(validationErrors.familyName)}
+                        className={`w-full h-10 rounded-xl border px-3 text-sm text-[#1F1F1C] focus:outline-none ${
+                          validationErrors.familyName
+                            ? 'bg-[#FFF8F7] border-[#C8372D] focus:border-[#C8372D]'
+                            : 'bg-[#F5F1E8] border-[#D8C7B2] focus:bg-[#FDFBF7] focus:border-[#D97757]'
+                        }`}
                       />
                     </div>
 
@@ -1358,7 +1372,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     </div>
                   </div>
                   {validationErrors.familyName && (
-                    <p className="mt-1 text-[11px] text-[#D97757] font-semibold">
+                    <p className="mt-1 text-[11px] text-[#C8372D] font-semibold">
                       {validationErrors.familyName}
                     </p>
                   )}
@@ -1382,7 +1396,12 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                           handleFieldChange('email', e.target.value)
                         }
                         placeholder="name@example.com"
-                        className="w-full h-10 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] px-3 pl-8 text-right text-xs sm:text-sm text-[#1F1F1C] placeholder:text-[#1F1F1C]/35 focus:outline-none focus:bg-[#FDFBF7] focus:border-[#D97757]"
+                        aria-invalid={Boolean(validationErrors.email)}
+                        className={`w-full h-10 rounded-xl border px-3 pl-8 text-right text-xs sm:text-sm text-[#1F1F1C] placeholder:text-[#1F1F1C]/35 focus:outline-none ${
+                          validationErrors.email
+                            ? 'bg-[#FFF8F7] border-[#C8372D] focus:border-[#C8372D]'
+                            : 'bg-[#F5F1E8] border-[#D8C7B2] focus:bg-[#FDFBF7] focus:border-[#D97757]'
+                        }`}
                       />
                       <Mail
                         className="w-3.5 h-3.5 text-[#D97757] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
@@ -1390,7 +1409,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                       />
                     </div>
                     {validationErrors.email && (
-                      <p className="mt-1 text-[11px] text-[#D97757] font-semibold">
+                      <p className="mt-1 text-[11px] text-[#C8372D] font-semibold">
                         {validationErrors.email}
                       </p>
                     )}
@@ -1412,8 +1431,13 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                         onChange={(e) =>
                           handleFieldChange('password', e.target.value)
                         }
-                        placeholder="6 أحرف فأكثر"
-                        className="w-full h-10 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] px-3 pl-8 text-right text-xs sm:text-sm text-[#1F1F1C] placeholder:text-[#1F1F1C]/35 focus:outline-none focus:bg-[#FDFBF7] focus:border-[#D97757]"
+                        placeholder="8+ أحرف (كبير، صغير، رقم، رمز)"
+                        aria-invalid={Boolean(validationErrors.password)}
+                        className={`w-full h-10 rounded-xl border px-3 pl-8 text-right text-xs sm:text-sm text-[#1F1F1C] placeholder:text-[#1F1F1C]/35 focus:outline-none ${
+                          validationErrors.password
+                            ? 'bg-[#FFF8F7] border-[#C8372D] focus:border-[#C8372D]'
+                            : 'bg-[#F5F1E8] border-[#D8C7B2] focus:bg-[#FDFBF7] focus:border-[#D97757]'
+                        }`}
                       />
                       <Lock
                         className="w-3.5 h-3.5 text-[#D97757] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
@@ -1421,7 +1445,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                       />
                     </div>
                     {validationErrors.password && (
-                      <p className="mt-1 text-[11px] text-[#D97757] font-semibold">
+                      <p className="mt-1 text-[11px] text-[#C8372D] font-semibold">
                         {validationErrors.password}
                       </p>
                     )}
@@ -1473,7 +1497,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                             onChange={(e) =>
                               handleFieldChange('originRegion', e.target.value)
                             }
-                            className="w-full h-9 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] px-3 text-xs text-[#1F1F1C] focus:outline-none focus:bg-[#FDFBF7] focus:border-[#D97757]"
+                            placeholder="الموطن الأصلي لعائلتك قد يختلف عن دولة إقامتك"
+                            className="w-full h-9 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] px-3 text-xs text-[#1F1F1C] placeholder:text-[#1F1F1C]/40 focus:outline-none focus:bg-[#FDFBF7] focus:border-[#D97757]"
                           />
                         </div>
                         <div className="grid grid-cols-2 gap-2.5">
@@ -1519,7 +1544,13 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
                 {/* Mandatory Terms & Privacy Consent */}
                 <div className="space-y-1">
-                  <label className="flex items-start gap-2 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] px-3 py-2.5 cursor-pointer select-none">
+                  <label
+                    className={`flex items-start gap-2 rounded-xl border px-3 py-2.5 cursor-pointer select-none ${
+                      validationErrors.agreedToTerms
+                        ? 'bg-[#FFF8F7] border-[#C8372D]'
+                        : 'bg-[#F5F1E8] border-[#D8C7B2]'
+                    }`}
+                  >
                     <input
                       type="checkbox"
                       checked={Boolean(form.agreedToTerms)}
@@ -1557,7 +1588,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     </span>
                   </label>
                   {validationErrors.agreedToTerms && (
-                    <p className="text-[11px] text-[#D97757] font-semibold">
+                    <p className="text-[11px] text-[#C8372D] font-semibold">
                       {validationErrors.agreedToTerms}
                     </p>
                   )}

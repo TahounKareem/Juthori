@@ -35,6 +35,11 @@ import {
   formatPlanPriceUsd,
   getPlanPriceUsd,
 } from '../config/subscriptionPlans';
+import {
+  PASSWORD_POLICY_ERROR_AR,
+  PASSWORD_REQUIREMENT_ITEMS,
+  evaluatePasswordPolicy,
+} from '../utils/passwordValidation';
 import type { SelectedPlanIntent } from './LandingPage';
 
 export interface OnboardingRound1ExecutionResult {
@@ -45,6 +50,8 @@ export interface OnboardingRound1ExecutionResult {
 interface OnboardingJourneyFlowProps {
   form: RegistrationFormState;
   onChangeForm: React.Dispatch<React.SetStateAction<RegistrationFormState>>;
+  detectedCountry?: string;
+  onManualCountryChange?: () => void;
   onBackToLanding: () => void;
   onOpenLogin: () => void;
   onExecuteRound1Signup: (params: {
@@ -66,6 +73,8 @@ const MIN_SEARCH_DWELL_MS = 2200;
 export const OnboardingJourneyFlow: React.FC<OnboardingJourneyFlowProps> = ({
   form,
   onChangeForm,
+  detectedCountry,
+  onManualCountryChange,
   onBackToLanding,
   onOpenLogin,
   onExecuteRound1Signup,
@@ -90,6 +99,20 @@ export const OnboardingJourneyFlow: React.FC<OnboardingJourneyFlowProps> = ({
   const [billingCycle, setBillingCycle] = useState<BillingCycle>('monthly');
 
   const firstNameInputRef = useRef<HTMLInputElement | null>(null);
+  const hasInteractedWithCountryRef = useRef<boolean>(false);
+
+  const passwordCheck = evaluatePasswordPolicy(form.password || '');
+
+  useEffect(() => {
+    if (hasInteractedWithCountryRef.current) return;
+    const candidate = (detectedCountry || '').trim();
+    if (!candidate) return;
+    if (!form.originCountry?.trim()) {
+      onChangeForm((prev) =>
+        prev.originCountry?.trim() ? prev : { ...prev, originCountry: candidate }
+      );
+    }
+  }, [detectedCountry, form.originCountry, onChangeForm]);
 
   useEffect(() => {
     forceScrollToTop({ blurActive: true });
@@ -114,9 +137,8 @@ export const OnboardingJourneyFlow: React.FC<OnboardingJourneyFlowProps> = ({
     if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
       nextErrors.email = 'يرجى إدخال بريد إلكتروني صحيح.';
     }
-    if (!form.password.trim() || form.password.trim().length < 6) {
-      nextErrors.password =
-        'يرجى اختيار كلمة مرور من 6 أحرف على الأقل لحفظ رحلتك.';
+    if (!evaluatePasswordPolicy(form.password || '').isValid) {
+      nextErrors.password = PASSWORD_POLICY_ERROR_AR;
     }
 
     if (!form.firstName.trim()) {
@@ -172,7 +194,7 @@ export const OnboardingJourneyFlow: React.FC<OnboardingJourneyFlowProps> = ({
         onExecuteRound1Signup({
           formSnapshot,
           email: formSnapshot.email,
-          password: form.password.trim(),
+          password: form.password,
         }),
         dwellPromise,
       ]);
@@ -435,11 +457,16 @@ export const OnboardingJourneyFlow: React.FC<OnboardingJourneyFlowProps> = ({
                               }));
                             }
                           }}
-                          className="w-full rounded-xl bg-[#FAF7F2] border border-[#D8C7B2] hover:border-[#D8C7B2] focus:bg-[#FDFBF7] focus:border-[#D97757] focus:ring-2 focus:ring-[#D97757]/15 focus:outline-none pr-10 pl-4 py-3 text-sm text-[#1F1F1C] transition-all duration-150"
+                          aria-invalid={Boolean(errors.firstName)}
+                          className={`w-full rounded-xl border focus:outline-none focus:ring-2 pr-10 pl-4 py-3 text-sm text-[#1F1F1C] transition-all duration-150 ${
+                            errors.firstName
+                              ? 'bg-[#FFF8F7] border-[#C8372D] focus:bg-[#FFFDFC] focus:border-[#C8372D] focus:ring-[#C8372D]/20'
+                              : 'bg-[#FAF7F2] border-[#D8C7B2] hover:border-[#D8C7B2] focus:bg-[#FDFBF7] focus:border-[#D97757] focus:ring-[#D97757]/15'
+                          }`}
                         />
                       </div>
                       {errors.firstName && (
-                        <p className="text-xs font-bold text-[#B84A2D]">
+                        <p className="text-xs font-bold text-[#C8372D]">
                           {errors.firstName}
                         </p>
                       )}
@@ -475,18 +502,29 @@ export const OnboardingJourneyFlow: React.FC<OnboardingJourneyFlowProps> = ({
                               }));
                             }
                           }}
-                          className="w-full rounded-xl bg-[#FAF7F2] border border-[#D8C7B2] focus:bg-[#FDFBF7] focus:border-[#D97757] focus:ring-2 focus:ring-[#D97757]/15 focus:outline-none pr-10 pl-4 py-3 text-sm text-[#1F1F1C] transition-all duration-150"
+                          aria-invalid={Boolean(errors.fatherName)}
+                          className={`w-full rounded-xl border focus:outline-none focus:ring-2 pr-10 pl-4 py-3 text-sm text-[#1F1F1C] transition-all duration-150 ${
+                            errors.fatherName
+                              ? 'bg-[#FFF8F7] border-[#C8372D] focus:bg-[#FFFDFC] focus:border-[#C8372D] focus:ring-[#C8372D]/20'
+                              : 'bg-[#FAF7F2] border-[#D8C7B2] focus:bg-[#FDFBF7] focus:border-[#D97757] focus:ring-[#D97757]/15'
+                          }`}
                         />
                       </div>
                       {errors.fatherName && (
-                        <p className="text-xs font-bold text-[#B84A2D]">
+                        <p className="text-xs font-bold text-[#C8372D]">
                           {errors.fatherName}
                         </p>
                       )}
                     </div>
 
                     {/* Row 2 Full-Width Spotlight Field: اسم العائلة */}
-                    <div className="sm:col-span-2 rounded-2xl bg-[#F5F1E8]/90 border border-[#D97757]/40 focus-within:border-[#D97757] focus-within:ring-2 focus-within:ring-[#D97757]/15 p-4 space-y-2 transition-all duration-150">
+                    <div
+                      className={`sm:col-span-2 rounded-2xl border p-4 space-y-2 transition-all duration-150 ${
+                        errors.familyName
+                          ? 'bg-[#FFF8F7] border-[#C8372D]/80 focus-within:border-[#C8372D] focus-within:ring-2 focus-within:ring-[#C8372D]/18'
+                          : 'bg-[#F5F1E8]/90 border-[#D97757]/40 focus-within:border-[#D97757] focus-within:ring-2 focus-within:ring-[#D97757]/15'
+                      }`}
+                    >
                       <label
                         htmlFor="onboarding-family-name"
                         className="block text-xs sm:text-sm font-display font-extrabold text-[#1F1F1C]"
@@ -529,12 +567,17 @@ export const OnboardingJourneyFlow: React.FC<OnboardingJourneyFlowProps> = ({
                               }));
                             }
                           }}
-                          className="w-full rounded-xl bg-[#FDFBF7] border border-[#D8C7B2]/90 focus:border-[#D97757] focus:outline-none pr-11 pl-4 py-3 text-base sm:text-[17px] font-display font-bold text-[#1F1F1C] transition-all duration-150"
+                          aria-invalid={Boolean(errors.familyName)}
+                          className={`w-full rounded-xl border focus:outline-none pr-11 pl-4 py-3 text-base sm:text-[17px] font-display font-bold text-[#1F1F1C] transition-all duration-150 ${
+                            errors.familyName
+                              ? 'bg-[#FFFDFC] border-[#C8372D] focus:border-[#C8372D]'
+                              : 'bg-[#FDFBF7] border-[#D8C7B2]/90 focus:border-[#D97757]'
+                          }`}
                         />
                       </div>
 
                       {errors.familyName && (
-                        <p className="text-xs font-bold text-[#B84A2D]">
+                        <p className="text-xs font-bold text-[#C8372D]">
                           {errors.familyName}
                         </p>
                       )}
@@ -558,6 +601,8 @@ export const OnboardingJourneyFlow: React.FC<OnboardingJourneyFlowProps> = ({
                           id="onboarding-current-country"
                           value={form.originCountry}
                           onChange={(e) => {
+                            hasInteractedWithCountryRef.current = true;
+                            onManualCountryChange?.();
                             onChangeForm((prev) => ({
                               ...prev,
                               originCountry: e.target.value,
@@ -569,8 +614,14 @@ export const OnboardingJourneyFlow: React.FC<OnboardingJourneyFlowProps> = ({
                               }));
                             }
                           }}
-                          className="w-full appearance-none rounded-xl bg-[#FAF7F2] border border-[#D8C7B2] focus:bg-[#FDFBF7] focus:border-[#D97757] focus:ring-2 focus:ring-[#D97757]/15 focus:outline-none pr-10 pl-9 py-3 text-sm text-[#1F1F1C] transition-all duration-150 cursor-pointer"
+                          aria-invalid={Boolean(errors.originCountry)}
+                          className={`w-full appearance-none rounded-xl border focus:outline-none focus:ring-2 pr-10 pl-9 py-3 text-sm text-[#1F1F1C] transition-all duration-150 cursor-pointer ${
+                            errors.originCountry
+                              ? 'bg-[#FFF8F7] border-[#C8372D] focus:bg-[#FFFDFC] focus:border-[#C8372D] focus:ring-[#C8372D]/20'
+                              : 'bg-[#FAF7F2] border-[#D8C7B2] focus:bg-[#FDFBF7] focus:border-[#D97757] focus:ring-[#D97757]/15'
+                          }`}
                         >
+                          <option value="">اختر الدولة الحالية</option>
                           {ORIGIN_COUNTRY_OPTIONS.map((countryName) => (
                             <option key={countryName} value={countryName}>
                               {countryName}
@@ -587,7 +638,7 @@ export const OnboardingJourneyFlow: React.FC<OnboardingJourneyFlowProps> = ({
                         />
                       </div>
                       {errors.originCountry && (
-                        <p className="text-xs font-bold text-[#B84A2D]">
+                        <p className="text-xs font-bold text-[#C8372D]">
                           {errors.originCountry}
                         </p>
                       )}
@@ -623,12 +674,17 @@ export const OnboardingJourneyFlow: React.FC<OnboardingJourneyFlowProps> = ({
                               }));
                             }
                           }}
-                          placeholder="مثال: نجد، سراة عبيدة، صعيد مصر، الكرك..."
-                          className="w-full rounded-xl bg-[#FAF7F2] border border-[#D8C7B2] focus:bg-[#FDFBF7] focus:border-[#D97757] focus:ring-2 focus:ring-[#D97757]/15 focus:outline-none pr-10 pl-4 py-3 text-sm text-[#1F1F1C] placeholder:text-[#1F1F1C]/38 transition-all duration-150"
+                          placeholder="الموطن الأصلي لعائلتك قد يختلف عن دولة إقامتك"
+                          aria-invalid={Boolean(errors.originRegion)}
+                          className={`w-full rounded-xl border focus:outline-none focus:ring-2 pr-10 pl-4 py-3 text-sm text-[#1F1F1C] placeholder:text-[#1F1F1C]/40 transition-all duration-150 ${
+                            errors.originRegion
+                              ? 'bg-[#FFF8F7] border-[#C8372D] focus:bg-[#FFFDFC] focus:border-[#C8372D] focus:ring-[#C8372D]/20'
+                              : 'bg-[#FAF7F2] border-[#D8C7B2] focus:bg-[#FDFBF7] focus:border-[#D97757] focus:ring-[#D97757]/15'
+                          }`}
                         />
                       </div>
                       {errors.originRegion && (
-                        <p className="text-xs font-bold text-[#B84A2D]">
+                        <p className="text-xs font-bold text-[#C8372D]">
                           {errors.originRegion}
                         </p>
                       )}
@@ -760,11 +816,16 @@ export const OnboardingJourneyFlow: React.FC<OnboardingJourneyFlowProps> = ({
                               }
                             }}
                             placeholder="name@example.com"
-                            className="w-full rounded-xl bg-[#FAF7F2] border border-[#D8C7B2] focus:bg-[#FDFBF7] focus:border-[#D97757] focus:ring-2 focus:ring-[#D97757]/15 focus:outline-none pr-10 pl-4 py-3 text-sm text-[#1F1F1C] placeholder:text-[#1F1F1C]/38 transition-all duration-150 text-left"
+                            aria-invalid={Boolean(errors.email)}
+                            className={`w-full rounded-xl border focus:outline-none focus:ring-2 pr-10 pl-4 py-3 text-sm text-[#1F1F1C] placeholder:text-[#1F1F1C]/38 transition-all duration-150 text-left ${
+                              errors.email
+                                ? 'bg-[#FFF8F7] border-[#C8372D] focus:bg-[#FFFDFC] focus:border-[#C8372D] focus:ring-[#C8372D]/20'
+                                : 'bg-[#FAF7F2] border-[#D8C7B2] focus:bg-[#FDFBF7] focus:border-[#D97757] focus:ring-[#D97757]/15'
+                            }`}
                           />
                         </div>
                         {errors.email && (
-                          <p className="text-xs font-bold text-[#B84A2D]">
+                          <p className="text-xs font-bold text-[#C8372D]">
                             {errors.email}
                           </p>
                         )}
@@ -779,8 +840,16 @@ export const OnboardingJourneyFlow: React.FC<OnboardingJourneyFlowProps> = ({
                           >
                             كلمة المرور لحفظ رحلتك
                           </label>
-                          <span className="text-[11px] text-[#1F1F1C]/50">
-                            6 أحرف على الأقل
+                          <span
+                            className={`text-[11px] font-medium transition-colors ${
+                              passwordCheck.isValid
+                                ? 'text-[#2E5239]'
+                                : errors.password
+                                ? 'text-[#C8372D]'
+                                : 'text-[#1F1F1C]/52'
+                            }`}
+                          >
+                            {passwordCheck.isValid ? 'قوية ومطابقة' : '8+ خانات متنوعة'}
                           </span>
                         </div>
                         <div className="relative">
@@ -808,7 +877,12 @@ export const OnboardingJourneyFlow: React.FC<OnboardingJourneyFlowProps> = ({
                               }
                             }}
                             placeholder="••••••••"
-                            className="w-full rounded-xl bg-[#FAF7F2] border border-[#D8C7B2] focus:bg-[#FDFBF7] focus:border-[#D97757] focus:ring-2 focus:ring-[#D97757]/15 focus:outline-none pl-10 pr-10 py-3 text-sm text-[#1F1F1C] placeholder:text-[#1F1F1C]/38 transition-all duration-150 text-left"
+                            aria-invalid={Boolean(errors.password)}
+                            className={`w-full rounded-xl border focus:outline-none focus:ring-2 pl-10 pr-10 py-3 text-sm text-[#1F1F1C] placeholder:text-[#1F1F1C]/38 transition-all duration-150 text-left ${
+                              errors.password
+                                ? 'bg-[#FFF8F7] border-[#C8372D] focus:bg-[#FFFDFC] focus:border-[#C8372D] focus:ring-[#C8372D]/20'
+                                : 'bg-[#FAF7F2] border-[#D8C7B2] focus:bg-[#FDFBF7] focus:border-[#D97757] focus:ring-[#D97757]/15'
+                            }`}
                           />
                           <button
                             type="button"
@@ -827,8 +901,50 @@ export const OnboardingJourneyFlow: React.FC<OnboardingJourneyFlowProps> = ({
                             )}
                           </button>
                         </div>
+
+                        {/* Concise Live Password Complexity Rules */}
+                        <ul
+                          aria-label="شروط كلمة المرور"
+                          className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-0.5 text-[11px] leading-snug"
+                        >
+                          {PASSWORD_REQUIREMENT_ITEMS.map((item) => {
+                            const met = passwordCheck[item.key];
+                            const failedOnSubmit = Boolean(errors.password) && !met;
+                            return (
+                              <li
+                                key={item.key}
+                                className={`inline-flex items-center gap-1 transition-colors ${
+                                  met
+                                    ? 'text-[#2E5239] font-semibold'
+                                    : failedOnSubmit
+                                    ? 'text-[#C8372D] font-semibold'
+                                    : 'text-[#1F1F1C]/55'
+                                }`}
+                              >
+                                <span
+                                  aria-hidden="true"
+                                  className={`w-3.5 h-3.5 rounded-full inline-flex items-center justify-center shrink-0 ${
+                                    met
+                                      ? 'bg-[#2E5239]/15 text-[#2E5239]'
+                                      : failedOnSubmit
+                                      ? 'bg-[#C8372D]/12 text-[#C8372D]'
+                                      : 'bg-[#E8DED2] text-[#1F1F1C]/45'
+                                  }`}
+                                >
+                                  {met ? (
+                                    <Check className="w-2.5 h-2.5 stroke-[2.6]" />
+                                  ) : (
+                                    <span className="w-1 h-1 rounded-full bg-current" />
+                                  )}
+                                </span>
+                                <span>{item.label}</span>
+                              </li>
+                            );
+                          })}
+                        </ul>
+
                         {errors.password && (
-                          <p className="text-xs font-bold text-[#B84A2D]">
+                          <p className="text-xs font-bold text-[#C8372D]">
                             {errors.password}
                           </p>
                         )}
@@ -838,7 +954,13 @@ export const OnboardingJourneyFlow: React.FC<OnboardingJourneyFlowProps> = ({
 
                   {/* Terms & Privacy Checkbox */}
                   <div className="space-y-1.5 pt-1">
-                    <label className="flex items-start gap-3 cursor-pointer select-none">
+                    <label
+                      className={`flex items-start gap-3 cursor-pointer select-none rounded-xl transition-all duration-150 ${
+                        errors.agreedToTerms
+                          ? 'border border-[#C8372D] bg-[#FFF8F7] px-3 py-2.5'
+                          : 'py-0.5'
+                      }`}
+                    >
                       <input
                         type="checkbox"
                         checked={form.agreedToTerms}
@@ -854,6 +976,7 @@ export const OnboardingJourneyFlow: React.FC<OnboardingJourneyFlowProps> = ({
                             }));
                           }
                         }}
+                        aria-invalid={Boolean(errors.agreedToTerms)}
                         className="mt-1 w-4 h-4 rounded border-[#D8C7B2] accent-[#D97757] cursor-pointer shrink-0"
                       />
                       <span className="text-xs sm:text-sm text-[#1F1F1C]/80 leading-relaxed">
@@ -883,7 +1006,7 @@ export const OnboardingJourneyFlow: React.FC<OnboardingJourneyFlowProps> = ({
                       </span>
                     </label>
                     {errors.agreedToTerms && (
-                      <p className="text-xs font-bold text-[#B84A2D]">
+                      <p className="text-xs font-bold text-[#C8372D]">
                         {errors.agreedToTerms}
                       </p>
                     )}

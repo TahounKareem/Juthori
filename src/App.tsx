@@ -37,7 +37,10 @@ import {
   RegistrationFormState,
   SilentGeoMetadata,
 } from './types/juthori';
-import { resolveVisitorCountryName } from './data/arabCountries';
+import {
+  getCountryInfoByName,
+  resolveVisitorCountryName,
+} from './data/arabCountries';
 import {
   buildRound1InternalSnapshot,
   classifyRound1Outcome,
@@ -254,12 +257,16 @@ export function App() {
     }
   );
   const [userManuallySelectedCountry, setUserManuallySelectedCountry] = useState(false);
-  const [silentGeo, setSilentGeo] = useState<SilentGeoMetadata>({
-    ip: '127.0.0.1',
-    ip_country: 'السعودية',
-    ip_country_code: 'SA',
-    ip_city: 'الرياض',
-    captured_at: new Date().toISOString(),
+  const [silentGeo, setSilentGeo] = useState<SilentGeoMetadata>(() => {
+    const initialCountry = resolveVisitorCountryName();
+    const initialInfo = getCountryInfoByName(initialCountry);
+    return {
+      ip: '127.0.0.1',
+      ip_country: initialCountry,
+      ip_country_code: initialInfo.code || 'SA',
+      ip_city: initialInfo.capital || '',
+      captured_at: new Date().toISOString(),
+    };
   });
 
   const [isSearching, setIsSearching] = useState(false);
@@ -3521,16 +3528,22 @@ export function App() {
     setUserAvatarUrl('');
     setUserPhone('');
     setClaimedKinshipRelation('');
-    setUserDefaultCountry('السعودية');
+    const activeVisitorCountry =
+      selectedPortalCountry || silentGeo.ip_country || resolveVisitorCountryName();
+    setUserDefaultCountry(activeVisitorCountry);
     setDashboardStateMode(DashboardStateMode.State3Unmatched);
-    setForm(DEFAULT_FORM_STATE);
+    setUserManuallySelectedCountry(false);
+    setForm({
+      ...DEFAULT_FORM_STATE,
+      originCountry: activeVisitorCountry,
+    });
     setLineageResult(
       resolveDeterministicLineage({
         firstName: '',
         fatherName: '',
         grandfatherName: '',
         familyName: '',
-        originCountry: 'السعودية',
+        originCountry: activeVisitorCountry,
         originRegion: '',
         tribeName: '',
         branchName: '',
@@ -4169,6 +4182,15 @@ export function App() {
           onOpenLogin={() => setLoginModalOpen(true)}
           onStartJourney={() => {
             onboardingJourneyInProgressRef.current = false;
+            const autoDetectedCountry =
+              selectedPortalCountry ||
+              silentGeo.ip_country ||
+              resolveVisitorCountryName();
+            setForm((prev) =>
+              prev.originCountry && prev.originCountry.trim()
+                ? prev
+                : { ...prev, originCountry: autoDetectedCountry }
+            );
             setActiveView('onboarding');
             window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
           }}
@@ -4187,6 +4209,8 @@ export function App() {
         <OnboardingJourneyFlow
           form={form}
           onChangeForm={setForm}
+          detectedCountry={selectedPortalCountry || silentGeo.ip_country}
+          onManualCountryChange={() => setUserManuallySelectedCountry(true)}
           onBackToLanding={() => {
             onboardingJourneyInProgressRef.current = false;
             setActiveView('landing');
