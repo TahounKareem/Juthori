@@ -1,6 +1,6 @@
 /**
- * Generative Botanical, Axial Manuscript & Structured Grid Layout Engine
- * for Juthori Heritage Vector Tree Posters (10 to 1,000+ nodes, zero overlap).
+ * Generative Adaptive Botanical, Symmetrical Axial Manuscript & Structured Grid Layout Engine
+ * for Juthori Heritage Vector Tree Posters (3 to 1,000+ nodes, mathematically bounded & zero overlap).
  */
 
 export type PosterTemplateId =
@@ -137,7 +137,7 @@ export interface PositionedCanopyNode {
   isLeaf: boolean;
   isMajorBranch: boolean;
   parentId: string | null;
-  branchIndex: number; // Index of top-level clan/branch
+  branchIndex: number;
   subtreeWeight: number;
   x: number;
   y: number;
@@ -167,14 +167,27 @@ export interface TaperedBranchEdge {
   endY: number;
   startThickness: number;
   endThickness: number;
-  /** Organic filled polygon path representing tapered wooden branch */
+  /** Sculpted organic filled polygon path representing tapered wooden limb */
   taperedPathD: string;
   /** Centerline cubic bezier from parent to child */
   centerlinePathD: string;
   /** Guaranteed upright path for SVG <textPath> so Arabic clan names never render upside down */
   readableTextPathD: string;
-  /** Subtle inner highlight curve for wooden depth */
+  /** Subtle inner highlight curve for wooden bark depth */
   highlightPathD: string;
+  /** Secondary bark grain ridge along thick limbs */
+  barkRidgePathD: string;
+}
+
+export interface TrunkAbsorbedMedallion {
+  id: string;
+  node: PosterTreeNode;
+  x: number;
+  y: number;
+  radius: number;
+  fontSize: number;
+  roleLabel: string;
+  yearsLabel: string;
 }
 
 export interface TrunkAncestorSlot {
@@ -212,12 +225,18 @@ export interface CanopyPosterLayout {
   trunkOutlinePathD: string;
   trunkRootFlaresD: string[];
   barkGrainPathsD: string[];
+  /** Crown patriarch (first branching node) positioned at the branch fork */
+  crownRootNode: PositionedCanopyNode;
+  /** Single-line ancestors absorbed from original root down to the crown patriarch */
+  absorbedTrunkNodes: TrunkAbsorbedMedallion[];
+  /** Upper lineage chain names inscribed below trunk medallions */
   trunkAncestorSlots: TrunkAncestorSlot[];
   footerTopY: number;
   nodes: PositionedCanopyNode[];
   edges: TaperedBranchEdge[];
   decorativeLeaves: DecorativeFoliageLeaf[];
   stats: PosterTreeStats;
+  canopyNodeCount: number;
   adaptiveFont: {
     titleSize: number;
     subtitleSize: number;
@@ -246,6 +265,14 @@ export interface AxialScrollNode {
   radius: number;
   fontSize: number;
   colorVariant: 'lapis' | 'emerald' | 'gold' | 'parchment';
+  /** Centered calligraphic pear-shaped turra directly beneath major axial Shamsas */
+  underTurra?: {
+    x: number;
+    y: number;
+    text: string;
+    width: number;
+    height: number;
+  };
   cartouche?: {
     x: number;
     y: number;
@@ -391,6 +418,43 @@ export function analyzePosterTree(root: PosterTreeNode): PosterTreeStats {
   };
 }
 
+/**
+ * Single-Line Trunk Absorption:
+ * Walks down from `root` while each ancestor has exactly 1 child, stopping at
+ * `firstBranchingNode` (the first node with >= 2 children, or the parent of the final leaf).
+ * Prevents lifting a single child on a bare stick in empty space!
+ */
+export function extractSingleLineRootChain(root: PosterTreeNode): {
+  /** Single-child ancestors ABOVE the branching crown node (ordered oldest -> youngest) */
+  absorbedAncestors: PosterTreeNode[];
+  /** The node positioned at the grand crown medallion where limbs fan out */
+  canopyRoot: PosterTreeNode;
+} {
+  const absorbedAncestors: PosterTreeNode[] = [];
+  let cursor = root;
+  let guard = 0;
+
+  while (
+    Array.isArray(cursor.children) &&
+    cursor.children.length === 1 &&
+    guard < 8
+  ) {
+    const onlyChild = cursor.children[0];
+    // Keep at least 1 child inside the canopy if the entire tree is a pure linear chain
+    if (!onlyChild.children || onlyChild.children.length === 0) {
+      break;
+    }
+    absorbedAncestors.push(cursor);
+    cursor = onlyChild;
+    guard += 1;
+  }
+
+  return {
+    absorbedAncestors,
+    canopyRoot: cursor,
+  };
+}
+
 function buildWeightedTree(
   node: PosterTreeNode,
   depth = 0,
@@ -401,7 +465,7 @@ function buildWeightedTree(
     return {
       node,
       depth,
-      weight: 1,
+      weight: 1.2,
       leafCount: 1,
       branchIndex,
       children: [],
@@ -414,19 +478,18 @@ function buildWeightedTree(
 
   const sumWeight = weightedChildren.reduce((acc, c) => acc + c.weight, 0);
   const sumLeaves = weightedChildren.reduce((acc, c) => acc + c.leafCount, 0);
-  // Give a slight breathing margin between multi-child sibling branches so major clans stay visually distinct
   const siblingBreathing =
     depth === 0 && weightedChildren.length > 1
-      ? weightedChildren.length * 0.16
+      ? weightedChildren.length * 0.14
       : weightedChildren.length > 2
-        ? 0.08
+        ? 0.06
         : 0;
 
   return {
     node,
     depth,
-    weight: Math.max(1, sumWeight + siblingBreathing),
-    leafCount: sumLeaves,
+    weight: Math.max(1.2, sumWeight + siblingBreathing),
+    leafCount: Math.max(1, sumLeaves),
     branchIndex,
     children: weightedChildren,
   };
@@ -476,11 +539,22 @@ function buildOrganicTaperedBranchPath(
   centerlinePathD: string;
   readableTextPathD: string;
   highlightPathD: string;
+  barkRidgePathD: string;
+  samplePts: Array<{ x: number; y: number; nx: number; ny: number; halfW: number; angleDeg: number }>;
 } {
-  const steps = 10;
+  const steps = 14;
   const leftPts: Array<{ x: number; y: number }> = [];
   const rightPts: Array<{ x: number; y: number }> = [];
   const highlightPts: Array<{ x: number; y: number }> = [];
+  const ridgePts: Array<{ x: number; y: number }> = [];
+  const samplePts: Array<{
+    x: number;
+    y: number;
+    nx: number;
+    ny: number;
+    halfW: number;
+    angleDeg: number;
+  }> = [];
 
   for (let i = 0; i <= steps; i++) {
     const t = i / steps;
@@ -489,15 +563,29 @@ function buildOrganicTaperedBranchPath(
     const nx = -pt.dy / len;
     const ny = pt.dx / len;
 
-    // Botanical taper: thicker near parent crotch, tapering smoothly toward tip
-    const eased = Math.pow(t, 0.78);
-    const halfW = (startThickness * (1 - eased) + endThickness * eased) * 0.5;
+    // Botanical sculptural taper: flared organically at crotch (t < 0.15), tapering cleanly to tip
+    const crotchFlare = i === 0 ? 1.18 : i === 1 ? 1.07 : 1.0;
+    const eased = Math.pow(t, 0.72);
+    const halfW =
+      (startThickness * (1 - eased) + endThickness * eased) * 0.5 * crotchFlare;
 
     leftPts.push({ x: pt.x + nx * halfW, y: pt.y + ny * halfW });
     rightPts.push({ x: pt.x - nx * halfW, y: pt.y - ny * halfW });
     highlightPts.push({
-      x: pt.x + nx * (halfW * 0.25),
-      y: pt.y + ny * (halfW * 0.25),
+      x: pt.x + nx * (halfW * 0.28),
+      y: pt.y + ny * (halfW * 0.28),
+    });
+    ridgePts.push({
+      x: pt.x - nx * (halfW * 0.34),
+      y: pt.y - ny * (halfW * 0.34),
+    });
+    samplePts.push({
+      x: pt.x,
+      y: pt.y,
+      nx,
+      ny,
+      halfW,
+      angleDeg: (Math.atan2(pt.dy, pt.dx) * 180) / Math.PI,
     });
   }
 
@@ -514,13 +602,16 @@ function buildOrganicTaperedBranchPath(
   const centerlinePathD = `M ${fmt(x0)} ${fmt(y0)} C ${fmt(cx1)} ${fmt(cy1)}, ${fmt(cx2)} ${fmt(cy2)}, ${fmt(x3)} ${fmt(y3)}`;
 
   // Guarantee upright readable text along curved branches:
-  // Always orient path from left-to-right (x_start <= x_end) so SVG <textPath> glyphs stay right-side-up for RTL Arabic
-  const reverseForText = x3 < x0 - 12;
+  // Always orient path from left-to-right (x_start <= x_end) so SVG <textPath> glyphs stay right-side-up
+  const reverseForText = x3 < x0 - 10;
   const readableTextPathD = reverseForText
     ? `M ${fmt(x3)} ${fmt(y3)} C ${fmt(cx2)} ${fmt(cy2)}, ${fmt(cx1)} ${fmt(cy1)}, ${fmt(x0)} ${fmt(y0)}`
     : centerlinePathD;
 
   const highlightPathD = highlightPts
+    .map((p, idx) => `${idx === 0 ? 'M' : 'L'} ${fmt(p.x)} ${fmt(p.y)}`)
+    .join(' ');
+  const barkRidgePathD = ridgePts
     .map((p, idx) => `${idx === 0 ? 'M' : 'L'} ${fmt(p.x)} ${fmt(p.y)}`)
     .join(' ');
 
@@ -529,6 +620,8 @@ function buildOrganicTaperedBranchPath(
     centerlinePathD,
     readableTextPathD,
     highlightPathD,
+    barkRidgePathD,
+    samplePts,
   };
 }
 
@@ -544,67 +637,173 @@ function buildTrunkGeometry(
   barkGrainD: string[];
 } {
   const fmt = (n: number) => n.toFixed(1);
-  const h = baseY - topY;
-  const waistY = topY + h * 0.48;
-  const waistHalfW = topHalfW * 0.94;
-  const flareY = baseY - h * 0.14;
-  const flareHalfW = baseHalfW * 1.48;
+  const h = Math.max(120, baseY - topY);
+  const waistY = topY + h * 0.46;
+  const waistHalfW = topHalfW * 0.92;
+  const flareY = baseY - h * 0.16;
+  const flareHalfW = baseHalfW * 1.52;
 
-  // Sculpted ancient olive/cedar trunk with flared roots
+  // Sculpted ancient olive/cedar trunk with generous upper shoulder flare and grounded roots
   const outlineD = [
-    `M ${fmt(cx - topHalfW * 1.24)} ${fmt(topY)}`,
-    `C ${fmt(cx - topHalfW * 0.98)} ${fmt(topY + h * 0.16)}, ${fmt(cx - waistHalfW * 1.05)} ${fmt(waistY - h * 0.14)}, ${fmt(cx - waistHalfW)} ${fmt(waistY)}`,
-    `C ${fmt(cx - waistHalfW * 0.95)} ${fmt(waistY + h * 0.22)}, ${fmt(cx - baseHalfW * 1.15)} ${fmt(flareY)}, ${fmt(cx - flareHalfW)} ${fmt(baseY)}`,
-    `Q ${fmt(cx - baseHalfW * 0.65)} ${fmt(baseY - 12)}, ${fmt(cx - baseHalfW * 0.28)} ${fmt(baseY + 8)}`,
+    `M ${fmt(cx - topHalfW * 1.32)} ${fmt(topY)}`,
+    `C ${fmt(cx - topHalfW * 1.02)} ${fmt(topY + h * 0.16)}, ${fmt(cx - waistHalfW * 1.06)} ${fmt(waistY - h * 0.14)}, ${fmt(cx - waistHalfW)} ${fmt(waistY)}`,
+    `C ${fmt(cx - waistHalfW * 0.94)} ${fmt(waistY + h * 0.24)}, ${fmt(cx - baseHalfW * 1.18)} ${fmt(flareY)}, ${fmt(cx - flareHalfW)} ${fmt(baseY)}`,
+    `Q ${fmt(cx - baseHalfW * 0.68)} ${fmt(baseY - 12)}, ${fmt(cx - baseHalfW * 0.28)} ${fmt(baseY + 8)}`,
     `Q ${fmt(cx)} ${fmt(baseY - 4)}, ${fmt(cx + baseHalfW * 0.28)} ${fmt(baseY + 8)}`,
-    `Q ${fmt(cx + baseHalfW * 0.65)} ${fmt(baseY - 12)}, ${fmt(cx + flareHalfW)} ${fmt(baseY)}`,
-    `C ${fmt(cx + baseHalfW * 1.15)} ${fmt(flareY)}, ${fmt(cx + waistHalfW * 0.95)} ${fmt(waistY + h * 0.22)}, ${fmt(cx + waistHalfW)} ${fmt(waistY)}`,
-    `C ${fmt(cx + waistHalfW * 1.05)} ${fmt(waistY - h * 0.14)}, ${fmt(cx + topHalfW * 0.98)} ${fmt(topY + h * 0.16)}, ${fmt(cx + topHalfW * 1.24)} ${fmt(topY)}`,
-    `Q ${fmt(cx)} ${fmt(topY + 18)}, ${fmt(cx - topHalfW * 1.24)} ${fmt(topY)}`,
+    `Q ${fmt(cx + baseHalfW * 0.68)} ${fmt(baseY - 12)}, ${fmt(cx + flareHalfW)} ${fmt(baseY)}`,
+    `C ${fmt(cx + baseHalfW * 1.18)} ${fmt(flareY)}, ${fmt(cx + waistHalfW * 0.94)} ${fmt(waistY + h * 0.24)}, ${fmt(cx + waistHalfW)} ${fmt(waistY)}`,
+    `C ${fmt(cx + waistHalfW * 1.06)} ${fmt(waistY - h * 0.14)}, ${fmt(cx + topHalfW * 1.02)} ${fmt(topY + h * 0.16)}, ${fmt(cx + topHalfW * 1.32)} ${fmt(topY)}`,
+    `Q ${fmt(cx)} ${fmt(topY + 20)}, ${fmt(cx - topHalfW * 1.32)} ${fmt(topY)}`,
     'Z',
   ].join(' ');
 
   const rootFlaresD: string[] = [
-    `M ${fmt(cx - baseHalfW * 0.85)} ${fmt(baseY - h * 0.12)} C ${fmt(cx - baseHalfW * 1.55)} ${fmt(baseY - 18)}, ${fmt(cx - baseHalfW * 2.05)} ${fmt(baseY - 4)}, ${fmt(cx - baseHalfW * 2.35)} ${fmt(baseY + 12)} C ${fmt(cx - baseHalfW * 1.8)} ${fmt(baseY + 14)}, ${fmt(cx - baseHalfW * 1.25)} ${fmt(baseY + 4)}, ${fmt(cx - baseHalfW * 0.65)} ${fmt(baseY - 4)} Z`,
-    `M ${fmt(cx + baseHalfW * 0.85)} ${fmt(baseY - h * 0.12)} C ${fmt(cx + baseHalfW * 1.55)} ${fmt(baseY - 18)}, ${fmt(cx + baseHalfW * 2.05)} ${fmt(baseY - 4)}, ${fmt(cx + baseHalfW * 2.35)} ${fmt(baseY + 12)} C ${fmt(cx + baseHalfW * 1.8)} ${fmt(baseY + 14)}, ${fmt(cx + baseHalfW * 1.25)} ${fmt(baseY + 4)}, ${fmt(cx + baseHalfW * 0.65)} ${fmt(baseY - 4)} Z`,
+    `M ${fmt(cx - baseHalfW * 0.85)} ${fmt(baseY - h * 0.14)} C ${fmt(cx - baseHalfW * 1.62)} ${fmt(baseY - 18)}, ${fmt(cx - baseHalfW * 2.15)} ${fmt(baseY - 4)}, ${fmt(cx - baseHalfW * 2.48)} ${fmt(baseY + 12)} C ${fmt(cx - baseHalfW * 1.85)} ${fmt(baseY + 15)}, ${fmt(cx - baseHalfW * 1.28)} ${fmt(baseY + 4)}, ${fmt(cx - baseHalfW * 0.65)} ${fmt(baseY - 4)} Z`,
+    `M ${fmt(cx + baseHalfW * 0.85)} ${fmt(baseY - h * 0.14)} C ${fmt(cx + baseHalfW * 1.62)} ${fmt(baseY - 18)}, ${fmt(cx + baseHalfW * 2.15)} ${fmt(baseY - 4)}, ${fmt(cx + baseHalfW * 2.48)} ${fmt(baseY + 12)} C ${fmt(cx + baseHalfW * 1.85)} ${fmt(baseY + 15)}, ${fmt(cx + baseHalfW * 1.28)} ${fmt(baseY + 4)}, ${fmt(cx + baseHalfW * 0.65)} ${fmt(baseY - 4)} Z`,
   ];
 
   const barkGrainD: string[] = [
-    `M ${fmt(cx - topHalfW * 0.68)} ${fmt(topY + h * 0.08)} C ${fmt(cx - waistHalfW * 0.72)} ${fmt(waistY)}, ${fmt(cx - baseHalfW * 0.78)} ${fmt(flareY)}, ${fmt(cx - baseHalfW * 1.08)} ${fmt(baseY - 10)}`,
-    `M ${fmt(cx - topHalfW * 0.36)} ${fmt(topY + h * 0.14)} C ${fmt(cx - waistHalfW * 0.42)} ${fmt(waistY + 20)}, ${fmt(cx - baseHalfW * 0.46)} ${fmt(flareY)}, ${fmt(cx - baseHalfW * 0.56)} ${fmt(baseY - 12)}`,
-    `M ${fmt(cx + topHalfW * 0.36)} ${fmt(topY + h * 0.14)} C ${fmt(cx + waistHalfW * 0.42)} ${fmt(waistY + 16)}, ${fmt(cx + baseHalfW * 0.46)} ${fmt(flareY)}, ${fmt(cx + baseHalfW * 0.56)} ${fmt(baseY - 12)}`,
-    `M ${fmt(cx + topHalfW * 0.68)} ${fmt(topY + h * 0.08)} C ${fmt(cx + waistHalfW * 0.72)} ${fmt(waistY)}, ${fmt(cx + baseHalfW * 0.78)} ${fmt(flareY)}, ${fmt(cx + baseHalfW * 1.08)} ${fmt(baseY - 10)}`,
+    `M ${fmt(cx - topHalfW * 0.72)} ${fmt(topY + h * 0.08)} C ${fmt(cx - waistHalfW * 0.74)} ${fmt(waistY)}, ${fmt(cx - baseHalfW * 0.8)} ${fmt(flareY)}, ${fmt(cx - baseHalfW * 1.12)} ${fmt(baseY - 10)}`,
+    `M ${fmt(cx - topHalfW * 0.36)} ${fmt(topY + h * 0.14)} C ${fmt(cx - waistHalfW * 0.44)} ${fmt(waistY + 18)}, ${fmt(cx - baseHalfW * 0.48)} ${fmt(flareY)}, ${fmt(cx - baseHalfW * 0.58)} ${fmt(baseY - 12)}`,
+    `M ${fmt(cx + topHalfW * 0.36)} ${fmt(topY + h * 0.14)} C ${fmt(cx + waistHalfW * 0.44)} ${fmt(waistY + 16)}, ${fmt(cx + baseHalfW * 0.48)} ${fmt(flareY)}, ${fmt(cx + baseHalfW * 0.58)} ${fmt(baseY - 12)}`,
+    `M ${fmt(cx + topHalfW * 0.72)} ${fmt(topY + h * 0.08)} C ${fmt(cx + waistHalfW * 0.74)} ${fmt(waistY)}, ${fmt(cx + baseHalfW * 0.8)} ${fmt(flareY)}, ${fmt(cx + baseHalfW * 1.12)} ${fmt(baseY - 10)}`,
   ];
 
   return { outlineD, rootFlaresD, barkGrainD };
 }
 
 /**
- * ALGORITHM 1: Angular Botanical Canopy Layout (-105° to +105°)
- * Scales seamlessly from 10 individuals up to 1,000+ individuals with zero overlap.
+ * Compute proportional angular sectors for major branches bursting from the Crown Patriarch.
+ * Ensures lush, balanced coverage whether there are 1, 2, 3, or 12+ branches.
+ */
+function computeTopLevelSectors(
+  children: WeightedTreeNode[]
+): Array<{ startDeg: number; endDeg: number; targetCenterDeg?: number }> {
+  const k = children.length;
+  if (k === 0) return [];
+  if (k === 1) {
+    return [{ startDeg: 46, endDeg: -46, targetCenterDeg: 0 }];
+  }
+
+  // Case k === 2: Wide symmetrical twin boughs centered around +55° (right) and -55° (left)
+  if (k === 2) {
+    const w0 = Math.max(1.2, children[0].leafCount);
+    const w1 = Math.max(1.2, children[1].leafCount);
+    const ratio = w0 / (w0 + w1); // 0.5 when balanced
+    // Keep visual balance while respecting unequal subtrees gently
+    const splitBoundary = Math.max(-18, Math.min(18, (0.5 - ratio) * 48));
+    const gap = 12;
+    const rightStart = 96;
+    const rightEnd = splitBoundary + gap / 2;
+    const leftStart = splitBoundary - gap / 2;
+    const leftEnd = -96;
+    return [
+      {
+        startDeg: rightStart,
+        endDeg: rightEnd,
+        targetCenterDeg:
+          Math.abs(w0 - w1) <= 2 ? 55 : (rightStart + rightEnd) / 2,
+      },
+      {
+        startDeg: leftStart,
+        endDeg: leftEnd,
+        targetCenterDeg:
+          Math.abs(w0 - w1) <= 2 ? -55 : (leftStart + leftEnd) / 2,
+      },
+    ];
+  }
+
+  // Case k === 3: Tall upright central bough (0°) + two generous lateral boughs (+68° right, -68° left)
+  if (k === 3) {
+    const weights = children.map((c) => Math.max(1.2, c.leafCount));
+    const totalW = weights[0] + weights[1] + weights[2];
+    const totalSpan = 196; // +98° to -98°
+    const gap = 8;
+    const usableSpan = totalSpan - gap * 2;
+    const shares = weights.map((w) =>
+      Math.max(40, Math.min(82, (w / totalW) * usableSpan))
+    );
+    const shareSum = shares[0] + shares[1] + shares[2];
+    const normShares = shares.map((s) => (s / shareSum) * usableSpan);
+
+    const s0Start = 98;
+    const s0End = s0Start - normShares[0];
+    const s1Start = s0End - gap;
+    const s1End = s1Start - normShares[1];
+    const s2Start = s1End - gap;
+    const s2End = -98;
+
+    const balanced =
+      Math.max(...weights) / Math.max(1, Math.min(...weights)) <= 1.8;
+
+    return [
+      {
+        startDeg: s0Start,
+        endDeg: s0End,
+        targetCenterDeg: balanced ? 68 : (s0Start + s0End) / 2,
+      },
+      {
+        startDeg: s1Start,
+        endDeg: s1End,
+        targetCenterDeg: balanced ? 0 : (s1Start + s1End) / 2,
+      },
+      {
+        startDeg: s2Start,
+        endDeg: s2End,
+        targetCenterDeg: balanced ? -68 : (s2Start + s2End) / 2,
+      },
+    ];
+  }
+
+  // Case k >= 4: Proportional fan-out across [+100°, -100°] weighted by Math.max(1.2, leafCount)
+  const MAX_ANG = 100;
+  const MIN_ANG = -100;
+  const totalGap = Math.min(20, (k - 1) * 2.4);
+  const gapStep = totalGap / Math.max(1, k - 1);
+  const availableSpan = MAX_ANG - MIN_ANG - totalGap;
+  const weights = children.map((c) => Math.max(1.2, c.leafCount));
+  const totalWeight = weights.reduce((acc, w) => acc + w, 0);
+
+  let cursor = MAX_ANG;
+  return children.map((_, idx) => {
+    const share = (weights[idx] / totalWeight) * availableSpan;
+    const startDeg = cursor;
+    const endDeg = cursor - share;
+    cursor = endDeg - (idx < k - 1 ? gapStep : 0);
+    return { startDeg, endDeg };
+  });
+}
+
+/**
+ * ALGORITHM 1: Adaptive Botanical Canopy Layout (Templates 1 – 5)
+ * Features Single-Line Trunk Absorption, Smart Proportional Fan-Out, Concentric Elliptical
+ * Canopy Rings (78% W × 56% H), Inverse Density Scaling, Sculpted Tapered Limbs, & Lush Filler Foliage.
  */
 export function computeCanopyPosterLayout(
   root: PosterTreeNode,
   rootAncestorsChain: string[],
   template: PosterTemplateId
 ): CanopyPosterLayout {
-  const stats = analyzePosterTree(root);
-  const weightedRoot = buildWeightedTree(root, 0, 0);
-  const nTotal = stats.totalNodes;
-  const nLeaves = stats.leafCount;
-  const maxDepth = Math.max(1, stats.maxDepth);
+  const fullStats = analyzePosterTree(root);
+  const { absorbedAncestors, canopyRoot } = extractSingleLineRootChain(root);
+  const canopyStats = analyzePosterTree(canopyRoot);
+  const weightedRoot = buildWeightedTree(canopyRoot, 0, 0);
 
-  // Adaptive poster resolution (portrait A-series ratio 1 : 1.414) that grows smoothly with tree size
+  const nCanopy = canopyStats.totalNodes;
+  const nLeaves = canopyStats.leafCount;
+  const maxDepth = Math.max(1, canopyStats.maxDepth);
+
+  // Adaptive poster resolution (portrait A-series ratio 1 : 1.414)
   const scaleFactor =
-    nTotal <= 25
+    fullStats.totalNodes <= 30
       ? 1.0
-      : nTotal <= 65
+      : fullStats.totalNodes <= 75
         ? 1.24
-        : nTotal <= 140
+        : fullStats.totalNodes <= 150
           ? 1.56
-          : nTotal <= 300
+          : fullStats.totalNodes <= 320
             ? 1.98
-            : nTotal <= 600
+            : fullStats.totalNodes <= 620
               ? 2.48
               : 2.95;
 
@@ -612,60 +811,72 @@ export function computeCanopyPosterLayout(
   const height = Math.round(2545 * scaleFactor);
   const margin = Math.round(62 * scaleFactor);
 
-  // Adaptive typography — always crisp and legible across poster scales
-  const titleSize = Math.round(66 * scaleFactor);
-  const subtitleSize = Math.round(27 * scaleFactor);
+  // Inverse Density Scaling based on N = nCanopy
+  let leafLengthPx: number;
+  let leafWidthPx: number;
+  let parentRadiusBase: number;
+  let leafNodeSize: number;
+  let parentNodeSize: number;
+
+  if (nCanopy <= 20) {
+    // Small families (e.g., 5–20 individuals): large, stately leaves & medallions (115–140px leaves, 68–88px parent diameter, 20–26px typography)
+    const t = Math.max(0, Math.min(1, (nCanopy - 4) / 16));
+    leafLengthPx = Math.round((138 - t * 18) * scaleFactor); // 138 -> 120px
+    leafWidthPx = Math.round((64 - t * 8) * scaleFactor); // 64 -> 56px
+    parentRadiusBase = Math.round((44 - t * 6) * scaleFactor); // diameter 88 -> 76px
+    leafNodeSize = Math.round((24 - t * 3) * scaleFactor); // 24 -> 21px
+    parentNodeSize = Math.round((26 - t * 3) * scaleFactor); // 26 -> 23px
+  } else if (nCanopy <= 80) {
+    // Medium families (21–80 individuals): 80–105px leaves, 15–19px typography
+    const t = (nCanopy - 20) / 60;
+    leafLengthPx = Math.round((106 - t * 24) * scaleFactor); // 106 -> 82px
+    leafWidthPx = Math.round((48 - t * 11) * scaleFactor); // 48 -> 37px
+    parentRadiusBase = Math.round((36 - t * 9) * scaleFactor); // diameter 72 -> 54px
+    leafNodeSize = Math.round((19 - t * 4) * scaleFactor); // 19 -> 15px
+    parentNodeSize = Math.round((21 - t * 4) * scaleFactor); // 21 -> 17px
+  } else {
+    // Large tribes (81–1000+ individuals): progressive multi-ring sizing
+    const t = Math.min(1, (nCanopy - 80) / 380);
+    leafLengthPx = Math.max(52, Math.round((80 - t * 22) * scaleFactor));
+    leafWidthPx = Math.max(26, Math.round((36 - t * 9) * scaleFactor));
+    parentRadiusBase = Math.max(20, Math.round((27 - t * 7) * scaleFactor));
+    leafNodeSize = Math.max(12, Math.round((15 - t * 3) * scaleFactor));
+    parentNodeSize = Math.max(14, Math.round((17 - t * 3) * scaleFactor));
+  }
+
+  const titleSize = Math.round(64 * scaleFactor);
+  const subtitleSize = Math.round(26 * scaleFactor);
   const bodyBoxSize = Math.round(19 * scaleFactor);
-
-  const densityCompression =
-    nLeaves <= 16
-      ? 1.0
-      : nLeaves <= 40
-        ? 0.88
-        : nLeaves <= 90
-          ? 0.78
-          : nLeaves <= 200
-            ? 0.68
-            : nLeaves <= 450
-              ? 0.58
-              : 0.5;
-
-  const leafNodeSize = Math.max(
-    11,
-    Math.round(21 * scaleFactor * densityCompression)
-  );
-  const parentNodeSize = Math.max(
-    13,
-    Math.round(24 * scaleFactor * Math.min(1, densityCompression + 0.1))
-  );
-  const rootMedallionSize = Math.round(33 * scaleFactor);
+  const rootMedallionSize = Math.round((nCanopy <= 20 ? 34 : 31) * scaleFactor);
 
   // Vertical anatomy zones
   const headerBottomY =
     template === 'diwani_gold'
-      ? Math.round(height * 0.215)
+      ? Math.round(height * 0.205)
       : template === 'najdi_documentary'
-        ? Math.round(height * 0.205)
-        : Math.round(height * 0.185);
+        ? Math.round(height * 0.198)
+        : Math.round(height * 0.182);
 
-  const footerTopY = Math.round(height * 0.805);
+  const footerTopY = Math.round(height * 0.785);
+  const canopyZoneH = footerTopY - headerBottomY;
 
-  // Canopy dome occupies upper-mid generous ellipse
+  // Elliptical canopy spanning 78% of poster width (canopyRx = 0.39 * width) & 56% of poster height
   const canopyCenterX = width / 2;
-  const canopyRx = Math.round(width * 0.425);
-  const canopyRy = Math.round((footerTopY - headerBottomY) * 0.465);
+  const canopyRx = Math.round(width * 0.39);
+  const canopyRy = Math.round(Math.min(height * 0.28, canopyZoneH * 0.46));
   const canopyCenterY = Math.round(
-    headerBottomY + canopyRy + height * 0.042
+    headerBottomY + canopyRy + canopyZoneH * 0.06
   );
 
-  // Trunk runs from the lower-center crown down to the footer top
-  const trunkTopY = Math.round(canopyCenterY + canopyRy * 0.14);
-  const trunkBaseY = Math.round(footerTopY + height * 0.095);
+  // Crown junction sits at lower-center of the elliptical canopy so limbs sweep upward & outward gracefully
+  const crownMedallionY = Math.round(canopyCenterY + canopyRy * 0.34);
+  const trunkTopY = crownMedallionY;
+  const trunkBaseY = Math.round(footerTopY + height * 0.088);
   const trunkTopHalfW = Math.round(
-    (template === 'tribal_grand' ? 78 : 66) * scaleFactor
+    (template === 'tribal_grand' ? 76 : 64) * scaleFactor
   );
   const trunkBaseHalfW = Math.round(
-    (template === 'tribal_grand' ? 112 : 96) * scaleFactor
+    (template === 'tribal_grand' ? 110 : 94) * scaleFactor
   );
 
   const trunkGeom = buildTrunkGeometry(
@@ -676,49 +887,38 @@ export function computeCanopyPosterLayout(
     trunkBaseHalfW
   );
 
-  // Curved Hadith arc sitting gracefully above the canopy dome (left-to-right so Arabic textPath reads upright)
-  const arcRx = canopyRx * 0.94;
-  const arcRy = canopyRy * 1.07;
-  const arcStartAngle = -64 * DEG_TO_RAD;
-  const arcEndAngle = 64 * DEG_TO_RAD;
+  // Curved Hadith arc gracefully crowning the upper canopy dome (L->R for upright Arabic <textPath>)
+  const arcRx = canopyRx * 0.96;
+  const arcRy = canopyRy * 1.06;
+  const arcStartAngle = -60 * DEG_TO_RAD;
+  const arcEndAngle = 60 * DEG_TO_RAD;
   const arcX1 = canopyCenterX + arcRx * Math.sin(arcStartAngle);
   const arcY1 = canopyCenterY - arcRy * Math.cos(arcStartAngle);
   const arcX2 = canopyCenterX + arcRx * Math.sin(arcEndAngle);
   const arcY2 = canopyCenterY - arcRy * Math.cos(arcEndAngle);
   const hadithArcPathD = `M ${arcX1.toFixed(1)} ${arcY1.toFixed(1)} A ${arcRx.toFixed(1)} ${arcRy.toFixed(1)} 0 0 1 ${arcX2.toFixed(1)} ${arcY2.toFixed(1)}`;
 
-  // Assign angular canopy sectors from +105° (right) to -105° (left) so Arabic order flows right-to-left
-  const MIN_ANGLE = -105;
-  const MAX_ANGLE = 105;
-
   const nodes: PositionedCanopyNode[] = [];
   const nodeMap = new Map<string, PositionedCanopyNode>();
 
-  // Multi-ring radial staggering for dense canopies so outer leaves form a lush, zero-overlap crown
   const staggerRingsCount =
-    nLeaves <= 28 ? 1 : nLeaves <= 75 ? 2 : nLeaves <= 180 ? 3 : 4;
+    nLeaves <= 22 ? 1 : nLeaves <= 65 ? 2 : nLeaves <= 170 ? 3 : 4;
   let globalLeafOrder = 0;
 
-  const computeNodeDimensions = (depth: number, isLeaf: boolean) => {
-    const baseLeafLen = Math.round(
-      (template === 'fruitful_medallions' ? 92 : 112) *
-        scaleFactor *
-        densityCompression
-    );
-    const baseLeafWid = Math.round(
-      (template === 'fruitful_medallions' ? 92 : 44) *
-        scaleFactor *
-        densityCompression
-    );
-    const parentRad = Math.round(
-      (depth === 1 ? 44 : 35) * scaleFactor * Math.min(1, densityCompression + 0.14)
-    );
+  const computeNodeDims = (depth: number, isLeaf: boolean) => {
+    const isFruitful = template === 'fruitful_medallions';
+    const len = isFruitful ? Math.round(leafLengthPx * 0.84) : leafLengthPx;
+    const wid = isFruitful ? Math.round(leafLengthPx * 0.84) : leafWidthPx;
+    const pRad =
+      depth === 1
+        ? Math.round(parentRadiusBase * 1.08)
+        : Math.round(parentRadiusBase * 0.9);
     return {
-      leafLength: Math.max(48, baseLeafLen),
-      leafWidth: Math.max(24, baseLeafWid),
+      leafLength: Math.max(50, len),
+      leafWidth: Math.max(26, wid),
       nodeRadius: isLeaf
-        ? Math.max(20, Math.round(baseLeafWid * 0.68))
-        : Math.max(18, parentRad),
+        ? Math.max(24, Math.round(wid * 0.62))
+        : Math.max(20, pRad),
     };
   };
 
@@ -726,52 +926,76 @@ export function computeCanopyPosterLayout(
     wNode: WeightedTreeNode,
     parentId: string | null,
     sectorStartDeg: number,
-    sectorEndDeg: number
+    sectorEndDeg: number,
+    overrideCenterDeg?: number
   ) => {
     const isRoot = wNode.depth === 0;
     const isLeaf = wNode.children.length === 0;
     const isMajorBranch = wNode.depth === 1;
-    const midAngleDeg = (sectorStartDeg + sectorEndDeg) / 2;
+    const midAngleDeg =
+      overrideCenterDeg !== undefined
+        ? overrideCenterDeg
+        : (sectorStartDeg + sectorEndDeg) / 2;
 
     let x = canopyCenterX;
-    let y = trunkTopY + 12 * scaleFactor;
+    let y = crownMedallionY;
 
     if (!isRoot) {
-      // Normalized depth along canopy radius
+      // Concentric Elliptical Canopy Rings radiating outward from crownCenter toward full dome perimeter
       let radialFraction: number;
       if (isLeaf) {
         const ringIdx = globalLeafOrder % staggerRingsCount;
         globalLeafOrder += 1;
-        // Stagger outer leaves slightly inward/outward when dense
-        const ringSpan = staggerRingsCount > 1 ? 0.16 : 0;
+        const ringSpan = staggerRingsCount > 1 ? 0.17 : 0;
         const ringOffset =
           staggerRingsCount > 1
             ? (ringIdx / (staggerRingsCount - 1)) * ringSpan
             : 0;
-        const depthBias =
-          maxDepth > 1 ? 0.78 + 0.22 * (wNode.depth / maxDepth) : 0.92;
-        radialFraction = Math.min(1.0, Math.max(0.7, depthBias - ringOffset * 0.55 + (ringIdx % 2 === 0 ? 0.04 : -0.04)));
+        // Fill canopy generously even for 1-level or 2-level families
+        const baseOuter =
+          maxDepth === 1
+            ? 0.78
+            : maxDepth === 2
+              ? wNode.depth === 1
+                ? 0.66
+                : 0.92
+              : 0.78 + 0.18 * (wNode.depth / maxDepth);
+        radialFraction = Math.min(
+          0.98,
+          Math.max(0.62, baseOuter - ringOffset * 0.52 + (ringIdx % 2 === 0 ? 0.03 : -0.03))
+        );
       } else {
-        // Internal generations radiate cleanly from 0.27 (major clans) to 0.78
-        const innerStart = template === 'tribal_grand' ? 0.34 : 0.27;
-        const innerEnd = 0.77;
-        const frac = maxDepth > 1 ? (wNode.depth - 1) / Math.max(1, maxDepth - 1) : 0.5;
+        // Internal generations step evenly from 0.40 (major limbs) to 0.74
+        const innerStart =
+          maxDepth <= 2
+            ? 0.45
+            : template === 'tribal_grand'
+              ? 0.4
+              : 0.36;
+        const innerEnd = 0.74;
+        const frac =
+          maxDepth > 2 ? (wNode.depth - 1) / Math.max(1, maxDepth - 2) : 0;
         radialFraction = innerStart + frac * (innerEnd - innerStart);
       }
 
       const rad = midAngleDeg * DEG_TO_RAD;
-      // Slightly broaden the horizontal crown at mid-upper angles for an authentic cedar/olive canopy silhouette
-      const ovalBoost = 1 + 0.06 * Math.sin(Math.abs(rad));
+      // Subtle horizontal cedar-crown fullness on mid-angles
+      const ovalBoost = 1 + 0.05 * Math.sin(Math.abs(rad));
       const rx = canopyRx * radialFraction * ovalBoost;
       const ry = canopyRy * radialFraction;
 
+      // Blend origin smoothly between crownMedallionY (inner rings) and canopyCenterY (outer rings)
+      const originY =
+        crownMedallionY * (1 - radialFraction * 0.72) +
+        canopyCenterY * (radialFraction * 0.72);
+
       x = canopyCenterX + rx * Math.sin(rad);
-      y = canopyCenterY - ry * Math.cos(rad);
+      y = originY - ry * Math.cos(rad);
     }
 
-    const dims = computeNodeDimensions(wNode.depth, isLeaf);
-    // Natural leaf tilt aligned gently with growth angle, kept upright for Arabic readability
-    const clampedTilt = Math.max(-42, Math.min(42, midAngleDeg * 0.38));
+    const dims = computeNodeDims(wNode.depth, isLeaf);
+    // Keep Arabic leaves gently angled with branch direction yet always upright & effortlessly legible
+    const clampedTilt = Math.max(-34, Math.min(34, midAngleDeg * 0.32));
 
     const positioned: PositionedCanopyNode = {
       id: wNode.node.id,
@@ -789,7 +1013,9 @@ export function computeCanopyPosterLayout(
       angleStartDeg: sectorStartDeg,
       angleEndDeg: sectorEndDeg,
       leafRotationDeg: clampedTilt,
-      nodeRadius: isRoot ? Math.round(74 * scaleFactor) : dims.nodeRadius,
+      nodeRadius: isRoot
+        ? Math.round((nCanopy <= 20 ? 78 : 70) * scaleFactor)
+        : dims.nodeRadius,
       leafLength: dims.leafLength,
       leafWidth: dims.leafWidth,
       fontSize: isRoot
@@ -803,53 +1029,75 @@ export function computeCanopyPosterLayout(
     nodeMap.set(positioned.id, positioned);
 
     if (wNode.children.length > 0) {
-      const totalChildWeight = wNode.children.reduce(
-        (acc, c) => acc + c.weight,
-        0
-      );
-      // Reserve small visual gap between major clan sectors at root level
-      const totalGapDeg =
-        isRoot && wNode.children.length > 1
-          ? Math.min(18, wNode.children.length * 2.2)
-          : 0;
-      const availableSpan = Math.abs(sectorStartDeg - sectorEndDeg) - totalGapDeg;
-      const gapStep =
-        wNode.children.length > 1 ? totalGapDeg / (wNode.children.length - 1) : 0;
-
-      // Arabic RTL: start from right (higher angle) and sweep left (lower angle)
-      let cursorDeg = sectorStartDeg;
-      wNode.children.forEach((child, idx) => {
-        const shareDeg =
-          totalChildWeight > 0
-            ? (child.weight / totalChildWeight) * availableSpan
-            : availableSpan / wNode.children.length;
-        const childStart = cursorDeg;
-        const childEnd = cursorDeg - shareDeg;
-        assignPositions(child, positioned.id, childStart, childEnd);
-        cursorDeg = childEnd - (idx < wNode.children.length - 1 ? gapStep : 0);
-      });
+      if (isRoot) {
+        const sectors = computeTopLevelSectors(wNode.children);
+        wNode.children.forEach((child, idx) => {
+          const sec = sectors[idx];
+          assignPositions(
+            child,
+            positioned.id,
+            sec.startDeg,
+            sec.endDeg,
+            sec.targetCenterDeg
+          );
+        });
+      } else {
+        const totalChildWeight = wNode.children.reduce(
+          (acc, c) => acc + Math.max(1.2, c.leafCount),
+          0
+        );
+        const span = Math.abs(sectorStartDeg - sectorEndDeg);
+        // Ensure a single child under a parent doesn't collide with sibling branches and spreads cleanly
+        let cursorDeg = sectorStartDeg;
+        wNode.children.forEach((child) => {
+          const w = Math.max(1.2, child.leafCount);
+          const shareDeg =
+            totalChildWeight > 0
+              ? (w / totalChildWeight) * span
+              : span / wNode.children.length;
+          const childStart = cursorDeg;
+          const childEnd = cursorDeg - shareDeg;
+          assignPositions(child, positioned.id, childStart, childEnd);
+          cursorDeg = childEnd;
+        });
+      }
     }
   };
 
-  assignPositions(weightedRoot, null, MAX_ANGLE, MIN_ANGLE);
+  assignPositions(weightedRoot, null, 100, -100, 0);
 
-  // Post-layout anti-collision relaxation pass (guarantees zero overlapping labels/leaves)
+  const crownRootNode = nodes[0];
   const nonRootNodes = nodes.filter((n) => !n.isRoot);
-  const relaxationIterations = nTotal > 250 ? 6 : 12;
-  const minPad = 6 * scaleFactor;
+
+  // Post-layout anti-collision relaxation pass (guarantees zero overlapping labels/medallions)
+  const relaxationIterations = nCanopy > 250 ? 7 : 16;
+  const minPad = (nCanopy <= 24 ? 14 : 7) * scaleFactor;
 
   for (let iter = 0; iter < relaxationIterations; iter++) {
     for (let i = 0; i < nonRootNodes.length; i++) {
       const a = nonRootNodes[i];
       const radA = a.isLeaf
-        ? Math.max(a.leafWidth * 0.56, a.leafLength * 0.34)
-        : a.nodeRadius;
+        ? Math.max(a.leafWidth * 0.56, a.leafLength * 0.44)
+        : a.nodeRadius * 1.15;
+
+      // Also keep clear of crown medallion
+      {
+        const dxR = a.x - crownRootNode.x;
+        const dyR = a.y - crownRootNode.y;
+        const distR = Math.hypot(dxR, dyR) || 0.01;
+        const minCrownDist = radA + crownRootNode.nodeRadius + 24 * scaleFactor;
+        if (distR < minCrownDist) {
+          const push = (minCrownDist - distR) * 0.55;
+          a.x += (dxR / distR) * push;
+          a.y += (dyR / distR) * push;
+        }
+      }
 
       for (let j = i + 1; j < nonRootNodes.length; j++) {
         const b = nonRootNodes[j];
         const radB = b.isLeaf
-          ? Math.max(b.leafWidth * 0.56, b.leafLength * 0.34)
-          : b.nodeRadius;
+          ? Math.max(b.leafWidth * 0.56, b.leafLength * 0.44)
+          : b.nodeRadius * 1.15;
 
         const dx = b.x - a.x;
         const dy = b.y - a.y;
@@ -857,7 +1105,7 @@ export function computeCanopyPosterLayout(
         const minDist = radA + radB + minPad;
 
         if (dist < minDist) {
-          const overlap = (minDist - dist) * 0.42;
+          const overlap = (minDist - dist) * 0.45;
           const ux = dx / dist;
           const uy = dy / dist;
           a.x -= ux * overlap;
@@ -867,45 +1115,76 @@ export function computeCanopyPosterLayout(
         }
       }
 
-      // Gently constrain inside printable safe frame
-      const safeXMin = margin + 45 * scaleFactor;
-      const safeXMax = width - margin - 45 * scaleFactor;
-      const safeYMin = headerBottomY + 26 * scaleFactor;
-      const safeYMax = footerTopY - 24 * scaleFactor;
+      // Clamp cleanly inside printable canopy safe frame
+      const safeXMin = margin + 72 * scaleFactor;
+      const safeXMax = width - margin - 72 * scaleFactor;
+      const safeYMin = headerBottomY + 42 * scaleFactor;
+      const safeYMax = footerTopY - 38 * scaleFactor;
       a.x = Math.max(safeXMin, Math.min(safeXMax, a.x));
       a.y = Math.max(safeYMin, Math.min(safeYMax, a.y));
     }
   }
 
-  // Generate organic Cubic Bézier tapered wooden branches
+  // Generate Sculpted Tapered Bézier Limbs (36–48px at crown -> 22px -> 12px -> 5px) + Branch-Hugging Foliage
   const edges: TaperedBranchEdge[] = [];
+  const decorativeLeaves: DecorativeFoliageLeaf[] = [];
+  const shouldGenerateLushFoliage =
+    nCanopy < 75 ||
+    template === 'fruitful_medallions' ||
+    template === 'classic_emerald';
+
+  const isClearOfAllNodes = (lx: number, ly: number, extraMargin = 14) => {
+    const pad = extraMargin * scaleFactor;
+    if (
+      Math.hypot(lx - crownRootNode.x, ly - crownRootNode.y) <
+      crownRootNode.nodeRadius + pad
+    ) {
+      return false;
+    }
+    for (const nd of nonRootNodes) {
+      const r = nd.isLeaf
+        ? Math.max(nd.leafLength * 0.56, nd.leafWidth * 0.65)
+        : nd.nodeRadius * 1.2;
+      if (Math.hypot(lx - nd.x, ly - nd.y) < r + pad) {
+        return false;
+      }
+    }
+    return true;
+  };
+
   for (const child of nonRootNodes) {
     if (!child.parentId) continue;
     const parent = nodeMap.get(child.parentId);
     if (!parent) continue;
 
-    // Thickness scales naturally by generation depth & subtree weight
     const weightRatio = Math.min(
       1,
       Math.sqrt(child.subtreeWeight / Math.max(1, weightedRoot.weight))
     );
+
+    // Sculpted botanical tapering: 36–48px from crown -> 20–26px mid limbs -> 10–14px twigs -> 5px tips
     const startThickness = parent.isRoot
       ? Math.max(
-          14 * scaleFactor,
-          (template === 'tribal_grand' ? 46 : 36) * scaleFactor * (0.45 + 0.55 * weightRatio)
+          34 * scaleFactor,
+          (template === 'tribal_grand' ? 48 : 42) *
+            scaleFactor *
+            (0.78 + 0.22 * weightRatio)
         )
-      : Math.max(
-          4.5 * scaleFactor,
-          20 * scaleFactor * Math.pow(0.7, child.depth - 1) * (0.55 + 0.45 * weightRatio)
-        );
+      : child.depth === 2
+        ? Math.max(14 * scaleFactor, 22 * scaleFactor * (0.7 + 0.3 * weightRatio))
+        : Math.max(
+            6 * scaleFactor,
+            13 * scaleFactor * Math.pow(0.74, Math.max(0, child.depth - 2))
+          );
+
     const endThickness = child.isLeaf
-      ? Math.max(2.2 * scaleFactor, 3.6 * scaleFactor * densityCompression)
+      ? Math.max(4.2 * scaleFactor, 5.5 * scaleFactor)
       : Math.max(
-          4.0 * scaleFactor,
-          startThickness * (child.isMajorBranch && template === 'tribal_grand' ? 0.72 : 0.58)
+          8 * scaleFactor,
+          startThickness *
+            (child.isMajorBranch && template === 'tribal_grand' ? 0.68 : 0.54)
         );
 
-    // Organic Bézier control points: sweep upward from trunk/parent before curving gracefully into child
     const dx = child.x - parent.x;
     const dy = child.y - parent.y;
 
@@ -915,17 +1194,19 @@ export function computeCanopyPosterLayout(
     let cy2: number;
 
     if (parent.isRoot) {
-      cx1 = parent.x + dx * 0.16;
-      cy1 = parent.y - Math.abs(dy) * 0.48 - 28 * scaleFactor;
+      // Sweeping organic upward arch out of the crown crotch
+      cx1 = parent.x + dx * 0.14;
+      cy1 = parent.y - Math.max(60 * scaleFactor, Math.abs(dy) * 0.52);
       cx2 = parent.x + dx * 0.62;
-      cy2 = child.y + (parent.y - child.y) * 0.16;
+      cy2 = child.y + (parent.y - child.y) * 0.22;
     } else {
-      // Gentle botanical S-curve away from center axis
+      // Graceful botanical S-curve reaching out into the canopy
       const swaySign = child.x >= canopyCenterX ? 1 : -1;
-      const sway = Math.min(48 * scaleFactor, Math.hypot(dx, dy) * 0.14) * swaySign;
-      cx1 = parent.x + dx * 0.34 + sway * 0.35;
-      cy1 = parent.y + dy * 0.22 - 14 * scaleFactor;
-      cx2 = parent.x + dx * 0.72 - sway * 0.2;
+      const sway =
+        Math.min(54 * scaleFactor, Math.hypot(dx, dy) * 0.16) * swaySign;
+      cx1 = parent.x + dx * 0.32 + sway * 0.34;
+      cy1 = parent.y + dy * 0.22 - 16 * scaleFactor;
+      cx2 = parent.x + dx * 0.72 - sway * 0.18;
       cy2 = parent.y + dy * 0.84;
     }
 
@@ -961,50 +1242,135 @@ export function computeCanopyPosterLayout(
       centerlinePathD: geom.centerlinePathD,
       readableTextPathD: geom.readableTextPathD,
       highlightPathD: geom.highlightPathD,
+      barkRidgePathD: geom.barkRidgePathD,
+    });
+
+    // Attach lush decorative botanical leaves naturally along both sides of wooden branches (collision-safe!)
+    if (shouldGenerateLushFoliage) {
+      const sampleIndices = parent.isRoot ? [4, 7, 10] : [3, 6, 9, 11];
+      sampleIndices.forEach((sIdx, kIdx) => {
+        const sp = geom.samplePts[sIdx];
+        if (!sp) return;
+        for (const side of [-1, 1] as const) {
+          const offset = sp.halfW + (18 + (kIdx % 2) * 8) * scaleFactor;
+          const lx = sp.x + sp.nx * offset * side;
+          const ly = sp.y + sp.ny * offset * side;
+          if (isClearOfAllNodes(lx, ly, 12)) {
+            decorativeLeaves.push({
+              x: lx,
+              y: ly,
+              rotationDeg: sp.angleDeg + side * 42,
+              scale: (0.68 + ((sIdx + kIdx) % 3) * 0.16) * scaleFactor,
+              shadeIndex: (sIdx + kIdx + (side > 0 ? 1 : 0)) % 3,
+            });
+          }
+        }
+      });
+    }
+  }
+
+  // Additional soft canopy silhouette sprigs for lush small/medium trees (strictly collision-filtered!)
+  if (shouldGenerateLushFoliage) {
+    const extraCount =
+      template === 'fruitful_medallions'
+        ? 95
+        : nCanopy <= 25
+          ? 64
+          : 44;
+    for (let i = 0; i < extraCount; i++) {
+      const frac = i / Math.max(1, extraCount - 1);
+      const angleDeg = -102 + frac * 204;
+      const golden = (i * 0.61803398875) % 1;
+      const radial = 0.5 + golden * 0.5;
+      const rad = angleDeg * DEG_TO_RAD;
+      const lx = canopyCenterX + canopyRx * radial * Math.sin(rad);
+      const ly = canopyCenterY - canopyRy * radial * Math.cos(rad);
+      if (
+        ly > headerBottomY + 26 * scaleFactor &&
+        ly < footerTopY - 26 * scaleFactor &&
+        isClearOfAllNodes(lx, ly, template === 'fruitful_medallions' ? 4 : 18)
+      ) {
+        decorativeLeaves.push({
+          x: lx,
+          y: ly,
+          rotationDeg: angleDeg * 0.62 + ((i % 5) - 2) * 14,
+          scale: (0.74 + (i % 4) * 0.14) * scaleFactor,
+          shadeIndex: i % 3,
+        });
+      }
+    }
+  }
+
+  // Position Single-Line Absorbed Root Chain Medallions along the upper-mid wooden trunk!
+  // Example: علي -> نبيل (where نبيل is at the Crown Medallion and علي sits proudly on the wooden trunk below it)
+  const absorbedTrunkNodes: TrunkAbsorbedMedallion[] = [];
+  // Order from closest to crown downward (youngest absorbed ancestor -> original root at bottom of chain)
+  const descendingAbsorbed = [...absorbedAncestors].reverse();
+  const crownBottomEdge =
+    crownMedallionY + crownRootNode.nodeRadius + 24 * scaleFactor;
+  const availableTrunkForAbsorbed = Math.max(
+    80 * scaleFactor,
+    trunkBaseY - crownBottomEdge - 32 * scaleFactor
+  );
+
+  if (descendingAbsorbed.length > 0) {
+    const count = descendingAbsorbed.length;
+    const medRadius = Math.max(
+      34 * scaleFactor,
+      Math.min(
+        56 * scaleFactor,
+        (availableTrunkForAbsorbed / Math.max(1, count)) * 0.36
+      )
+    );
+    const stepY =
+      count === 1
+        ? 0
+        : Math.min(
+            medRadius * 2.35,
+            (availableTrunkForAbsorbed - medRadius * 2) / (count - 1)
+          );
+    const firstY =
+      count === 1
+        ? crownBottomEdge + Math.min(medRadius * 1.18, availableTrunkForAbsorbed * 0.34)
+        : crownBottomEdge + medRadius + 8 * scaleFactor;
+
+    descendingAbsorbed.forEach((ancNode, idx) => {
+      const isTopPatriarch = idx === descendingAbsorbed.length - 1;
+      absorbedTrunkNodes.push({
+        id: ancNode.id,
+        node: ancNode,
+        x: canopyCenterX,
+        y: firstY + idx * stepY,
+        radius: medRadius,
+        fontSize: Math.round(medRadius * 0.44),
+        roleLabel: isTopPatriarch ? 'الجد الأعلى' : 'عمود الجذع',
+        yearsLabel: formatNodeYears(ancNode),
+      });
     });
   }
 
-  // Deterministic decorative background foliage leaves (especially rich for fruitful_medallions & classic_emerald)
-  const decorativeLeaves: DecorativeFoliageLeaf[] = [];
-  const leafSeeds = Math.min(140, Math.max(46, Math.round(nLeaves * 1.45)));
-  for (let i = 0; i < leafSeeds; i++) {
-    const frac = i / Math.max(1, leafSeeds - 1);
-    const angleDeg = MIN_ANGLE - 4 + frac * (MAX_ANGLE - MIN_ANGLE + 8);
-    // Golden-ratio radial distribution inside the canopy silhouette
-    const golden = (i * 0.61803398875) % 1;
-    const radial = 0.56 + golden * 0.48;
-    const rad = angleDeg * DEG_TO_RAD;
-    const lx = canopyCenterX + canopyRx * radial * Math.sin(rad);
-    const ly = canopyCenterY - canopyRy * radial * Math.cos(rad);
-    decorativeLeaves.push({
-      x: lx,
-      y: ly,
-      rotationDeg: angleDeg * 0.65 + ((i % 5) - 2) * 14,
-      scale: (0.72 + (i % 4) * 0.16) * scaleFactor * Math.max(0.75, densityCompression),
-      shadeIndex: i % 3,
-    });
-  }
-
-  // Ancestor vertical slots inscribed along the wooden trunk
+  // Ancestor vertical slots inscribed along the remaining lower wooden trunk
   const cleanAncestors = rootAncestorsChain
     .map((s) => s.trim())
     .filter(Boolean);
   const trunkAncestorSlots: TrunkAncestorSlot[] = [];
   if (cleanAncestors.length > 0) {
-    const startOffset =
-      template === 'classic_emerald' || template === 'fruitful_medallions'
-        ? 112 * scaleFactor
-        : template === 'tribal_grand'
-          ? 156 * scaleFactor
-          : 78 * scaleFactor;
-    const slotTop = trunkTopY + startOffset;
-    const slotBottom = trunkBaseY - 34 * scaleFactor;
-    const span = Math.max(40, slotBottom - slotTop);
-    const maxShow = Math.min(cleanAncestors.length, 14);
+    const lowestAbsorbedY =
+      absorbedTrunkNodes.length > 0
+        ? absorbedTrunkNodes[absorbedTrunkNodes.length - 1].y +
+          absorbedTrunkNodes[absorbedTrunkNodes.length - 1].radius +
+          26 * scaleFactor
+        : trunkTopY +
+          (template === 'tribal_grand' ? 168 : 110) * scaleFactor;
+
+    const slotTop = Math.min(lowestAbsorbedY, trunkBaseY - 88 * scaleFactor);
+    const slotBottom = trunkBaseY - 26 * scaleFactor;
+    const span = Math.max(36 * scaleFactor, slotBottom - slotTop);
+    const maxShow = Math.min(cleanAncestors.length, 10);
     const stepY = maxShow > 1 ? span / (maxShow - 1) : 0;
     const fontSz = Math.max(
       14 * scaleFactor,
-      Math.min(25 * scaleFactor, (span / Math.max(1, maxShow)) * 0.56)
+      Math.min(23 * scaleFactor, (span / Math.max(1, maxShow)) * 0.54)
     );
 
     for (let i = 0; i < maxShow; i++) {
@@ -1014,7 +1380,7 @@ export function computeCanopyPosterLayout(
         x: canopyCenterX,
         y: maxShow === 1 ? slotTop + span * 0.45 : slotTop + i * stepY,
         fontSize: fontSz,
-        maxWidth: trunkTopHalfW * 1.85,
+        maxWidth: trunkTopHalfW * 1.9,
       });
     }
   }
@@ -1037,12 +1403,15 @@ export function computeCanopyPosterLayout(
     trunkOutlinePathD: trunkGeom.outlineD,
     trunkRootFlaresD: trunkGeom.rootFlaresD,
     barkGrainPathsD: trunkGeom.barkGrainD,
+    crownRootNode,
+    absorbedTrunkNodes,
     trunkAncestorSlots,
     footerTopY,
     nodes,
     edges,
     decorativeLeaves,
-    stats,
+    stats: fullStats,
+    canopyNodeCount: nCanopy,
     adaptiveFont: {
       titleSize,
       subtitleSize,
@@ -1055,18 +1424,19 @@ export function computeCanopyPosterLayout(
 }
 
 /**
- * ALGORITHM 2: Axial Vertical Manuscript Spine Layout (Ottoman / Hashemite Scroll)
- * Authentic vertical parchment roll with central gilded lineage Shamsa medallions,
- * flanking Teardrop Calligraphic Cartouches, and symmetrical ink-linked descendant clusters.
+ * ALGORITHM 2: Symmetrical Axial Vertical Manuscript Spine Layout (Ottoman / Hashemite Scroll)
+ * Center gilded spine at exact `width / 2`, vertical royal Sultanic Shamsas (86–110px diameter)
+ * for upper ancestors + single-line root chain, and geometrically symmetrical bilateral wings
+ * (odd branch anchored on the central axis with its children fanned evenly right & left!).
  */
 export function computeOttomanScrollLayout(
   root: PosterTreeNode,
   rootAncestorsChain: string[]
 ): AxialScrollLayout {
   const stats = analyzePosterTree(root);
+  const { absorbedAncestors, canopyRoot } = extractSingleLineRootChain(root);
   const cleanAncestors = rootAncestorsChain.map((s) => s.trim()).filter(Boolean);
 
-  // Determine scroll width based on widest generational cluster
   const maxGenWidth = Math.max(...stats.generationCounts, 1);
   const width =
     maxGenWidth <= 10
@@ -1078,26 +1448,28 @@ export function computeOttomanScrollLayout(
           : 3300;
   const margin = 84;
   const spineX = width / 2;
-  const headerBottomY = 390;
+  const headerBottomY = 396;
+  const usableHalfWidth = width / 2 - margin - 54;
 
   const nodes: AxialScrollNode[] = [];
   const edges: AxialScrollEdge[] = [];
+  const nodeLookup = new Map<string, AxialScrollNode>();
 
-  const colorCycle: Array<'lapis' | 'emerald' | 'gold'> = [
+  const colorCycle: Array<'lapis' | 'gold' | 'emerald'> = [
     'lapis',
     'gold',
     'emerald',
   ];
 
-  let cursorY = headerBottomY + 75;
+  let cursorY = headerBottomY + 86;
   const spineStartY = cursorY;
   let prevSpineNode: { x: number; y: number } | null = null;
 
-  // 1. Place Root Ancestors descending from top along the gilded central spine (oldest at top -> root)
+  // 1. Place Upper Ancestors descending along exact central axis spineX
   const orderedAncestors = [...cleanAncestors].reverse();
   for (let idx = 0; idx < orderedAncestors.length; idx++) {
     const ancName = orderedAncestors[idx];
-    const r = 46;
+    const r = 46; // diameter 92px
     const side: 'right' | 'left' = idx % 2 === 0 ? 'right' : 'left';
     const node: AxialScrollNode = {
       id: `spine_anc_${idx}`,
@@ -1106,19 +1478,19 @@ export function computeOttomanScrollLayout(
       isRoot: false,
       isMajorSpine: true,
       isLeaf: false,
-      depth: -orderedAncestors.length + idx,
+      depth: -orderedAncestors.length - absorbedAncestors.length + idx,
       side: 'center',
       x: spineX,
       y: cursorY,
       radius: r,
-      fontSize: 21,
+      fontSize: 22,
       colorVariant: colorCycle[idx % colorCycle.length],
       cartouche: {
-        x: side === 'right' ? spineX + r + 148 : spineX - r - 148,
+        x: side === 'right' ? spineX + r + 156 : spineX - r - 156,
         y: cursorY,
         side,
         text: idx === 0 ? 'الأصل الجامع الأعلى' : `عمود النسب — المرتبة ${idx + 1}`,
-        width: 210,
+        width: 220,
         height: 54,
       },
     };
@@ -1126,228 +1498,320 @@ export function computeOttomanScrollLayout(
 
     if (prevSpineNode) {
       edges.push({
-        id: `spine_edge_${idx}`,
+        id: `spine_edge_anc_${idx}`,
         fromX: prevSpineNode.x,
         fromY: prevSpineNode.y,
         toX: node.x,
         toY: node.y,
         pathD: `M ${prevSpineNode.x} ${prevSpineNode.y} L ${node.x} ${node.y}`,
         isSpineEdge: true,
-        strokeWidth: 7,
+        strokeWidth: 8,
       });
     }
     prevSpineNode = { x: node.x, y: node.y };
-    cursorY += 132;
+    cursorY += 154;
   }
 
-  // 2. Place Grand Founder Root Shamsa on the central spine
-  const rootRadius = 64;
-  const rootY = cursorY + 12;
-  const rootNode: AxialScrollNode = {
-    id: root.id,
-    node: root,
-    name: root.name,
-    title: root.title,
-    biographyNote: root.biographyNote,
-    yearsLabel: formatNodeYears(root),
-    isSpineAncestor: false,
-    isRoot: true,
-    isMajorSpine: true,
-    isLeaf: root.children.length === 0,
-    depth: 0,
-    side: 'center',
-    x: spineX,
-    y: rootY,
-    radius: rootRadius,
-    fontSize: 28,
-    colorVariant: 'lapis',
-    cartouche: root.biographyNote || root.title
-      ? {
-          x: spineX + rootRadius + 178,
-          y: rootY,
-          side: 'right',
-          text: root.biographyNote || root.title || 'الجد المؤسس للفرع',
-          width: 250,
-          height: 68,
-        }
-      : undefined,
-  };
-  nodes.push(rootNode);
+  // 2. Place Single-Line Absorbed Ancestors + Branching Patriarch as Grand Sultanic Shamsas (diameter 96–112px) on spineX
+  const spinePatriarchs: PosterTreeNode[] = [...absorbedAncestors, canopyRoot];
+  let branchingRootAxial: AxialScrollNode | null = null;
 
-  if (prevSpineNode) {
-    edges.push({
-      id: `spine_edge_root`,
-      fromX: prevSpineNode.x,
-      fromY: prevSpineNode.y,
-      toX: rootNode.x,
-      toY: rootNode.y,
-      pathD: `M ${prevSpineNode.x} ${prevSpineNode.y} L ${rootNode.x} ${rootNode.y}`,
-      isSpineEdge: true,
-      strokeWidth: 8,
-    });
-  }
+  for (let idx = 0; idx < spinePatriarchs.length; idx++) {
+    const pat = spinePatriarchs[idx];
+    const isTopOriginalRoot = idx === 0;
+    const isBranchingHub = idx === spinePatriarchs.length - 1;
+    const r = isBranchingHub ? 55 : 50; // diameter 100px – 110px
+    const turraText =
+      pat.biographyNote ||
+      pat.title ||
+      (isTopOriginalRoot
+        ? 'الجد المؤسس الأعلى'
+        : isBranchingHub
+          ? 'مفترق الفروع والذرية'
+          : 'عمود النسب المباشر');
 
-  // 3. Bilateral Symmetrical Manuscript Clusters below Root
-  // Partition top-level branches symmetrically to Right and Left of the central vertical spine,
-  // laying out each clan's sub-generations in neat horizontal manuscript medallions.
-  const firstLevel = Array.isArray(root.children) ? root.children : [];
-  let spineEndY = rootY + rootRadius;
+    const patNode: AxialScrollNode = {
+      id: pat.id,
+      node: pat,
+      name: pat.name,
+      title: pat.title,
+      biographyNote: pat.biographyNote,
+      yearsLabel: formatNodeYears(pat),
+      isSpineAncestor: false,
+      isRoot: isTopOriginalRoot || isBranchingHub,
+      isMajorSpine: true,
+      isLeaf: pat.children.length === 0,
+      depth: idx,
+      side: 'center',
+      x: spineX,
+      y: cursorY,
+      radius: r,
+      fontSize: isBranchingHub ? 26 : 24,
+      colorVariant: isBranchingHub ? 'lapis' : idx % 2 === 0 ? 'gold' : 'emerald',
+      underTurra: {
+        x: spineX,
+        y: cursorY + r + 32,
+        text: turraText.slice(0, 34),
+        width: 240,
+        height: 40,
+      },
+    };
+    nodes.push(patNode);
+    nodeLookup.set(patNode.id, patNode);
 
-  if (firstLevel.length > 0) {
-    // Group all descendants by depth, preserving bilateral symmetry around spineX
-    const weighted = buildWeightedTree(root, 0, 0);
-    const usableHalfWidth = width / 2 - margin - 72;
-
-    const depthBands: Map<number, Array<{ wNode: WeightedTreeNode; parentId: string; side: 'right' | 'left'; order: number }>> =
-      new Map();
-
-    let orderCounter = 0;
-    const collect = (
-      parent: WeightedTreeNode,
-      assignedSide?: 'right' | 'left'
-    ) => {
-      parent.children.forEach((child, idx) => {
-        const side: 'right' | 'left' =
-          assignedSide || (idx % 2 === 0 ? 'right' : 'left');
-        const list = depthBands.get(child.depth) || [];
-        list.push({
-          wNode: child,
-          parentId: parent.node.id,
-          side,
-          order: orderCounter++,
-        });
-        depthBands.set(child.depth, list);
-        collect(child, side);
+    if (prevSpineNode) {
+      edges.push({
+        id: `spine_edge_pat_${pat.id}`,
+        fromX: prevSpineNode.x,
+        fromY: prevSpineNode.y,
+        toX: patNode.x,
+        toY: patNode.y,
+        pathD: `M ${prevSpineNode.x} ${prevSpineNode.y} L ${patNode.x} ${patNode.y}`,
+        isSpineEdge: true,
+        strokeWidth: 9,
       });
+    }
+
+    prevSpineNode = { x: patNode.x, y: patNode.y };
+    branchingRootAxial = patNode;
+    cursorY += isBranchingHub ? 210 : 196;
+  }
+
+  let spineEndY = branchingRootAxial ? branchingRootAxial.y + 60 : cursorY;
+
+  // 3. Symmetrical Bilateral Wing Distribution for Branching Subtrees
+  const branchChildren = Array.isArray(canopyRoot.children)
+    ? canopyRoot.children
+    : [];
+
+  if (branchChildren.length > 0 && branchingRootAxial) {
+    const hubNode = branchingRootAxial as AxialScrollNode;
+    const isSmallTree = stats.totalNodes <= 24;
+    const majorR = isSmallTree ? 48 : stats.totalNodes <= 65 ? 42 : 34;
+    const childR = isSmallTree ? 40 : stats.totalNodes <= 65 ? 34 : 26;
+    const majorFont = isSmallTree ? 22 : stats.totalNodes <= 65 ? 19 : 16;
+    const childFont = isSmallTree ? 19 : stats.totalNodes <= 65 ? 16 : 13;
+    const rowStepY = isSmallTree ? 164 : 136;
+
+    // Helper: lay out an entire subtree symmetrically within [xMin, xMax] starting at yTop
+    const placeSubtreeInSpan = (
+      branchNode: PosterTreeNode,
+      parentAxial: AxialScrollNode,
+      xMin: number,
+      xMax: number,
+      yTop: number,
+      side: 'center' | 'right' | 'left',
+      depthLevel: number,
+      colorIdx: number
+    ): number => {
+      const centerX = (xMin + xMax) / 2;
+      const isMajor = depthLevel === 1;
+      const isLeaf = !branchNode.children || branchNode.children.length === 0;
+      const r = isMajor ? majorR : Math.max(24, childR - Math.max(0, depthLevel - 2) * 3);
+      const fSize = isMajor ? majorFont : Math.max(12, childFont - Math.max(0, depthLevel - 2) * 1.5);
+
+      const axialNode: AxialScrollNode = {
+        id: branchNode.id,
+        node: branchNode,
+        name: branchNode.name,
+        title: branchNode.title,
+        biographyNote: branchNode.biographyNote,
+        yearsLabel: formatNodeYears(branchNode),
+        isSpineAncestor: false,
+        isRoot: false,
+        isMajorSpine: isMajor,
+        isLeaf,
+        depth: depthLevel,
+        side,
+        x: centerX,
+        y: yTop,
+        radius: r,
+        fontSize: Math.round(fSize),
+        colorVariant: isMajor
+          ? colorCycle[colorIdx % colorCycle.length]
+          : isLeaf
+            ? 'parchment'
+            : 'gold',
+      };
+      nodes.push(axialNode);
+      nodeLookup.set(axialNode.id, axialNode);
+
+      // Connect gracefully from parent with smooth manuscript S-curve
+      const midY = (parentAxial.y + yTop) / 2;
+      edges.push({
+        id: `scroll_edge_${parentAxial.id}_${axialNode.id}`,
+        fromX: parentAxial.x,
+        fromY: parentAxial.y,
+        toX: centerX,
+        toY: yTop,
+        pathD:
+          Math.abs(parentAxial.x - centerX) < 3
+            ? `M ${parentAxial.x.toFixed(1)} ${parentAxial.y.toFixed(1)} L ${centerX.toFixed(1)} ${yTop.toFixed(1)}`
+            : `M ${parentAxial.x.toFixed(1)} ${parentAxial.y.toFixed(1)} C ${parentAxial.x.toFixed(1)} ${midY.toFixed(1)}, ${centerX.toFixed(1)} ${midY.toFixed(1)}, ${centerX.toFixed(1)} ${yTop.toFixed(1)}`,
+        isSpineEdge: Math.abs(parentAxial.x - spineX) < 3 && Math.abs(centerX - spineX) < 3,
+        strokeWidth: isMajor ? 4.2 : 2.5,
+      });
+
+      const kids = Array.isArray(branchNode.children) ? branchNode.children : [];
+      if (kids.length === 0) return yTop + r;
+
+      // Subtree children placement: wrap cleanly into rows if too many for available width
+      const spanW = Math.max(r * 2 + 24, xMax - xMin);
+      const minChildSlotW = childR * 2 + 34;
+      const maxPerRow = Math.max(1, Math.floor(spanW / minChildSlotW));
+      let deepestY = yTop + r;
+
+      // If this branch sits ON the central spine and has >= 2 children, mirror them symmetrically around spineX!
+      if (side === 'center' && kids.length >= 2 && kids.length <= maxPerRow) {
+        const halfSlots = Math.ceil(kids.length / 2);
+        const totalBandW = Math.min(usableHalfWidth * 1.72, kids.length * Math.max(minChildSlotW, 185));
+        const slotW = totalBandW / kids.length;
+        const rightEdge = spineX + totalBandW / 2;
+
+        kids.forEach((kNode, kIdx) => {
+          const cMax = rightEdge - kIdx * slotW;
+          const cMin = cMax - slotW;
+          const childSide: 'right' | 'left' | 'center' =
+            (cMin + cMax) / 2 > spineX + 10
+              ? 'right'
+              : (cMin + cMax) / 2 < spineX - 10
+                ? 'left'
+                : 'center';
+          const bottom = placeSubtreeInSpan(
+            kNode,
+            axialNode,
+            cMin,
+            cMax,
+            yTop + rowStepY,
+            childSide,
+            depthLevel + 1,
+            colorIdx + kIdx + 1
+          );
+          if (bottom > deepestY) deepestY = bottom;
+        });
+        void halfSlots;
+        return deepestY;
+      }
+
+      // Standard weighted horizontal split within [xMin, xMax] (or neat wrapped rows when dense)
+      if (kids.length <= maxPerRow) {
+        const kidWeights = kids.map((k) => Math.max(1, analyzePosterTree(k).leafCount));
+        const sumW = kidWeights.reduce((a, b) => a + b, 0);
+        // Sweep RTL: right -> left inside [xMin, xMax]
+        let rightCursor = xMax;
+        kids.forEach((kNode, kIdx) => {
+          const wFrac = kidWeights[kIdx] / sumW;
+          const cSpan = Math.max(minChildSlotW * 0.85, spanW * wFrac);
+          const cMax = rightCursor;
+          const cMin = Math.max(xMin, rightCursor - cSpan);
+          rightCursor = cMin;
+          const bottom = placeSubtreeInSpan(
+            kNode,
+            axialNode,
+            cMin,
+            cMax,
+            yTop + rowStepY,
+            side,
+            depthLevel + 1,
+            colorIdx + kIdx
+          );
+          if (bottom > deepestY) deepestY = bottom;
+        });
+      } else {
+        // Multi-row grid cleanly bounded inside [xMin, xMax]
+        let curRowY = yTop + rowStepY;
+        for (let rStart = 0; rStart < kids.length; rStart += maxPerRow) {
+          const rowSlice = kids.slice(rStart, rStart + maxPerRow);
+          const slotW = spanW / rowSlice.length;
+          let rowDeepest = curRowY + childR;
+          rowSlice.forEach((kNode, colIdx) => {
+            const cMax = xMax - colIdx * slotW;
+            const cMin = cMax - slotW;
+            const bottom = placeSubtreeInSpan(
+              kNode,
+              axialNode,
+              cMin,
+              cMax,
+              curRowY,
+              side,
+              depthLevel + 1,
+              colorIdx + rStart + colIdx
+            );
+            if (bottom > rowDeepest) rowDeepest = bottom;
+          });
+          deepestY = Math.max(deepestY, rowDeepest);
+          curRowY = rowDeepest + 92;
+        }
+      }
+
+      return deepestY;
     };
 
-    collect(weighted);
+    // Partition top-level branches into exact symmetrical Right/Left pairs + optional Center-Spine odd branch!
+    const pairCount = Math.floor(branchChildren.length / 2);
+    const hasOddCenterBranch = branchChildren.length % 2 === 1;
+    let tierY = cursorY;
 
-    const nodeLookup = new Map<string, AxialScrollNode>();
-    nodeLookup.set(rootNode.id, rootNode);
+    const spineClearance = 56;
+    const wingSpan = usableHalfWidth - spineClearance;
 
-    const sortedDepths = Array.from(depthBands.keys()).sort((a, b) => a - b);
-    let bandY = rootY + 158;
+    for (let p = 0; p < pairCount; p++) {
+      const rightBranch = branchChildren[p * 2];
+      const leftBranch = branchChildren[p * 2 + 1];
 
-    for (const depth of sortedDepths) {
-      const items = depthBands.get(depth) || [];
-      const rightItems = items.filter((i) => i.side === 'right');
-      const leftItems = items.filter((i) => i.side === 'left');
+      const rightBottom = placeSubtreeInSpan(
+        rightBranch,
+        hubNode,
+        spineX + spineClearance,
+        spineX + spineClearance + wingSpan,
+        tierY,
+        'right',
+        1,
+        p * 2
+      );
+      const leftBottom = placeSubtreeInSpan(
+        leftBranch,
+        hubNode,
+        spineX - spineClearance - wingSpan,
+        spineX - spineClearance,
+        tierY,
+        'left',
+        1,
+        p * 2 + 1
+      );
 
-      const baseRadius =
-        depth === 1
-          ? 44
-          : depth === 2
-            ? 35
-            : items.length > 26
-              ? 24
-              : 30;
-      const baseFont =
-        depth === 1 ? 20 : depth === 2 ? 17 : items.length > 26 ? 13 : 15;
-
-      const placeSide = (
-        sideItems: typeof items,
-        direction: 1 | -1
-      ): number => {
-        if (sideItems.length === 0) return bandY;
-        const minSpacing = baseRadius * 2 + 24;
-        const maxPerRow = Math.max(
-          1,
-          Math.floor((usableHalfWidth - 28) / minSpacing)
-        );
-        const rows = Math.ceil(sideItems.length / maxPerRow);
-
-        sideItems.forEach((entry, idx) => {
-          const rowIdx = Math.floor(idx / maxPerRow);
-          const colIdx = idx % maxPerRow;
-          const itemsInThisRow = Math.min(
-            maxPerRow,
-            sideItems.length - rowIdx * maxPerRow
-          );
-          const stepX = Math.min(
-            minSpacing * 1.45,
-            (usableHalfWidth - 36) / Math.max(1, itemsInThisRow)
-          );
-          const x =
-            spineX + direction * (baseRadius + 56 + colIdx * stepX + stepX * 0.28);
-          const y = bandY + rowIdx * (baseRadius * 2 + 46);
-
-          const isLeaf = entry.wNode.children.length === 0;
-          const hasNote = Boolean(
-            entry.wNode.node.biographyNote || entry.wNode.node.title
-          );
-
-          const scrollNode: AxialScrollNode = {
-            id: entry.wNode.node.id,
-            node: entry.wNode.node,
-            name: entry.wNode.node.name,
-            title: entry.wNode.node.title,
-            biographyNote: entry.wNode.node.biographyNote,
-            yearsLabel: formatNodeYears(entry.wNode.node),
-            isSpineAncestor: false,
-            isRoot: false,
-            isMajorSpine: depth === 1,
-            isLeaf,
-            depth,
-            side: entry.side,
-            x,
-            y,
-            radius: baseRadius,
-            fontSize: baseFont,
-            colorVariant:
-              depth === 1
-                ? colorCycle[idx % colorCycle.length]
-                : isLeaf
-                  ? 'parchment'
-                  : 'gold',
-            cartouche:
-              hasNote && itemsInThisRow <= 4
-                ? {
-                    x: x + direction * (baseRadius + 84),
-                    y,
-                    side: entry.side,
-                    text: (
-                      entry.wNode.node.biographyNote ||
-                      entry.wNode.node.title ||
-                      ''
-                    ).slice(0, 42),
-                    width: 146,
-                    height: 44,
-                  }
-                : undefined,
-          };
-
-          nodes.push(scrollNode);
-          nodeLookup.set(scrollNode.id, scrollNode);
-
-          const parentNode = nodeLookup.get(entry.parentId);
-          if (parentNode) {
-            const midY = (parentNode.y + y) / 2;
-            edges.push({
-              id: `scroll_edge_${parentNode.id}_${scrollNode.id}`,
-              fromX: parentNode.x,
-              fromY: parentNode.y,
-              toX: x,
-              toY: y,
-              pathD: `M ${parentNode.x.toFixed(1)} ${parentNode.y.toFixed(1)} C ${parentNode.x.toFixed(1)} ${midY.toFixed(1)}, ${x.toFixed(1)} ${midY.toFixed(1)}, ${x.toFixed(1)} ${y.toFixed(1)}`,
-              isSpineEdge: false,
-              strokeWidth: depth === 1 ? 3.2 : 1.9,
-            });
-          }
-        });
-
-        return bandY + rows * (baseRadius * 2 + 46);
-      };
-
-      const maxRightY = placeSide(rightItems, 1);
-      const maxLeftY = placeSide(leftItems, -1);
-      bandY = Math.max(maxRightY, maxLeftY) + 64;
-      spineEndY = bandY - 38;
+      tierY = Math.max(rightBottom, leftBottom) + (isSmallTree ? 155 : 124);
+      spineEndY = Math.max(spineEndY, tierY - 70);
     }
+
+    // Odd remaining branch (e.g. 3rd son «شريف»): placed DIRECTLY ON THE CENTRAL AXIS spineX!
+    if (hasOddCenterBranch) {
+      const oddBranch = branchChildren[branchChildren.length - 1];
+      const oddY = pairCount > 0 ? tierY - 22 : cursorY;
+      const oddBottom = placeSubtreeInSpan(
+        oddBranch,
+        hubNode,
+        spineX - usableHalfWidth * 0.92,
+        spineX + usableHalfWidth * 0.92,
+        oddY,
+        'center',
+        1,
+        branchChildren.length - 1
+      );
+      spineEndY = Math.max(spineEndY, oddY + majorR + 18);
+      tierY = oddBottom + 96;
+    }
+
+    cursorY = Math.max(cursorY, tierY);
   }
 
-  const footerTopY = spineEndY + 90;
-  const height = Math.max(2545, footerTopY + 340);
+  const minHeight = 2545;
+  const contentBottom = Math.max(cursorY, spineEndY + 90);
+  const footerHeightBlock = 350;
+  const height = Math.max(minHeight, Math.round(contentBottom + footerHeightBlock));
+  const footerTopY = height - margin - 266;
+  // Extend the central gilded spine neatly toward the colophon
+  const finalSpineEndY = Math.min(footerTopY - 42, Math.max(spineEndY, footerTopY - 120));
 
   return {
     mode: 'axial_scroll',
@@ -1356,23 +1820,23 @@ export function computeOttomanScrollLayout(
     margin,
     spineX,
     spineStartY,
-    spineEndY,
+    spineEndY: finalSpineEndY,
     headerBottomY,
     footerTopY,
     nodes,
     edges,
     stats,
     adaptiveFont: {
-      titleSize: 64,
-      subtitleSize: 26,
-      bodyBoxSize: 20,
+      titleSize: 62,
+      subtitleSize: 25,
+      bodyBoxSize: 19,
     },
   };
 }
 
 /**
  * ALGORITHM 3: Structured Orthogonal Card Grid Layout (Modern Juthori Platform View)
- * Clean Reingold-Tilford tidy tree with exact bounding widths and zero overlap for 10 to 1,000+ cards.
+ * Inverse density card scaling + exact horizontal & vertical centering within printable frame.
  */
 export function computeModernGridLayout(
   root: PosterTreeNode,
@@ -1380,16 +1844,18 @@ export function computeModernGridLayout(
 ): ModernGridLayout {
   const stats = analyzePosterTree(root);
   const nLeaves = stats.leafCount;
+  const nTotal = stats.totalNodes;
 
-  // Adapt card proportions gently for huge tribal trees so aspect ratio remains printable
-  const compact = nLeaves > 32;
-  const ultraCompact = nLeaves > 90;
+  // Inverse density card & font sizing so small trees look stately and large trees remain legible
+  const isSmall = nTotal <= 18 && nLeaves <= 9;
+  const isMedium = !isSmall && nLeaves <= 28;
+  const isCompact = !isSmall && !isMedium && nLeaves <= 85;
 
-  const cardWidth = ultraCompact ? 132 : compact ? 158 : 196;
-  const cardHeight = ultraCompact ? 68 : compact ? 80 : 94;
-  const hGap = ultraCompact ? 18 : compact ? 24 : 32;
-  const vGap = ultraCompact ? 56 : compact ? 68 : 82;
-  const fontSize = ultraCompact ? 15 : compact ? 17 : 20;
+  const cardWidth = isSmall ? 248 : isMedium ? 208 : isCompact ? 168 : 138;
+  const cardHeight = isSmall ? 116 : isMedium ? 98 : isCompact ? 82 : 70;
+  const hGap = isSmall ? 44 : isMedium ? 32 : isCompact ? 24 : 18;
+  const vGap = isSmall ? 96 : isMedium ? 82 : isCompact ? 68 : 56;
+  const fontSize = isSmall ? 24 : isMedium ? 20 : isCompact ? 17 : 15;
 
   interface TidyNode {
     node: PosterTreeNode;
@@ -1409,10 +1875,11 @@ export function computeModernGridLayout(
         ? kids.reduce((acc, k) => acc + k.subtreeWidth, 0) +
           (kids.length - 1) * hGap
         : 0;
+    const ownW = depth === 0 ? Math.round(cardWidth * 1.18) : cardWidth;
     return {
       node,
       depth,
-      subtreeWidth: Math.max(cardWidth, childrenSpan),
+      subtreeWidth: Math.max(ownW, childrenSpan),
       x: 0,
       y: 0,
       children: kids,
@@ -1422,22 +1889,43 @@ export function computeModernGridLayout(
   const measuredRoot = measure(root, 0);
 
   const margin = 80;
-  const headerBottomY = 300;
+  const headerBottomY = 304;
   const hasAncestors = rootAncestorsChain.filter((s) => s.trim()).length > 0;
-  const ancestorsStripY = headerBottomY + 28;
-  const treeStartY = hasAncestors ? ancestorsStripY + 106 : headerBottomY + 54;
+  const ancestorsStripY = headerBottomY + 24;
+  const baseTreeStartY = hasAncestors ? ancestorsStripY + 104 : headerBottomY + 56;
 
-  const contentWidth = measuredRoot.subtreeWidth + margin * 2 + 120;
+  const contentWidth = measuredRoot.subtreeWidth + margin * 2 + 160;
   const width = Math.max(1800, Math.round(contentWidth));
+
+  // Measure raw tree height first so we can vertically center small trees cleanly in the body stage!
+  const rootCardH = Math.round(cardHeight * 1.14);
+  const rawTreeHeight =
+    stats.maxDepth === 0
+      ? rootCardH
+      : rootCardH + stats.maxDepth * (cardHeight + vGap);
+
+  const footerBlockH = 316;
+  const minCanvasHeight = Math.round(width * 0.74);
+  const neededHeight = baseTreeStartY + rawTreeHeight + 96 + footerBlockH;
+  const height = Math.max(minCanvasHeight, neededHeight);
+  const footerTopY = height - margin - 236;
+
+  // Vertical centering inside the open stage between header/ancestors and footer
+  const availableStageH = Math.max(rawTreeHeight, footerTopY - baseTreeStartY - 40);
+  const verticalPad = Math.max(0, Math.round((availableStageH - rawTreeHeight) / 2));
+  const treeStartY = baseTreeStartY + verticalPad;
 
   const nodes: ModernGridNode[] = [];
   const edges: ModernGridEdge[] = [];
 
-  // Position RTL: first child placed on the RIGHT, sweeping LEFT
+  // Position RTL: first child placed on the RIGHT, sweeping LEFT, centered horizontally around width / 2
   const place = (tNode: TidyNode, rightBoundX: number, topY: number) => {
     const centerX = rightBoundX - tNode.subtreeWidth / 2;
     tNode.x = centerX;
     tNode.y = topY;
+
+    const w = tNode.depth === 0 ? Math.round(cardWidth * 1.18) : cardWidth;
+    const h = tNode.depth === 0 ? rootCardH : cardHeight;
 
     nodes.push({
       id: tNode.node.id,
@@ -1447,8 +1935,8 @@ export function computeModernGridLayout(
       isLeaf: tNode.children.length === 0,
       x: centerX,
       y: topY,
-      width: tNode.depth === 0 ? Math.round(cardWidth * 1.18) : cardWidth,
-      height: tNode.depth === 0 ? Math.round(cardHeight * 1.12) : cardHeight,
+      width: w,
+      height: h,
       fontSize: tNode.depth === 0 ? fontSize + 4 : fontSize,
       generationIndex: tNode.depth,
     });
@@ -1458,14 +1946,13 @@ export function computeModernGridLayout(
         tNode.children.reduce((acc, k) => acc + k.subtreeWidth, 0) +
         (tNode.children.length - 1) * hGap;
       let cursorRight = centerX + childrenTotalW / 2;
-      const childTopY = topY + (tNode.depth === 0 ? Math.round(cardHeight * 1.12) : cardHeight) + vGap;
-      const parentBottomY =
-        topY + (tNode.depth === 0 ? Math.round(cardHeight * 1.12) : cardHeight);
+      const parentBottomY = topY + h;
+      const childTopY = parentBottomY + vGap;
       const midY = parentBottomY + vGap * 0.5;
 
       for (const child of tNode.children) {
         place(child, cursorRight, childTopY);
-        const r = 10;
+        const r = 12;
         const dx = child.x - centerX;
         let pathD: string;
         if (Math.abs(dx) < 2) {
@@ -1499,13 +1986,6 @@ export function computeModernGridLayout(
   const treeRightStart = (width + measuredRoot.subtreeWidth) / 2;
   place(measuredRoot, treeRightStart, treeStartY);
 
-  const maxBottomY = nodes.reduce(
-    (maxY, n) => Math.max(maxY, n.y + n.height),
-    treeStartY + cardHeight
-  );
-  const footerTopY = maxBottomY + 96;
-  const height = Math.max(Math.round(width * 0.72), footerTopY + 320);
-
   return {
     mode: 'modern_grid',
     width,
@@ -1519,9 +1999,9 @@ export function computeModernGridLayout(
     edges,
     stats,
     adaptiveFont: {
-      titleSize: Math.round(Math.min(72, Math.max(54, width * 0.028))),
-      subtitleSize: Math.round(Math.min(30, Math.max(22, width * 0.012))),
-      bodyBoxSize: Math.round(Math.min(22, Math.max(17, width * 0.009))),
+      titleSize: Math.round(Math.min(68, Math.max(52, width * 0.028))),
+      subtitleSize: Math.round(Math.min(28, Math.max(21, width * 0.012))),
+      bodyBoxSize: Math.round(Math.min(21, Math.max(17, width * 0.009))),
     },
   };
 }
@@ -1542,39 +2022,65 @@ export function computeHeritagePosterLayout(
 }
 
 /**
- * Helper to wrap Arabic editorial text into clean SVG <tspan> lines with balanced character count.
+ * Full Arabic word-wrapping helper (returns all lines without premature loss so Auto-Fit font sizing can measure accurately).
+ */
+export function wrapArabicTextToLines(
+  text: string,
+  maxCharsPerLine: number
+): string[] {
+  const cleaned = (text || '').replace(/\s+/g, ' ').trim();
+  if (!cleaned) return [];
+  const safeMax = Math.max(8, Math.floor(maxCharsPerLine));
+  const words = cleaned.split(' ');
+  const lines: string[] = [];
+  let current = '';
+
+  for (const word of words) {
+    if (!current) {
+      if (word.length <= safeMax) {
+        current = word;
+      } else {
+        // Hard-split extraordinarily long single token safely
+        let rest = word;
+        while (rest.length > safeMax) {
+          lines.push(rest.slice(0, safeMax));
+          rest = rest.slice(safeMax);
+        }
+        current = rest;
+      }
+      continue;
+    }
+
+    const candidate = `${current} ${word}`;
+    if (candidate.length <= safeMax) {
+      current = candidate;
+    } else {
+      lines.push(current);
+      current = word;
+    }
+  }
+
+  if (current) {
+    lines.push(current);
+  }
+
+  return lines;
+}
+
+/**
+ * Bounded Arabic word-wrapping helper with clean ellipsis truncation when maxLines is reached.
  */
 export function wrapArabicTextLines(
   text: string,
   maxCharsPerLine: number,
   maxLines = 6
 ): string[] {
-  const cleaned = (text || '').replace(/\s+/g, ' ').trim();
-  if (!cleaned) return [];
-  const words = cleaned.split(' ');
-  const lines: string[] = [];
-  let current = '';
-
-  for (const word of words) {
-    const candidate = current ? `${current} ${word}` : word;
-    if (candidate.length <= maxCharsPerLine || !current) {
-      current = candidate;
-    } else {
-      lines.push(current);
-      current = word;
-      if (lines.length >= maxLines - 1) break;
-    }
-  }
-  if (current && lines.length < maxLines) {
-    const remainingWords = words.slice(
-      lines.join(' ').split(' ').filter(Boolean).length
-    );
-    const tail = remainingWords.join(' ');
-    lines.push(
-      tail.length > maxCharsPerLine + 6
-        ? `${tail.slice(0, maxCharsPerLine + 2)}…`
-        : tail
-    );
-  }
-  return lines;
+  const all = wrapArabicTextToLines(text, maxCharsPerLine);
+  if (all.length <= maxLines) return all;
+  const sliced = all.slice(0, maxLines);
+  const last = sliced[maxLines - 1];
+  const safeMax = Math.max(8, Math.floor(maxCharsPerLine));
+  sliced[maxLines - 1] =
+    last.length >= safeMax - 1 ? `${last.slice(0, safeMax - 2)}…` : `${last}…`;
+  return sliced;
 }

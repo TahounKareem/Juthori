@@ -1,8 +1,28 @@
 import React from 'react';
-import { wrapArabicTextLines } from './treePosterLayoutEngine';
+import {
+  wrapArabicTextLines,
+  wrapArabicTextToLines,
+} from './treePosterLayoutEngine';
 
 export interface OrnamentPalette {
   idPrefix: string;
+}
+
+/**
+ * Compute an auto-fitted font size so an Arabic string never overflows `maxWidth`.
+ */
+export function fitArabicFontSize(
+  text: string,
+  baseFontSize: number,
+  maxWidth: number,
+  minFontSize = 10,
+  charWidthFactor = 0.56
+): number {
+  const len = Math.max(1, (text || '').trim().length);
+  const estimated = len * baseFontSize * charWidthFactor;
+  if (estimated <= maxWidth) return baseFontSize;
+  const scaled = Math.floor((maxWidth / (len * charWidthFactor)) * 0.96);
+  return Math.max(minFontSize, Math.min(baseFontSize, scaled));
 }
 
 /**
@@ -22,6 +42,7 @@ export const HeritagePosterSvgDefs: React.FC<{
         .jp-naskh { font-family: 'Noto Naskh Arabic', 'Amiri', serif; }
         .jp-sans  { font-family: 'Cairo', 'IBM Plex Sans Arabic', 'Tajawal', sans-serif; }
         .jp-rtl   { direction: rtl; unicode-bidi: plaintext; }
+        .jp-ltr   { direction: ltr; unicode-bidi: embed; }
       `}</style>
 
       {/* Gold Metallic & Parchment Gradients */}
@@ -45,9 +66,9 @@ export const HeritagePosterSvgDefs: React.FC<{
       </linearGradient>
 
       <linearGradient id={p('bronzeParchment')} x1="0%" y1="0%" x2="0%" y2="100%">
-        <stop offset="0%" stopColor="#EEE0C4" />
-        <stop offset="55%" stopColor="#DEC69B" />
-        <stop offset="100%" stopColor="#CCA974" />
+        <stop offset="0%" stopColor="#EFE3CA" />
+        <stop offset="55%" stopColor="#E1CCA5" />
+        <stop offset="100%" stopColor="#CFB07C" />
       </linearGradient>
 
       <linearGradient id={p('ivoryCanvas')} x1="0%" y1="0%" x2="0%" y2="100%">
@@ -68,24 +89,24 @@ export const HeritagePosterSvgDefs: React.FC<{
         <stop offset="100%" stopColor="#7E5E7A" />
       </linearGradient>
 
-      {/* Organic Wood Bark & Golden Tribal Boughs */}
+      {/* Sculpted Warm Organic Wood Bark & Golden Tribal Boughs */}
       <linearGradient id={p('woodTrunk')} x1="0%" y1="0%" x2="100%" y2="0%">
         <stop offset="0%" stopColor="#3B200E" />
-        <stop offset="22%" stopColor="#653B1E" />
-        <stop offset="52%" stopColor="#522F16" />
-        <stop offset="82%" stopColor="#6D4121" />
+        <stop offset="22%" stopColor="#6B3F20" />
+        <stop offset="50%" stopColor="#563117" />
+        <stop offset="78%" stopColor="#724423" />
         <stop offset="100%" stopColor="#341B0B" />
       </linearGradient>
 
       <linearGradient id={p('woodBranch')} x1="0%" y1="0%" x2="100%" y2="100%">
-        <stop offset="0%" stopColor="#683D1E" />
-        <stop offset="55%" stopColor="#4B2A13" />
-        <stop offset="100%" stopColor="#331B0B" />
+        <stop offset="0%" stopColor="#734522" />
+        <stop offset="50%" stopColor="#522F15" />
+        <stop offset="100%" stopColor="#361D0B" />
       </linearGradient>
 
       <linearGradient id={p('tribalGoldBranch')} x1="0%" y1="0%" x2="100%" y2="100%">
-        <stop offset="0%" stopColor="#E6BD5C" />
-        <stop offset="50%" stopColor="#BA872B" />
+        <stop offset="0%" stopColor="#ECC566" />
+        <stop offset="50%" stopColor="#BD892C" />
         <stop offset="100%" stopColor="#855814" />
       </linearGradient>
 
@@ -227,7 +248,71 @@ export const HeritagePosterSvgDefs: React.FC<{
 };
 
 /**
+ * Auto-fitting, clipped centered Arabic single-line text for banners, headers, and ribbons.
+ */
+export const SmartBoundedCenterText: React.FC<{
+  idPrefix: string;
+  clipKey: string;
+  cx: number;
+  cy: number;
+  maxWidth: number;
+  boxHeight?: number;
+  text: string;
+  fontSize: number;
+  minFontSize?: number;
+  fill: string;
+  fontWeight?: string | number;
+  className?: string;
+}> = ({
+  idPrefix,
+  clipKey,
+  cx,
+  cy,
+  maxWidth,
+  boxHeight,
+  text,
+  fontSize,
+  minFontSize = 11,
+  fill,
+  fontWeight = '700',
+  className = 'jp-serif jp-rtl',
+}) => {
+  const fittedSize = fitArabicFontSize(text, fontSize, maxWidth - 16, minFontSize, 0.56);
+  const clipH = boxHeight || fittedSize * 2.4;
+  const clipId = `${idPrefix}_txtclip_${clipKey}`;
+  return (
+    <g>
+      <defs>
+        <clipPath id={clipId}>
+          <rect
+            x={cx - maxWidth / 2}
+            y={cy - clipH / 2}
+            width={Math.max(20, maxWidth)}
+            height={clipH}
+          />
+        </clipPath>
+      </defs>
+      <text
+        x={cx}
+        y={cy}
+        direction="rtl"
+        textAnchor="middle"
+        dominantBaseline="central"
+        fill={fill}
+        fontSize={fittedSize}
+        fontWeight={fontWeight}
+        className={className}
+        clipPath={`url(#${clipId})`}
+      >
+        {text}
+      </text>
+    </g>
+  );
+};
+
+/**
  * 12-Petal Scalloped Islamic Shamsa Medallion (شمسة إسلامية مذهبة)
+ * Equipped with circular <clipPath> and auto-fitted Arabic text so names never bleed outside.
  */
 export const ShamsaMedallion: React.FC<{
   cx: number;
@@ -249,6 +334,7 @@ export const ShamsaMedallion: React.FC<{
   fontSize,
 }) => {
   const p = (name: string) => `url(#${idPrefix}_${name})`;
+  const clipId = `${idPrefix}_shamsa_${Math.round(cx)}_${Math.round(cy)}_${Math.round(radius)}`;
   const petals = 12;
   const outerR = radius * 1.12;
   const innerR = radius * 0.94;
@@ -276,15 +362,35 @@ export const ShamsaMedallion: React.FC<{
     cream: '#2A1D0D',
     bronze: '#2A1A09',
   };
-  const computedFont =
-    fontSize || Math.max(12, Math.round(radius * (titleLines.length > 2 ? 0.19 : 0.25)));
-  const lineH = computedFont * 1.32;
-  const totalTextH =
-    titleLines.length * lineH + (subtitle ? computedFont * 0.95 : 0);
-  const startY = cy - totalTextH / 2 + computedFont * 0.82;
+
+  const baseFont =
+    fontSize || Math.max(12, Math.round(radius * (titleLines.length > 2 ? 0.19 : 0.27)));
+  const longestLine = titleLines.reduce(
+    (best, cur) => (cur.length > best.length ? cur : best),
+    ''
+  );
+  const safeInnerDiameter = radius * 1.54;
+  const computedFont = fitArabicFontSize(
+    longestLine,
+    baseFont,
+    safeInnerDiameter,
+    Math.max(9, Math.round(radius * 0.13)),
+    0.55
+  );
+
+  const subFont = Math.max(9, Math.round(computedFont * 0.66));
+  const lineH = computedFont * 1.3;
+  const blockH =
+    titleLines.length * lineH + (subtitle ? subFont * 1.25 : 0);
+  const firstCenterY = cy - blockH / 2 + lineH * 0.5;
 
   return (
     <g filter={`url(#${idPrefix}_softShadow)`}>
+      <defs>
+        <clipPath id={clipId}>
+          <circle cx={cx} cy={cy} r={radius * 0.84} />
+        </clipPath>
+      </defs>
       {/* Outer 12-petal scalloped halo */}
       <polygon
         points={petalPoints.join(' ')}
@@ -326,34 +432,40 @@ export const ShamsaMedallion: React.FC<{
           />
         );
       })}
-      {/* Centered Arabic text */}
-      {titleLines.map((line, i) => (
-        <text
-          key={i}
-          x={cx}
-          y={startY + i * lineH}
-          textAnchor="middle"
-          fill={textFillMap[variant]}
-          fontSize={computedFont}
-          fontWeight="700"
-          className="jp-serif jp-rtl"
-        >
-          {line}
-        </text>
-      ))}
-      {subtitle && (
-        <text
-          x={cx}
-          y={startY + titleLines.length * lineH + 2}
-          textAnchor="middle"
-          fill={variant === 'lapis' || variant === 'emerald' ? '#F5DE9B' : '#734D18'}
-          fontSize={Math.max(10, Math.round(computedFont * 0.72))}
-          fontWeight="600"
-          className="jp-naskh jp-rtl"
-        >
-          {subtitle}
-        </text>
-      )}
+      {/* Clipped, perfectly centered Arabic text */}
+      <g clipPath={`url(#${clipId})`}>
+        {titleLines.map((line, i) => (
+          <text
+            key={i}
+            x={cx}
+            y={firstCenterY + i * lineH}
+            direction="rtl"
+            textAnchor="middle"
+            dominantBaseline="central"
+            fill={textFillMap[variant]}
+            fontSize={computedFont}
+            fontWeight="700"
+            className="jp-serif jp-rtl"
+          >
+            {line}
+          </text>
+        ))}
+        {subtitle && (
+          <text
+            x={cx}
+            y={firstCenterY + titleLines.length * lineH + subFont * 0.12}
+            direction="rtl"
+            textAnchor="middle"
+            dominantBaseline="central"
+            fill={variant === 'lapis' || variant === 'emerald' ? '#F5DE9B' : '#734D18'}
+            fontSize={fitArabicFontSize(subtitle, subFont, safeInnerDiameter * 0.9, 8, 0.54)}
+            fontWeight="700"
+            className="jp-naskh jp-rtl"
+          >
+            {subtitle}
+          </text>
+        )}
+      </g>
     </g>
   );
 };
@@ -373,10 +485,35 @@ export const RoyalDiwaniCrownArch: React.FC<{
   const crownH = 148 * scale;
   const halfW = crownW / 2;
   const p = (name: string) => `url(#${idPrefix}_${name})`;
-  const verseLines = wrapArabicTextLines(quranVerse, 58, 2);
+  const cartoucheW = crownW * 0.72;
+  const cartoucheH = 84 * scale;
+  const cartoucheX = cx - cartoucheW / 2;
+  const cartoucheY = topY + 20 * scale;
+  const clipId = `${idPrefix}_crownVerseClip`;
+
+  const verseLines = wrapArabicTextLines(quranVerse, 54, 2);
+  const longest = verseLines.reduce((a, b) => (b.length > a.length ? b : a), '');
+  const verseFont = fitArabicFontSize(
+    longest,
+    Math.round(21 * scale),
+    cartoucheW - 44 * scale,
+    Math.round(13 * scale),
+    0.54
+  );
 
   return (
     <g>
+      <defs>
+        <clipPath id={clipId}>
+          <rect
+            x={cartoucheX + 12 * scale}
+            y={cartoucheY + 6 * scale}
+            width={cartoucheW - 24 * scale}
+            height={cartoucheH - 12 * scale}
+            rx={32 * scale}
+          />
+        </clipPath>
+      </defs>
       {/* Sweeping symmetrical gilded vegetal arch */}
       <path
         d={[
@@ -395,20 +532,20 @@ export const RoyalDiwaniCrownArch: React.FC<{
 
       {/* Inner ivory-gold cartouche for Quran Verse */}
       <rect
-        x={cx - crownW * 0.36}
-        y={topY + 20 * scale}
-        width={crownW * 0.72}
-        height={84 * scale}
+        x={cartoucheX}
+        y={cartoucheY}
+        width={cartoucheW}
+        height={cartoucheH}
         rx={42 * scale}
         fill="#FCF7E8"
         stroke="#9A6D1D"
         strokeWidth={2.2 * scale}
       />
       <rect
-        x={cx - crownW * 0.345}
-        y={topY + 26 * scale}
-        width={crownW * 0.69}
-        height={72 * scale}
+        x={cartoucheX + 10 * scale}
+        y={cartoucheY + 6 * scale}
+        width={cartoucheW - 20 * scale}
+        height={cartoucheH - 12 * scale}
         rx={36 * scale}
         fill="none"
         stroke="#D4A442"
@@ -444,30 +581,35 @@ export const RoyalDiwaniCrownArch: React.FC<{
         </g>
       ))}
 
-      {/* Quran Verse text */}
-      {verseLines.map((line, i) => (
-        <text
-          key={i}
-          x={cx}
-          y={
-            topY +
-            (verseLines.length === 1 ? 68 : 54 + i * 28) * scale
-          }
-          textAnchor="middle"
-          fill="#261A0A"
-          fontSize={Math.round(21 * scale)}
-          fontWeight="700"
-          className="jp-serif jp-rtl"
-        >
-          {line}
-        </text>
-      ))}
+      {/* Clipped, perfectly centered Quran Verse text */}
+      <g clipPath={`url(#${clipId})`}>
+        {verseLines.map((line, i) => (
+          <text
+            key={i}
+            x={cx}
+            y={
+              cartoucheY +
+              cartoucheH / 2 +
+              (verseLines.length === 1 ? 0 : (i - 0.5) * (verseFont * 1.42))
+            }
+            direction="rtl"
+            textAnchor="middle"
+            dominantBaseline="central"
+            fill="#261A0A"
+            fontSize={verseFont}
+            fontWeight="700"
+            className="jp-serif jp-rtl"
+          >
+            {line}
+          </text>
+        ))}
+      </g>
     </g>
   );
 };
 
 /**
- * Botanical Pointed Leaf Node (ورقة شجر مدببة) with midrib vein & crisp Arabic name
+ * Botanical Pointed Leaf Node (ورقة شجر مدببة) with midrib vein & auto-fitted crisp Arabic name
  */
 export const PointedLeafNode: React.FC<{
   x: number;
@@ -496,7 +638,6 @@ export const PointedLeafNode: React.FC<{
 }) => {
   const halfL = length * 0.54;
   const halfW = width * 0.56;
-  // Horizontal pointed botanical leaf centered at (0, 0)
   const leafD = [
     `M ${(-halfL).toFixed(1)} 0`,
     `C ${(-halfL * 0.55).toFixed(1)} ${(-halfW * 1.15).toFixed(1)}, ${(halfL * 0.55).toFixed(1)} ${(-halfW * 1.15).toFixed(1)}, ${halfL.toFixed(1)} 0`,
@@ -504,25 +645,35 @@ export const PointedLeafNode: React.FC<{
     'Z',
   ].join(' ');
 
-  const displayText = name.length > 18 ? `${name.slice(0, 17)}…` : name;
+  const displayText = name.length > 20 ? `${name.slice(0, 19)}…` : name;
+  const fittedNameFont = fitArabicFontSize(
+    displayText,
+    fontSize,
+    length * 0.84,
+    Math.max(10, Math.round(fontSize * 0.65)),
+    0.55
+  );
+  const subFont = Math.max(9, Math.round(fittedNameFont * 0.6));
 
   return (
     <g transform={`translate(${x.toFixed(1)}, ${y.toFixed(1)}) rotate(${rotationDeg.toFixed(1)})`}>
-      <path d={leafD} fill={fillUrl} stroke={strokeColor} strokeWidth="1.4" />
+      <path d={leafD} fill={fillUrl} stroke={strokeColor} strokeWidth="1.6" />
       {/* Subtle botanical midrib highlight */}
       <path
-        d={`M ${(-halfL * 0.85).toFixed(1)} 0 Q 0 ${(-halfW * 0.12).toFixed(1)}, ${(halfL * 0.85).toFixed(1)} 0`}
+        d={`M ${(-halfL * 0.84).toFixed(1)} 0 Q 0 ${(-halfW * 0.1).toFixed(1)}, ${(halfL * 0.84).toFixed(1)} 0`}
         fill="none"
         stroke="#FFFFFF"
         strokeOpacity="0.18"
-        strokeWidth="1"
+        strokeWidth="1.1"
       />
       <text
         x={0}
-        y={subtitle ? -fontSize * 0.12 : fontSize * 0.32}
+        y={subtitle ? -fittedNameFont * 0.34 : 0}
+        direction="rtl"
         textAnchor="middle"
+        dominantBaseline="central"
         fill={textColor}
-        fontSize={fontSize}
+        fontSize={fittedNameFont}
         fontWeight="700"
         className="jp-naskh jp-rtl"
       >
@@ -531,11 +682,13 @@ export const PointedLeafNode: React.FC<{
       {subtitle && (
         <text
           x={0}
-          y={fontSize * 0.84}
+          y={fittedNameFont * 0.56}
+          direction="rtl"
           textAnchor="middle"
+          dominantBaseline="central"
           fill={textColor}
-          fillOpacity="0.86"
-          fontSize={Math.max(8, Math.round(fontSize * 0.62))}
+          fillOpacity="0.88"
+          fontSize={subFont}
           fontWeight="600"
           className="jp-sans jp-rtl"
         >
@@ -547,7 +700,7 @@ export const PointedLeafNode: React.FC<{
 };
 
 /**
- * Decorative pure botanical background leaf (for Fruitful Medallions & Classic Emerald canopy lushness)
+ * Decorative pure botanical background leaf (gives small/medium trees a lush living canopy)
  */
 export const DecorativeBotanicalLeaf: React.FC<{
   x: number;
@@ -555,25 +708,26 @@ export const DecorativeBotanicalLeaf: React.FC<{
   rotationDeg: number;
   scale: number;
   fill: string;
-}> = ({ x, y, rotationDeg, scale, fill }) => {
+  stroke?: string;
+}> = ({ x, y, rotationDeg, scale, fill, stroke = '#154D26' }) => {
   return (
     <g
       transform={`translate(${x.toFixed(1)}, ${y.toFixed(1)}) rotate(${rotationDeg.toFixed(1)}) scale(${scale.toFixed(2)})`}
-      opacity="0.82"
+      opacity="0.86"
     >
       <path
-        d="M -34 0 C -18 -20, 18 -20, 36 0 C 18 20, -18 20, -34 0 Z"
+        d="M -32 0 C -16 -18, 16 -18, 34 0 C 16 18, -16 18, -32 0 Z"
         fill={fill}
-        stroke="#154D26"
-        strokeWidth="1"
+        stroke={stroke}
+        strokeWidth="0.9"
       />
       <line
-        x1="-28"
+        x1="-26"
         y1="0"
-        x2="30"
+        x2="28"
         y2="0"
         stroke="#E9F7EC"
-        strokeOpacity="0.28"
+        strokeOpacity="0.32"
         strokeWidth="1"
       />
     </g>
@@ -619,7 +773,7 @@ export const OfficialCircularSeal: React.FC<{
         cy={cy}
         r={radius}
         fill="#FAF5E8"
-        fillOpacity="0.88"
+        fillOpacity="0.92"
         stroke="#8C2D22"
         strokeWidth={Math.max(2, radius * 0.045)}
       />
@@ -637,13 +791,14 @@ export const OfficialCircularSeal: React.FC<{
         cy={cy}
         r={radius * 0.56}
         fill="#FFFFFF"
-        fillOpacity={customSealDataUrl ? '0.95' : '0'}
+        fillOpacity={customSealDataUrl ? '0.96' : '0'}
         stroke="#8C2D22"
         strokeWidth={Math.max(1.2, radius * 0.024)}
       />
       <text
+        direction="rtl"
         fill="#8C2D22"
-        fontSize={Math.max(10, Math.round(radius * 0.17))}
+        fontSize={Math.max(10, Math.round(radius * 0.16))}
         fontWeight="700"
         className="jp-sans jp-rtl"
       >
@@ -662,29 +817,40 @@ export const OfficialCircularSeal: React.FC<{
           clipPath={`url(#${clipId})`}
         />
       ) : (
-        titleLines.map((line, i) => (
-          <text
-            key={i}
-            x={cx}
-            y={cy + (titleLines.length === 1 ? 6 : -4 + i * (radius * 0.23))}
-            textAnchor="middle"
-            fill="#8C2D22"
-            fontSize={Math.max(11, Math.round(radius * 0.19))}
-            fontWeight="800"
-            className="jp-serif jp-rtl"
-          >
-            {line}
-          </text>
-        ))
+        <g clipPath={`url(#${clipId})`}>
+          {titleLines.map((line, i) => (
+            <text
+              key={i}
+              x={cx}
+              y={
+                cy +
+                (titleLines.length === 1
+                  ? 0
+                  : (i - 0.5) * (radius * 0.24))
+              }
+              direction="rtl"
+              textAnchor="middle"
+              dominantBaseline="central"
+              fill="#8C2D22"
+              fontSize={Math.max(10, Math.round(radius * 0.18))}
+              fontWeight="800"
+              className="jp-serif jp-rtl"
+            >
+              {line}
+            </text>
+          ))}
+        </g>
       )}
       <text
         x={cx}
-        y={cy + radius * 0.79}
+        y={cy + radius * 0.75}
+        direction="rtl"
         textAnchor="middle"
+        dominantBaseline="central"
         fill="#8C2D22"
-        fontSize={Math.max(10, Math.round(radius * 0.15))}
+        fontSize={Math.max(9, Math.round(radius * 0.14))}
         fontWeight="700"
-        className="jp-sans"
+        className="jp-sans jp-rtl"
       >
         ✦ جذوري ✦
       </text>
@@ -706,9 +872,10 @@ export const TeardropCartouche: React.FC<{
 }> = ({ x, y, width, height, side, text, idPrefix }) => {
   const halfW = width / 2;
   const halfH = height / 2;
-  const tipDir = side === 'right' ? -1 : 1; // Point toward central spine
+  const tipDir = side === 'right' ? -1 : 1;
   const tipX = x + tipDir * (halfW + 18);
   const lines = wrapArabicTextLines(text, 22, 2);
+  const clipId = `${idPrefix}_tear_${Math.round(x)}_${Math.round(y)}`;
 
   const pathD = [
     `M ${tipX.toFixed(1)} ${y.toFixed(1)}`,
@@ -719,34 +886,92 @@ export const TeardropCartouche: React.FC<{
 
   return (
     <g filter={`url(#${idPrefix}_softShadow)`}>
-      <path
-        d={pathD}
-        fill="#FAF1DC"
-        stroke="#B4852D"
-        strokeWidth="1.8"
-      />
-      {lines.map((line, i) => (
-        <text
-          key={i}
-          x={x - tipDir * 4}
-          y={y + (lines.length === 1 ? 5 : -5 + i * 18)}
-          textAnchor="middle"
-          fill="#3B2814"
-          fontSize="13.5"
-          fontWeight="600"
-          className="jp-naskh jp-rtl"
-        >
-          {line}
-        </text>
-      ))}
+      <defs>
+        <clipPath id={clipId}>
+          <path d={pathD} />
+        </clipPath>
+      </defs>
+      <path d={pathD} fill="#FAF1DC" stroke="#B4852D" strokeWidth="1.8" />
+      <g clipPath={`url(#${clipId})`}>
+        {lines.map((line, i) => (
+          <text
+            key={i}
+            x={x - tipDir * 4}
+            y={y + (lines.length === 1 ? 0 : (i - 0.5) * 18)}
+            direction="rtl"
+            textAnchor="middle"
+            dominantBaseline="central"
+            fill="#3B2814"
+            fontSize="13.5"
+            fontWeight="600"
+            className="jp-naskh jp-rtl"
+          >
+            {line}
+          </text>
+        ))}
+      </g>
     </g>
   );
 };
 
 /**
- * Framed Heritage Documentary Box (لوحة تراثية للنصوص التوثيقية والهوامش والإصدار)
+ * Centered Ottoman Calligraphic Turra Plaque directly under major axial Sultanic Shamsas
  */
-export const HeritageEditorialBox: React.FC<{
+export const CenteredSultanicTurra: React.FC<{
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  text: string;
+  idPrefix: string;
+}> = ({ x, y, width, height, text, idPrefix }) => {
+  const hw = width / 2;
+  const hh = height / 2;
+  const clipId = `${idPrefix}_turra_${Math.round(x)}_${Math.round(y)}`;
+  const fittedFont = fitArabicFontSize(text, 15, width - 34, 11, 0.54);
+
+  const pathD = [
+    `M ${(x - hw).toFixed(1)} ${y.toFixed(1)}`,
+    `Q ${(x - hw + 18).toFixed(1)} ${(y - hh).toFixed(1)}, ${(x - hw + 32).toFixed(1)} ${(y - hh).toFixed(1)}`,
+    `H ${(x + hw - 32).toFixed(1)}`,
+    `Q ${(x + hw - 18).toFixed(1)} ${(y - hh).toFixed(1)}, ${(x + hw).toFixed(1)} ${y.toFixed(1)}`,
+    `Q ${(x + hw - 18).toFixed(1)} ${(y + hh).toFixed(1)}, ${(x + hw - 32).toFixed(1)} ${(y + hh).toFixed(1)}`,
+    `H ${(x - hw + 32).toFixed(1)}`,
+    `Q ${(x - hw + 18).toFixed(1)} ${(y + hh).toFixed(1)}, ${(x - hw).toFixed(1)} ${y.toFixed(1)}`,
+    'Z',
+  ].join(' ');
+
+  return (
+    <g filter={`url(#${idPrefix}_softShadow)`}>
+      <defs>
+        <clipPath id={clipId}>
+          <path d={pathD} />
+        </clipPath>
+      </defs>
+      <path d={pathD} fill="#FAF1DC" stroke="#B4852D" strokeWidth="1.9" />
+      <circle cx={x - hw + 13} cy={y} r="3" fill="#B4852D" />
+      <circle cx={x + hw - 13} cy={y} r="3" fill="#B4852D" />
+      <text
+        x={x}
+        y={y}
+        direction="rtl"
+        textAnchor="middle"
+        dominantBaseline="central"
+        fill="#3A2510"
+        fontSize={fittedFont}
+        fontWeight="700"
+        className="jp-naskh jp-rtl"
+        clipPath={`url(#${clipId})`}
+      >
+        {text}
+      </text>
+    </g>
+  );
+};
+
+export interface SmartBoundedDocBoxProps {
+  idPrefix?: string;
+  boxKey?: string;
   x: number;
   y: number;
   width: number;
@@ -760,7 +985,21 @@ export const HeritageEditorialBox: React.FC<{
   bodyTextColor: string;
   fontSize: number;
   maxLines?: number;
-}> = ({
+  rx?: number;
+  align?: 'right' | 'center';
+  /** Optional left-side clearance (e.g. when a circular seal overlaps the lower-left corner) */
+  reserveLeftWidth?: number;
+}
+
+/**
+ * SmartBoundedDocBox (الصندوق التوثيقي الذكي المانع للفيضان):
+ * - Hard <clipPath> safety fence around the exact box frame (zero glyph overflow guaranteed)
+ * - Fixes SVG RTL `textAnchor` bug: uses explicit `direction="rtl"` + `textAnchor="start"` anchored at right padding (so Arabic flows inward leftward!) or `textAnchor="middle"` when centered
+ * - Iterative Auto-Fit Font Size + Arabic line wrapping with airy `lineHeight = 1.55`
+ */
+export const SmartBoundedDocBox: React.FC<SmartBoundedDocBoxProps> = ({
+  idPrefix = 'jp',
+  boxKey,
   x,
   y,
   width,
@@ -773,21 +1012,85 @@ export const HeritageEditorialBox: React.FC<{
   headerTextColor,
   bodyTextColor,
   fontSize,
-  maxLines = 5,
+  maxLines = 8,
+  rx = 12,
+  align = 'right',
+  reserveLeftWidth = 0,
 }) => {
-  const headerH = Math.max(30, fontSize * 1.9);
-  const charsPerLine = Math.max(18, Math.floor((width - 36) / (fontSize * 0.56)));
-  const lines = wrapArabicTextLines(body, charsPerLine, maxLines);
-  const lineH = fontSize * 1.45;
+  const safeKey =
+    boxKey ||
+    `box_${Math.round(x)}_${Math.round(y)}_${Math.round(width)}_${Math.round(height)}`;
+  const clipId = `${idPrefix}_docclip_${safeKey}`;
+
+  const paddingX = Math.max(18, Math.round(fontSize * 1.05));
+  const paddingY = Math.max(12, Math.round(fontSize * 0.72));
+  const headerH = Math.max(32, Math.round(fontSize * 1.95));
+
+  const titleFontSize = fitArabicFontSize(
+    title,
+    Math.round(fontSize * 1.02),
+    width - paddingX * 2,
+    Math.max(11, Math.round(fontSize * 0.68)),
+    0.56
+  );
+
+  // Iterative Auto-Fit Font Size for multi-line body text with comfortable 1.55 lineHeight
+  const usableW = Math.max(80, width - paddingX * 2 - reserveLeftWidth);
+  const usableH = Math.max(24, height - headerH - paddingY * 2);
+  const minFont = Math.max(10, Math.round(fontSize * 0.62));
+
+  let currentFont = fontSize;
+  let fittedLines: string[] = [];
+  let lineHeight = currentFont * 1.55;
+
+  while (currentFont >= minFont) {
+    lineHeight = currentFont * 1.55;
+    const charsPerLine = Math.max(12, Math.floor(usableW / (currentFont * 0.56)));
+    const maxLinesFit = Math.max(1, Math.min(maxLines, Math.floor(usableH / lineHeight)));
+    const wrappedAll = wrapArabicTextToLines(body, charsPerLine);
+
+    if (wrappedAll.length <= maxLinesFit || currentFont === minFont) {
+      fittedLines = wrapArabicTextLines(body, charsPerLine, maxLinesFit);
+      break;
+    }
+    currentFont -= 1;
+  }
+
+  const totalTextBlockH = fittedLines.length * lineHeight;
+  const bodyTopStart =
+    y +
+    headerH +
+    paddingY +
+    Math.max(0, (usableH - totalTextBlockH) * (align === 'center' ? 0.5 : 0.28)) +
+    lineHeight * 0.5;
+
+  const textAnchorVal = align === 'center' ? 'middle' : 'start';
+  const textX =
+    align === 'center'
+      ? x + reserveLeftWidth / 2 + (width - reserveLeftWidth) / 2
+      : x + width - paddingX;
 
   return (
     <g>
+      <defs>
+        <clipPath id={clipId}>
+          <rect
+            x={x + 4}
+            y={y + 4}
+            width={Math.max(10, width - 8)}
+            height={Math.max(10, height - 8)}
+            rx={Math.max(2, rx - 3)}
+          />
+        </clipPath>
+      </defs>
+
+      {/* Outer & inner museum borders */}
       <rect
         x={x}
         y={y}
         width={width}
         height={height}
-        rx={12}
+        rx={rx}
         fill={fill}
         stroke={borderColor}
         strokeWidth={2}
@@ -795,52 +1098,67 @@ export const HeritageEditorialBox: React.FC<{
       <rect
         x={x + 5}
         y={y + 5}
-        width={width - 10}
-        height={height - 10}
-        rx={8}
+        width={Math.max(8, width - 10)}
+        height={Math.max(8, height - 10)}
+        rx={Math.max(2, rx - 4)}
         fill="none"
         stroke={borderColor}
         strokeOpacity="0.42"
         strokeWidth={1}
       />
+
       {/* Header banner */}
       <path
-        d={`M ${x + 12} ${y} H ${x + width - 12} Q ${x + width} ${y} ${x + width} ${y + 12} V ${y + headerH} H ${x} V ${y + 12} Q ${x} ${y} ${x + 12} ${y} Z`}
+        d={`M ${x + rx} ${y} H ${x + width - rx} Q ${x + width} ${y} ${x + width} ${y + rx} V ${y + headerH} H ${x} V ${y + rx} Q ${x} ${y} ${x + rx} ${y} Z`}
         fill={headerBg}
       />
-      <text
-        x={x + width / 2}
-        y={y + headerH * 0.67}
-        textAnchor="middle"
-        fill={headerTextColor}
-        fontSize={Math.round(fontSize * 1.04)}
-        fontWeight="700"
-        className="jp-sans jp-rtl"
-      >
-        {title}
-      </text>
-      {lines.map((line, i) => (
+
+      {/* Clipped header title & auto-fitted RTL body lines */}
+      <g clipPath={`url(#${clipId})`}>
         <text
-          key={i}
-          x={x + width - 18}
-          y={y + headerH + fontSize * 1.38 + i * lineH}
-          textAnchor="end"
-          fill={bodyTextColor}
-          fontSize={fontSize}
-          fontWeight="600"
-          className="jp-naskh jp-rtl"
+          x={x + width / 2}
+          y={y + headerH / 2}
+          direction="rtl"
+          textAnchor="middle"
+          dominantBaseline="central"
+          fill={headerTextColor}
+          fontSize={titleFontSize}
+          fontWeight="700"
+          className="jp-sans jp-rtl"
         >
-          {line}
+          {title}
         </text>
-      ))}
+
+        {fittedLines.map((line, i) => (
+          <text
+            key={i}
+            x={textX}
+            y={bodyTopStart + i * lineHeight}
+            direction="rtl"
+            textAnchor={textAnchorVal}
+            dominantBaseline="central"
+            fill={bodyTextColor}
+            fontSize={currentFont}
+            fontWeight="600"
+            className="jp-naskh jp-rtl"
+          >
+            {line}
+          </text>
+        ))}
+      </g>
     </g>
   );
 };
 
+/** Backwards-compatible alias pointing straight to SmartBoundedDocBox */
+export const HeritageEditorialBox = SmartBoundedDocBox;
+
 /**
  * Bottom Digital Verification Strip for Juthori Platform (بصمة التوثيق الرقمي لمنصة جذوري)
+ * Uses strict <clipPath> and proper SVG RTL textAnchor math so right, center, and left zones never overflow or collide.
  */
 export const JuthoriVerificationStrip: React.FC<{
+  idPrefix?: string;
   x: number;
   y: number;
   width: number;
@@ -854,6 +1172,7 @@ export const JuthoriVerificationStrip: React.FC<{
   totalNodes: number;
   fontSize: number;
 }> = ({
+  idPrefix = 'jp',
   x,
   y,
   width,
@@ -867,9 +1186,34 @@ export const JuthoriVerificationStrip: React.FC<{
   totalNodes,
   fontSize,
 }) => {
-  const cy = y + height * 0.64;
+  const cy = y + height / 2;
+  const clipId = `${idPrefix}_vstrip_${Math.round(x)}_${Math.round(y)}`;
+  const padX = Math.max(18, Math.round(height * 0.45));
+
+  const rightText = 'بصمة التوثيق الرقمي — منصة جذوري (Juthori.com)';
+  const centerText = `${editionLabel}  ·  ${dateLabel}  ·  الأفراد الموثقون: ${totalNodes}`;
+  const leftText = `VERIFIED: ${verificationCode}`;
+
+  // Scale down smoothly if total combined width approaches strip width
+  const combinedChars = rightText.length + centerText.length + leftText.length + 12;
+  const safeFont = Math.max(
+    10,
+    Math.min(fontSize, Math.floor((width - padX * 2) / (combinedChars * 0.58)))
+  );
+
   return (
     <g>
+      <defs>
+        <clipPath id={clipId}>
+          <rect
+            x={x + 6}
+            y={y + 2}
+            width={Math.max(20, width - 12)}
+            height={Math.max(10, height - 4)}
+            rx={6}
+          />
+        </clipPath>
+      </defs>
       <rect
         x={x}
         y={y}
@@ -878,41 +1222,55 @@ export const JuthoriVerificationStrip: React.FC<{
         rx={8}
         fill={bgFill}
         stroke={borderColor}
-        strokeWidth="1.5"
+        strokeWidth="1.6"
       />
-      <text
-        x={x + width - 22}
-        y={cy}
-        textAnchor="end"
-        fill={textColor}
-        fontSize={fontSize}
-        fontWeight="700"
-        className="jp-sans jp-rtl"
-      >
-        بصمة التوثيق الرقمي — منصة جذوري للأنساب والإرث العائلي (Juthori.com)
-      </text>
-      <text
-        x={x + width / 2}
-        y={cy}
-        textAnchor="middle"
-        fill={textColor}
-        fontSize={Math.round(fontSize * 0.94)}
-        fontWeight="600"
-        className="jp-sans jp-rtl"
-      >
-        {`${editionLabel}  ·  ${dateLabel}  ·  إجمالي الأفراد الموثقين: ${totalNodes}`}
-      </text>
-      <text
-        x={x + 22}
-        y={cy}
-        textAnchor="start"
-        fill={textColor}
-        fontSize={Math.round(fontSize * 0.92)}
-        fontWeight="700"
-        fontFamily="'IBM Plex Mono', monospace"
-      >
-        {`VERIFIED: ${verificationCode}`}
-      </text>
+      <g clipPath={`url(#${clipId})`}>
+        {/* Right-anchored Arabic label: direction="rtl" + textAnchor="start" flows inward to the LEFT */}
+        <text
+          x={x + width - padX}
+          y={cy}
+          direction="rtl"
+          textAnchor="start"
+          dominantBaseline="central"
+          fill={textColor}
+          fontSize={safeFont}
+          fontWeight="700"
+          className="jp-sans jp-rtl"
+        >
+          {rightText}
+        </text>
+
+        {/* Center edition & stats */}
+        <text
+          x={x + width / 2}
+          y={cy}
+          direction="rtl"
+          textAnchor="middle"
+          dominantBaseline="central"
+          fill={textColor}
+          fontSize={Math.max(10, Math.round(safeFont * 0.94))}
+          fontWeight="600"
+          className="jp-sans jp-rtl"
+        >
+          {centerText}
+        </text>
+
+        {/* Left-anchored LTR Verification Code: direction="ltr" + textAnchor="start" flows inward to the RIGHT */}
+        <text
+          x={x + padX}
+          y={cy}
+          direction="ltr"
+          textAnchor="start"
+          dominantBaseline="central"
+          fill={textColor}
+          fontSize={Math.max(10, Math.round(safeFont * 0.92))}
+          fontWeight="700"
+          fontFamily="'IBM Plex Mono', monospace"
+          className="jp-ltr"
+        >
+          {leftText}
+        </text>
+      </g>
     </g>
   );
 };
