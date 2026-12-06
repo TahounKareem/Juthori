@@ -81,6 +81,17 @@ import {
   getCurrentArabicDates,
   saveOrExportTreeStudioProfile,
 } from '../../services/treeStudioService';
+import type { FamilyNodeCustomOverlay } from '../../services/familyNodeOverlayService';
+import {
+  InviteCodeRedeemPanel,
+  type BillingUserContext,
+} from '../InviteCodeRedeemPanel';
+import {
+  launchStripeCheckout,
+  type LiveBillingSubscription,
+  type PaidPlanTier,
+} from '../../services/billingService';
+import type { BillingCycle } from '../../config/subscriptionPlans';
 
 type StudioTabId = 'template' | 'accreditation' | 'paper' | 'export';
 
@@ -109,6 +120,15 @@ export interface FamilyTreePrintStudioModalProps {
   activeSpineDepth?: TreeSpineDepthMode;
   /** Whether lineage connection is disputed or unconfirmed */
   isConnectionDisputedOrUnconfirmed?: boolean;
+  /** User-isolated Direct Family custom overlay (kunya, epithet, wasm/azwa, homelands, historical bio) */
+  familyNodeOverlay?: FamilyNodeCustomOverlay | null;
+  /** Authenticated user context for live Stripe checkout & invite code activation */
+  userContext?: BillingUserContext | null;
+  /** Callback invoked immediately when an invite code activates a paid subscription */
+  onSubscriptionActivated?: (
+    subscription: LiveBillingSubscription,
+    messageAr?: string
+  ) => void;
   /** Opens real platform upgrade modal when a Basic/Free user clicks a Premium-only scope */
   onRequirePremiumAction?: (req: UpgradePromptRequest) => void;
   /** Legacy fallback prop (kept optional for backwards compatibility) */
@@ -158,10 +178,17 @@ export const FamilyTreePrintStudioModal: React.FC<
   unlockedCapsules = [],
   activeSpineDepth,
   isConnectionDisputedOrUnconfirmed,
+  familyNodeOverlay,
+  userContext,
+  onSubscriptionActivated,
   onRequirePremiumAction,
   onLogExport,
 }) => {
   const [activeTab, setActiveTab] = useState<StudioTabId>('template');
+  const [gateBillingCycle, setGateBillingCycle] =
+    useState<BillingCycle>('monthly');
+  const [selectedGatePlan, setSelectedGatePlan] =
+    useState<PaidPlanTier>('premium');
 
   const resolvedSpineNodes = useMemo(
     () => spineNodes ?? result.adamSpineNodes ?? [],
@@ -272,6 +299,7 @@ export const FamilyTreePrintStudioModal: React.FC<
       rootScope,
       extraCustomAncestors,
       customTitleFallback: displaySettings.poster?.customTitle,
+      familyNodeOverlay,
     });
   }, [
     people,
@@ -291,10 +319,13 @@ export const FamilyTreePrintStudioModal: React.FC<
     isConnectionDisputedOrUnconfirmed,
     rootScope,
     extraCustomAncestors,
+    familyNodeOverlay,
   ]);
 
   // 2. Studio Editable Profile State (Template, Accreditation, Paper, Tiling)
-  const [template, setTemplate] = useState<PosterTemplateId>('diwani_gold');
+  const [template, setTemplate] = useState<PosterTemplateId>(() =>
+    subscriptionContext.isBasic ? 'modern_platform' : 'diwani_gold'
+  );
   const [posterTitle, setPosterTitle] = useState<string>(
     mappedTree.defaultPosterTitle
   );
@@ -308,7 +339,8 @@ export const FamilyTreePrintStudioModal: React.FC<
   const [quranVerse, setQuranVerse] = useState<string>(DEFAULT_QURAN_VERSE);
   const [hadithText, setHadithText] = useState<string>(DEFAULT_HADITH);
   const [historicalIntro, setHistoricalIntro] = useState<string>(
-    `تُوثّق هذه المشجرة المباركة تفرعات ${mappedTree.patriarchName} وأعقابهم الكرام، صلةً للرحم وحفظاً للأنساب وتخليداً لذكر الأجداد للأجيال القادمة.`
+    mappedTree.defaultHistoricalIntro ||
+      `تُوثّق هذه المشجرة المباركة تفرعات ${mappedTree.patriarchName} وأعقابهم الكرام، صلةً للرحم وحفظاً للأنساب وتخليداً لذكر الأجداد للأجيال القادمة.`
   );
   const [sourcesAndNotes, setSourcesAndNotes] = useState<string>(
     'تم إعداد ومراجعة هذه النسخة اعتماداً على الوثائق الأسرية المحققة، وشهادات كبار الأسرة، وسجل منصة جذوري للأنساب.'
@@ -329,7 +361,9 @@ export const FamilyTreePrintStudioModal: React.FC<
   );
 
   // Paper & Multi-Sheet Tiling State
-  const [paperSize, setPaperSize] = useState<StudioPaperSizeId>('A2');
+  const [paperSize, setPaperSize] = useState<StudioPaperSizeId>(() =>
+    subscriptionContext.isBasic ? 'A4' : 'A2'
+  );
   const [orientation, setOrientation] =
     useState<StudioPaperOrientation>('portrait');
   const [tilingGrid, setTilingGrid] = useState<StudioTilingGrid>('1x1');
@@ -381,9 +415,32 @@ export const FamilyTreePrintStudioModal: React.FC<
     ]
   );
 
+  // Enforce Basic-tier hard boundaries immediately whenever modal opens or tier resolves
+  useEffect(() => {
+    if (!isOpen || !subscriptionContext.isBasic) return;
+    setTemplate('modern_platform');
+    setRootScope('family_only');
+    setPaperSize('A4');
+    setTilingGrid('1x1');
+  }, [isOpen, subscriptionContext.isBasic]);
+
+  // Reflect latest Direct Family Custom Overlay into subtitle / homelands / historical intro when opening
+  useEffect(() => {
+    if (!isOpen || !familyNodeOverlay) return;
+    if (mappedTree.defaultSubtitle) {
+      setSubtitle(mappedTree.defaultSubtitle);
+    }
+    if (familyNodeOverlay.detailedHomelands.trim()) {
+      setHomelands(familyNodeOverlay.detailedHomelands.trim());
+    }
+    if (familyNodeOverlay.historicalBioNotes.trim()) {
+      setHistoricalIntro(familyNodeOverlay.historicalBioNotes.trim());
+    }
+  }, [isOpen, familyNodeOverlay, mappedTree.defaultSubtitle]);
+
   // Fetch saved profile & sequential edition archive from German backend when opened
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen || subscriptionContext.isFree) return;
     let active = true;
     const controller = new AbortController();
     setIsLoadingProfile(true);
@@ -399,29 +456,36 @@ export const FamilyTreePrintStudioModal: React.FC<
           hydratedTreeIdRef.current = treeId;
           const p = res.profile;
           if (p) {
-            if (p.template) setTemplate(p.template);
+            if (subscriptionContext.isBasic) {
+              setTemplate('modern_platform');
+              setRootScope('family_only');
+              setPaperSize('A4');
+              setTilingGrid('1x1');
+            } else {
+              if (p.template) setTemplate(p.template);
+              if (p.rootScope) {
+                if (
+                  p.rootScope === 'full_adam' &&
+                  subscriptionContext.canUseFullAdamScope
+                ) {
+                  setRootScope('full_adam');
+                } else if (
+                  p.rootScope === 'tribal_roots' &&
+                  subscriptionContext.canUseTribalRootsScope
+                ) {
+                  setRootScope('tribal_roots');
+                } else if (p.rootScope === 'family_only') {
+                  setRootScope('family_only');
+                }
+              }
+              if (p.paperSize) setPaperSize(p.paperSize);
+              if (p.tilingGrid) setTilingGrid(p.tilingGrid);
+            }
             if (p.posterTitle) setPosterTitle(p.posterTitle);
             if (p.subtitle) setSubtitle(p.subtitle);
             if (p.tribeOrHouseName) setTribeOrHouseName(p.tribeOrHouseName);
             if (p.homelands) setHomelands(p.homelands);
-            if (p.rootScope) {
-              // Strictly re-enforce subscription permissions on hydrated scope
-              if (
-                p.rootScope === 'full_adam' &&
-                subscriptionContext.canUseFullAdamScope
-              ) {
-                setRootScope('full_adam');
-              } else if (
-                p.rootScope === 'tribal_roots' &&
-                subscriptionContext.canUseTribalRootsScope
-              ) {
-                setRootScope('tribal_roots');
-              } else if (p.rootScope === 'family_only') {
-                setRootScope('family_only');
-              }
-            }
             if (Array.isArray(p.rootAncestorsChain)) {
-              // Filter out platform spine names so only manual additions stay in extraCustomAncestors
               const spineNameSet = new Set(
                 resolvedSpineNodes.map((n) => n.name.trim())
               );
@@ -441,23 +505,31 @@ export const FamilyTreePrintStudioModal: React.FC<
             if (p.approverName) setApproverName(p.approverName);
             if (p.sealTitle) setSealTitle(p.sealTitle);
             if (p.customSealDataUrl) setCustomSealDataUrl(p.customSealDataUrl);
-            if (p.paperSize) setPaperSize(p.paperSize);
             if (p.orientation) setOrientation(p.orientation);
-            if (p.tilingGrid) setTilingGrid(p.tilingGrid);
           } else {
-            // Fresh tree: auto-populate smart defaults from live My Tree data
+            // Fresh tree: auto-populate smart defaults from live My Tree data + isolated family overlay
             setPosterTitle(mappedTree.defaultPosterTitle);
             setSubtitle(mappedTree.defaultSubtitle);
             setTribeOrHouseName(mappedTree.defaultTribeOrHouseName);
             setHomelands(mappedTree.defaultHomelands);
+            if (mappedTree.defaultHistoricalIntro) {
+              setHistoricalIntro(mappedTree.defaultHistoricalIntro);
+            }
             setExtraCustomAncestors([]);
-            const autoAdvice = recommendPosterSheetConfig({
-              nodesCount: mappedTree.nodesCount,
-              paperSize: 'A2',
-              orientation: 'portrait',
-              tilingGrid: '1x1',
-            });
-            setPaperSize(autoAdvice.recommendedPaper);
+            if (subscriptionContext.isBasic) {
+              setTemplate('modern_platform');
+              setRootScope('family_only');
+              setPaperSize('A4');
+              setTilingGrid('1x1');
+            } else {
+              const autoAdvice = recommendPosterSheetConfig({
+                nodesCount: mappedTree.nodesCount,
+                paperSize: 'A2',
+                orientation: 'portrait',
+                tilingGrid: '1x1',
+              });
+              setPaperSize(autoAdvice.recommendedPaper);
+            }
           }
         }
       })
@@ -473,6 +545,14 @@ export const FamilyTreePrintStudioModal: React.FC<
     isOpen,
     treeId,
     mappedTree.treeStructureSignature,
+    mappedTree.defaultPosterTitle,
+    mappedTree.defaultSubtitle,
+    mappedTree.defaultTribeOrHouseName,
+    mappedTree.defaultHomelands,
+    mappedTree.defaultHistoricalIntro,
+    mappedTree.nodesCount,
+    subscriptionContext.isFree,
+    subscriptionContext.isBasic,
     subscriptionContext.canUseFullAdamScope,
     subscriptionContext.canUseTribalRootsScope,
     resolvedSpineNodes,
@@ -642,9 +722,35 @@ export const FamilyTreePrintStudioModal: React.FC<
     });
   };
 
+  // Helper: trigger Premium upgrade prompt for locked Basic-tier Studio controls
+  const triggerPremiumStudioUpgrade = (title: string, description: string) => {
+    if (onRequirePremiumAction) {
+      onRequirePremiumAction({
+        feature: 'lineage_connection',
+        requiredTier: 'premium',
+        title,
+        description,
+      });
+    }
+    setStatusBanner({
+      type: 'info',
+      text: `👑 ${title} — حصري للباقة المميزة.`,
+    });
+  };
+
   // Issue sequential edition on German backend -> wait for SVG stamp update -> export PDF / SVG / PNG
   const handleOfficialExport = async (format: 'pdf' | 'svg' | 'png') => {
     if (activeExportKind) return;
+    if (subscriptionContext.isFree) return;
+    if (subscriptionContext.isBasic && format !== 'pdf') {
+      triggerPremiumStudioUpgrade(
+        format === 'svg'
+          ? 'تصدير الملف المتجهي اللانهائي (Vector SVG)'
+          : 'تصدير الصورة الفائقة الوضوح (Ultra-HD PNG 300 DPI)',
+        'رقِّ إلى الباقة المميزة لفتح جميع صيغ التصدير المتقدمة (SVG و PNG فائق الدقة) إلى جانب جميع القوالب السبعة ومقاسات A3 حتى A0.'
+      );
+      return;
+    }
     setActiveExportKind(format);
     setStatusBanner(null);
 
@@ -731,21 +837,18 @@ export const FamilyTreePrintStudioModal: React.FC<
       return;
     }
     if (target === 'tribal_roots') {
+      if (!subscriptionContext.isPremium) {
+        triggerPremiumStudioUpgrade(
+          'إظهار الجذر القبلي والفروع الموثقة في المشجرة المطبوعة',
+          'رقِّ إلى الباقة المميزة لفتح نطاق الجذر القبلي والفروع الموثقة وجميع القوالب السبعة ومقاسات الطباعة الكبيرة.'
+        );
+        return;
+      }
       if (!subscriptionContext.canUseTribalRootsScope) {
-        if (subscriptionContext.isFree && onRequirePremiumAction) {
-          onRequirePremiumAction({
-            feature: 'lineage_connection',
-            requiredTier: 'basic',
-            title: 'فتح الجذر القبلي والفروع الموثقة في لوحة المشجرة',
-            description:
-              'رقِّ إلى الباقة الأساسية أو المميزة لربط مشجرتك المطبوعة بجذرها القبلي والفروع الموثقة تلقائياً.',
-          });
-        } else {
-          setStatusBanner({
-            type: 'info',
-            text: 'خيار «الجذر القبلي والفروع المعروفة» يُفعّل فور تأكيد اتصال العائلة بعمود النسب.',
-          });
-        }
+        setStatusBanner({
+          type: 'info',
+          text: 'خيار «الجذر القبلي والفروع المعروفة» يُفعّل فور تأكيد اتصال العائلة بعمود النسب.',
+        });
         return;
       }
       setRootScope('tribal_roots');
@@ -753,19 +856,10 @@ export const FamilyTreePrintStudioModal: React.FC<
     }
     if (target === 'full_adam') {
       if (!subscriptionContext.isPremium) {
-        if (onRequirePremiumAction) {
-          onRequirePremiumAction({
-            feature: 'lineage_connection',
-            requiredTier: 'premium',
-            title: 'العمود النسبي الكامل حتى آدم عليه السلام — حصري للعضوية المميزة',
-            description:
-              'رقِّ إلى الباقة المميزة لفتح جميع الحلقات النسبية المغلقة وإخراج مشجرتك بإفريز عمود النسب السلطاني الكامل حتى آدم عليه السلام.',
-          });
-        }
-        setStatusBanner({
-          type: 'info',
-          text: '👑 خيار «العمود النسبي الكامل حتى آدم عليه السلام» حصري للعضوية المميزة — يمكنك الترقية لفتح كامل السلسلة بلا فجوات.',
-        });
+        triggerPremiumStudioUpgrade(
+          'العمود النسبي الكامل حتى آدم عليه السلام — حصري للباقة المميزة',
+          'رقِّ إلى الباقة المميزة لفتح جميع الحلقات النسبية المغلقة وإخراج مشجرتك بإفريز عمود النسب السلطاني الكامل حتى آدم عليه السلام.'
+        );
         return;
       }
       if (!subscriptionContext.hasAdamConnection) {
@@ -852,6 +946,247 @@ export const FamilyTreePrintStudioModal: React.FC<
   };
 
   if (!isOpen) return null;
+
+  // ============================================================================
+  // FREE TIER HARD GATE — Studio Workspace & Export Are Completely Locked!
+  // Renders a luxury Upgrade Gate Modal with live Stripe checkout & Invite Code.
+  // ============================================================================
+  if (subscriptionContext.isFree) {
+    const resolvedBillingUser: BillingUserContext = {
+      userId: userContext?.userId || userContext?.userEmail || treeId,
+      userEmail: userContext?.userEmail || '',
+      userName: userContext?.userName || result.clientName || '',
+      familyName: userContext?.familyName || result.familyName || '',
+    };
+    const isYearly = gateBillingCycle === 'annual';
+    const basicPriceLabel = isYearly ? '$79.99 / سنة' : '$7.99 / شهر';
+    const premiumPriceLabel = isYearly ? '$149.99 / سنة' : '$14.99 / شهر';
+
+    const handleLaunchGateStripe = (tier: PaidPlanTier) => {
+      launchStripeCheckout({
+        userId: resolvedBillingUser.userId,
+        userEmail: resolvedBillingUser.userEmail,
+        userName: resolvedBillingUser.userName,
+        familyName: resolvedBillingUser.familyName,
+        planTier: tier,
+        billingCycle: gateBillingCycle,
+      });
+    };
+
+    return (
+      <div
+        dir="rtl"
+        role="dialog"
+        aria-modal="true"
+        aria-label="ترقية الباقة لفتح استوديو تصميم وطباعة المشجرة"
+        data-testid="print-studio-free-upgrade-gate"
+        className="fixed inset-0 z-[120] bg-[#1F1F1C]/70 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5 overflow-y-auto"
+      >
+        <div className="w-full max-w-3xl rounded-3xl bg-[#FAF7F2] border border-[#D8C7B2] shadow-2xl overflow-hidden my-auto">
+          {/* Header */}
+          <div className="px-5 sm:px-7 py-5 bg-[#F5F1E8] border-b border-[#D8C7B2] flex items-start justify-between gap-4">
+            <div className="flex items-start gap-3.5 min-w-0">
+              <div className="w-11 h-11 rounded-2xl bg-[#2E5239] text-[#FAF7F2] flex items-center justify-center shrink-0">
+                <Printer className="w-5 h-5" />
+              </div>
+              <div className="min-w-0">
+                <div className="text-[11px] font-display font-extrabold text-[#D97757] flex items-center gap-1.5">
+                  <Lock className="w-3.5 h-3.5" />
+                  <span>ميزة حصرية للباقتين الأساسية والمميزة</span>
+                </div>
+                <h2 className="text-lg sm:text-xl font-display font-extrabold text-[#1F1F1C] mt-0.5">
+                  استوديو تصميم وطباعة المشجرة الفاخرة
+                </h2>
+                <p className="text-xs sm:text-[13px] text-[#1F1F1C]/72 mt-1 leading-relaxed">
+                  حوّل مشجرة عائلتك إلى لوحة مطبعية فاخرة عالية الدقة (300 DPI) موثقة بالختم العائلي ورقم الإصدار المتسلسل. اختر الباقة المناسبة للفتح الفوري:
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="إغلاق نافذة الترقية"
+              className="w-9 h-9 rounded-xl bg-[#FAF7F2] hover:bg-[#E8DED2] border border-[#D8C7B2] text-[#1F1F1C] flex items-center justify-center cursor-pointer shrink-0 transition-colors"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          {/* Body */}
+          <div className="p-5 sm:p-7 space-y-5 max-h-[80vh] overflow-y-auto">
+            {/* Billing Cycle Switch */}
+            <div className="flex items-center justify-center">
+              <div className="inline-flex items-center p-1 rounded-2xl bg-[#EFE9DF] border border-[#D8C7B2]">
+                <button
+                  type="button"
+                  onClick={() => setGateBillingCycle('monthly')}
+                  className={`px-4 py-1.5 rounded-xl text-xs font-display font-extrabold transition-colors cursor-pointer ${
+                    !isYearly
+                      ? 'bg-[#FFFEFA] text-[#1F1F1C] shadow-2xs'
+                      : 'text-[#1F1F1C]/65 hover:text-[#1F1F1C]'
+                  }`}
+                >
+                  شهري
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setGateBillingCycle('annual')}
+                  className={`px-4 py-1.5 rounded-xl text-xs font-display font-extrabold transition-colors cursor-pointer inline-flex items-center gap-1.5 ${
+                    isYearly
+                      ? 'bg-[#FFFEFA] text-[#1F1F1C] shadow-2xs'
+                      : 'text-[#1F1F1C]/65 hover:text-[#1F1F1C]'
+                  }`}
+                >
+                  <span>سنوي</span>
+                  <span className="text-[10px] font-bold text-[#D97757]">
+                    وفّر 17%
+                  </span>
+                </button>
+              </div>
+            </div>
+
+            {/* 2 Plan Comparison Cards (Terracotta #D97757 active selection highlight) */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {/* BASIC PLAN CARD */}
+              <div
+                onClick={() => setSelectedGatePlan('basic')}
+                className={`rounded-2xl bg-[#FFFEFA] p-5 flex flex-col justify-between gap-4 transition-all cursor-pointer border-2 ${
+                  selectedGatePlan === 'basic'
+                    ? 'border-[#D97757] shadow-md'
+                    : 'border-[#D8C7B2] hover:border-[#D97757]/55'
+                }`}
+              >
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-base font-display font-extrabold text-[#1F1F1C]">
+                      الباقة الأساسية
+                    </h3>
+                    <span className="text-xs font-display font-extrabold text-[#2E5239]">
+                      {basicPriceLabel}
+                    </span>
+                  </div>
+                  <p className="text-xs text-[#1F1F1C]/70 leading-relaxed">
+                    طباعة منظمة لمشجرة عائلتك بالقالب الحديث المعتمد.
+                  </p>
+                  <ul className="space-y-2 text-xs text-[#1F1F1C]/85">
+                    <li className="flex items-start gap-2">
+                      <CheckCircle2 className="w-4 h-4 text-[#2E5239] shrink-0 mt-0.5" />
+                      <span>قالب المنظور الهيكلي الحديث لمنصة جذوري</span>
+                    </li>
+                    <li className="flex items-start gap-2">
+                      <CheckCircle2 className="w-4 h-4 text-[#2E5239] shrink-0 mt-0.5" />
+                      <span>نطاق اسم العائلة المباشر ومقاس A4 القياسي (لوحة واحدة)</span>
+                    </li>
+                    <li className="flex items-start gap-2">
+                      <CheckCircle2 className="w-4 h-4 text-[#2E5239] shrink-0 mt-0.5" />
+                      <span>تصدير ملف PDF مطبعي عالي الدقة (300 DPI) مع التوثيق والختم</span>
+                    </li>
+                  </ul>
+                </div>
+
+                <div
+                  className="space-y-2.5 pt-2 border-t border-[#E8DED2]"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <button
+                    type="button"
+                    onClick={() => handleLaunchGateStripe('basic')}
+                    className={`w-full min-h-[42px] rounded-xl text-xs sm:text-sm font-display font-extrabold transition-colors cursor-pointer ${
+                      selectedGatePlan === 'basic'
+                        ? 'bg-[#D97757] hover:bg-[#C46546] text-[#FAF7F2]'
+                        : 'bg-[#E8DED2] hover:bg-[#D8C7B2] text-[#1F1F1C]'
+                    }`}
+                  >
+                    اختيار الباقة الأساسية
+                  </button>
+                  <InviteCodeRedeemPanel
+                    planTier="basic"
+                    billingCycle={gateBillingCycle}
+                    userContext={resolvedBillingUser}
+                    compact={true}
+                    onSubscriptionActivated={(sub, msg) => {
+                      onSubscriptionActivated?.(sub, msg);
+                    }}
+                  />
+                </div>
+              </div>
+
+              {/* PREMIUM PLAN CARD */}
+              <div
+                onClick={() => setSelectedGatePlan('premium')}
+                className={`rounded-2xl bg-[#FFFEFA] p-5 flex flex-col justify-between gap-4 transition-all cursor-pointer border-2 ${
+                  selectedGatePlan === 'premium'
+                    ? 'border-[#D97757] shadow-md'
+                    : 'border-[#D8C7B2] hover:border-[#D97757]/55'
+                }`}
+              >
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5">
+                      <Crown className="w-4 h-4 text-[#9A6B2F]" />
+                      <h3 className="text-base font-display font-extrabold text-[#1F1F1C]">
+                        الباقة المميزة
+                      </h3>
+                    </div>
+                    <span className="text-xs font-display font-extrabold text-[#9A6B2F]">
+                      {premiumPriceLabel}
+                    </span>
+                  </div>
+                  <p className="text-xs text-[#1F1F1C]/70 leading-relaxed">
+                    تجربة الاستوديو الكاملة بلا قيود للمطابع الكبرى والديوانيات.
+                  </p>
+                  <ul className="space-y-2 text-xs text-[#1F1F1C]/85">
+                    <li className="flex items-start gap-2">
+                      <CheckCircle2 className="w-4 h-4 text-[#9A6B2F] shrink-0 mt-0.5" />
+                      <span>جميع القوالب التراثية الـ 7 الفاخرة (الديواني، الشجرة، الطومار، والأندلسي...)</span>
+                    </li>
+                    <li className="flex items-start gap-2">
+                      <CheckCircle2 className="w-4 h-4 text-[#9A6B2F] shrink-0 mt-0.5" />
+                      <span>جميع المقاسات (A4 حتى A0 والطومار) + التقسيم متعدد الأوراق (2×2 حتى 4×4)</span>
+                    </li>
+                    <li className="flex items-start gap-2">
+                      <CheckCircle2 className="w-4 h-4 text-[#9A6B2F] shrink-0 mt-0.5" />
+                      <span>تصدير PDF + Vector SVG اللانهائي + Ultra-HD PNG 300 DPI</span>
+                    </li>
+                    <li className="flex items-start gap-2">
+                      <CheckCircle2 className="w-4 h-4 text-[#9A6B2F] shrink-0 mt-0.5" />
+                      <span>فتح الجذر القبلي وعمود النسب السلطاني الكامل حتى آدم عليه السلام</span>
+                    </li>
+                  </ul>
+                </div>
+
+                <div
+                  className="space-y-2.5 pt-2 border-t border-[#E8DED2]"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <button
+                    type="button"
+                    onClick={() => handleLaunchGateStripe('premium')}
+                    className={`w-full min-h-[42px] rounded-xl text-xs sm:text-sm font-display font-extrabold transition-colors cursor-pointer ${
+                      selectedGatePlan === 'premium'
+                        ? 'bg-[#D97757] hover:bg-[#C46546] text-[#FAF7F2]'
+                        : 'bg-[#E8DED2] hover:bg-[#D8C7B2] text-[#1F1F1C]'
+                    }`}
+                  >
+                    اختيار الباقة المميزة
+                  </button>
+                  <InviteCodeRedeemPanel
+                    planTier="premium"
+                    billingCycle={gateBillingCycle}
+                    userContext={resolvedBillingUser}
+                    compact={true}
+                    onSubscriptionActivated={(sub, msg) => {
+                      onSubscriptionActivated?.(sub, msg);
+                    }}
+                  />
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div
@@ -1009,14 +1344,16 @@ export const FamilyTreePrintStudioModal: React.FC<
                           {
                             id: 'tribal_roots' as PosterRootScope,
                             title: 'من الجذر القبلي والفروع المعروفة',
-                            desc: subscriptionContext.hasLockedIntermediateNodes
-                              ? 'الافتراضي الأصيل — يعرض البيت والمحطات المفتوحة مع إشارة «اتصال نسبي موثق» للحلقات المغلقة'
-                              : 'الافتراضي الأصيل — يعرض بيت العائلة والفروع الموثقة حتى القبيلة الأم',
+                            desc: !subscriptionContext.isPremium
+                              ? 'يعرض بيت العائلة والفروع الموثقة حتى القبيلة الأم على الجذع'
+                              : subscriptionContext.hasLockedIntermediateNodes
+                                ? 'يعرض البيت والمحطات المفتوحة مع إشارة «اتصال نسبي موثق» للحلقات المغلقة'
+                                : 'يعرض بيت العائلة والفروع الموثقة حتى القبيلة الأم',
                             locked: !subscriptionContext.canUseTribalRootsScope,
-                            lockLabel: subscriptionContext.isFree
-                              ? 'متاح من الباقة الأساسية'
+                            lockLabel: !subscriptionContext.isPremium
+                              ? '👑 حصري للباقة المميزة'
                               : 'بانتظار تأكيد الاتصال',
-                            isPremiumExclusive: false,
+                            isPremiumExclusive: !subscriptionContext.isPremium,
                           },
                           {
                             id: 'family_only' as PosterRootScope,
@@ -1036,7 +1373,7 @@ export const FamilyTreePrintStudioModal: React.FC<
                                 : 'يتاح فور اعتماد ربط عائلتك بشجرة آدم',
                             locked: !subscriptionContext.canUseFullAdamScope,
                             lockLabel: !subscriptionContext.isPremium
-                              ? '👑 حصري للعضوية المميزة'
+                              ? '👑 حصري للباقة المميزة'
                               : 'بانتظار الربط بشجرة آدم',
                             isPremiumExclusive: !subscriptionContext.isPremium,
                           },
@@ -1101,32 +1438,48 @@ export const FamilyTreePrintStudioModal: React.FC<
                   </div>
 
                   <div className="space-y-2.5">
-                    <div className="flex items-center justify-between">
+                    <div className="flex items-center justify-between gap-2">
                       <h3 className="text-sm font-display font-extrabold text-[#1F1F1C]">
                         اختر القالب التراثي للمشجرة (7 تصاميم فاخرة)
                       </h3>
                       <span className="text-[11px] text-[#9A6B2F] font-bold">
-                        متجهي 100%
+                        {subscriptionContext.isBasic
+                          ? 'الباقة الأساسية · قالب 7'
+                          : 'متجهي 100%'}
                       </span>
                     </div>
 
                     <div className="space-y-2">
                       {HERITAGE_POSTER_TEMPLATES.map((tpl, idx) => {
-                        const isPicked = template === tpl.id;
+                        const isLockedForBasic =
+                          subscriptionContext.isBasic &&
+                          tpl.id !== 'modern_platform';
+                        const isPicked = !isLockedForBasic && template === tpl.id;
                         return (
                           <button
                             key={tpl.id}
                             type="button"
-                            onClick={() => setTemplate(tpl.id)}
+                            onClick={() => {
+                              if (isLockedForBasic) {
+                                triggerPremiumStudioUpgrade(
+                                  `قالب «${tpl.nameAr}» — حصري للباقة المميزة`,
+                                  'رقِّ إلى الباقة المميزة لفتح القوالب التراثية الـ 7 الفاخرة، ومقاسات الطباعة حتى A0 والطومار، والتصدير بجميع الصيغ.'
+                                );
+                                return;
+                              }
+                              setTemplate(tpl.id);
+                            }}
                             className={`w-full text-right p-3 rounded-2xl border transition-all cursor-pointer flex items-start gap-3 ${
                               isPicked
                                 ? 'bg-[#EDF5F0] border-[#2E5239] shadow-2xs'
-                                : 'bg-[#F5F1E8]/70 hover:bg-[#F5F1E8] border-[#D8C7B2]'
+                                : isLockedForBasic
+                                  ? 'bg-[#FAF3E1]/60 hover:bg-[#FAF3E1] border-[#C8943A]/45 opacity-90'
+                                  : 'bg-[#F5F1E8]/70 hover:bg-[#F5F1E8] border-[#D8C7B2]'
                             }`}
                           >
                             {/* Visual Mini Palette Swatch Card */}
                             <div
-                              className="w-12 h-14 rounded-xl border border-[#D8C7B2] overflow-hidden shrink-0 flex flex-col shadow-2xs"
+                              className="w-12 h-14 rounded-xl border border-[#D8C7B2] overflow-hidden shrink-0 flex flex-col shadow-2xs relative"
                               style={{ backgroundColor: tpl.previewSwatches[0] }}
                             >
                               <div
@@ -1135,12 +1488,16 @@ export const FamilyTreePrintStudioModal: React.FC<
                               />
                               <div className="flex-1 flex items-center justify-center p-1">
                                 <div
-                                  className="w-6 h-6 rounded-full border"
+                                  className="w-6 h-6 rounded-full border flex items-center justify-center"
                                   style={{
                                     backgroundColor: tpl.previewSwatches[2],
                                     borderColor: tpl.previewSwatches[1],
                                   }}
-                                />
+                                >
+                                  {isLockedForBasic && (
+                                    <Lock className="w-3 h-3 text-[#FAF7F2]" />
+                                  )}
+                                </div>
                               </div>
                             </div>
 
@@ -1149,15 +1506,22 @@ export const FamilyTreePrintStudioModal: React.FC<
                                 <span className="text-xs sm:text-[13px] font-display font-extrabold text-[#1F1F1C] truncate">
                                   {idx + 1}. {tpl.nameAr}
                                 </span>
-                                {isPicked && (
+                                {isPicked ? (
                                   <CheckCircle2 className="w-4 h-4 text-[#2E5239] shrink-0" />
-                                )}
+                                ) : isLockedForBasic ? (
+                                  <span className="text-[10px] font-display font-extrabold px-1.5 py-0.5 rounded-md bg-[#9A6B2F] text-[#FAF7F2] inline-flex items-center gap-1 shrink-0">
+                                    <Crown className="w-2.5 h-2.5" />
+                                    <span>حصري للباقة المميزة</span>
+                                  </span>
+                                ) : null}
                               </div>
                               <p className="text-[11px] text-[#1F1F1C]/70 leading-relaxed">
                                 {tpl.subtitleAr}
                               </p>
                               <p className="text-[10.5px] text-[#9A6B2F] font-semibold">
-                                {tpl.idealForAr}
+                                {isLockedForBasic
+                                  ? 'اضغط للترقية الفورية وفتح القوالب السبعة'
+                                  : tpl.idealForAr}
                               </p>
                             </div>
                           </button>
@@ -1690,28 +2054,49 @@ export const FamilyTreePrintStudioModal: React.FC<
                     </h3>
                     <div className="grid grid-cols-2 gap-2">
                       {PAPER_SIZE_SPECS.map((spec) => {
-                        const active = paperSize === spec.id;
+                        const isLockedForBasic =
+                          subscriptionContext.isBasic && spec.id !== 'A4';
+                        const active = !isLockedForBasic && paperSize === spec.id;
                         return (
                           <button
                             key={spec.id}
                             type="button"
-                            onClick={() => setPaperSize(spec.id)}
+                            onClick={() => {
+                              if (isLockedForBasic) {
+                                triggerPremiumStudioUpgrade(
+                                  `مقاس الطباعة ${spec.labelAr} — حصري للباقة المميزة`,
+                                  'الباقة الأساسية تشمل مقاس A4 القياسي. رقِّ إلى الباقة المميزة لفتح جميع المقاسات الكبيرة (A3 حتى A0 والطومار) والتقسيم متعدد الأوراق.'
+                                );
+                                return;
+                              }
+                              setPaperSize(spec.id);
+                            }}
                             className={`text-right p-2.5 rounded-xl border transition-colors cursor-pointer ${
                               active
                                 ? 'bg-[#EDF5F0] border-[#2E5239] text-[#1F1F1C]'
-                                : 'bg-[#F5F1E8]/70 hover:bg-[#F5F1E8] border-[#D8C7B2] text-[#1F1F1C]/80'
+                                : isLockedForBasic
+                                  ? 'bg-[#FAF3E1]/60 hover:bg-[#FAF3E1] border-[#C8943A]/45 text-[#1F1F1C]/80'
+                                  : 'bg-[#F5F1E8]/70 hover:bg-[#F5F1E8] border-[#D8C7B2] text-[#1F1F1C]/80'
                             }`}
                           >
                             <div className="flex items-center justify-between gap-1">
                               <span className="text-xs font-display font-extrabold">
                                 {spec.labelAr}
                               </span>
+                              {isLockedForBasic && (
+                                <span className="text-[9.5px] font-display font-extrabold px-1.5 py-0.5 rounded bg-[#9A6B2F] text-[#FAF7F2] inline-flex items-center gap-0.5 shrink-0">
+                                  <Crown className="w-2.5 h-2.5" />
+                                  <span>مميزة</span>
+                                </span>
+                              )}
                             </div>
                             <div className="text-[10.5px] font-mono text-[#9A6B2F] mt-0.5 tabular-nums">
                               {spec.widthMm} × {spec.heightMm} مم
                             </div>
                             <div className="text-[10px] text-[#1F1F1C]/60 mt-0.5 leading-snug">
-                              {spec.bestForAr}
+                              {isLockedForBasic
+                                ? '👑 حصري للباقة المميزة'
+                                : spec.bestForAr}
                             </div>
                           </button>
                         );
@@ -1778,19 +2163,39 @@ export const FamilyTreePrintStudioModal: React.FC<
                       {orientedPageMm.widthMm} × {orientedPageMm.heightMm} مم)
                     </div>
                     {(paperSize !== clarityAdvisor.recommendedPaper ||
-                      tilingGrid !== clarityAdvisor.recommendedGrid) && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setPaperSize(clarityAdvisor.recommendedPaper);
-                          setTilingGrid(clarityAdvisor.recommendedGrid);
-                        }}
-                        className="mt-1 h-8 px-3 rounded-lg bg-[#2E5239] hover:bg-[#223F2B] text-[#FAF7F2] text-[11px] font-display font-bold cursor-pointer transition-colors"
-                      >
-                        تطبيق المقترح المثالي ({clarityAdvisor.recommendedPaper} ·{' '}
-                        {clarityAdvisor.recommendedGrid})
-                      </button>
-                    )}
+                      tilingGrid !== clarityAdvisor.recommendedGrid) &&
+                      (subscriptionContext.isBasic &&
+                      (clarityAdvisor.recommendedPaper !== 'A4' ||
+                        clarityAdvisor.recommendedGrid !== '1x1') ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            triggerPremiumStudioUpgrade(
+                              `فتح مقاس ${clarityAdvisor.recommendedPaper} والتقسيم ${clarityAdvisor.recommendedGrid}`,
+                              'رقِّ إلى الباقة المميزة لتطبيق المقاسات الكبيرة والتقسيم متعدد الأوراق بوضوح مطبعي مثالي.'
+                            )
+                          }
+                          className="mt-1 h-8 px-3 rounded-lg bg-[#9A6B2F] hover:bg-[#7D5524] text-[#FAF7F2] text-[11px] font-display font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                        >
+                          <Crown className="w-3.5 h-3.5" />
+                          <span>
+                            ترقية للباقة المميزة لفتح ({clarityAdvisor.recommendedPaper} ·{' '}
+                            {clarityAdvisor.recommendedGrid})
+                          </span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPaperSize(clarityAdvisor.recommendedPaper);
+                            setTilingGrid(clarityAdvisor.recommendedGrid);
+                          }}
+                          className="mt-1 h-8 px-3 rounded-lg bg-[#2E5239] hover:bg-[#223F2B] text-[#FAF7F2] text-[11px] font-display font-bold cursor-pointer transition-colors"
+                        >
+                          تطبيق المقترح المثالي ({clarityAdvisor.recommendedPaper} ·{' '}
+                          {clarityAdvisor.recommendedGrid})
+                        </button>
+                      ))}
                   </div>
 
                   {/* Multi-Sheet Poster Tiling Grid */}
@@ -1807,23 +2212,43 @@ export const FamilyTreePrintStudioModal: React.FC<
 
                     <div className="grid grid-cols-2 gap-2">
                       {TILING_OPTIONS.map((opt) => {
-                        const active = tilingGrid === opt.id;
+                        const isLockedForBasic =
+                          subscriptionContext.isBasic && opt.id !== '1x1';
+                        const active = !isLockedForBasic && tilingGrid === opt.id;
                         return (
                           <button
                             key={opt.id}
                             type="button"
-                            onClick={() => setTilingGrid(opt.id)}
+                            onClick={() => {
+                              if (isLockedForBasic) {
+                                triggerPremiumStudioUpgrade(
+                                  `التقسيم متعدد الأوراق (${opt.label}) — حصري للباقة المميزة`,
+                                  'رقِّ إلى الباقة المميزة لتقسيم المشجرة على عدة ورقات (2×2 حتى 4×4) مع خريطة تجميع وهامش لصق 12 مم.'
+                                );
+                                return;
+                              }
+                              setTilingGrid(opt.id);
+                            }}
                             className={`p-2.5 rounded-xl border text-right cursor-pointer transition-colors ${
                               active
                                 ? 'bg-[#FDF1EE] border-[#D97757] text-[#1F1F1C]'
-                                : 'bg-[#F5F1E8]/70 hover:bg-[#F5F1E8] border-[#D8C7B2] text-[#1F1F1C]/80'
+                                : isLockedForBasic
+                                  ? 'bg-[#FAF3E1]/60 hover:bg-[#FAF3E1] border-[#C8943A]/45 text-[#1F1F1C]/80'
+                                  : 'bg-[#F5F1E8]/70 hover:bg-[#F5F1E8] border-[#D8C7B2] text-[#1F1F1C]/80'
                             }`}
                           >
-                            <div className="text-xs font-display font-extrabold">
-                              {opt.label}
+                            <div className="flex items-center justify-between gap-1">
+                              <span className="text-xs font-display font-extrabold">
+                                {opt.label}
+                              </span>
+                              {isLockedForBasic && (
+                                <Crown className="w-3 h-3 text-[#9A6B2F] shrink-0" />
+                              )}
                             </div>
                             <div className="text-[10.5px] text-[#9A6B2F] font-semibold mt-0.5">
-                              {opt.sheetsLabel}
+                              {isLockedForBasic
+                                ? '👑 حصري للباقة المميزة'
+                                : opt.sheetsLabel}
                             </div>
                           </button>
                         );
@@ -1911,12 +2336,22 @@ export const FamilyTreePrintStudioModal: React.FC<
                       type="button"
                       disabled={Boolean(activeExportKind)}
                       onClick={() => handleOfficialExport('svg')}
-                      className="w-full text-right p-3.5 rounded-2xl bg-[#FAF7F2] hover:bg-[#F5F1E8] border-2 border-[#9A6B2F] text-[#1F1F1C] transition-colors cursor-pointer disabled:opacity-60 flex items-center justify-between gap-3"
+                      className={`w-full text-right p-3.5 rounded-2xl border-2 text-[#1F1F1C] transition-colors cursor-pointer disabled:opacity-60 flex items-center justify-between gap-3 ${
+                        subscriptionContext.isBasic
+                          ? 'bg-[#FAF3E1]/70 hover:bg-[#FAF3E1] border-[#C8943A]/55'
+                          : 'bg-[#FAF7F2] hover:bg-[#F5F1E8] border-[#9A6B2F]'
+                      }`}
                     >
                       <div className="space-y-0.5 min-w-0">
-                        <div className="text-xs sm:text-[13px] font-display font-extrabold text-[#1F1F1C] flex items-center gap-2">
+                        <div className="text-xs sm:text-[13px] font-display font-extrabold text-[#1F1F1C] flex flex-wrap items-center gap-2">
                           <FileCode2 className="w-4 h-4 text-[#9A6B2F] shrink-0" />
                           <span>ملف متجهي أصلي للمطابع الكبرى (Infinite Vector SVG)</span>
+                          {subscriptionContext.isBasic && (
+                            <span className="text-[10px] font-display font-extrabold px-1.5 py-0.5 rounded-md bg-[#9A6B2F] text-[#FAF7F2] inline-flex items-center gap-1">
+                              <Crown className="w-2.5 h-2.5" />
+                              <span>حصري للباقة المميزة</span>
+                            </span>
+                          )}
                         </div>
                         <p className="text-[11px] text-[#1F1F1C]/65">
                           قابل للتكبير اللانهائي على جداريات A0 وما فوق بدون أي بكسلة.
@@ -1924,6 +2359,8 @@ export const FamilyTreePrintStudioModal: React.FC<
                       </div>
                       {activeExportKind === 'svg' ? (
                         <Loader2 className="w-4 h-4 animate-spin text-[#9A6B2F] shrink-0" />
+                      ) : subscriptionContext.isBasic ? (
+                        <Lock className="w-4 h-4 text-[#9A6B2F] shrink-0" />
                       ) : (
                         <Download className="w-4 h-4 text-[#9A6B2F] shrink-0" />
                       )}
@@ -1933,12 +2370,22 @@ export const FamilyTreePrintStudioModal: React.FC<
                       type="button"
                       disabled={Boolean(activeExportKind)}
                       onClick={() => handleOfficialExport('png')}
-                      className="w-full text-right p-3.5 rounded-2xl bg-[#FAF7F2] hover:bg-[#F5F1E8] border border-[#D8C7B2] text-[#1F1F1C] transition-colors cursor-pointer disabled:opacity-60 flex items-center justify-between gap-3"
+                      className={`w-full text-right p-3.5 rounded-2xl border text-[#1F1F1C] transition-colors cursor-pointer disabled:opacity-60 flex items-center justify-between gap-3 ${
+                        subscriptionContext.isBasic
+                          ? 'bg-[#FAF3E1]/70 hover:bg-[#FAF3E1] border-[#C8943A]/55'
+                          : 'bg-[#FAF7F2] hover:bg-[#F5F1E8] border-[#D8C7B2]'
+                      }`}
                     >
                       <div className="space-y-0.5 min-w-0">
-                        <div className="text-xs sm:text-[13px] font-display font-extrabold text-[#1F1F1C] flex items-center gap-2">
+                        <div className="text-xs sm:text-[13px] font-display font-extrabold text-[#1F1F1C] flex flex-wrap items-center gap-2">
                           <ImageIcon className="w-4 h-4 text-[#D97757] shrink-0" />
                           <span>صورة فائقة الوضوح (Ultra-HD PNG 300 DPI)</span>
+                          {subscriptionContext.isBasic && (
+                            <span className="text-[10px] font-display font-extrabold px-1.5 py-0.5 rounded-md bg-[#9A6B2F] text-[#FAF7F2] inline-flex items-center gap-1">
+                              <Crown className="w-2.5 h-2.5" />
+                              <span>حصري للباقة المميزة</span>
+                            </span>
+                          )}
                         </div>
                         <p className="text-[11px] text-[#1F1F1C]/65">
                           مثالية للمشاركة الفورية عبر واتساب الأسرة والعرض على الشاشات الكبيرة.
@@ -1946,6 +2393,8 @@ export const FamilyTreePrintStudioModal: React.FC<
                       </div>
                       {activeExportKind === 'png' ? (
                         <Loader2 className="w-4 h-4 animate-spin text-[#D97757] shrink-0" />
+                      ) : subscriptionContext.isBasic ? (
+                        <Lock className="w-4 h-4 text-[#9A6B2F] shrink-0" />
                       ) : (
                         <Download className="w-4 h-4 text-[#D97757] shrink-0" />
                       )}

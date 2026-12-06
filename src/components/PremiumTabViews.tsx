@@ -19,6 +19,7 @@ import {
   CustomerCommunityPostData,
   CustomerSiteSettingsData,
 } from '../services/firestoreService';
+import type { LiveBillingSubscription } from '../services/billingService';
 
 interface PremiumTabViewsProps {
   activeTab: DashboardTab;
@@ -30,6 +31,10 @@ interface PremiumTabViewsProps {
   onUpgradeAnnualVip: () => void;
   onSignCharterAndEnableTree: () => void;
   onRequirePremiumAction?: (req: UpgradePromptRequest) => void;
+  onSubscriptionActivated?: (
+    subscription: LiveBillingSubscription,
+    messageAr?: string
+  ) => void;
   onLogActivity: (action: string, detail: string) => void;
   onSyncImmediateParents?: (fatherName: string, grandfatherName: string) => void;
   unlockedCapsules?: string[];
@@ -93,6 +98,7 @@ export const PremiumTabViews: React.FC<PremiumTabViewsProps> = ({
   onUpgradeAnnualVip,
   onSignCharterAndEnableTree,
   onRequirePremiumAction,
+  onSubscriptionActivated,
   onLogActivity,
   onSyncImmediateParents,
   unlockedCapsules = [],
@@ -177,6 +183,7 @@ export const PremiumTabViews: React.FC<PremiumTabViewsProps> = ({
         onUpgradeAnnualVip={onUpgradeAnnualVip}
         onSignCharterAndEnableTree={onSignCharterAndEnableTree}
         onRequirePremiumAction={onRequirePremiumAction}
+        onSubscriptionActivated={onSubscriptionActivated}
         onLogActivity={onLogActivity}
         onSyncImmediateParents={onSyncImmediateParents}
         unlockedCapsules={unlockedCapsules}

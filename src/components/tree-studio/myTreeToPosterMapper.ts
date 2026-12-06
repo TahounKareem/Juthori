@@ -11,6 +11,7 @@ import {
   PosterTrunkStation,
   analyzePosterTree,
 } from './treePosterLayoutEngine';
+import type { FamilyNodeCustomOverlay } from '../../services/familyNodeOverlayService';
 
 export type PosterRootScope = 'tribal_roots' | 'family_only' | 'full_adam';
 
@@ -68,6 +69,7 @@ export interface MappedMyTreePosterBundle {
   defaultSubtitle: string;
   defaultTribeOrHouseName: string;
   defaultHomelands: string;
+  defaultHistoricalIntro?: string;
   defaultAncestorsChain: string[];
   authorizedLineage: ResolvedAuthorizedLineage;
   subscriptionContext: PosterSubscriptionContext;
@@ -183,8 +185,11 @@ export function resolvePosterSubscriptionContext(params: {
       Boolean(result.isAdamNodeEnrichedWithAlpha) ||
       hasAdamNodeInSpine);
 
-  const canUseTribalRootsScope =
-    !isConnectionUnconfirmed && (isRootUnlocked || isPremium);
+  // Strict Print Studio Tier Governance:
+  // - Free: studio locked
+  // - Basic: strictly family_only (tribal_roots & full_adam locked for Premium)
+  // - Premium: full access to tribal_roots & full_adam (when connected)
+  const canUseTribalRootsScope = !isConnectionUnconfirmed && isPremium;
   const canUseFullAdamScope = isPremium && hasAdamConnection;
 
   const hasLockedIntermediateNodes =
@@ -747,6 +752,7 @@ export function mapMyTreeToPosterTree(params: {
   rootScope?: PosterRootScope;
   extraCustomAncestors?: string[];
   customTitleFallback?: string;
+  familyNodeOverlay?: FamilyNodeCustomOverlay | null;
 }): MappedMyTreePosterBundle {
   const {
     people,
@@ -760,6 +766,7 @@ export function mapMyTreeToPosterTree(params: {
     rootScope = 'tribal_roots',
     extraCustomAncestors = [],
     customTitleFallback,
+    familyNodeOverlay,
   } = params;
 
   const familyName = cleanNaturalAncestorLabel(result.familyName || 'العائلة');
@@ -967,8 +974,27 @@ export function mapMyTreeToPosterTree(params: {
     extraCustomAncestors,
   });
 
-  // Extract default homelands
+  // Apply user-isolated Direct Family custom overlay details cleanly onto the family root / metadata
+  const overlayBadgeParts = [
+    familyNodeOverlay?.kunya?.trim(),
+    familyNodeOverlay?.epithet?.trim(),
+    familyNodeOverlay?.wasmOrAzwa?.trim(),
+  ].filter(Boolean) as string[];
+
+  if (overlayBadgeParts.length > 0 && posterRoot.id === 'house_root_virtual') {
+    const existingTitle = (posterRoot.title || '').trim();
+    const combinedOverlayTitle = overlayBadgeParts.join(' · ');
+    posterRoot.title = existingTitle
+      ? `${existingTitle} · ${combinedOverlayTitle}`
+      : combinedOverlayTitle;
+  }
+
+  // Extract default homelands (prioritize user's isolated familyNodeOverlay.detailedHomelands)
   const homelandSet = new Set<string>();
+  const customOverlayHomelands = (familyNodeOverlay?.detailedHomelands || '').trim();
+  if (customOverlayHomelands) {
+    homelandSet.add(customOverlayHomelands);
+  }
   const geoCandidates = [
     result.originRegion,
     result.matched_location,
@@ -988,9 +1014,10 @@ export function mapMyTreeToPosterTree(params: {
     }
   }
   const defaultHomelands =
-    homelandSet.size > 0
+    customOverlayHomelands ||
+    (homelandSet.size > 0
       ? Array.from(homelandSet).join(' — ')
-      : 'المملكة العربية السعودية والوطن العربي';
+      : 'المملكة العربية السعودية والوطن العربي');
 
   const stats = analyzePosterTree(posterRoot);
   const cleanFamilyTitle = familyName.startsWith('آل ')
@@ -999,18 +1026,25 @@ export function mapMyTreeToPosterTree(params: {
   const defaultPosterTitle =
     customTitleFallback?.trim() || `شجرة ${cleanFamilyTitle}`;
 
-  // Build subtitle respecting rootScope & tier permissions
+  // Build subtitle respecting rootScope, tier permissions & private family overlay
   const canMentionTribe =
     authorizedLineage.effectiveScope !== 'family_only' &&
     subscriptionContext.canUseTribalRootsScope;
   const cleanRootTribe = cleanNaturalAncestorLabel(result.rootTribeName);
   const cleanRootBranch = cleanNaturalAncestorLabel(result.rootBranchName);
-  const defaultSubtitle =
+  const baseSubtitle =
     canMentionTribe && cleanRootTribe && cleanRootBranch
       ? `ذرية ${posterRoot.name} — فرع ${cleanRootBranch} من ${cleanRootTribe}`
       : canMentionTribe && cleanRootTribe
         ? `ذرية ${posterRoot.name} من ${cleanRootTribe}`
         : `تفرعات وذرية ${posterRoot.name} — ${cleanFamilyTitle}`;
+  const defaultSubtitle =
+    overlayBadgeParts.length > 0
+      ? `${baseSubtitle} (${overlayBadgeParts.join(' · ')})`
+      : baseSubtitle;
+
+  const defaultHistoricalIntro =
+    (familyNodeOverlay?.historicalBioNotes || '').trim() || undefined;
 
   const treeStructureSignature = computeTreeStructureSignature(
     eligiblePeople,
@@ -1030,6 +1064,7 @@ export function mapMyTreeToPosterTree(params: {
         ? cleanRootTribe || cleanRootBranch
         : cleanFamilyTitle,
     defaultHomelands,
+    defaultHistoricalIntro,
     defaultAncestorsChain: authorizedLineage.authorizedAncestorNames,
     authorizedLineage,
     subscriptionContext,

@@ -102,6 +102,14 @@ import {
 } from '../utils/mediaPipeline';
 import { FamilyTreePrintStudioModal } from './tree-studio/FamilyTreePrintStudioModal';
 import {
+  EMPTY_FAMILY_NODE_CUSTOM_OVERLAY,
+  type FamilyNodeCustomOverlay,
+  fetchFamilyNodeCustomOverlay,
+  formatFamilyNodeOverlaySummary,
+  saveFamilyNodeCustomOverlay,
+} from '../services/familyNodeOverlayService';
+import type { LiveBillingSubscription } from '../services/billingService';
+import {
   PedigreeTreeNode,
   buildPedigreeTreeLayout,
   calculateKinshipPath,
@@ -276,6 +284,10 @@ interface InteractiveFamilyTreeBuilderProps {
   onUpgradeAnnualVip: () => void;
   onSignCharterAndEnableTree: () => void;
   onRequirePremiumAction?: (req: UpgradePromptRequest) => void;
+  onSubscriptionActivated?: (
+    subscription: LiveBillingSubscription,
+    messageAr?: string
+  ) => void;
   onLogActivity: (action: string, detail: string) => void;
   onSyncImmediateParents?: (fatherName: string, grandfatherName: string) => void;
   unlockedCapsules?: string[];
@@ -388,6 +400,7 @@ export const InteractiveFamilyTreeBuilder: React.FC<
   onUpgradeAnnualVip,
   onSignCharterAndEnableTree,
   onRequirePremiumAction,
+  onSubscriptionActivated,
   onLogActivity,
   onSyncImmediateParents,
   unlockedCapsules = [],
@@ -1220,6 +1233,73 @@ export const InteractiveFamilyTreeBuilder: React.FC<
     const famSlug = encodeURIComponent((result.familyName || 'tree').trim());
     return `${uidPart}__${famSlug}`;
   }, [userId, result.familyName]);
+
+  // ============================================================================
+  // USER-ISOLATED DIRECT FAMILY CUSTOM OVERLAY (Never mutates canonical Adam Tree)
+  // ============================================================================
+  const directFamilyOverlayNodeId =
+    result.adamSpineNodes?.[0]?.id || DIRECT_FAMILY_VAULT_NODE_ID;
+  const overlayOwnerUserId = userId || userEmail || 'guest';
+  const [familyNodeOverlay, setFamilyNodeOverlay] =
+    useState<FamilyNodeCustomOverlay>(EMPTY_FAMILY_NODE_CUSTOM_OVERLAY);
+  const [familyOverlayDraft, setFamilyOverlayDraft] =
+    useState<FamilyNodeCustomOverlay>(EMPTY_FAMILY_NODE_CUSTOM_OVERLAY);
+  const [isSavingFamilyOverlay, setIsSavingFamilyOverlay] = useState(false);
+  const [familyOverlayStatusMsg, setFamilyOverlayStatusMsg] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
+  const [directFamilyModalTab, setDirectFamilyModalTab] = useState<
+    'details' | 'vault'
+  >('details');
+
+  useEffect(() => {
+    if (isPublicMirror) return;
+    let active = true;
+    fetchFamilyNodeCustomOverlay({
+      userId: overlayOwnerUserId,
+      treeId: familyTreeShareId,
+      familyNodeId: directFamilyOverlayNodeId,
+    }).then((loaded) => {
+      if (!active) return;
+      setFamilyNodeOverlay(loaded.overlay);
+      setFamilyOverlayDraft(loaded.overlay);
+    });
+    return () => {
+      active = false;
+    };
+  }, [
+    isPublicMirror,
+    overlayOwnerUserId,
+    familyTreeShareId,
+    directFamilyOverlayNodeId,
+  ]);
+
+  const handleSaveFamilyNodeOverlay = async () => {
+    if (isSavingFamilyOverlay) return;
+    setIsSavingFamilyOverlay(true);
+    setFamilyOverlayStatusMsg(null);
+    const res = await saveFamilyNodeCustomOverlay({
+      userId: overlayOwnerUserId,
+      treeId: familyTreeShareId,
+      familyNodeId: directFamilyOverlayNodeId,
+      overlay: familyOverlayDraft,
+    });
+    setFamilyNodeOverlay(res.overlay);
+    setFamilyOverlayDraft(res.overlay);
+    setIsSavingFamilyOverlay(false);
+    setFamilyOverlayStatusMsg({
+      type: 'success',
+      text:
+        res.source === 'server'
+          ? 'تم حفظ تخصيصات بطاقة العائلة على حسابك الخاص بنجاح وستظهر فوراً في «شجرتي» واستوديو الطباعة.'
+          : 'تم حفظ تخصيصات بطاقة العائلة على مساحتك بنجاح وستنعكس فوراً في «شجرتي» واستوديو الطباعة.',
+    });
+    onLogActivity(
+      'تخصيص بيانات بطاقة العائلة',
+      `تحديث البيانات المخصصة (المعزولة للحساب) لبطاقة ${result.familyName}`
+    );
+  };
 
   useEffect(() => {
     if (isPublicMirror) return;
@@ -3964,25 +4044,13 @@ export const InteractiveFamilyTreeBuilder: React.FC<
 
     const isDark = activeTreeTheme.isDarkSurface;
     return (
-      <div className="flex flex-col items-center relative z-10 my-1">
+      <div
+        aria-hidden="true"
+        className="flex flex-col items-center relative z-10 h-6 justify-center"
+      >
         <div
-          className={`w-[1.5px] h-3 ${
-            isDark ? 'bg-[#D4AF37]/45' : 'bg-[#C59B43]/45'
-          }`}
-        />
-        <div
-          className={`inline-flex items-center justify-center gap-1.5 px-3 py-0.5 rounded-full text-[11px] font-display font-bold shadow-2xs border ${
-            isDark
-              ? 'bg-[#262018] border-[#D4AF37]/45 text-[#F2D28B]'
-              : 'bg-[#FFFDF8] border-[#C59B43]/45 text-[#8A5A1E]'
-          }`}
-        >
-          <span aria-hidden="true">{conn.arrow}</span>
-          <span>{conn.label}</span>
-        </div>
-        <div
-          className={`w-[1.5px] h-3 ${
-            isDark ? 'bg-[#D4AF37]/45' : 'bg-[#C59B43]/45'
+          className={`w-[2px] h-full rounded-full ${
+            isDark ? 'bg-[#D4AF37]/65' : 'bg-[#C59B43]/75'
           }`}
         />
       </div>
@@ -4003,39 +4071,18 @@ export const InteractiveFamilyTreeBuilder: React.FC<
     });
     const isDirectBin = conn.isDirectPersonLink;
 
-    if (!treeDisplaySettings.showKinshipArrows) {
-      return (
-        <div
-          title={`${conn.label} ${conn.arrow}`}
-          className="flex flex-row items-center shrink-0 mx-0.5"
-        >
-          {isDirectBin ? (
-            <div className={`h-[2px] w-7 ${activeTreeTheme.connectorStrong}`} />
-          ) : (
-            <div
-              className={`h-0 w-7 border-t-2 border-dashed ${activeTreeTheme.connectorBorderDashed}`}
-            />
-          )}
-          {renderLeftwardArrowTip(isDirectBin)}
-        </div>
-      );
-    }
-
-    const isDark = activeTreeTheme.isDarkSurface;
     return (
-      <div className="flex flex-row items-center shrink-0 mx-0.5">
-        <div className={`h-[2px] w-3 ${activeTreeTheme.connectorSoft}`} />
-        <span
-          className={`inline-flex items-center justify-center gap-1 px-2.5 py-0.5 rounded-full text-[10.5px] font-display font-bold border whitespace-nowrap ${
-            isDark
-              ? 'bg-[#262018] border-[#D4AF37]/45 text-[#F2D28B]'
-              : 'bg-[#FFFDF8] border-[#C59B43]/45 text-[#8A5A1E]'
-          }`}
-        >
-          <span>{conn.label}</span>
-          <span aria-hidden="true">{conn.arrow}</span>
-        </span>
-        <div className={`h-[2px] w-2 ${activeTreeTheme.connectorSoft}`} />
+      <div
+        aria-hidden="true"
+        className="flex flex-row items-center shrink-0 mx-0.5"
+      >
+        {isDirectBin ? (
+          <div className={`h-[2px] w-7 ${activeTreeTheme.connectorStrong}`} />
+        ) : (
+          <div
+            className={`h-0 w-7 border-t-2 border-dashed ${activeTreeTheme.connectorBorderDashed}`}
+          />
+        )}
         {renderLeftwardArrowTip(isDirectBin)}
       </div>
     );
@@ -4052,7 +4099,7 @@ export const InteractiveFamilyTreeBuilder: React.FC<
 
     return (
       <div
-        className={`relative flex flex-col items-center pb-2 ${
+        className={`relative flex flex-col items-center py-2 ${
           isDirectFamilyMenuOpen ? 'z-40' : 'z-10'
         }`}
       >
@@ -4060,10 +4107,22 @@ export const InteractiveFamilyTreeBuilder: React.FC<
           variant="direct_family"
           tierLabel="العائلة"
           title={cleanNaturalSpineName(result.familyName)}
-          badgeText="بيت النسب"
+          subtitle={
+            formatFamilyNodeOverlaySummary(familyNodeOverlay) || undefined
+          }
           widthClass="w-[258px] sm:w-[288px] max-w-full mx-auto"
           fontFamily={activeTreeFont.cssFamily}
           palette={treeSpineNameplatePalette}
+          onClick={
+            !isPublicMirror
+              ? () => {
+                  setFamilyOverlayDraft(familyNodeOverlay);
+                  setFamilyOverlayStatusMsg(null);
+                  setDirectFamilyModalTab('details');
+                  setQuickVaultPreviewPersonId(DIRECT_FAMILY_VAULT_NODE_ID);
+                }
+              : undefined
+          }
           avatar={
             <HeritageNodeAvatar
               node={station1Node}
@@ -4081,6 +4140,9 @@ export const InteractiveFamilyTreeBuilder: React.FC<
                 data-testid="direct-family-vault-badge"
                 onClick={(e) => {
                   e.stopPropagation();
+                  setFamilyOverlayDraft(familyNodeOverlay);
+                  setFamilyOverlayStatusMsg(null);
+                  setDirectFamilyModalTab('vault');
                   setQuickVaultPreviewPersonId(DIRECT_FAMILY_VAULT_NODE_ID);
                 }}
                 title="معاينة سريعة للصور والوثائق المربوطة بالعائلة في خزانتي"
@@ -4094,62 +4156,63 @@ export const InteractiveFamilyTreeBuilder: React.FC<
               </button>
             ) : null
           }
+          topCenterControl={
+            canAddInCurrentMode && !isConnectionDisputedOrUnconfirmed ? (
+              <div className="absolute -top-[12px] left-1/2 -translate-x-1/2 z-30">
+                <button
+                  type="button"
+                  data-testid="direct-family-plus-btn"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    openAddBridgeAboveFamilyModal(
+                      'bridge_above_family',
+                      nextBridgeTier
+                    );
+                  }}
+                  title="إضافة فرع عمودي أعلى العائلة"
+                  aria-label="إضافة فرع عمودي أعلى العائلة"
+                  className={`w-6 h-6 rounded-full flex items-center justify-center font-bold shadow-sm border-2 border-[#FFFEFA] transition-transform cursor-pointer ${activeTreeTheme.plusBtn} hover:scale-110`}
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            ) : null
+          }
           floatingTopLeft={
-            <div
-              className={`absolute -top-2.5 left-2 z-30 flex items-center gap-0.5 px-1 py-0.5 rounded-full backdrop-blur-md border shadow-xs transition-opacity duration-200 ${
-                isDirectFamilyMenuOpen
-                  ? 'opacity-100 pointer-events-auto'
-                  : 'opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto focus-within:opacity-100 focus-within:pointer-events-auto'
-              } ${
-                isDark
-                  ? 'bg-[#26201A]/95 border-[#D4AF37]/45'
-                  : 'bg-white/95 border-[#D6C3A5]/80'
-              }`}
-            >
-              <button
-                type="button"
-                data-testid="direct-family-edit-vault-btn"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setQuickVaultPreviewPersonId(DIRECT_FAMILY_VAULT_NODE_ID);
-                }}
-                title="إضافة وإدارة وثائق وصور العائلة في خزانتي"
-                aria-label="تعديل وثائق وصور العائلة في خزانتي"
-                className={`w-5 h-5 rounded-full flex items-center justify-center transition-colors cursor-pointer ${
+            !isPublicMirror ? (
+              <div
+                className={`absolute -top-2.5 left-2 z-30 flex items-center gap-0.5 px-1 py-0.5 rounded-full backdrop-blur-md border shadow-xs transition-opacity duration-200 ${
+                  isDirectFamilyMenuOpen
+                    ? 'opacity-100 pointer-events-auto'
+                    : 'opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto focus-within:opacity-100 focus-within:pointer-events-auto'
+                } ${
                   isDark
-                    ? 'text-[#F3D299] hover:bg-[#D4AF37]/25'
-                    : 'text-[#8A5A1E] hover:bg-[#F5ECE0]'
+                    ? 'bg-[#26201A]/95 border-[#D4AF37]/45'
+                    : 'bg-white/95 border-[#D6C3A5]/80'
                 }`}
               >
-                <Edit2 className="w-2.5 h-2.5" />
-              </button>
-            </div>
-          }
-          bottomCenterControl={
-            <div
-              className={`absolute -bottom-[11px] left-1/2 -translate-x-1/2 z-30 transition-opacity duration-200 ${
-                isDirectFamilyMenuOpen
-                  ? 'opacity-100 pointer-events-auto'
-                  : 'opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto focus-within:opacity-100 focus-within:pointer-events-auto'
-              }`}
-            >
-              <button
-                type="button"
-                data-testid="direct-family-plus-btn"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  openAddBridgeAboveFamilyModal(
-                    'bridge_above_family',
-                    nextBridgeTier
-                  );
-                }}
-                title="إضافة فرع عمودي كحلقة مفقودة بين العائلة والجذر"
-                aria-label="إضافة فرع عمودي كحلقة مفقودة بين العائلة والجذر"
-                className={`w-[22px] h-[22px] rounded-full flex items-center justify-center font-bold shadow-xs border-[1.5px] border-[#F5F1E8] transition-all cursor-pointer ${activeTreeTheme.plusBtn} hover:scale-110`}
-              >
-                <Plus className="w-3 h-3" />
-              </button>
-            </div>
+                <button
+                  type="button"
+                  data-testid="direct-family-edit-vault-btn"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setFamilyOverlayDraft(familyNodeOverlay);
+                    setFamilyOverlayStatusMsg(null);
+                    setDirectFamilyModalTab('details');
+                    setQuickVaultPreviewPersonId(DIRECT_FAMILY_VAULT_NODE_ID);
+                  }}
+                  title="تخصيص بيانات العائلة وإدارة وثائقها في خزانتي"
+                  aria-label="تخصيص بيانات العائلة وإدارة وثائقها في خزانتي"
+                  className={`w-5 h-5 rounded-full flex items-center justify-center transition-colors cursor-pointer ${
+                    isDark
+                      ? 'text-[#F3D299] hover:bg-[#D4AF37]/25'
+                      : 'text-[#8A5A1E] hover:bg-[#F5ECE0]'
+                  }`}
+                >
+                  <Edit2 className="w-2.5 h-2.5" />
+                </button>
+              </div>
+            ) : null
           }
         />
       </div>
@@ -4183,7 +4246,6 @@ export const InteractiveFamilyTreeBuilder: React.FC<
           tierLabel="قمة شجرة آدم الموثقة"
           title={node.name}
           badgeText="منتهى العمود"
-          crownLabel={isTopmostCrown ? 'ذروة عمود النسب الموثق' : undefined}
           widthClass="w-[258px] sm:w-[288px] max-w-full mx-auto"
           fontFamily={activeTreeFont.cssFamily}
           palette={treeSpineNameplatePalette}
@@ -4210,9 +4272,6 @@ export const InteractiveFamilyTreeBuilder: React.FC<
             isSubRootNode ? 'الجذر · الفرع الجامع' : 'الجذر · القبيلة الأم'
           }
           title={cleanTitle}
-          badgeText="جذر موثق"
-          badgeIcon="check"
-          crownLabel={isTopmostCrown ? 'تاج الجذر الأعلى الموثق' : undefined}
           widthClass="w-[258px] sm:w-[288px] max-w-full mx-auto"
           fontFamily={activeTreeFont.cssFamily}
           palette={treeSpineNameplatePalette}
@@ -4236,7 +4295,6 @@ export const InteractiveFamilyTreeBuilder: React.FC<
         variant={node.isCodedStation ? 'standard' : 'intermediate'}
         tierLabel={eraBadgeText}
         title={cleanTitle}
-        badgeText="موثق ✓"
         widthClass="w-[258px] sm:w-[288px] max-w-full mx-auto"
         fontFamily={activeTreeFont.cssFamily}
         palette={treeSpineNameplatePalette}
@@ -4470,32 +4528,10 @@ export const InteractiveFamilyTreeBuilder: React.FC<
 
         {/* ================================================================ */}
         {/* ZONE ABOVE DIRECT FAMILY UP TO ROOT (`فوق العائلة المباشرة وحتى الجذر`) */}
-        {/* Strictly vertical chain of missing-link branches (Zero horizontal branching) */}
+        {/* Vertical chain of missing-link branches (circular + lives on Direct Family top edge) */}
         {/* ================================================================ */}
-        {canAddInCurrentMode && !isConnectionDisputedOrUnconfirmed && (
-          <>
-            <div
-              data-testid="above-direct-family-add-bar"
-              className="my-1.5 flex items-center justify-center relative z-20"
-            >
-              <button
-                type="button"
-                data-testid="add-above-family-upward-btn"
-                onClick={() =>
-                  openAddBridgeAboveFamilyModal(
-                    'bridge_above_family',
-                    maxUpperBridgeTier + 1
-                  )
-                }
-                title="إضافة فرع عمودي كحلقة مفقودة بين اسم العائلة والجذر الموثق"
-                className="px-4 py-2 rounded-2xl bg-[#FFFDF9] hover:bg-white border border-dashed border-[#C59B43]/80 text-xs font-display font-extrabold text-[#7A4E1A] hover:text-[#5E3A0F] shadow-2xs transition-all cursor-pointer inline-flex items-center gap-1.5"
-              >
-                <Plus className="w-3.5 h-3.5 text-[#C59B43]" />
-                <span>إضافة فرع عمودي</span>
-              </button>
-            </div>
-            <div className="w-[1.5px] h-3.5 bg-[#C59B43]/45 my-0.5" />
-          </>
+        {verticalBridgeChainTopToBottom.length > 0 && (
+          <div className="w-[2px] h-3.5 bg-[#C59B43]/60 my-0.5" />
         )}
 
         {verticalBridgeChainTopToBottom.map((bNode, bIdx) => (
@@ -4530,9 +4566,8 @@ export const InteractiveFamilyTreeBuilder: React.FC<
   const hasPersonTopCrown = (p: InteractiveTreePerson): boolean =>
     treeDisplaySettings.nodeShape === 'card' &&
     Boolean(
-      p.isRecordKeeper ||
-        (treeDisplaySettings.showPrestigeBadges &&
-          resolvePrestigeBadgeMeta(p.prestigeBadge, p.gender))
+      treeDisplaySettings.showPrestigeBadges &&
+        resolvePrestigeBadgeMeta(p.prestigeBadge, p.gender)
     );
 
   // ============================================================================
@@ -4575,14 +4610,25 @@ export const InteractiveFamilyTreeBuilder: React.FC<
         ? 'grandfather'
         : 'child';
 
-    // ZONE 1 DATA: Floating Top Crown Badge (Record Keeper &/or Enabled Prestige Badge)
+    // ZONE 1 DATA: Optional Prestige Badge Only (Record Keeper tier renders cleanly inside the card like «عمود نسبي»)
     const prestigeBadgeMeta = treeDisplaySettings.showPrestigeBadges
       ? resolvePrestigeBadgeMeta(person.prestigeBadge, person.gender)
       : null;
-    const topRoleLabel = person.isRecordKeeper ? 'أمين السجل' : '';
-    const topCrownLabel = [topRoleLabel, prestigeBadgeMeta?.label || '']
-      .filter(Boolean)
-      .join(' · ');
+    const topCrownLabel = prestigeBadgeMeta?.label || '';
+
+    const cardTierLabel = person.isRecordKeeper
+      ? 'أمين السجل'
+      : isMarriedInWife
+      ? 'الزوجة'
+      : person.isDirectSpineLineage && person.generationLevel === 2
+      ? 'الأب'
+      : person.isDirectSpineLineage && person.generationLevel === 3
+      ? 'الجد'
+      : person.isDirectSpineLineage && person.generationLevel >= 4
+      ? getNextVerticalGrandfatherLabel(person.generationLevel)
+      : person.gender === 'female'
+      ? 'ابنة'
+      : 'ابن';
 
     // ZONE 2 DATA: Clean Personal Secondary Identity Line ONLY
     // (Strictly Epithet [اللقب] · Kunya [الكنية] · Maiden Alliance · Deceased Mercy — ZERO dates, ZERO cities, ZERO vault badges!)
@@ -4666,22 +4712,22 @@ export const InteractiveFamilyTreeBuilder: React.FC<
       isKinshipHighlightedOnCanvas &&
       Boolean(kinshipPathResult?.pathNodeIds.has(person.id));
 
-    // Refined semantic surface styling (1.5px antique gold hairline for featured nodes; warm pearl/rose-gold for married-in wives)
+    // Unified pure solid surface styling (Zero gradients — identical to UnifiedLineageNameplate in «عمود نسبي»)
     const isDark = activeTreeTheme.isDarkSurface;
     const baseSemanticSurface = person.isRecordKeeper
       ? isDark
-        ? 'bg-gradient-to-l from-[#292219] via-[#221D17] to-[#1D1914] border-[1.5px] border-[#D4AF37]/85 ring-1 ring-inset ring-[#F3D299]/25 shadow-[0_4px_16px_rgba(0,0,0,0.42)]'
-        : 'bg-gradient-to-l from-[#FFFBF2] via-[#FFFDF9] to-[#FAF3E4] border-[1.5px] border-[#C59B43]/90 ring-1 ring-inset ring-[#E9D196]/55 shadow-[0_3px_14px_rgba(165,123,44,0.14)]'
+        ? 'bg-[#221E1A] border-[1.5px] border-[#D4AF37] shadow-[0_4px_16px_rgba(0,0,0,0.34)]'
+        : 'bg-[#FFFEFA] border-[1.5px] border-[#C59B43] shadow-[0_3px_12px_rgba(165,123,44,0.12)]'
       : isMarriedInWife
       ? isDark
-        ? 'bg-gradient-to-l from-[#2B2223] via-[#241D1E] to-[#201A1B] border-[1.5px] border-[#C99484]/60 hover:border-[#DDA999]/80 shadow-[0_2px_10px_rgba(0,0,0,0.3)]'
-        : 'bg-gradient-to-l from-[#FDF7F5] via-[#FFFDFC] to-[#F9EFEA] border-[1.5px] border-[#D4ACA0]/70 hover:border-[#B98574] shadow-[0_2px_10px_rgba(166,110,92,0.08)]'
+        ? 'bg-[#221E1A] border-[1.5px] border-[#574832] hover:border-[#D4AF37] shadow-[0_3px_12px_rgba(0,0,0,0.28)]'
+        : 'bg-[#FFFEFA] border-[1.5px] border-[#DECBA8] hover:border-[#C59B43] shadow-[0_2px_10px_rgba(90,65,35,0.06)]'
       : isVerticalOnlyLink
       ? activeTreeTheme.verticalCard
       : isCompassHighlighted
       ? isDark
-        ? 'bg-[#231F1A] border-[1.5px] border-[#D4AF37]/75 ring-1 ring-inset ring-[#F3D299]/20 shadow-[0_3px_14px_rgba(0,0,0,0.38)]'
-        : 'bg-gradient-to-l from-[#FFFDF8] via-[#FFFFFF] to-[#FCF7EC] border-[1.5px] border-[#C69E4B]/80 ring-1 ring-inset ring-[#EBD5A0]/45 shadow-[0_2px_12px_rgba(181,138,52,0.12)]'
+        ? 'bg-[#221E1A] border-[1.5px] border-[#D4AF37]/80 shadow-[0_3px_12px_rgba(0,0,0,0.32)]'
+        : 'bg-[#FFFEFA] border-[1.5px] border-[#C59B43]/80 shadow-[0_2px_10px_rgba(90,65,35,0.08)]'
       : person.gender === 'female'
       ? activeTreeTheme.femaleCard.replace('border-2', 'border-[1.5px]')
       : person.generationLevel >= 4
@@ -4724,21 +4770,18 @@ export const InteractiveFamilyTreeBuilder: React.FC<
       isVitalDimmed ? 'opacity-35 saturate-50' : ''
     }`;
 
-    // Structured Plaque Dimensions (generous Arabic width so city/country & metadata never clip)
+    // Unified Nameplate Dimensions matching UnifiedLineageNameplate («عمود نسبي»)
     const isCompactDensity = treeDisplaySettings.cardDensity === 'compact';
     const cardShellClasses = isCompactDensity
-      ? hasCombinedEpithetAndSecondary
-        ? 'min-w-[184px] max-w-[264px] rounded-xl'
-        : 'min-w-[180px] max-w-[252px] rounded-xl'
-      : hasCombinedEpithetAndSecondary
-      ? 'min-w-[214px] max-w-[292px] rounded-2xl'
-      : 'min-w-[208px] max-w-[276px] rounded-2xl';
+      ? 'w-[228px] sm:w-[248px] max-w-full rounded-2xl'
+      : 'w-[258px] sm:w-[288px] max-w-full rounded-2xl';
 
-    const avatarFrameHex = isMarriedInWife
-      ? '#C89584'
-      : person.isRecordKeeper || isCompassHighlighted
-      ? '#C59B43'
-      : activeTreeTheme.primaryHex;
+    const avatarFrameHex =
+      person.isRecordKeeper || isCompassHighlighted
+        ? '#C59B43'
+        : isDark
+        ? '#D4AF37'
+        : '#C59B43';
 
     // Pure Circular Avatar (w-11 h-11 = 44px standard/detailed, 36px compact) with hover-only translucent veil
     const renderPureAvatarWithHoverVeil = (sizeOverride?: 'xs' | 'sm' | 'md') => {
@@ -4881,18 +4924,12 @@ export const InteractiveFamilyTreeBuilder: React.FC<
         </button>
       ) : null;
 
-    // Sleek 22px Hover/Select Quick-Add (+) Button (adapts cleanly to 1-floor or 3-zone pedestal bottom edge)
+    // Always-Visible Sleek Circular Quick-Add (+) Control (Permanently visible before hover/click)
     const renderPlusNodeButton = (
-      wrapperClass = 'absolute -bottom-[11px] left-1/2 -translate-x-1/2 z-30'
+      wrapperClass = 'absolute -bottom-[12px] left-1/2 -translate-x-1/2 z-30'
     ) =>
       canAddInCurrentMode && !isVerticalOnlyLink ? (
-        <div
-          className={`${wrapperClass} transition-opacity duration-200 ${
-            showInteractiveControls || isProposalSandboxMode
-              ? 'opacity-100 pointer-events-auto'
-              : 'opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto focus-within:opacity-100 focus-within:pointer-events-auto'
-          }`}
-        >
+        <div className={`${wrapperClass} opacity-100 pointer-events-auto`}>
           <button
             type="button"
             data-testid={`tree-node-quick-add-${person.id}`}
@@ -4929,7 +4966,7 @@ export const InteractiveFamilyTreeBuilder: React.FC<
                 : 'إضافة قريب (+)'
             }
             aria-label={`إضافة قريب لـ ${person.firstName}`}
-            className={`w-[22px] h-[22px] rounded-full flex items-center justify-center font-bold shadow-xs border-[1.5px] border-[#F5F1E8] transition-all cursor-pointer ${
+            className={`w-6 h-6 rounded-full flex items-center justify-center font-bold shadow-sm border-2 border-[#FFFEFA] transition-transform cursor-pointer ${
               isRadialOpen
                 ? 'bg-[#D97757] text-[#F5F1E8] scale-110 ring-2 ring-[#D8C7B2]'
                 : isProposalSandboxMode
@@ -4938,9 +4975,9 @@ export const InteractiveFamilyTreeBuilder: React.FC<
             }`}
           >
             {isRadialOpen ? (
-              <X className="w-2.5 h-2.5" />
+              <X className="w-3 h-3" />
             ) : (
-              <Plus className="w-3 h-3" />
+              <Plus className="w-3.5 h-3.5" />
             )}
           </button>
         </div>
@@ -5218,18 +5255,14 @@ export const InteractiveFamilyTreeBuilder: React.FC<
             }
             className={`${cardShellClasses} text-right transition-all duration-200 relative overflow-visible cursor-pointer flex flex-col ${cardSurfaceClass}`}
           >
-            {/* ZONE 1: Top Floating Crown Badge (Rides top border centered, zero text push-down) */}
+            {/* ZONE 1: Optional Prestige Badge Only (Zero Floating Crown for Record Keeper) */}
             {topCrownLabel && (
               <div
-                data-testid={
-                  prestigeBadgeMeta
-                    ? `tree-card-prestige-${person.id}`
-                    : `tree-card-crown-${person.id}`
-                }
-                className={`absolute -top-3 left-1/2 -translate-x-1/2 z-20 inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border text-[10px] font-display font-bold leading-[1.4] whitespace-nowrap max-w-[216px] shadow-[0_2px_8px_rgba(165,123,44,0.16)] ${
+                data-testid={`tree-card-prestige-${person.id}`}
+                className={`absolute -top-3 left-1/2 -translate-x-1/2 z-20 inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border text-[10px] font-display font-bold leading-[1.4] whitespace-nowrap max-w-[216px] shadow-[0_2px_8px_rgba(165,123,44,0.14)] ${
                   isDark
                     ? 'bg-[#2B2318] border-[#D4AF37]/75 text-[#F4D58D]'
-                    : 'bg-gradient-to-b from-[#FFFDF7] to-[#FBF0D4] border-[#C99B3B]/65 text-[#8A5A17]'
+                    : 'bg-[#FFFEFA] border-[#C59B43]/70 text-[#8A5A17]'
                 }`}
               >
                 {prestigeBadgeMeta && (
@@ -5239,32 +5272,62 @@ export const InteractiveFamilyTreeBuilder: React.FC<
               </div>
             )}
 
-            {/* Hover / Select-Only Floating Edit & Delete Capsule (Top-Left Edge, clear of Crown) */}
+            {/* Hover / Select-Only Floating Edit & Delete Capsule */}
             {renderFloatingEditDeleteCapsule('absolute -top-2.5 -left-2 z-30')}
 
-            {/* ZONE 2: Clean Core Identity Zone (Gilded Portrait + Same-Line Title/Name + Personal Line ONLY) */}
+            {/* ZONE 2: Unified Core Identity Zone matching UnifiedLineageNameplate */}
             <div
-              className={`relative w-full flex items-center ${
-                isCompactDensity ? 'gap-2.5 px-3 py-2.5' : 'gap-3 px-4 py-3'
+              className={`relative w-full min-h-[70px] flex items-center ${
+                isCompactDensity ? 'gap-2.5 px-3 py-2' : 'gap-3 px-3.5 py-2.5'
               }`}
             >
-              {/* Subtle Right-Edge Heritage Accent Strip for Record Keeper */}
+              {/* Solid Right-Edge Accent Strip for Record Keeper (Matches UnifiedLineageNameplate) */}
               {person.isRecordKeeper && (
                 <span
                   aria-hidden="true"
-                  className="absolute right-0 top-2.5 bottom-2.5 w-[2.5px] rounded-full bg-gradient-to-b from-[#D4AF37] via-[#B8892E] to-[#D4AF37]"
+                  className="absolute right-0 top-2.5 bottom-2.5 w-[2.5px] rounded-full bg-[#C59B43]"
                 />
               )}
 
-              {/* Pure Circular Portrait (44px standard, 36px compact) with Hover-Only Veil */}
-              {renderPureAvatarWithHoverVeil()}
+              {/* Double-Ring Circular Portrait matching UnifiedLineageNameplate */}
+              <span
+                className="relative p-[1.5px] rounded-full shrink-0 shadow-[0_2px_8px_rgba(120,86,32,0.14)]"
+                style={{ backgroundColor: avatarFrameHex }}
+              >
+                <span
+                  className="block p-[1.5px] rounded-full"
+                  style={{ backgroundColor: isDark ? '#221E1A' : '#FFFEFA' }}
+                >
+                  {renderPureAvatarWithHoverVeil()}
+                </span>
+              </span>
 
-              {/* Pure Vertically Centered Identity Stack */}
+              {/* Cohesive Typographic Block matching UnifiedLineageNameplate */}
               <div className="min-w-0 flex-1 flex flex-col justify-center gap-0.5">
-                {/* Line 1: Optional Calm Honorific Prefix + Crisp Bold Name on the Same Line */}
+                {/* Top Tier Label Row (أمين السجل / الأب / الجد / الزوجة) */}
+                {cardTierLabel && (
+                  <div className="flex items-center justify-between gap-1.5 min-w-0">
+                    <span
+                      className="text-[10px] font-display font-semibold tracking-wide leading-tight truncate"
+                      style={{
+                        color: person.isRecordKeeper
+                          ? isDark
+                            ? '#ECCB7A'
+                            : '#9E6E24'
+                          : isDark
+                          ? '#F3D299'
+                          : '#8C5E22',
+                      }}
+                    >
+                      {cardTierLabel}
+                    </span>
+                  </div>
+                )}
+
+                {/* Primary Name Row */}
                 <div
                   title={mainName}
-                  className="min-w-0 leading-snug py-0.5 truncate whitespace-nowrap"
+                  className="min-w-0 leading-snug truncate whitespace-nowrap"
                 >
                   {honorificLabel && (
                     <span
@@ -5277,8 +5340,8 @@ export const InteractiveFamilyTreeBuilder: React.FC<
                   )}
                   <span
                     className={`${
-                      isCompactDensity ? 'text-[14px]' : 'text-[16px]'
-                    } font-display font-bold leading-snug ${
+                      isCompactDensity ? 'text-[14px]' : 'text-[15px] sm:text-[16px]'
+                    } font-extrabold leading-snug ${
                       activeTreeTheme.nameText
                     }`}
                   >
@@ -5799,42 +5862,36 @@ export const InteractiveFamilyTreeBuilder: React.FC<
         data-testid="tree-top-parent-addition-bar"
         className="flex flex-col items-center"
       >
-        {isAtOrAboveFifth ? (
-          !hasFather ? (
+        <div className="flex flex-wrap items-center justify-center gap-3">
+          {!hasFather && (
             <button
               type="button"
+              data-testid="tree-top-add-father-circle-btn"
               onClick={() =>
-                openAddRelativeModal(topAncestor, 'vertical_ancestor')
+                openAddRelativeModal(
+                  topAncestor,
+                  isAtOrAboveFifth ? 'vertical_ancestor' : 'father'
+                )
               }
-              className="px-5 py-2.5 rounded-2xl bg-[#FFFDF9] hover:bg-white border-2 border-dashed border-[#D8755B] text-xs sm:text-sm font-display font-extrabold text-[#252321] hover:text-[#D8755B] shadow-2xs transition-all cursor-pointer"
+              title={`إضافة ${nextFatherLabel}`}
+              aria-label={`إضافة ${nextFatherLabel}`}
+              className={`w-7 h-7 rounded-full flex items-center justify-center font-bold shadow-sm border-2 border-[#FFFEFA] transition-transform cursor-pointer hover:scale-110 ${activeTreeTheme.plusBtn}`}
             >
-              + إضافة ({nextFatherLabel})
+              <Plus className="w-4 h-4" />
             </button>
-          ) : null
-        ) : (
-          <div className="flex flex-wrap items-center justify-center gap-3">
-            {!hasFather && (
-              <button
-                type="button"
-                onClick={() => openAddRelativeModal(topAncestor, 'father')}
-                className="w-[185px] sm:w-[205px] rounded-2xl border-2 border-dashed border-[#8D4925]/70 hover:border-[#D8755B] bg-[#FFFDF9] hover:bg-white py-2.5 px-4 text-center transition-all cursor-pointer group shadow-2xs"
-              >
-                <div className="text-xs font-display font-extrabold text-[#252321] group-hover:text-[#D8755B]">
-                  + إضافة ({nextFatherLabel})
-                </div>
-              </button>
-            )}
+          )}
 
-            {unpairedTopMother ? renderPersonCard(unpairedTopMother) : null}
-          </div>
-        )}
+          {!isAtOrAboveFifth && unpairedTopMother
+            ? renderPersonCard(unpairedTopMother)
+            : null}
+        </div>
 
-        {/* Downward stem: feeds into sibling horizontal bracket when multiple top-level siblings exist, or arrow into single top ancestor */}
+        {/* Clean downward stem into top ancestor(s) */}
         {hasTopSiblings ? (
           <div className={`w-[2px] h-5 ${activeTreeTheme.connectorSoft}`} />
         ) : (
           <div className="flex flex-col items-center">
-            <div className={`w-[2px] h-6 ${activeTreeTheme.connectorStrong}`} />
+            <div className={`w-[2px] h-5 ${activeTreeTheme.connectorStrong}`} />
             {renderDownwardArrowTip(true)}
           </div>
         )}
@@ -5927,9 +5984,9 @@ export const InteractiveFamilyTreeBuilder: React.FC<
               onClick={(e) => e.stopPropagation()}
               className="absolute top-full mt-1.5 left-1/2 -translate-x-1/2 z-50 rounded-2xl bg-[#FAF7F2] text-[#1F1F1C] border border-[#D8C7B2] p-2 shadow-xl w-44 space-y-1.5"
             >
-              <div className="flex items-center justify-between gap-1 text-[10px] font-display font-bold text-[#D97757] border-b border-[#D8C7B2] pb-1">
+              <div className="flex items-center justify-between gap-1 text-[10px] font-display font-bold text-[#8D4925] border-b border-[#D8C7B2] pb-1">
                 <span className="truncate">
-                  ذرية {person.firstName} و{spouse.firstName}
+                  إضافة مولود (الأم: {spouse.firstName})
                 </span>
                 <button
                   type="button"
@@ -5952,7 +6009,7 @@ export const InteractiveFamilyTreeBuilder: React.FC<
                   onClick={() =>
                     openAddRelativeModal(person, 'daughter', spouse.id)
                   }
-                  className="py-1.5 px-2 rounded-lg bg-white/15 hover:bg-[#C5A059] hover:text-[#1C1917] text-white text-[10.5px] font-display font-extrabold cursor-pointer transition-colors"
+                  className="py-1.5 px-2 rounded-lg bg-[#2E5239] hover:bg-[#23402C] text-[#F5F1E8] text-[10.5px] font-display font-extrabold cursor-pointer transition-colors"
                 >
                   + ابنة
                 </button>
@@ -5963,55 +6020,32 @@ export const InteractiveFamilyTreeBuilder: React.FC<
       );
     };
 
-    const spouseIdsWithAssignedChildren = new Set<string>([
-      ...childRouting.rightMaternalGroups.map((g) => g.spouse.id),
-      ...childRouting.leftMaternalGroups.map((g) => g.spouse.id),
-    ]);
-
     const coupleRowHasCrown =
       hasPersonTopCrown(person) ||
       (shouldShowSpouses && spouses.some((sp) => hasPersonTopCrown(sp)));
 
-    // Double horizontal golden marital bridge (used for single wife or each side of 2-wife centered hub)
+    // Pure Horizontal Marital Bridge ONLY (Strict Patrilineal Descent Rule: ZERO offspring stems exit from the marital bridge!)
     const renderHorizontalMaritalBridge = (
       spouse: InteractiveTreePerson,
       side: 'right' | 'left'
     ) => {
-      const hasUnionChildren =
-        !isBranchCollapsed && spouseIdsWithAssignedChildren.has(spouse.id);
       const isCardShape = treeDisplaySettings.nodeShape === 'card';
       const isCompact = treeDisplaySettings.cardDensity === 'compact';
       const bridgeTopMarginClass = isCardShape
         ? isCompact
           ? coupleRowHasCrown
             ? 'mt-[25px]'
-            : 'mt-[15px]'
+            : 'mt-[18px]'
           : coupleRowHasCrown
           ? 'mt-[31px]'
-          : 'mt-[21px]'
+          : 'mt-[24px]'
         : 'mt-9';
-      const stemTopOffsetClass = isCardShape
-        ? isCompact
-          ? coupleRowHasCrown
-            ? 'top-[37px]'
-            : 'top-[27px]'
-          : coupleRowHasCrown
-          ? 'top-[43px]'
-          : 'top-[33px]'
-        : 'top-[48px]';
       return (
         <div
           data-testid={`marital-bridge-${side}-${spouse.id}`}
           className="flex flex-col items-center w-9 sm:w-11 self-stretch shrink-0 relative"
           aria-label={`جسر اقتران ${person.firstName} و${spouse.firstName}`}
         >
-          {/* Vertical golden descent stem starting seamlessly behind the 💍 medallion down to the bottom of Row 1 */}
-          {hasUnionChildren && (
-            <div
-              data-testid={`marital-bridge-offspring-stem-${spouse.id}`}
-              className={`absolute ${stemTopOffsetClass} bottom-0 left-1/2 -translate-x-1/2 w-[2px] bg-[#C5A059] z-10`}
-            />
-          )}
           <div
             className={`w-full ${bridgeTopMarginClass} flex items-center justify-center relative z-20`}
           >
@@ -6167,23 +6201,8 @@ export const InteractiveFamilyTreeBuilder: React.FC<
           >
             <div className="flex flex-col items-center">
               <div
-                className={`${connectorLineThickness} ${connectorRadiusClass} ${
-                  treeDisplaySettings.showKinshipArrows ? 'h-3' : 'h-6'
-                } ${stemColorClass}`}
+                className={`${connectorLineThickness} ${connectorRadiusClass} h-6 ${stemColorClass}`}
               />
-              {treeDisplaySettings.showKinshipArrows && (
-                <>
-                  <span
-                    className={`px-1.5 py-0.5 text-[9.5px] font-display font-extrabold inline-flex items-center gap-0.5 leading-none ${activeTreeTheme.kinshipBadge}`}
-                  >
-                    <ArrowDown className="w-2.5 h-2.5" />
-                    <span>
-                      {onlyChild.person.gender === 'female' ? 'بنت' : 'بن'}
-                    </span>
-                  </span>
-                  <div className={`w-[2px] h-2.5 ${stemColorClass}`} />
-                </>
-              )}
               {renderDownwardArrowTip(
                 onlyChild.isDirectSpineEdge || edgeHighlighted
               )}
@@ -6285,13 +6304,6 @@ export const InteractiveFamilyTreeBuilder: React.FC<
                           : `${activeTreeTheme.connectorSoft} ${isVisualDiffMode ? 'opacity-40' : ''}`
                       }`}
                     />
-                    {treeDisplaySettings.showKinshipArrows && (
-                      <span
-                        className={`absolute top-1.5 start-[calc(50%+5px)] text-[9.5px] font-display font-extrabold px-1 leading-none ${activeTreeTheme.kinshipBadge}`}
-                      >
-                        {childKinshipWord}
-                      </span>
-                    )}
                     {renderDownwardArrowTip(
                       childNode.isDirectSpineEdge || childOnKinship
                     )}
@@ -6326,123 +6338,51 @@ export const InteractiveFamilyTreeBuilder: React.FC<
           )}
 
         {/* ================================================================= */}
-        {/* HUSBAND-ANCHORED MARITAL HUB + PIXEL-ALIGNED GOLDEN ELBOW JUNCTION */}
-        {/* Guarantees incoming paternal stem lands on Husband center (X=50%)  */}
-        {/* AND active wife 💍 stems physically curve & connect into children! */}
+        {/* HUSBAND-ANCHORED MARITAL HUB (STRICT PATRILINEAL DESCENT RULE)    */}
+        {/* Wife connects horizontally to Husband ONLY; children ALWAYS       */}
+        {/* descend exclusively from the exact bottom-center of the FATHER!   */}
         {/* ================================================================= */}
         {shouldShowSpouses ? (
-          (() => {
-            const showActiveMaternalElbow =
-              !isBranchCollapsed &&
-              children.length > 0 &&
-              childRouting.hasVisibleMaternalRouting;
-            const hasRightBridgeElbow =
-              showActiveMaternalElbow &&
-              spouseHub.rightSpouses.length === 1 &&
-              childRouting.rightMaternalGroups.length > 0;
-            const hasLeftBridgeElbow =
-              showActiveMaternalElbow &&
-              spouseHub.leftSpouses.length === 1 &&
-              childRouting.leftMaternalGroups.length > 0;
-            const hasCenterPaternalDrop =
-              showActiveMaternalElbow &&
-              (childRouting.paternalOnlyChildren.length > 0 ||
-                (spouseHub.rightSpouses.length >= 2 &&
-                  childRouting.rightMaternalGroups.length > 0) ||
-                (spouseHub.leftSpouses.length >= 2 &&
-                  childRouting.leftMaternalGroups.length > 0));
+          <div
+            dir="rtl"
+            data-testid={`pedigree-couple-unit-${person.id}`}
+            className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-stretch"
+          >
+            {/* COL 1: RIGHT FLANK (physical right in RTL) */}
+            <div className="flex flex-row justify-end items-stretch">
+              {renderMultiWifeSideFlank(spouseHub.rightSpouses, 'right')}
+            </div>
 
-            return (
-              <div
-                dir="rtl"
-                data-testid={`pedigree-couple-unit-${person.id}`}
-                className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-stretch"
-              >
-                {/* ROW 1 — COL 1: RIGHT FLANK (physical right in RTL) */}
-                <div className="flex flex-row justify-end items-stretch">
-                  {renderMultiWifeSideFlank(spouseHub.rightSpouses, 'right')}
-                </div>
-
-                {/* ROW 1 — COL 2: EXACT CENTER ANCHOR (Husband) */}
+            {/* COL 2: EXACT CENTER ANCHOR (Husband / Father) */}
+            <div
+              data-testid={`husband-center-anchor-${person.id}`}
+              className={`flex flex-col items-center relative ${
+                hasElevatedMultiBus ? 'pt-9' : ''
+              }`}
+            >
+              {hasElevatedMultiBus && (
                 <div
-                  data-testid={`husband-center-anchor-${person.id}`}
-                  className={`flex flex-col items-center relative ${
-                    hasElevatedMultiBus ? 'pt-9' : ''
-                  } ${showActiveMaternalElbow ? 'pb-6' : ''}`}
-                >
-                  {hasElevatedMultiBus && (
-                    /* Vertical extension connecting top paternal arrow cleanly down into the husband card */
-                    <div
-                      className={`absolute top-0 left-1/2 -translate-x-1/2 w-[2px] ${
-                        coupleRowHasCrown && !hasPersonTopCrown(person)
-                          ? 'h-[46px]'
-                          : 'h-9'
-                      } ${
-                        treeNode.isDirectSpineEdge
-                          ? activeTreeTheme.connectorStrong
-                          : activeTreeTheme.connectorSoft
-                      }`}
-                    />
-                  )}
-                  {renderPersonCard(person, {
-                    forceCrownTopClearance: coupleRowHasCrown,
-                  })}
-                </div>
+                  className={`absolute top-0 left-1/2 -translate-x-1/2 w-[2px] ${
+                    coupleRowHasCrown && !hasPersonTopCrown(person)
+                      ? 'h-[46px]'
+                      : 'h-9'
+                  } ${
+                    treeNode.isDirectSpineEdge
+                      ? activeTreeTheme.connectorStrong
+                      : activeTreeTheme.connectorSoft
+                  }`}
+                />
+              )}
+              {renderPersonCard(person, {
+                forceCrownTopClearance: coupleRowHasCrown,
+              })}
+            </div>
 
-                {/* ROW 1 — COL 3: LEFT FLANK (physical left in RTL) */}
-                <div className="flex flex-row justify-start items-stretch">
-                  {renderMultiWifeSideFlank(spouseHub.leftSpouses, 'left')}
-                </div>
-
-                {/* ROW 2: CONTINUOUS GOLDEN ELBOW CONNECTING 💍 STEM(S) -> EXACT CENTER OF CHILDREN */}
-                {showActiveMaternalElbow && (
-                  <>
-                    {/* ROW 2 — COL 1: Smooth 90° Golden Elbow from Right Wife 💍 Stem -> Center */}
-                    <div className="flex flex-row justify-end items-stretch h-4">
-                      {hasRightBridgeElbow && (
-                        <div
-                          data-testid={`marital-elbow-right-${person.id}`}
-                          className="w-9 sm:w-11 h-full relative shrink-0"
-                        >
-                          <div className="absolute top-0 bottom-0 left-0 right-[calc(50%-1px)] border-r-2 border-b-2 border-[#C5A059] rounded-br-xl" />
-                        </div>
-                      )}
-                    </div>
-
-                    {/* ROW 2 — COL 2: Horizontal Collector Rail under Husband meeting at exact X = 50% */}
-                    <div
-                      data-testid={`marital-union-elbow-junction-${person.id}`}
-                      className="h-4 relative"
-                    >
-                      {hasRightBridgeElbow && (
-                        <div className="absolute bottom-0 right-0 left-[calc(50%-1px)] h-[2px] bg-[#C5A059]" />
-                      )}
-                      {hasLeftBridgeElbow && (
-                        <div className="absolute bottom-0 left-0 right-[calc(50%-1px)] h-[2px] bg-[#C5A059]" />
-                      )}
-                      {hasCenterPaternalDrop && (
-                        <div className="absolute top-0 bottom-0 left-1/2 -translate-x-1/2 w-[2px] bg-[#C5A059]" />
-                      )}
-                      {/* Crisp junction dot where marital elbow(s) descend into the offspring stem */}
-                      <div className="absolute -bottom-[3px] left-1/2 -translate-x-1/2 w-2 h-2 rounded-full bg-[#C5A059] ring-2 ring-[#FAF6F0]" />
-                    </div>
-
-                    {/* ROW 2 — COL 3: Smooth 90° Golden Elbow from Left Wife 💍 Stem -> Center */}
-                    <div className="flex flex-row justify-start items-stretch h-4">
-                      {hasLeftBridgeElbow && (
-                        <div
-                          data-testid={`marital-elbow-left-${person.id}`}
-                          className="w-9 sm:w-11 h-full relative shrink-0"
-                        >
-                          <div className="absolute top-0 bottom-0 right-0 left-[calc(50%-1px)] border-l-2 border-b-2 border-[#C5A059] rounded-bl-xl" />
-                        </div>
-                      )}
-                    </div>
-                  </>
-                )}
-              </div>
-            );
-          })()
+            {/* COL 3: LEFT FLANK (physical left in RTL) */}
+            <div className="flex flex-row justify-start items-stretch">
+              {renderMultiWifeSideFlank(spouseHub.leftSpouses, 'left')}
+            </div>
+          </div>
         ) : (
           <div className="relative flex flex-col items-center">
             {renderPersonCard(person)}
@@ -6461,26 +6401,19 @@ export const InteractiveFamilyTreeBuilder: React.FC<
           </div>
         )}
 
-        {/* Branch Collapse / Expand Control Inline on Continuous Stem (Clean Spacing Below Sleek + Button) */}
+        {/* Branch Collapse / Expand Control Inline on Continuous Paternal Stem */}
         {children.length > 0 && (
           <div className="flex flex-col items-center">
-            {!isBranchCollapsed && childRouting.hasVisibleMaternalRouting && (
-              <div className="w-[2px] h-3.5 bg-[#C5A059]" />
-            )}
             <button
               type="button"
               data-testid={`toggle-branch-collapse-${person.id}`}
               onClick={() => toggleBranchCollapse(person.id)}
               title={
                 isBranchCollapsed
-                  ? `إظهار ذرية ${person.firstName} (${descendantCount})`
+                  ? `إظهار أبناء ${person.firstName} (${descendantCount})`
                   : `طيّ فرع ${person.firstName} (${descendantCount})`
               }
-              className={`${
-                !isBranchCollapsed && childRouting.hasVisibleMaternalRouting
-                  ? ''
-                  : 'mt-2.5 mb-0.5'
-              } px-2 py-0.5 rounded-full text-[9.5px] font-display font-bold inline-flex items-center gap-1 border transition-colors cursor-pointer ${
+              className={`mt-3.5 mb-0.5 px-2 py-0.5 rounded-full text-[9.5px] font-display font-bold inline-flex items-center gap-1 border transition-colors cursor-pointer ${
                 isBranchCollapsed
                   ? 'bg-[#D8755B] text-white border-[#B85A42] shadow-xs'
                   : activeTreeTheme.isDarkSurface
@@ -6491,7 +6424,7 @@ export const InteractiveFamilyTreeBuilder: React.FC<
               {isBranchCollapsed ? (
                 <>
                   <ChevronLeft className="w-2.5 h-2.5" />
-                  <span>إظهار الذرية ({descendantCount})</span>
+                  <span>إظهار الأبناء ({descendantCount})</span>
                 </>
               ) : (
                 <>
@@ -6503,174 +6436,10 @@ export const InteractiveFamilyTreeBuilder: React.FC<
           </div>
         )}
 
-        {/* ================================================================= */}
-        {/* STRICT PATERNAL VS. MATERNAL-UNION CHILD ROUTING                  */}
-        {/* ================================================================= */}
-        {!isBranchCollapsed && children.length > 0 ? (
-          !childRouting.hasVisibleMaternalRouting ? (
-            /* CASE A: All children have unspecified mother (OR spouses hidden) -> STRICTLY from Husband's bottom-center */
-            renderChildrenCluster(
-              childRouting.paternalOnlyChildren,
-              person.id,
-              false
-            )
-          ) : (
-            /* CASE B: Maternal-Union Routing active — children with motherId route from their specific Wife+Husband union! */
-            (() => {
-              const allUnionLanes: Array<{
-                key: string;
-                kind: 'maternal' | 'paternal';
-                label: string;
-                side: 'right' | 'center' | 'left';
-                nodes: PedigreeTreeNode<InteractiveTreePerson>[];
-              }> = [];
-
-              childRouting.rightMaternalGroups.forEach((grp) => {
-                allUnionLanes.push({
-                  key: `${person.id}-m-${grp.spouse.id}`,
-                  kind: 'maternal',
-                  label: `ذرية ${person.firstName} و${grp.spouse.firstName}`,
-                  side: 'right',
-                  nodes: grp.children,
-                });
-              });
-
-              if (childRouting.paternalOnlyChildren.length > 0) {
-                allUnionLanes.push({
-                  key: `${person.id}-paternal`,
-                  kind: 'paternal',
-                  label: `ذرية ${person.firstName}`,
-                  side: 'center',
-                  nodes: childRouting.paternalOnlyChildren,
-                });
-              }
-
-              childRouting.leftMaternalGroups.forEach((grp) => {
-                allUnionLanes.push({
-                  key: `${person.id}-m-${grp.spouse.id}`,
-                  kind: 'maternal',
-                  label: `ذرية ${person.firstName} و${grp.spouse.firstName}`,
-                  side: 'left',
-                  nodes: grp.children,
-                });
-              });
-
-              // Single maternal union lane (e.g. 1 wife + her children, 0 unspecified children)
-              if (allUnionLanes.length === 1) {
-                const onlyLane = allUnionLanes[0];
-                return (
-                  <div
-                    data-testid={`pedigree-maternal-union-single-${onlyLane.key}`}
-                    className="flex flex-col items-center"
-                  >
-                    {/* Continuous golden union stem descending with couple caption */}
-                    <div className="flex flex-col items-center">
-                      <div className="w-[2px] h-2.5 bg-[#C5A059]" />
-                      <div className="px-2.5 py-0.5 rounded-full bg-[#FEF9EC] border border-[#C5A059]/65 text-[10px] font-display font-extrabold text-[#78350F] inline-flex items-center gap-1 shadow-2xs">
-                        <span aria-hidden="true">💍</span>
-                        <span>{onlyLane.label}</span>
-                      </div>
-                    </div>
-                    {renderChildrenCluster(
-                      onlyLane.nodes,
-                      onlyLane.key,
-                      onlyLane.kind === 'maternal'
-                    )}
-                  </div>
-                );
-              }
-
-              // Multi-lane mixed routing (Right Wife children | Center Father-only children | Left Wife children)
-              return (
-                <div
-                  data-testid={`pedigree-multi-union-lanes-${person.id}`}
-                  className="flex flex-col items-center"
-                >
-                  <div className="w-[2px] h-3 bg-[#C5A059]" />
-                  <div
-                    dir="rtl"
-                    className="flex flex-row flex-nowrap items-start justify-center"
-                  >
-                    {allUnionLanes.map((lane, idx) => {
-                      const isFirst = idx === 0;
-                      const isLast = idx === allUnionLanes.length - 1;
-                      const isMaternal = lane.kind === 'maternal';
-                      return (
-                        <div
-                          key={lane.key}
-                          data-testid={`pedigree-union-lane-${lane.key}`}
-                          className="flex flex-col items-center relative"
-                        >
-                          {/* Continuous union routing rail uniting the couple's active offspring lanes */}
-                          <div className="relative w-full h-5 flex flex-col items-center justify-end">
-                            <div
-                              className={`absolute top-0 h-[2px] bg-[#C5A059]/85 ${
-                                isFirst
-                                  ? 'start-[calc(50%-1px)] end-0'
-                                  : isLast
-                                  ? 'start-0 end-[calc(50%-1px)]'
-                                  : 'start-0 end-0'
-                              }`}
-                            />
-                            <div
-                              className={`w-[2px] flex-1 ${
-                                isMaternal
-                                  ? 'bg-[#C5A059]'
-                                  : activeTreeTheme.connectorSoft
-                              }`}
-                            />
-                          </div>
-
-                          <div className="px-3 flex flex-col items-center">
-                            <div
-                              className={`px-2.5 py-0.5 rounded-full text-[10px] font-display font-extrabold inline-flex items-center gap-1 border shadow-2xs ${
-                                isMaternal
-                                  ? 'bg-[#FEF9EC] border-[#C5A059]/65 text-[#78350F]'
-                                  : activeTreeTheme.isDarkSurface
-                                  ? 'bg-[#262019] border-[#D4AF37]/35 text-[#F3D299]'
-                                  : 'bg-white border-[#B98A78]/50 text-[#5C2D12]'
-                              }`}
-                            >
-                              {isMaternal && <span aria-hidden="true">💍</span>}
-                              <span>{lane.label}</span>
-                            </div>
-                            {renderChildrenCluster(
-                              lane.nodes,
-                              lane.key,
-                              isMaternal
-                            )}
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              );
-            })()
-          )
-        ) : !isPublicMirror && children.length === 0 && person.isRecordKeeper ? (
-          /* Quiet quick-add action directly beneath Record Keeper when no children exist yet */
-          <div className="flex flex-col items-center">
-            <div className="w-[2px] h-6 border-r-2 border-dashed border-[#B98A78]/75" />
-            {renderDownwardArrowTip(false)}
-            <div className="mt-1 flex flex-wrap items-center justify-center gap-2">
-              <button
-                type="button"
-                onClick={() => openAddRelativeModal(person, 'son')}
-                className="px-3.5 py-2 rounded-xl bg-[#D8755B] hover:bg-[#c5644b] text-white text-xs font-display font-bold cursor-pointer transition-colors shadow-2xs"
-              >
-                + إضافة ابن
-              </button>
-              <button
-                type="button"
-                onClick={() => openAddRelativeModal(person, 'daughter')}
-                className="px-3.5 py-2 rounded-xl bg-[#8D4925] hover:bg-[#73391b] text-white text-xs font-display font-bold cursor-pointer transition-colors shadow-2xs"
-              >
-                + إضافة ابنة
-              </button>
-            </div>
-          </div>
-        ) : null}
+        {/* STRICT PATRILINEAL DESCENT: All children ALWAYS exit exclusively from FATHER's bottom-center */}
+        {!isBranchCollapsed && children.length > 0
+          ? renderChildrenCluster(children, person.id, false)
+          : null}
       </div>
     );
   };
@@ -6724,27 +6493,6 @@ export const InteractiveFamilyTreeBuilder: React.FC<
                     : activeTreeTheme.connectorSoft
                 }`}
               />
-              {treeDisplaySettings.showKinshipArrows && (
-                <>
-                  <span
-                    className={`px-1.5 py-0.5 text-[9.5px] font-display font-extrabold inline-flex items-center gap-0.5 leading-none ${activeTreeTheme.kinshipBadge}`}
-                  >
-                    <span>
-                      {children[0].person.gender === 'female' ? 'بنت' : 'بن'}
-                    </span>
-                    <ArrowLeft className="w-2.5 h-2.5" />
-                  </span>
-                  <div
-                    className={`h-[2px] w-3 ${
-                      isKinshipEdge(children[0].person.id)
-                        ? 'bg-[#D4AF37]'
-                        : children[0].isDirectSpineEdge
-                        ? activeTreeTheme.connectorStrong
-                        : activeTreeTheme.connectorSoft
-                    }`}
-                  />
-                </>
-              )}
               {renderLeftwardArrowTip(
                 children[0].isDirectSpineEdge ||
                   isKinshipEdge(children[0].person.id)
@@ -6786,13 +6534,6 @@ export const InteractiveFamilyTreeBuilder: React.FC<
                             : activeTreeTheme.connectorSoft
                         }`}
                       />
-                      {treeDisplaySettings.showKinshipArrows && (
-                        <span
-                          className={`absolute top-1/2 -translate-y-[16px] left-2 text-[9px] font-display font-extrabold px-1 leading-none ${activeTreeTheme.kinshipBadge}`}
-                        >
-                          {childKinshipWord}
-                        </span>
-                      )}
                       <div
                         className={`absolute left-0 w-[2px] ${
                           childOnKinship
@@ -6895,25 +6636,6 @@ export const InteractiveFamilyTreeBuilder: React.FC<
               </div>
             )}
 
-          {/* Quiet quick-add buttons cleanly beneath Record Keeper when he has no children yet */}
-          {!isPublicMirror && person.isRecordKeeper && children.length === 0 && (
-            <div className="mt-2 flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => openAddRelativeModal(person, 'son')}
-                className="px-2.5 py-1 rounded-lg bg-[#F5E6DC] hover:bg-[#D8755B] text-[#8D4925] hover:text-white border border-[#D8755B]/50 text-[10.5px] font-display font-bold cursor-pointer transition-colors whitespace-nowrap"
-              >
-                + ابن
-              </button>
-              <button
-                type="button"
-                onClick={() => openAddRelativeModal(person, 'daughter')}
-                className="px-2.5 py-1 rounded-lg bg-[#FAF6F0] hover:bg-[#8D4925] text-[#8D4925] hover:text-white border border-[#B98A78]/50 text-[10.5px] font-display font-bold cursor-pointer transition-colors whitespace-nowrap"
-              >
-                + ابنة
-              </button>
-            </div>
-          )}
         </div>
       </div>
     );
@@ -6953,13 +6675,15 @@ export const InteractiveFamilyTreeBuilder: React.FC<
                       : 'father'
                   )
                 }
-                className="px-3 py-1.5 rounded-xl bg-[#FFFDF9] hover:bg-white border border-dashed border-[#8D4925]/70 hover:border-[#D8755B] text-[11px] font-display font-extrabold text-[#252321] hover:text-[#D8755B] shadow-2xs transition-all cursor-pointer whitespace-nowrap"
-              >
-                + إضافة (
-                {getNextVerticalGrandfatherLabel(
+                title={`إضافة ${getNextVerticalGrandfatherLabel(
                   topMostDirectAncestor.generationLevel + 1
-                )}
-                )
+                )}`}
+                aria-label={`إضافة ${getNextVerticalGrandfatherLabel(
+                  topMostDirectAncestor.generationLevel + 1
+                )}`}
+                className={`w-7 h-7 rounded-full flex items-center justify-center font-bold shadow-sm border-2 border-[#FFFEFA] transition-transform cursor-pointer ${activeTreeTheme.plusBtn} hover:scale-110`}
+              >
+                <Plus className="w-3.5 h-3.5" />
               </button>
             )}
         </div>
@@ -7497,8 +7221,6 @@ export const InteractiveFamilyTreeBuilder: React.FC<
                         const isFirst = idx === 0;
                         const isLast =
                           idx === pedigreeLayout.topLevelRoots.length - 1;
-                        const childKinshipWord =
-                          topNode.person.gender === 'female' ? 'بنت' : 'بن';
 
                         return (
                           <div
@@ -7517,13 +7239,6 @@ export const InteractiveFamilyTreeBuilder: React.FC<
                                     : activeTreeTheme.connectorSoft
                                 }`}
                               />
-                              {treeDisplaySettings.showKinshipArrows && (
-                                <span
-                                  className={`absolute top-1/2 -translate-y-[16px] left-2 text-[9px] font-display font-extrabold px-1 leading-none ${activeTreeTheme.kinshipBadge}`}
-                                >
-                                  {childKinshipWord}
-                                </span>
-                              )}
                               <div
                                 className={`absolute left-0 w-[2px] ${
                                   activeTreeTheme.connectorSoft
@@ -7608,8 +7323,6 @@ export const InteractiveFamilyTreeBuilder: React.FC<
                       const isFirst = idx === 0;
                       const isLast =
                         idx === pedigreeLayout.topLevelRoots.length - 1;
-                      const childKinshipWord =
-                        topNode.person.gender === 'female' ? 'بنت' : 'بن';
 
                       return (
                         <div
@@ -7636,13 +7349,6 @@ export const InteractiveFamilyTreeBuilder: React.FC<
                                   : activeTreeTheme.connectorSoft
                               }`}
                             />
-                            {treeDisplaySettings.showKinshipArrows && (
-                              <span
-                                className={`absolute top-1.5 start-[calc(50%+5px)] text-[9.5px] font-display font-extrabold px-1 leading-none ${activeTreeTheme.kinshipBadge}`}
-                              >
-                                {childKinshipWord}
-                              </span>
-                            )}
                             {renderDownwardArrowTip(topNode.isDirectSpineEdge)}
                           </div>
 
@@ -8816,7 +8522,7 @@ export const InteractiveFamilyTreeBuilder: React.FC<
       {!isPublicMirror && (
         <>
       {/* ==================================================================== */}
-      {/* 6. QUICK VAULT MEDIA PREVIEW MODAL ON TREE CARD (`معاينة سريعة`)     */}
+      {/* 6. QUICK VAULT MEDIA PREVIEW & ISOLATED DIRECT FAMILY OVERLAY MODAL  */}
       {/* ==================================================================== */}
       {quickVaultPreviewPersonId &&
         (() => {
@@ -8850,15 +8556,19 @@ export const InteractiveFamilyTreeBuilder: React.FC<
             >
               <div
                 dir="rtl"
-                className="bg-[#FFFDF9] border-2 border-[#D4AF37] rounded-3xl max-w-xl w-full p-5 sm:p-6 space-y-4 text-right shadow-2xl my-8 max-h-[90vh] overflow-y-auto"
+                className="bg-[#FFFEFA] border-2 border-[#D4AF37] rounded-3xl max-w-xl w-full p-5 sm:p-6 space-y-4 text-right shadow-2xl my-8 max-h-[90vh] overflow-y-auto"
               >
                 <div className="flex items-start justify-between gap-3 border-b border-[#B98A78]/30 pb-3">
                   <div>
                     <div className="text-[11px] font-bold text-[#8D4925]">
-                      📂 وثائق وصور هذا الفرد في خزانتي ({personMediaList.length})
+                      {isDirectFamilyPreview
+                        ? 'بطاقة العائلة المخصصة (معزولة لحسابك)'
+                        : `📂 وثائق وصور هذا الفرد في خزانتي (${personMediaList.length})`}
                     </div>
                     <h4 className="text-base font-display font-extrabold text-[#252321]">
-                      وثائق وصور «{resolvedPreviewLabel}»
+                      {isDirectFamilyPreview
+                        ? resolvedPreviewLabel
+                        : `وثائق وصور «${resolvedPreviewLabel}»`}
                     </h4>
                   </div>
                   <button
@@ -8870,184 +8580,366 @@ export const InteractiveFamilyTreeBuilder: React.FC<
                   </button>
                 </div>
 
-                {personMediaList.length === 0 ? (
-                  <div className="rounded-xl bg-white border border-[#B98A78]/35 p-3.5 text-xs text-[#252321]/75">
-                    لا توجد صور أو وثائق مربوطة بـ «{resolvedPreviewLabel}» حالياً. يمكنك رفع صورة أو وثيقة جديدة أدناه أو ربط ملف موجود من «خزانتي».
-                  </div>
-                ) : (
-                  <div className="max-h-60 overflow-y-auto space-y-2.5 pr-0.5">
-                    {personMediaList.map((media) => {
-                      const thumbSrc =
-                        media.thumbnailDataUrl || media.fileDataUrl;
-                      const showImg =
-                        media.mediaType === 'photo' ||
-                        thumbSrc.startsWith('data:image');
-                      return (
-                        <div
-                          key={media.id}
-                          className="rounded-2xl bg-white border border-[#B98A78]/45 p-2.5 flex items-center justify-between gap-3 shadow-2xs"
-                        >
-                          <div className="flex items-center gap-3 min-w-0">
-                            <div className="w-12 h-12 rounded-xl bg-[#FAF6F0] border border-[#B98A78]/35 overflow-hidden shrink-0 flex items-center justify-center">
-                              {showImg ? (
-                                <img
-                                  src={thumbSrc}
-                                  alt={media.title}
-                                  className="w-full h-full object-cover"
-                                />
-                              ) : (
-                                <FileText className="w-5 h-5 text-[#8D4925]" />
-                              )}
-                            </div>
-                            <div className="min-w-0">
-                              <div className="text-xs sm:text-sm font-display font-extrabold text-[#252321] truncate">
-                                {media.title}
-                              </div>
-                              <div className="text-[11px] text-[#8D4925] font-semibold">
-                                {media.mediaType === 'photo'
-                                  ? '📸 صورة'
-                                  : '📜 وثيقة'}{' '}
-                                · {media.dateOrOccasion}
-                              </div>
-                            </div>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              handleToggleVaultItemForModalPerson(
-                                media.id,
-                                resolvedPreviewId
-                              )
-                            }
-                            className="px-2 py-1 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 text-[10px] font-bold shrink-0 cursor-pointer"
-                          >
-                            فك الربط
-                          </button>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-
-                {/* Direct 1-Click Upload into Vault Linked to This Node */}
-                <div className="rounded-2xl bg-white border border-[#B98A78]/45 p-3.5 space-y-2.5">
-                  <div className="text-xs font-display font-bold text-[#8D4925]">
-                    + رفع صورة أو وثيقة جديدة وربطها تلقائياً بـ «{resolvedPreviewLabel}»:
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                    <input
-                      type="text"
-                      value={treeVaultUploadTitle}
-                      onChange={(e) => setTreeVaultUploadTitle(e.target.value)}
-                      placeholder="عنوان الصورة أو الوثيقة..."
-                      className="px-3 py-2 rounded-xl bg-[#FAF6F0] border border-[#B98A78]/45 text-xs text-[#252321]"
-                    />
-                    <select
-                      value={treeVaultUploadFolderId}
-                      onChange={(e) =>
-                        setTreeVaultUploadFolderId(e.target.value)
-                      }
-                      className="px-2.5 py-2 rounded-xl bg-[#FAF6F0] border border-[#B98A78]/45 text-xs font-bold text-[#252321]"
-                    >
-                      {vaultFolders.map((vf) => (
-                        <option key={vf.id} value={vf.id}>
-                          {vf.icon} {vf.name}
-                        </option>
-                      ))}
-                    </select>
-                    <label className="px-3 py-2 rounded-xl bg-[#D97757] hover:bg-[#C46546] text-[#F5F1E8] text-xs font-display font-extrabold flex items-center justify-center gap-1.5 cursor-pointer transition-colors">
-                      <Upload className="w-3.5 h-3.5" />
-                      <span>
-                        {isUploadingToVaultFromTree
-                          ? 'جاري الحفظ...'
-                          : 'اختيار ملف ورفعه'}
-                      </span>
-                      <input
-                        type="file"
-                        accept="image/*,.pdf"
-                        disabled={isUploadingToVaultFromTree}
-                        className="hidden"
-                        onChange={async (e) => {
-                          const files = e.target.files;
-                          await handleUploadFileDirectlyToVaultFromTree(
-                            files,
-                            resolvedPreviewId
-                          );
-                          e.target.value = '';
-                          setQuickVaultPreviewPersonId(null);
-                        }}
-                      />
-                    </label>
-                  </div>
-                </div>
-
-                {unlinkedForPreview.length > 0 && (
-                  <div className="space-y-1.5">
-                    <div className="text-[11px] font-display font-bold text-[#1F1F1C] flex items-center gap-1.5">
-                      <Link2 className="w-3.5 h-3.5 text-[#D97757]" />
-                      <span>أو اربط ملفاً موجوداً في «خزانتي»:</span>
-                    </div>
-                    <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto">
-                      {unlinkedForPreview.map((uv) => (
-                        <button
-                          key={uv.id}
-                          type="button"
-                          onClick={() =>
-                            handleToggleVaultItemForModalPerson(
-                              uv.id,
-                              resolvedPreviewId
-                            )
-                          }
-                          className="px-2.5 py-1 rounded-full bg-[#FAF7F2] hover:bg-[#D97757] text-[#1F1F1C] hover:text-[#F5F1E8] border border-[#D8C7B2] text-[11px] font-bold inline-flex items-center gap-1 transition-colors cursor-pointer"
-                        >
-                          <span>{uv.mediaType === 'photo' ? '📸' : '📜'}</span>
-                          <span>+ {uv.title}</span>
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                <div className="pt-3 border-t border-[#D8C7B2] flex flex-wrap items-center justify-between gap-2">
-                  {previewPerson ? (
+                {/* Tab switcher ONLY when editing Direct Family node */}
+                {isDirectFamilyPreview && (
+                  <div className="grid grid-cols-2 gap-1.5 p-1 rounded-2xl bg-[#F5F1E8] border border-[#D8C7B2]">
                     <button
                       type="button"
-                      onClick={() => {
-                        const targetP = previewPerson;
-                        setQuickVaultPreviewPersonId(null);
-                        openEditPersonModal(targetP);
-                      }}
-                      className="px-3.5 py-2 rounded-xl bg-[#FAF7F2] hover:bg-[#E8DED2] border border-[#D8C7B2] text-xs font-display font-bold text-[#1F1F1C] cursor-pointer"
+                      onClick={() => setDirectFamilyModalTab('details')}
+                      className={`min-h-[38px] px-3 rounded-xl text-xs font-display font-extrabold transition-colors cursor-pointer ${
+                        directFamilyModalTab === 'details'
+                          ? 'bg-[#2E5239] text-[#FAF7F2] shadow-2xs'
+                          : 'text-[#1F1F1C]/75 hover:text-[#1F1F1C]'
+                      }`}
                     >
-                      تعديل بطاقة الفرد الكاملة
+                      تخصيص بيانات العائلة
                     </button>
-                  ) : (
-                    <span />
-                  )}
+                    <button
+                      type="button"
+                      onClick={() => setDirectFamilyModalTab('vault')}
+                      className={`min-h-[38px] px-3 rounded-xl text-xs font-display font-extrabold transition-colors cursor-pointer ${
+                        directFamilyModalTab === 'vault'
+                          ? 'bg-[#2E5239] text-[#FAF7F2] shadow-2xs'
+                          : 'text-[#1F1F1C]/75 hover:text-[#1F1F1C]'
+                      }`}
+                    >
+                      الوثائق والصور ({personMediaList.length})
+                    </button>
+                  </div>
+                )}
 
-                  <div className="flex items-center gap-2">
-                    {onOpenVaultForPerson && (
+                {/* DIRECT FAMILY TAB 1: ISOLATED 5-FIELD CUSTOM OVERLAY */}
+                {isDirectFamilyPreview && directFamilyModalTab === 'details' ? (
+                  <div className="space-y-3.5">
+                    <div className="rounded-2xl bg-[#F5F1E8] border border-[#D8C7B2] px-3.5 py-2.5 text-[11.5px] text-[#1F1F1C]/80 leading-relaxed flex items-start gap-2">
+                      <ShieldCheck className="w-4 h-4 text-[#2E5239] shrink-0 mt-0.5" />
+                      <span>
+                        هذه التعديلات <strong>معزولة بالكامل على حسابك وشجرتك فقط</strong> ولا تُغيّر السجل المرجعي العام لشجرة آدم، وتنعكس فوراً على بطاقة العائلة وفي «استوديو تصميم وطباعة المشجرة».
+                      </span>
+                    </div>
+
+                    {familyOverlayStatusMsg && (
+                      <div
+                        className={`rounded-xl px-3.5 py-2 text-xs font-display font-bold flex items-center gap-2 border ${
+                          familyOverlayStatusMsg.type === 'success'
+                            ? 'bg-[#EDF5F0] border-[#2E5239]/35 text-[#2E5239]'
+                            : 'bg-[#FDF1EE] border-[#D97757]/50 text-[#A84327]'
+                        }`}
+                      >
+                        <CheckCircle2 className="w-4 h-4 shrink-0" />
+                        <span>{familyOverlayStatusMsg.text}</span>
+                      </div>
+                    )}
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-xs font-display font-bold text-[#1F1F1C] mb-1">
+                          الكنية
+                        </label>
+                        <input
+                          type="text"
+                          value={familyOverlayDraft.kunya}
+                          onChange={(e) =>
+                            setFamilyOverlayDraft((prev) => ({
+                              ...prev,
+                              kunya: e.target.value,
+                            }))
+                          }
+                          placeholder="مثال: أبو محمد / آل فلان"
+                          className="w-full min-h-[40px] rounded-xl bg-[#FAF7F2] border border-[#D8C7B2] focus:border-[#2E5239] focus:outline-none px-3 text-xs text-[#1F1F1C]"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-display font-bold text-[#1F1F1C] mb-1">
+                          اللقب / الشهرة
+                        </label>
+                        <input
+                          type="text"
+                          value={familyOverlayDraft.epithet}
+                          onChange={(e) =>
+                            setFamilyOverlayDraft((prev) => ({
+                              ...prev,
+                              epithet: e.target.value,
+                            }))
+                          }
+                          placeholder="مثال: الشيوخ، الأمراء، أهل الدار..."
+                          className="w-full min-h-[40px] rounded-xl bg-[#FAF7F2] border border-[#D8C7B2] focus:border-[#2E5239] focus:outline-none px-3 text-xs text-[#1F1F1C]"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-xs font-display font-bold text-[#1F1F1C] mb-1">
+                          الوسم أو العزوة
+                        </label>
+                        <input
+                          type="text"
+                          value={familyOverlayDraft.wasmOrAzwa}
+                          onChange={(e) =>
+                            setFamilyOverlayDraft((prev) => ({
+                              ...prev,
+                              wasmOrAzwa: e.target.value,
+                            }))
+                          }
+                          placeholder="مثال: أخو نورة / وسم العائلة..."
+                          className="w-full min-h-[40px] rounded-xl bg-[#FAF7F2] border border-[#D8C7B2] focus:border-[#2E5239] focus:outline-none px-3 text-xs text-[#1F1F1C]"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-display font-bold text-[#1F1F1C] mb-1">
+                          الديار والمواطن التفصيلية
+                        </label>
+                        <input
+                          type="text"
+                          value={familyOverlayDraft.detailedHomelands}
+                          onChange={(e) =>
+                            setFamilyOverlayDraft((prev) => ({
+                              ...prev,
+                              detailedHomelands: e.target.value,
+                            }))
+                          }
+                          placeholder="مثال: القصيم، نجد، المدينة المنورة..."
+                          className="w-full min-h-[40px] rounded-xl bg-[#FAF7F2] border border-[#D8C7B2] focus:border-[#2E5239] focus:outline-none px-3 text-xs text-[#1F1F1C]"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-display font-bold text-[#1F1F1C] mb-1">
+                        نبذة تاريخية وملاحظات خاصة عن العائلة
+                      </label>
+                      <textarea
+                        rows={3}
+                        value={familyOverlayDraft.historicalBioNotes}
+                        onChange={(e) =>
+                          setFamilyOverlayDraft((prev) => ({
+                            ...prev,
+                            historicalBioNotes: e.target.value,
+                          }))
+                        }
+                        placeholder="اكتب نبذة تاريخية مختصرة أو ملاحظات توثيقية خاصة بعائلتك لتظهر في استوديو طباعة المشجرة..."
+                        className="w-full rounded-xl bg-[#FAF7F2] border border-[#D8C7B2] focus:border-[#2E5239] focus:outline-none p-3 text-xs text-[#1F1F1C] leading-relaxed"
+                      />
+                    </div>
+
+                    <div className="pt-3 border-t border-[#D8C7B2] flex flex-wrap items-center justify-between gap-2">
                       <button
                         type="button"
-                        data-testid="jump-to-vault-filtered-by-person-btn"
-                        onClick={() => {
-                          setQuickVaultPreviewPersonId(null);
-                          onOpenVaultForPerson(resolvedPreviewId);
-                        }}
-                        className="px-3.5 py-2 rounded-xl bg-[#E8DED2] hover:bg-[#D8C7B2] border border-[#D8C7B2] text-[#1F1F1C] text-xs font-display font-extrabold cursor-pointer transition-colors"
+                        onClick={() => setDirectFamilyModalTab('vault')}
+                        className="px-3.5 py-2 rounded-xl bg-[#F5F1E8] hover:bg-[#E8DED2] border border-[#D8C7B2] text-xs font-display font-bold text-[#1F1F1C] cursor-pointer"
                       >
-                        عرض وفلترة في خزانتي
+                        إدارة صور ووثائق العائلة ({personMediaList.length})
                       </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => setQuickVaultPreviewPersonId(null)}
-                      className="px-4 py-2 rounded-xl bg-[#D8755B] hover:bg-[#c5644b] text-white text-xs font-display font-extrabold cursor-pointer"
-                    >
-                      تم ✓
-                    </button>
+
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setQuickVaultPreviewPersonId(null)}
+                          className="px-3.5 py-2 rounded-xl bg-[#FAF7F2] hover:bg-[#EDE6DA] border border-[#D8C7B2] text-xs font-display font-bold text-[#1F1F1C] cursor-pointer"
+                        >
+                          إغلاق
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isSavingFamilyOverlay}
+                          onClick={() => void handleSaveFamilyNodeOverlay()}
+                          className="px-4 py-2 rounded-xl bg-[#2E5239] hover:bg-[#23412C] text-[#FAF7F2] text-xs font-display font-extrabold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                        >
+                          {isSavingFamilyOverlay ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <Save className="w-3.5 h-3.5" />
+                          )}
+                          <span>حفظ التخصيصات</span>
+                        </button>
+                      </div>
+                    </div>
                   </div>
-                </div>
+                ) : (
+                  <>
+                    {personMediaList.length === 0 ? (
+                      <div className="rounded-xl bg-white border border-[#B98A78]/35 p-3.5 text-xs text-[#252321]/75">
+                        لا توجد صور أو وثائق مربوطة بـ «{resolvedPreviewLabel}» حالياً. يمكنك رفع صورة أو وثيقة جديدة أدناه أو ربط ملف موجود من «خزانتي».
+                      </div>
+                    ) : (
+                      <div className="max-h-60 overflow-y-auto space-y-2.5 pr-0.5">
+                        {personMediaList.map((media) => {
+                          const thumbSrc =
+                            media.thumbnailDataUrl || media.fileDataUrl;
+                          const showImg =
+                            media.mediaType === 'photo' ||
+                            thumbSrc.startsWith('data:image');
+                          return (
+                            <div
+                              key={media.id}
+                              className="rounded-2xl bg-white border border-[#B98A78]/45 p-2.5 flex items-center justify-between gap-3 shadow-2xs"
+                            >
+                              <div className="flex items-center gap-3 min-w-0">
+                                <div className="w-12 h-12 rounded-xl bg-[#FAF6F0] border border-[#B98A78]/35 overflow-hidden shrink-0 flex items-center justify-center">
+                                  {showImg ? (
+                                    <img
+                                      src={thumbSrc}
+                                      alt={media.title}
+                                      className="w-full h-full object-cover"
+                                    />
+                                  ) : (
+                                    <FileText className="w-5 h-5 text-[#8D4925]" />
+                                  )}
+                                </div>
+                                <div className="min-w-0">
+                                  <div className="text-xs sm:text-sm font-display font-extrabold text-[#252321] truncate">
+                                    {media.title}
+                                  </div>
+                                  <div className="text-[11px] text-[#8D4925] font-semibold">
+                                    {media.mediaType === 'photo'
+                                      ? '📸 صورة'
+                                      : '📜 وثيقة'}{' '}
+                                    · {media.dateOrOccasion}
+                                  </div>
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleToggleVaultItemForModalPerson(
+                                    media.id,
+                                    resolvedPreviewId
+                                  )
+                                }
+                                className="px-2 py-1 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 text-[10px] font-bold shrink-0 cursor-pointer"
+                              >
+                                فك الربط
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    {/* Direct 1-Click Upload into Vault Linked to This Node */}
+                    <div className="rounded-2xl bg-white border border-[#B98A78]/45 p-3.5 space-y-2.5">
+                      <div className="text-xs font-display font-bold text-[#8D4925]">
+                        + رفع صورة أو وثيقة جديدة وربطها تلقائياً بـ «{resolvedPreviewLabel}»:
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                        <input
+                          type="text"
+                          value={treeVaultUploadTitle}
+                          onChange={(e) => setTreeVaultUploadTitle(e.target.value)}
+                          placeholder="عنوان الصورة أو الوثيقة..."
+                          className="px-3 py-2 rounded-xl bg-[#FAF6F0] border border-[#B98A78]/45 text-xs text-[#252321]"
+                        />
+                        <select
+                          value={treeVaultUploadFolderId}
+                          onChange={(e) =>
+                            setTreeVaultUploadFolderId(e.target.value)
+                          }
+                          className="px-2.5 py-2 rounded-xl bg-[#FAF6F0] border border-[#B98A78]/45 text-xs font-bold text-[#252321]"
+                        >
+                          {vaultFolders.map((vf) => (
+                            <option key={vf.id} value={vf.id}>
+                              {vf.icon} {vf.name}
+                            </option>
+                          ))}
+                        </select>
+                        <label className="px-3 py-2 rounded-xl bg-[#D97757] hover:bg-[#C46546] text-[#F5F1E8] text-xs font-display font-extrabold flex items-center justify-center gap-1.5 cursor-pointer transition-colors">
+                          <Upload className="w-3.5 h-3.5" />
+                          <span>
+                            {isUploadingToVaultFromTree
+                              ? 'جاري الحفظ...'
+                              : 'اختيار ملف ورفعه'}
+                          </span>
+                          <input
+                            type="file"
+                            accept="image/*,.pdf"
+                            disabled={isUploadingToVaultFromTree}
+                            className="hidden"
+                            onChange={async (e) => {
+                              const files = e.target.files;
+                              await handleUploadFileDirectlyToVaultFromTree(
+                                files,
+                                resolvedPreviewId
+                              );
+                              e.target.value = '';
+                              setQuickVaultPreviewPersonId(null);
+                            }}
+                          />
+                        </label>
+                      </div>
+                    </div>
+
+                    {unlinkedForPreview.length > 0 && (
+                      <div className="space-y-1.5">
+                        <div className="text-[11px] font-display font-bold text-[#1F1F1C] flex items-center gap-1.5">
+                          <Link2 className="w-3.5 h-3.5 text-[#D97757]" />
+                          <span>أو اربط ملفاً موجوداً في «خزانتي»:</span>
+                        </div>
+                        <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto">
+                          {unlinkedForPreview.map((uv) => (
+                            <button
+                              key={uv.id}
+                              type="button"
+                              onClick={() =>
+                                handleToggleVaultItemForModalPerson(
+                                  uv.id,
+                                  resolvedPreviewId
+                                )
+                              }
+                              className="px-2.5 py-1 rounded-full bg-[#FAF7F2] hover:bg-[#D97757] text-[#1F1F1C] hover:text-[#F5F1E8] border border-[#D8C7B2] text-[11px] font-bold inline-flex items-center gap-1 transition-colors cursor-pointer"
+                            >
+                              <span>{uv.mediaType === 'photo' ? '📸' : '📜'}</span>
+                              <span>+ {uv.title}</span>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="pt-3 border-t border-[#D8C7B2] flex flex-wrap items-center justify-between gap-2">
+                      {previewPerson ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const targetP = previewPerson;
+                            setQuickVaultPreviewPersonId(null);
+                            openEditPersonModal(targetP);
+                          }}
+                          className="px-3.5 py-2 rounded-xl bg-[#FAF7F2] hover:bg-[#E8DED2] border border-[#D8C7B2] text-xs font-display font-bold text-[#1F1F1C] cursor-pointer"
+                        >
+                          تعديل بطاقة الفرد الكاملة
+                        </button>
+                      ) : (
+                        <span />
+                      )}
+
+                      <div className="flex items-center gap-2">
+                        {onOpenVaultForPerson && (
+                          <button
+                            type="button"
+                            data-testid="jump-to-vault-filtered-by-person-btn"
+                            onClick={() => {
+                              setQuickVaultPreviewPersonId(null);
+                              onOpenVaultForPerson(resolvedPreviewId);
+                            }}
+                            className="px-3.5 py-2 rounded-xl bg-[#E8DED2] hover:bg-[#D8C7B2] border border-[#D8C7B2] text-[#1F1F1C] text-xs font-display font-extrabold cursor-pointer transition-colors"
+                          >
+                            عرض وفلترة في خزانتي
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setQuickVaultPreviewPersonId(null)}
+                          className="px-4 py-2 rounded-xl bg-[#D8755B] hover:bg-[#c5644b] text-white text-xs font-display font-extrabold cursor-pointer"
+                        >
+                          تم ✓
+                        </button>
+                      </div>
+                    </div>
+                  </>
+                )}
               </div>
             </div>
           );
@@ -9099,6 +8991,14 @@ export const InteractiveFamilyTreeBuilder: React.FC<
         unlockedCapsules={unlockedCapsules}
         activeSpineDepth={spineDepth}
         isConnectionDisputedOrUnconfirmed={isConnectionDisputedOrUnconfirmed}
+        familyNodeOverlay={familyNodeOverlay}
+        userContext={{
+          userId: userId || userEmail || '',
+          userEmail: userEmail || '',
+          userName: result.clientName || '',
+          familyName: result.familyName || '',
+        }}
+        onSubscriptionActivated={onSubscriptionActivated}
         onRequirePremiumAction={onRequirePremiumAction}
         onLogExport={(fmt, docCode) =>
           onLogActivity(

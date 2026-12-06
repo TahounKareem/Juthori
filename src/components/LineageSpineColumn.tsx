@@ -2067,58 +2067,37 @@ export const LineageSpineColumn: React.FC<LineageSpineColumnProps> = ({
   // SEMANTIC CONNECTOR RENDERER (Vertical & Horizontal Panoramic)
   // ============================================================================
   const renderSemanticConnectorBetween = (
-    firstItem: UnifiedSpineItem,
-    secondItem: UnifiedSpineItem,
+    _firstItem: UnifiedSpineItem,
+    _secondItem: UnifiedSpineItem,
     orientation: 'vertical' | 'horizontal' = 'vertical'
   ) => {
-    const isTopDown = studioPrefs.direction === 'top_down';
-    const upperItem = isTopDown ? firstItem : secondItem;
-    const lowerItem = isTopDown ? secondItem : firstItem;
-
-    const hasSkippedGap =
-      upperItem.kind === 'ancestor_node' &&
-      lowerItem.kind === 'ancestor_node' &&
-      upperItem.node.orderNumber - lowerItem.node.orderNumber > 1;
-
-    const conn = resolveSemanticLineageConnector({
-      upperKind: upperItem.entityKind,
-      lowerKind: lowerItem.entityKind,
-      direction: studioPrefs.direction,
-      orientation,
-      hasSkippedGap,
-    });
-
     if (orientation === 'horizontal') {
       return (
-        <div className="flex flex-col items-center justify-center shrink-0 px-1.5 relative z-20">
-          <div
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-display font-bold whitespace-nowrap shadow-2xs"
-            style={{
-              backgroundColor: theme.connectorBg,
-              border: `1px solid ${theme.connectorBorder}`,
-              color: theme.connectorText,
-            }}
-          >
-            <span>{conn.label}</span>
-            <span aria-hidden="true">{conn.arrow}</span>
-          </div>
+        <div
+          aria-hidden="true"
+          className="flex items-center justify-center shrink-0 w-8 relative z-20"
+        >
+          <span
+            className="w-full h-[2px] rounded-full"
+            style={{ backgroundColor: theme.goldBorderHex }}
+          />
+          <span
+            className="w-2 h-2 rounded-full shrink-0 -mx-1"
+            style={{ backgroundColor: theme.goldHex }}
+          />
         </div>
       );
     }
 
     return (
-      <div className="w-full flex justify-center relative z-20 py-2">
-        <div
-          className="inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full text-[11px] font-display font-bold shadow-2xs"
-          style={{
-            backgroundColor: theme.connectorBg,
-            border: `1px solid ${theme.connectorBorder}`,
-            color: theme.connectorText,
-          }}
-        >
-          <span aria-hidden="true">{conn.arrow}</span>
-          <span>{conn.label}</span>
-        </div>
+      <div
+        aria-hidden="true"
+        className="w-full flex flex-col items-center justify-center relative z-20 h-6"
+      >
+        <span
+          className="w-[2px] h-full rounded-full"
+          style={{ backgroundColor: theme.goldBorderHex }}
+        />
       </div>
     );
   };
@@ -2327,7 +2306,7 @@ export const LineageSpineColumn: React.FC<LineageSpineColumnProps> = ({
       );
     }
 
-    // 4. Direct Family Station Node (Compact Sculpted Luxury Nameplate — Warm Royal Gold Double Frame)
+    // 4. Direct Family Station Node (Unified Flat Nameplate)
     if (item.kind === 'direct_family') {
       const station1Node = spineNodes[0];
       const cleanFamName = getCleanSpineNodeName(effectiveResult.familyName);
@@ -2337,7 +2316,6 @@ export const LineageSpineColumn: React.FC<LineageSpineColumnProps> = ({
           dataTestId="direct-family-station-card"
           tierLabel="العائلة"
           title={cleanFamName}
-          badgeText="بيت النسب"
           widthClass={widthClass}
           fontFamily={fontDef.cssFamily}
           palette={theme}
@@ -2363,7 +2341,6 @@ export const LineageSpineColumn: React.FC<LineageSpineColumnProps> = ({
           dataTestId="record-keeper-station-card"
           tierLabel="أمين السجل"
           title={item.name}
-          badgeText="معرف نشط"
           widthClass={widthClass}
           fontFamily={fontDef.cssFamily}
           palette={theme}
@@ -2387,9 +2364,8 @@ export const LineageSpineColumn: React.FC<LineageSpineColumnProps> = ({
       return (
         <UnifiedLineageNameplate
           variant="standard"
-          tierLabel={isFather ? 'الأب المباشر' : 'الجد المباشر'}
+          tierLabel={isFather ? 'الأب' : 'الجد'}
           title={item.name}
-          badgeText="موثق ✓"
           widthClass={widthClass}
           fontFamily={fontDef.cssFamily}
           palette={theme}
@@ -2413,9 +2389,6 @@ export const LineageSpineColumn: React.FC<LineageSpineColumnProps> = ({
     const resolvedEra = resolveNodeHistoricalEra(node);
     const eraBadgeText = getHistoricalEraBadgeLabel(resolvedEra);
     const cleanTitle = getCleanSpineNodeName(node.name);
-    const showRoyalCrown =
-      Boolean(options?.isTopmostCrown) &&
-      (variant === 'pillar' || variant === 'scroll');
 
     if (item.isSummit) {
       return (
@@ -2424,7 +2397,6 @@ export const LineageSpineColumn: React.FC<LineageSpineColumnProps> = ({
           tierLabel="قمة شجرة آدم الموثقة"
           title={node.name}
           badgeText="منتهى العمود"
-          crownLabel={showRoyalCrown ? 'ذروة عمود النسب الموثق' : undefined}
           widthClass={widthClass}
           fontFamily={fontDef.cssFamily}
           isSelected={isSelected}
@@ -2452,9 +2424,6 @@ export const LineageSpineColumn: React.FC<LineageSpineColumnProps> = ({
             item.isSubRoot ? 'الجذر · الفرع الجامع' : 'الجذر · القبيلة الأم'
           }
           title={cleanTitle}
-          badgeText="جذر موثق"
-          badgeIcon="check"
-          crownLabel={showRoyalCrown ? 'تاج الجذر الأعلى الموثق' : undefined}
           widthClass={widthClass}
           fontFamily={fontDef.cssFamily}
           isSelected={isSelected}
@@ -2480,7 +2449,6 @@ export const LineageSpineColumn: React.FC<LineageSpineColumnProps> = ({
         variant={item.isIntermediate ? 'intermediate' : 'standard'}
         tierLabel={eraBadgeText}
         title={cleanTitle}
-        badgeText="موثق ✓"
         widthClass={widthClass}
         fontFamily={fontDef.cssFamily}
         isSelected={isSelected}
@@ -2550,9 +2518,9 @@ export const LineageSpineColumn: React.FC<LineageSpineColumnProps> = ({
 
     const getItemStepMeta = (item: UnifiedSpineItem): string => {
       if (item.kind === 'client') return 'أمين السجل';
-      if (item.kind === 'father') return 'الأب المباشر';
-      if (item.kind === 'grandfather') return 'الجد المباشر';
-      if (item.kind === 'direct_family') return 'بيت النسب';
+      if (item.kind === 'father') return 'الأب';
+      if (item.kind === 'grandfather') return 'الجد';
+      if (item.kind === 'direct_family') return 'العائلة';
       if (item.kind === 'capsule_pill') return 'حلقات وسطية';
       if (item.kind === 'intermediate_toggle') return 'سلسلة الحلقات';
       if (item.kind === 'locked_layer') return 'طبقة تاريخية';
@@ -2686,20 +2654,16 @@ export const LineageSpineColumn: React.FC<LineageSpineColumnProps> = ({
                       </div>
                     </div>
 
-                    {/* Centered Semantic Axis Connector */}
+                    {/* Clean Geometric Axis Connector */}
                     {nextConn && (
-                      <div className="flex justify-start pr-12 md:pr-0 md:justify-center relative z-20">
+                      <div
+                        aria-hidden="true"
+                        className="flex justify-start pr-12 md:pr-0 md:justify-center relative z-20 py-0.5"
+                      >
                         <span
-                          className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10.5px] font-display font-bold shadow-2xs"
-                          style={{
-                            backgroundColor: theme.connectorBg,
-                            border: `1px solid ${theme.connectorBorder}`,
-                            color: theme.connectorText,
-                          }}
-                        >
-                          <span aria-hidden="true">{nextConn.arrow}</span>
-                          <span>{nextConn.label}</span>
-                        </span>
+                          className="w-[2px] h-4 rounded-full"
+                          style={{ backgroundColor: theme.goldBorderHex }}
+                        />
                       </div>
                     )}
                   </div>
@@ -2795,12 +2759,10 @@ export const LineageSpineColumn: React.FC<LineageSpineColumnProps> = ({
 
                     {nextConn && (
                       <span
-                        className="text-[10px] font-display font-bold inline-flex items-center gap-1 whitespace-nowrap shrink-0"
-                        style={{ color: theme.connectorText }}
-                      >
-                        <span>{nextConn.label}</span>
-                        <span aria-hidden="true">{nextConn.arrow}</span>
-                      </span>
+                        aria-hidden="true"
+                        className="w-5 h-[2px] rounded-full shrink-0"
+                        style={{ backgroundColor: theme.goldBorderHex }}
+                      />
                     )}
                   </div>
 
@@ -2925,12 +2887,10 @@ export const LineageSpineColumn: React.FC<LineageSpineColumnProps> = ({
                           </span>
                           {nextConn && (
                             <span
-                              className="text-[10.5px] font-display font-semibold inline-flex items-center gap-1"
-                              style={{ color: theme.textMutedHex }}
-                            >
-                              <span>{nextConn.label}</span>
-                              <span aria-hidden="true">{nextConn.arrow}</span>
-                            </span>
+                              aria-hidden="true"
+                              className="w-4 h-[2px] rounded-full shrink-0"
+                              style={{ backgroundColor: theme.goldBorderHex }}
+                            />
                           )}
                         </div>
 
@@ -3117,17 +3077,14 @@ export const LineageSpineColumn: React.FC<LineageSpineColumnProps> = ({
               {!isBottomUp && specialUpper && (
                 <>
                   {specialUpper}
-                  <div className="w-full flex justify-center relative z-20 py-2">
+                  <div
+                    aria-hidden="true"
+                    className="w-full flex justify-center relative z-20 h-6"
+                  >
                     <span
-                      className="px-3 py-0.5 rounded-full text-[11px] font-display font-bold"
-                      style={{
-                        backgroundColor: theme.connectorBg,
-                        border: `1px solid ${theme.connectorBorder}`,
-                        color: theme.connectorText,
-                      }}
-                    >
-                      ↓ يتصل بـ
-                    </span>
+                      className="w-[2px] h-full rounded-full"
+                      style={{ backgroundColor: theme.goldBorderHex }}
+                    />
                   </div>
                 </>
               )}
@@ -3135,10 +3092,7 @@ export const LineageSpineColumn: React.FC<LineageSpineColumnProps> = ({
               {orderedDisplayItems.map((item, idx) => (
                 <React.Fragment key={item.id}>
                   {renderUnifiedItemCard(item, idx, {
-                    isTopmostCrown:
-                      idx === 0 &&
-                      item.kind === 'ancestor_node' &&
-                      (item.isSummit || item.isRoot),
+                    isTopmostCrown: false,
                     variant: 'scroll',
                   })}
                   {idx < orderedDisplayItems.length - 1 &&
@@ -3152,17 +3106,14 @@ export const LineageSpineColumn: React.FC<LineageSpineColumnProps> = ({
 
               {isBottomUp && specialUpper && (
                 <>
-                  <div className="w-full flex justify-center relative z-20 py-2">
+                  <div
+                    aria-hidden="true"
+                    className="w-full flex justify-center relative z-20 h-6"
+                  >
                     <span
-                      className="px-3 py-0.5 rounded-full text-[11px] font-display font-bold"
-                      style={{
-                        backgroundColor: theme.connectorBg,
-                        border: `1px solid ${theme.connectorBorder}`,
-                        color: theme.connectorText,
-                      }}
-                    >
-                      ↑ يتصل بـ
-                    </span>
+                      className="w-[2px] h-full rounded-full"
+                      style={{ backgroundColor: theme.goldBorderHex }}
+                    />
                   </div>
                   {specialUpper}
                 </>
@@ -3231,17 +3182,14 @@ export const LineageSpineColumn: React.FC<LineageSpineColumnProps> = ({
           {!isBottomUp && specialUpper && (
             <>
               {specialUpper}
-              <div className="w-full flex justify-center relative z-20 py-2">
+              <div
+                aria-hidden="true"
+                className="w-full flex justify-center relative z-20 h-6"
+              >
                 <span
-                  className="px-3 py-0.5 rounded-full text-[11px] font-display font-bold"
-                  style={{
-                    backgroundColor: theme.connectorBg,
-                    border: `1px solid ${theme.connectorBorder}`,
-                    color: theme.connectorText,
-                  }}
-                >
-                  ↓ يتصل بـ
-                </span>
+                  className="w-[2px] h-full rounded-full"
+                  style={{ backgroundColor: theme.goldBorderHex }}
+                />
               </div>
             </>
           )}
@@ -3249,10 +3197,7 @@ export const LineageSpineColumn: React.FC<LineageSpineColumnProps> = ({
           {orderedDisplayItems.map((item, idx) => (
             <React.Fragment key={item.id}>
               {renderUnifiedItemCard(item, idx, {
-                isTopmostCrown:
-                  idx === 0 &&
-                  item.kind === 'ancestor_node' &&
-                  (item.isSummit || item.isRoot),
+                isTopmostCrown: false,
                 variant: 'pillar',
               })}
               {idx < orderedDisplayItems.length - 1 &&
@@ -3266,17 +3211,14 @@ export const LineageSpineColumn: React.FC<LineageSpineColumnProps> = ({
 
           {isBottomUp && specialUpper && (
             <>
-              <div className="w-full flex justify-center relative z-20 py-2">
+              <div
+                aria-hidden="true"
+                className="w-full flex justify-center relative z-20 h-6"
+              >
                 <span
-                  className="px-3 py-0.5 rounded-full text-[11px] font-display font-bold"
-                  style={{
-                    backgroundColor: theme.connectorBg,
-                    border: `1px solid ${theme.connectorBorder}`,
-                    color: theme.connectorText,
-                  }}
-                >
-                  ↑ يتصل بـ
-                </span>
+                  className="w-[2px] h-full rounded-full"
+                  style={{ backgroundColor: theme.goldBorderHex }}
+                />
               </div>
               {specialUpper}
             </>

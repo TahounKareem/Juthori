@@ -916,10 +916,10 @@ export function calculateKinshipPath<T extends PedigreePersonLike>(
       .filter((n): n is T => Boolean(n));
 
     const describeBloodRelation = (): string => {
-      if (upA === 0 && upB === 1) return personB.gender === 'female' ? 'ابنة مباشرة' : 'ابن مباشر';
-      if (upB === 0 && upA === 1) return personB.gender === 'female' ? 'الأم المباشرة' : 'الأب المباشر';
+      if (upA === 0 && upB === 1) return personB.gender === 'female' ? 'ابنة' : 'ابن';
+      if (upB === 0 && upA === 1) return personB.gender === 'female' ? 'الأم' : 'الأب';
       if (upA === 0 && upB === 2) return personB.gender === 'female' ? 'حفيدة' : 'حفيد';
-      if (upB === 0 && upA === 2) return personB.gender === 'female' ? 'الجدة المباشرة' : 'الجد المباشر';
+      if (upB === 0 && upA === 2) return personB.gender === 'female' ? 'الجدة' : 'الجد';
       if (upA === 0 && upB > 2) return `سليل مباشر (حفيد من الجيل ${upB})`;
       if (upB === 0 && upA > 2) return `جد مباشر (على بُعد ${upA} أجيال صعوداً)`;
       if (upA === 1 && upB === 1) return personB.gender === 'female' ? 'أخت شقيقة / من نفس الوالد' : 'أخ شقيق / من نفس الوالد';

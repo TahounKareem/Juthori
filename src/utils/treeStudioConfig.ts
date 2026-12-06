@@ -305,15 +305,15 @@ export const TREE_CARD_THEMES: Record<TreeCardThemeId, TreeCardThemeDefinition> 
     textPrimaryHex: '#252321',
     textMutedHex: '#6F584B',
     recordKeeperCard:
-      'bg-gradient-to-br from-[#FFFDF9] via-white to-[#FAF3E8] border-2 border-[#252321] ring-3 ring-[#D8755B]/20 shadow-md',
+      'bg-[#FFFEFA] border-[1.5px] border-[#C59B43] shadow-[0_3px_12px_rgba(165,123,44,0.12)]',
     verticalCard:
-      'bg-gradient-to-br from-[#FFFDF9] to-[#F5EFE4] border-2 border-dashed border-[#8D4925]/70',
+      'bg-[#FFFEFA] border-[1.5px] border-dashed border-[#8D4925]/70',
     femaleCard:
-      'bg-gradient-to-br from-[#FFFDFB] to-[#FAF3EE] border-2 border-[#B98A78]/70',
+      'bg-[#FFFEFA] border-[1.5px] border-[#DECBA8]',
     elderCard:
-      'bg-gradient-to-br from-[#FAF6F0] to-[#EFE6D5] border-2 border-[#8D4925]/75',
+      'bg-[#FFFEFA] border-[1.5px] border-[#DECBA8]',
     defaultCard:
-      'bg-white border-2 border-[#B98A78]/55 hover:border-[#8D4925]',
+      'bg-[#FFFEFA] border-[1.5px] border-[#DECBA8] hover:border-[#C59B43]',
     nameText: 'text-[#252321]',
     accentText: 'text-[#8D4925]',
     metaText: 'text-[#252321]/70',
@@ -354,15 +354,15 @@ export const TREE_CARD_THEMES: Record<TreeCardThemeId, TreeCardThemeDefinition> 
     textPrimaryHex: '#0F2E1E',
     textMutedHex: '#2D5A43',
     recordKeeperCard:
-      'bg-gradient-to-br from-[#FFFFFF] via-[#F4FAF6] to-[#E6F4EA] border-2 border-[#14532D] ring-3 ring-[#C5A059]/30 shadow-md',
+      'bg-[#FFFFFF] border-[1.5px] border-[#C5A059] shadow-[0_3px_12px_rgba(165,123,44,0.12)]',
     verticalCard:
-      'bg-gradient-to-br from-[#FFFFFF] to-[#ECF5EF] border-2 border-dashed border-[#1B4332]/65',
+      'bg-[#FFFFFF] border-[1.5px] border-dashed border-[#1B4332]/65',
     femaleCard:
-      'bg-gradient-to-br from-[#FFFDF9] to-[#F7F2E7] border-2 border-[#C5A059]/80',
+      'bg-[#FFFFFF] border-[1.5px] border-[#C5A059]/70',
     elderCard:
-      'bg-gradient-to-br from-[#F3F8F4] to-[#E4F0E8] border-2 border-[#1B4332]/70',
+      'bg-[#FFFFFF] border-[1.5px] border-[#86A794]/80',
     defaultCard:
-      'bg-white border-2 border-[#86A794]/65 hover:border-[#14532D]',
+      'bg-[#FFFFFF] border-[1.5px] border-[#86A794]/65 hover:border-[#14532D]',
     nameText: 'text-[#0F2E1E]',
     accentText: 'text-[#14532D]',
     metaText: 'text-[#1E4631]/70',
@@ -403,15 +403,15 @@ export const TREE_CARD_THEMES: Record<TreeCardThemeId, TreeCardThemeDefinition> 
     textPrimaryHex: '#0F233D',
     textMutedHex: '#355070',
     recordKeeperCard:
-      'bg-gradient-to-br from-[#FFFFFF] via-[#F4F7FB] to-[#E8EFF8] border-2 border-[#1E3A5F] ring-3 ring-[#C29B59]/30 shadow-md',
+      'bg-[#FFFFFF] border-[1.5px] border-[#C29B59] shadow-[0_3px_12px_rgba(165,123,44,0.12)]',
     verticalCard:
-      'bg-gradient-to-br from-[#FFFFFF] to-[#EEF2F7] border-2 border-dashed border-[#1E3A5F]/65',
+      'bg-[#FFFFFF] border-[1.5px] border-dashed border-[#1E3A5F]/65',
     femaleCard:
-      'bg-gradient-to-br from-[#FFFDF9] to-[#F9F3EA] border-2 border-[#C29B59]/80',
+      'bg-[#FFFFFF] border-[1.5px] border-[#C29B59]/70',
     elderCard:
-      'bg-gradient-to-br from-[#F2F5FA] to-[#E5ECF5] border-2 border-[#1E3A5F]/70',
+      'bg-[#FFFFFF] border-[1.5px] border-[#94A3B8]/80',
     defaultCard:
-      'bg-white border-2 border-[#94A3B8]/65 hover:border-[#1E3A5F]',
+      'bg-[#FFFFFF] border-[1.5px] border-[#94A3B8]/65 hover:border-[#1E3A5F]',
     nameText: 'text-[#0F233D]',
     accentText: 'text-[#1E3A5F]',
     metaText: 'text-[#1E3A5F]/70',
@@ -452,15 +452,15 @@ export const TREE_CARD_THEMES: Record<TreeCardThemeId, TreeCardThemeDefinition> 
     textPrimaryHex: '#242F11',
     textMutedHex: '#4D5C2F',
     recordKeeperCard:
-      'bg-gradient-to-br from-[#FFFFFF] via-[#F7F8F1] to-[#EAEEDB] border-2 border-[#3A4A1A] ring-3 ring-[#A67C52]/25 shadow-md',
+      'bg-[#FFFFFF] border-[1.5px] border-[#C59B43] shadow-[0_3px_12px_rgba(165,123,44,0.12)]',
     verticalCard:
-      'bg-gradient-to-br from-[#FFFFFF] to-[#F1F3E8] border-2 border-dashed border-[#4A5D23]/65',
+      'bg-[#FFFFFF] border-[1.5px] border-dashed border-[#4A5D23]/65',
     femaleCard:
-      'bg-gradient-to-br from-[#FFFDF9] to-[#F7F1E7] border-2 border-[#A67C52]/75',
+      'bg-[#FFFFFF] border-[1.5px] border-[#A67C52]/70',
     elderCard:
-      'bg-gradient-to-br from-[#F5F7EC] to-[#E8EDD8] border-2 border-[#4A5D23]/70',
+      'bg-[#FFFFFF] border-[1.5px] border-[#94A37A]/80',
     defaultCard:
-      'bg-white border-2 border-[#94A37A]/65 hover:border-[#4A5D23]',
+      'bg-[#FFFFFF] border-[1.5px] border-[#94A37A]/65 hover:border-[#4A5D23]',
     nameText: 'text-[#242F11]',
     accentText: 'text-[#4A5D23]',
     metaText: 'text-[#3D4B22]/70',
@@ -501,15 +501,15 @@ export const TREE_CARD_THEMES: Record<TreeCardThemeId, TreeCardThemeDefinition> 
     textPrimaryHex: '#3B101A',
     textMutedHex: '#6E3240',
     recordKeeperCard:
-      'bg-gradient-to-br from-[#FFFFFF] via-[#FDF7F8] to-[#F6E8EB] border-2 border-[#6B1D2F] ring-3 ring-[#C59B5F]/30 shadow-md',
+      'bg-[#FFFFFF] border-[1.5px] border-[#C59B5F] shadow-[0_3px_12px_rgba(165,123,44,0.12)]',
     verticalCard:
-      'bg-gradient-to-br from-[#FFFFFF] to-[#F7ECEF] border-2 border-dashed border-[#6B1D2F]/65',
+      'bg-[#FFFFFF] border-[1.5px] border-dashed border-[#6B1D2F]/65',
     femaleCard:
-      'bg-gradient-to-br from-[#FFFDF9] to-[#F8F0E5] border-2 border-[#C59B5F]/80',
+      'bg-[#FFFFFF] border-[1.5px] border-[#C59B5F]/70',
     elderCard:
-      'bg-gradient-to-br from-[#FAF3F4] to-[#EFE0E4] border-2 border-[#6B1D2F]/70',
+      'bg-[#FFFFFF] border-[1.5px] border-[#B88994]/80',
     defaultCard:
-      'bg-white border-2 border-[#B88994]/65 hover:border-[#6B1D2F]',
+      'bg-[#FFFFFF] border-[1.5px] border-[#B88994]/65 hover:border-[#6B1D2F]',
     nameText: 'text-[#3B101A]',
     accentText: 'text-[#6B1D2F]',
     metaText: 'text-[#5A1C2A]/70',
@@ -553,15 +553,15 @@ export const TREE_CARD_THEMES: Record<TreeCardThemeId, TreeCardThemeDefinition> 
     textPrimaryHex: '#FAF3E3',
     textMutedHex: '#D6C4A1',
     recordKeeperCard:
-      'bg-gradient-to-br from-[#2B251D] via-[#211D18] to-[#171411] border-2 border-[#E5C158] ring-3 ring-[#D4AF37]/35 shadow-lg',
+      'bg-[#221E1A] border-[1.5px] border-[#D4AF37] shadow-[0_4px_16px_rgba(0,0,0,0.34)]',
     verticalCard:
-      'bg-gradient-to-br from-[#25211C] to-[#1C1915] border-2 border-dashed border-[#D4AF37]/70',
+      'bg-[#221E1A] border-[1.5px] border-dashed border-[#D4AF37]/70',
     femaleCard:
-      'bg-gradient-to-br from-[#2B2320] to-[#1F1A18] border-2 border-[#E2B577]/75',
+      'bg-[#221E1A] border-[1.5px] border-[#574832]',
     elderCard:
-      'bg-gradient-to-br from-[#2A241A] to-[#1B1712] border-2 border-[#D4AF37]/80',
+      'bg-[#221E1A] border-[1.5px] border-[#574832]',
     defaultCard:
-      'bg-[#221F1B] border-2 border-[#A6893F]/75 hover:border-[#F0CE6D]',
+      'bg-[#221E1A] border-[1.5px] border-[#574832] hover:border-[#D4AF37]',
     nameText: 'text-[#FAF3E3]',
     accentText: 'text-[#F0CE6D]',
     metaText: 'text-[#DDD0B5]/80',
@@ -602,15 +602,15 @@ export const TREE_CARD_THEMES: Record<TreeCardThemeId, TreeCardThemeDefinition> 
     textPrimaryHex: '#2C221C',
     textMutedHex: '#6F584A',
     recordKeeperCard:
-      'bg-gradient-to-br from-[#FFFFFF] via-[#FBF7F2] to-[#F3E8DC] border-2 border-[#8E5637] ring-3 ring-[#C99B6B]/30 shadow-md',
+      'bg-[#FFFFFF] border-[1.5px] border-[#C99B6B] shadow-[0_3px_12px_rgba(165,123,44,0.12)]',
     verticalCard:
-      'bg-gradient-to-br from-[#FFFFFF] to-[#F6EFE7] border-2 border-dashed border-[#A66E4E]/70',
+      'bg-[#FFFFFF] border-[1.5px] border-dashed border-[#A66E4E]/70',
     femaleCard:
-      'bg-gradient-to-br from-[#FFFEFC] to-[#F8EEE6] border-2 border-[#C78F6B]/80',
+      'bg-[#FFFFFF] border-[1.5px] border-[#C7A68F]/80',
     elderCard:
-      'bg-gradient-to-br from-[#FAF5EF] to-[#EFE2D4] border-2 border-[#945B3C]/75',
+      'bg-[#FFFFFF] border-[1.5px] border-[#C7A68F]/80',
     defaultCard:
-      'bg-white border-2 border-[#C7A68F]/70 hover:border-[#945B3C]',
+      'bg-[#FFFFFF] border-[1.5px] border-[#C7A68F]/70 hover:border-[#945B3C]',
     nameText: 'text-[#2C221C]',
     accentText: 'text-[#8E5637]',
     metaText: 'text-[#5C4638]/75',
@@ -651,15 +651,15 @@ export const TREE_CARD_THEMES: Record<TreeCardThemeId, TreeCardThemeDefinition> 
     textPrimaryHex: '#142947',
     textMutedHex: '#475E7B',
     recordKeeperCard:
-      'bg-gradient-to-br from-[#FFFDF5] via-[#F7F1DF] to-[#EAE0C5] border-2 border-[#1D4E89] ring-3 ring-[#C59A3A]/35 shadow-md',
+      'bg-[#FFFEFA] border-[1.5px] border-[#C59A3A] shadow-[0_3px_12px_rgba(165,123,44,0.12)]',
     verticalCard:
-      'bg-gradient-to-br from-[#FDF9ED] to-[#F1E7CE] border-2 border-dashed border-[#1D4E89]/70',
+      'bg-[#FFFEFA] border-[1.5px] border-dashed border-[#1D4E89]/70',
     femaleCard:
-      'bg-gradient-to-br from-[#FFFDF7] to-[#F6EED9] border-2 border-[#C59A3A]/85',
+      'bg-[#FFFEFA] border-[1.5px] border-[#C59A3A]/75',
     elderCard:
-      'bg-gradient-to-br from-[#F7F0DB] to-[#EAE0C3] border-2 border-[#1D4E89]/75',
+      'bg-[#FFFEFA] border-[1.5px] border-[#88A0BD]/80',
     defaultCard:
-      'bg-[#FCF8EC] border-2 border-[#88A0BD]/80 hover:border-[#1D4E89]',
+      'bg-[#FFFEFA] border-[1.5px] border-[#88A0BD]/80 hover:border-[#1D4E89]',
     nameText: 'text-[#142947]',
     accentText: 'text-[#1D4E89]',
     metaText: 'text-[#2D4768]/75',
@@ -700,15 +700,15 @@ export const TREE_CARD_THEMES: Record<TreeCardThemeId, TreeCardThemeDefinition> 
     textPrimaryHex: '#2E1D10',
     textMutedHex: '#6A4E39',
     recordKeeperCard:
-      'bg-gradient-to-br from-[#FFFDF9] via-[#F7EFE4] to-[#EBDCCB] border-2 border-[#4A2D18] ring-3 ring-[#C89B63]/35 shadow-md',
+      'bg-[#FFFEFA] border-[1.5px] border-[#C59B43] shadow-[0_3px_12px_rgba(165,123,44,0.12)]',
     verticalCard:
-      'bg-gradient-to-br from-[#FBF6EE] to-[#EFE3D2] border-2 border-dashed border-[#5C3A21]/70',
+      'bg-[#FFFEFA] border-[1.5px] border-dashed border-[#5C3A21]/70',
     femaleCard:
-      'bg-gradient-to-br from-[#FFFDF9] to-[#F5E9DA] border-2 border-[#B3784C]/80',
+      'bg-[#FFFEFA] border-[1.5px] border-[#DECBA8]',
     elderCard:
-      'bg-gradient-to-br from-[#F4EAE0] to-[#E5D4C1] border-2 border-[#5C3A21]/75',
+      'bg-[#FFFEFA] border-[1.5px] border-[#DECBA8]',
     defaultCard:
-      'bg-[#FBF7F1] border-2 border-[#B79476]/75 hover:border-[#5C3A21]',
+      'bg-[#FFFEFA] border-[1.5px] border-[#DECBA8] hover:border-[#C59B43]',
     nameText: 'text-[#2E1D10]',
     accentText: 'text-[#5C3A21]',
     metaText: 'text-[#5C3A21]/75',

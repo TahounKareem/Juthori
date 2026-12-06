@@ -5048,6 +5048,7 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({
               onUpgradeAnnualVip={handleUpgradeAnnualVip}
               onSignCharterAndEnableTree={handleSignCharterAndOpenTree}
               onRequirePremiumAction={requestPremiumAction}
+              onSubscriptionActivated={handleLiveSubscriptionActivated}
               onLogActivity={appendActivity}
               onSyncImmediateParents={onUpdateImmediateParents}
               unlockedCapsules={unlockedCapsules}

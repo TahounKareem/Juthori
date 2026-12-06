@@ -113,6 +113,9 @@ export const JUTHORI_BILLING_VERIFY_STRIPE_RETURN_URL = `${JUTHORI_BACKEND_HTTPS
 export const JUTHORI_BILLING_STATUS_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/billing/status`;
 export const JUTHORI_BILLING_ADMIN_LEDGER_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/billing/admin-ledger`;
 
+// Stage 6 — User-Isolated Direct Family Node Custom Overlay (Never Mutates Canonical Adam Tree)
+export const JUTHORI_FAMILY_NODE_CUSTOM_OVERLAY_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/family-node/custom-overlay`;
+
 export interface SafeJsonResult<T = unknown> {
   ok: boolean;
   status: number;
