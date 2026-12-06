@@ -5,8 +5,10 @@ import {
   Calendar,
   Check,
   CheckCircle2,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   Crown,
   Database,
   Eye,
@@ -36,6 +38,7 @@ import {
   Lake4ClusterStatusFilter,
   Lake4FactoryStats,
   Lake4ReviewAction,
+  Lake4SovereignSummary,
   fetchLake4Clusters,
   fetchLake4Stats,
   reviewLake4Cluster,
@@ -62,6 +65,40 @@ const PAGE_LIMIT = 25;
 
 function formatNum(n?: number | null): string {
   return Number(n || 0).toLocaleString('en-US');
+}
+
+function getDirectedBookStatusMeta(status?: string | null): {
+  label: string;
+  badgeClass: string;
+} {
+  const clean = (status || '').trim().toUpperCase();
+  if (clean === 'COMPLETED' || clean === 'DONE' || clean === 'FINISHED') {
+    return {
+      label: 'مكتمل التقشير',
+      badgeClass: 'bg-[#EDF5F0] border-[#2E5239]/35 text-[#2E5239]',
+    };
+  }
+  if (
+    clean === 'IN_PROGRESS' ||
+    clean === 'RUNNING' ||
+    clean === 'PEELING' ||
+    clean === 'ACTIVE'
+  ) {
+    return {
+      label: 'قيد التقشير السيادي',
+      badgeClass: 'bg-[#FDF5E6] border-[#C8943A] text-[#8C5A14]',
+    };
+  }
+  if (clean === 'FAILED' || clean === 'ERROR') {
+    return {
+      label: 'يحتاج إعادة محاولة',
+      badgeClass: 'bg-[#FDF1EE] border-[#D97757]/60 text-[#A84327]',
+    };
+  }
+  return {
+    label: 'في المسار السيادي',
+    badgeClass: 'bg-[#FAF7F2] border-[#C8943A]/60 text-[#8C5A14]',
+  };
 }
 
 function canTriggerHarvestBatch(role: string): boolean {
@@ -194,11 +231,18 @@ export const DataLake4MineWorkspace: React.FC<DataLake4MineWorkspaceProps> = ({
   // Filters & Pagination
   const [statusFilter, setStatusFilter] =
     useState<Lake4ClusterStatusFilter>('READY_PROACTIVE');
+  const [sovereignOnly, setSovereignOnly] = useState<boolean>(false);
   const [multiSourceOnly, setMultiSourceOnly] = useState<boolean>(false);
   const [adamLinkedOnly, setAdamLinkedOnly] = useState<boolean>(false);
   const [searchInput, setSearchInput] = useState<string>('');
   const [debouncedQuery, setDebouncedQuery] = useState<string>('');
   const [offset, setOffset] = useState<number>(0);
+
+  // Sovereign Track Summary & Collapsible Books Strip
+  const [sovereignSummary, setSovereignSummary] =
+    useState<Lake4SovereignSummary | null>(null);
+  const [directedBooksExpanded, setDirectedBooksExpanded] =
+    useState<boolean>(true);
 
   // Clusters Queue
   const [clusters, setClusters] = useState<Lake4ClusterRecord[]>([]);
@@ -295,6 +339,7 @@ export const DataLake4MineWorkspace: React.FC<DataLake4MineWorkspaceProps> = ({
           status: statusFilter,
           multi_source_only: multiSourceOnly,
           adam_linked_only: adamLinkedOnly,
+          sovereign_only: sovereignOnly,
           limit: PAGE_LIMIT,
           offset,
         },
@@ -311,6 +356,9 @@ export const DataLake4MineWorkspace: React.FC<DataLake4MineWorkspaceProps> = ({
 
       setClusters(res.clusters);
       setTotalClusters(res.total);
+      if (res.sovereign_summary) {
+        setSovereignSummary(res.sovereign_summary);
+      }
       setSelectedClusterKey((prev) => {
         if (prev && res.clusters.some((c) => c.cluster_key === prev)) {
           return prev;
@@ -319,7 +367,14 @@ export const DataLake4MineWorkspace: React.FC<DataLake4MineWorkspaceProps> = ({
       });
       setLoadingClusters(false);
     },
-    [debouncedQuery, statusFilter, multiSourceOnly, adamLinkedOnly, offset]
+    [
+      debouncedQuery,
+      statusFilter,
+      multiSourceOnly,
+      adamLinkedOnly,
+      sovereignOnly,
+      offset,
+    ]
   );
 
   useEffect(() => {
@@ -327,13 +382,14 @@ export const DataLake4MineWorkspace: React.FC<DataLake4MineWorkspaceProps> = ({
     void loadStats(controller.signal);
     const onSync = () => {
       void loadStats();
+      void loadClusters({ silent: true });
     };
     window.addEventListener(LAKE4_HARVEST_SYNC_EVENT, onSync);
     return () => {
       controller.abort();
       window.removeEventListener(LAKE4_HARVEST_SYNC_EVENT, onSync);
     };
-  }, [loadStats]);
+  }, [loadStats, loadClusters]);
 
   useEffect(() => {
     void loadClusters();
@@ -775,10 +831,140 @@ export const DataLake4MineWorkspace: React.FC<DataLake4MineWorkspaceProps> = ({
       </section>
 
       {/* =====================================================================
+          1.5 COLLAPSIBLE MANAGEMENT-DIRECTED BOOKS PROGRESS STRIP
+         ===================================================================== */}
+      {sovereignSummary && sovereignSummary.directed_books.length > 0 && (
+        <section className="rounded-2xl bg-[#FAF3E1] border border-[#C8943A]/75 overflow-hidden">
+          <button
+            type="button"
+            onClick={() => setDirectedBooksExpanded((prev) => !prev)}
+            className="w-full px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-right hover:bg-[#F3E5C2]/55 transition-colors cursor-pointer"
+          >
+            <div className="flex flex-wrap items-center gap-2 min-w-0">
+              <span className="w-7 h-7 rounded-lg bg-[#F3E5C2] border border-[#C8943A] flex items-center justify-center shrink-0">
+                <Crown className="w-3.5 h-3.5 text-[#8C5A14]" />
+              </span>
+              <span className="text-xs sm:text-sm font-display font-extrabold text-[#1F1F1C]">
+                الكتب الموجهة عبر المسار السيادي من الإدارة (
+                {formatNum(sovereignSummary.directed_books.length)})
+              </span>
+              <span className="px-2 py-0.5 rounded-lg bg-[#FAF7F2] border border-[#C8943A]/60 text-[11px] font-display font-extrabold text-[#8C5A14] tabular-nums">
+                {formatNum(sovereignSummary.sovereign_clusters_count)} عنقود بأولوية قصوى
+              </span>
+            </div>
+
+            <span className="inline-flex items-center gap-1 text-[11px] font-display font-bold text-[#8C5A14] shrink-0">
+              <span>{directedBooksExpanded ? 'طي الشريط' : 'عرض التفاصيل'}</span>
+              {directedBooksExpanded ? (
+                <ChevronUp className="w-4 h-4" />
+              ) : (
+                <ChevronDown className="w-4 h-4" />
+              )}
+            </span>
+          </button>
+
+          {directedBooksExpanded && (
+            <div className="px-4 pb-3.5 pt-1 border-t border-[#C8943A]/35 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5">
+              {sovereignSummary.directed_books.map((book) => {
+                const statusMeta = getDirectedBookStatusMeta(book.status);
+                const pagesPeeled = Number(book.pages_peeled ?? 0);
+                const totalPages = Number(book.total_pages ?? 0);
+                const progressPct =
+                  totalPages > 0
+                    ? Math.min(100, Math.round((pagesPeeled / totalPages) * 100))
+                    : null;
+
+                return (
+                  <div
+                    key={book.resource_id}
+                    className="rounded-xl bg-[#FAF7F2] border border-[#C8943A]/55 p-3 space-y-1.5"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="text-xs font-display font-extrabold text-[#1F1F1C] leading-snug line-clamp-2">
+                        {book.book_title || `مصدر #${book.resource_id}`}
+                      </div>
+                      <span
+                        className={`px-2 py-0.5 rounded-lg border text-[10px] font-display font-extrabold whitespace-nowrap shrink-0 ${statusMeta.badgeClass}`}
+                      >
+                        {statusMeta.label}
+                      </span>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] text-[#1F1F1C]/75 tabular-nums">
+                      <span className="font-bold text-[#8C5A14]">
+                        {formatNum(book.mentions_extracted)} شاهد مستخرج
+                      </span>
+                      {(pagesPeeled > 0 || totalPages > 0) && (
+                        <>
+                          <span aria-hidden="true" className="text-[#D8C7B2]">
+                            ·
+                          </span>
+                          <span>
+                            تقشير:{' '}
+                            {totalPages > 0
+                              ? `${formatNum(pagesPeeled)} / ${formatNum(totalPages)} صفحة`
+                              : `${formatNum(pagesPeeled)} صفحة`}
+                          </span>
+                        </>
+                      )}
+                      {book.directed_by && (
+                        <>
+                          <span aria-hidden="true" className="text-[#D8C7B2]">
+                            ·
+                          </span>
+                          <span>توجيه: {book.directed_by}</span>
+                        </>
+                      )}
+                    </div>
+
+                    {progressPct !== null && (
+                      <div className="w-full h-1.5 rounded-full bg-[#EFE7DA] overflow-hidden">
+                        <div
+                          className="h-full rounded-full bg-[#C8943A] transition-all"
+                          style={{ width: `${progressPct}%` }}
+                        />
+                      </div>
+                    )}
+
+                    {book.director_note && (
+                      <div className="text-[11px] text-[#8C5A14] bg-[#FAF3E1]/80 border border-[#C8943A]/35 rounded-lg px-2.5 py-1.5 leading-relaxed">
+                        <span className="font-extrabold">توجيه الإدارة:</span>{' '}
+                        {book.director_note}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* =====================================================================
           2. SMART FILTER BAR FOR PROACTIVE DATA LAKE 4 CLUSTERS
          ===================================================================== */}
       <section className="rounded-2xl bg-[#FAF7F2] border border-[#D8C7B2] p-4 space-y-3">
         <div className="flex flex-wrap items-center gap-2">
+          {/* 1-Click Priority Toggle 0: Direct Management Sovereign Track */}
+          <button
+            type="button"
+            onClick={() => {
+              setSovereignOnly((prev) => !prev);
+              setOffset(0);
+            }}
+            className={`min-h-[40px] px-3.5 py-2 rounded-xl text-xs font-display font-extrabold border inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap tabular-nums ${
+              sovereignOnly
+                ? 'bg-[#8C5A14] text-[#FAF7F2] border-[#6E450B] shadow-xs'
+                : 'bg-[#FDF5E6] hover:bg-[#F7E8C8] text-[#8C5A14] border-[#C8943A]'
+            }`}
+          >
+            <Crown className="w-3.5 h-3.5 shrink-0" />
+            <span>
+              👑 بتوجيه مباشر من الإدارة (
+              {formatNum(sovereignSummary?.sovereign_clusters_count || 0)})
+            </span>
+          </button>
+
           {/* 1-Click Priority Toggle 1: Multi-Source Consensus */}
           <button
             type="button"
@@ -911,10 +1097,15 @@ export const DataLake4MineWorkspace: React.FC<DataLake4MineWorkspaceProps> = ({
             فورية جديدة من الكنوز المرقمنة.
           </p>
           <div className="flex flex-wrap items-center justify-center gap-2 pt-2">
-            {(multiSourceOnly || adamLinkedOnly || debouncedQuery || statusFilter !== 'ALL') && (
+            {(sovereignOnly ||
+              multiSourceOnly ||
+              adamLinkedOnly ||
+              debouncedQuery ||
+              statusFilter !== 'ALL') && (
               <button
                 type="button"
                 onClick={() => {
+                  setSovereignOnly(false);
                   setMultiSourceOnly(false);
                   setAdamLinkedOnly(false);
                   setSearchInput('');
@@ -957,6 +1148,7 @@ export const DataLake4MineWorkspace: React.FC<DataLake4MineWorkspaceProps> = ({
               {clusters.map((cluster) => {
                 const isSelected =
                   activeCluster?.cluster_key === cluster.cluster_key;
+                const isSovereignDirect = Boolean(cluster.is_sovereign_direct);
                 const isMultiSource = cluster.sources_count >= 2;
                 const confPct = Math.round(
                   cluster.confidence_score <= 1
@@ -971,13 +1163,25 @@ export const DataLake4MineWorkspace: React.FC<DataLake4MineWorkspaceProps> = ({
                     type="button"
                     onClick={() => setSelectedClusterKey(cluster.cluster_key)}
                     className={`w-full text-right p-3.5 transition-colors cursor-pointer block ${
-                      isSelected
+                      isSovereignDirect
+                        ? isSelected
+                          ? 'bg-[#F5E7C4] border-r-4 border-r-[#C8943A] ring-1 ring-inset ring-[#C8943A]/75'
+                          : 'bg-[#FDF7E8] hover:bg-[#FAF0D7] border-r-4 border-r-[#C8943A] ring-1 ring-inset ring-[#C8943A]/45'
+                        : isSelected
                         ? 'bg-[#EFE7DA]'
                         : 'bg-[#FAF7F2] hover:bg-[#F5F1E8]'
                     }`}
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0 space-y-1.5">
+                        {isSovereignDirect && (
+                          <div>
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[#FAF3E1] border border-[#C8943A] text-[#8C5A14] text-[10.5px] font-display font-extrabold">
+                              <Crown className="w-3 h-3 text-[#B47D22] shrink-0" />
+                              <span>👑 أولوية — توجيه الإدارة</span>
+                            </span>
+                          </div>
+                        )}
                         <div className="flex flex-wrap items-center gap-1.5">
                           <span className="text-sm font-display font-extrabold text-[#1F1F1C]">
                             {cluster.display_name}
@@ -1069,6 +1273,12 @@ export const DataLake4MineWorkspace: React.FC<DataLake4MineWorkspaceProps> = ({
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div className="space-y-1 min-w-0">
                       <div className="flex flex-wrap items-center gap-2 text-xs">
+                        {activeCluster.is_sovereign_direct && (
+                          <span className="px-2.5 py-1 rounded-lg bg-[#FAF3E1] border border-[#C8943A] text-[#8C5A14] font-display font-extrabold inline-flex items-center gap-1">
+                            <Crown className="w-3.5 h-3.5 text-[#B47D22] shrink-0" />
+                            <span>👑 أولوية — توجيه الإدارة</span>
+                          </span>
+                        )}
                         <span
                           className={`px-2.5 py-1 rounded-lg font-display font-extrabold tabular-nums border ${
                             activeCluster.sources_count >= 2
@@ -1166,6 +1376,41 @@ export const DataLake4MineWorkspace: React.FC<DataLake4MineWorkspaceProps> = ({
 
                 {/* Body Content */}
                 <div className="p-5 sm:p-6 space-y-6">
+                  {/* SOVEREIGN MANAGEMENT DIRECTIVE CALLOUT (IF DIRECTED BY MANAGEMENT) */}
+                  {activeCluster.is_sovereign_direct && (
+                    <div className="rounded-2xl bg-[#FAF3E1] border border-[#C8943A] p-4 space-y-2">
+                      <div className="flex items-start gap-2.5">
+                        <span className="w-7 h-7 rounded-lg bg-[#F3E5C2] border border-[#C8943A] flex items-center justify-center shrink-0 mt-0.5">
+                          <Zap className="w-3.5 h-3.5 text-[#8C5A14]" />
+                        </span>
+                        <div className="min-w-0 space-y-1">
+                          <p className="text-xs sm:text-sm font-display font-extrabold text-[#1F1F1C] leading-relaxed">
+                            ⚡ وارد عبر المسار السيادي المباشر بتوجيه من:{' '}
+                            <span className="text-[#8C5A14]">
+                              {activeCluster.directed_by || 'الإدارة العليا'}
+                            </span>{' '}
+                            — المصدر الموجه:{' '}
+                            <span className="text-[#8C5A14]">
+                              «
+                              {activeCluster.sovereign_source_title ||
+                                activeCluster.evidences[0]?.book_title ||
+                                'مصدر موجه'}
+                              »
+                            </span>
+                          </p>
+                          {activeCluster.director_note && (
+                            <div className="rounded-xl bg-[#FAF7F2] border border-[#C8943A]/50 px-3 py-2 text-xs text-[#1F1F1C]/85 leading-relaxed">
+                              <span className="font-display font-extrabold text-[#8C5A14]">
+                                ملاحظة التوجيه الإداري للباحثين:
+                              </span>{' '}
+                              {activeCluster.director_note}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
                   {/* SECTION A: MULTI-SOURCE EVIDENCES WITH 1-CLICK MANUSCRIPT LENS */}
                   <div className="space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">

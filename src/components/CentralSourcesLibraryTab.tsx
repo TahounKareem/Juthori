@@ -10,6 +10,7 @@ import {
   ChevronUp,
   Compass,
   Copy,
+  Crown,
   Database,
   ExternalLink,
   Eye,
@@ -24,6 +25,7 @@ import {
   Pencil,
   Plus,
   RefreshCw,
+  Rocket,
   RotateCcw,
   Scale,
   Search,
@@ -32,6 +34,7 @@ import {
   Trash2,
   Upload,
   X,
+  Zap,
 } from 'lucide-react';
 import { CorroboratingAlphaEvidence } from '../types/juthori';
 import {
@@ -61,6 +64,13 @@ import {
 import { DuplicateEditionsLabModal } from './DuplicateEditionsLabModal';
 import { ResearchSourceInspectorDrawer } from './ResearchSourceInspectorDrawer';
 import { MasterSourceLinkRecord } from '../services/masterSourceLinksService';
+import {
+  LAKE4_HARVEST_SYNC_EVENT,
+  Lake4SovereignDispatchedSource,
+  dispatchSourceToLake4Sovereign,
+  fetchSovereignDispatchedSources,
+  isSovereignDispatchAuthorized,
+} from '../services/lake4HarvestService';
 import { forceScrollToTop } from '../utils/scrollToTop';
 
 interface CentralSourcesLibraryTabProps {
@@ -194,9 +204,27 @@ export const CentralSourcesLibraryTab: React.FC<
     () => canManageCentralLibrary(activeStaffRole),
     [activeStaffRole]
   );
+  const canSovereignDispatch = useMemo(
+    () => isSovereignDispatchAuthorized(activeStaffRole),
+    [activeStaffRole]
+  );
 
   // Lookups Dictionary (Countries, Geo Arcs, Tags, Categories, Possession Formats)
   const [lookups, setLookups] = useState<CentralLibraryLookups>(EMPTY_LOOKUPS);
+
+  // Sovereign Dispatch Map & Modal State (Strictly Maestro & General Manager)
+  const [dispatchedMap, setDispatchedMap] = useState<
+    Record<string, Lake4SovereignDispatchedSource>
+  >({});
+  const [sovereignDispatchItem, setSovereignDispatchItem] =
+    useState<CentralLibraryResourceItem | null>(null);
+  const [sovereignDirectorNote, setSovereignDirectorNote] =
+    useState<string>('');
+  const [isDispatchingSovereign, setIsDispatchingSovereign] =
+    useState<boolean>(false);
+  const [sovereignDispatchError, setSovereignDispatchError] = useState<
+    string | null
+  >(null);
 
   // Query & Filter State (Default scope=genealogy isolates DASI foreign epigraphy)
   const [scope, setScope] = useState<CentralLibraryScope>('genealogy');
@@ -318,6 +346,39 @@ export const CentralSourcesLibraryTab: React.FC<
     });
     return () => controller.abort();
   }, []);
+
+  // Load Sovereign Dispatched Sources Map (Maestro & General Manager only)
+  const loadSovereignDispatchedMap = useCallback(
+    async (signal?: AbortSignal) => {
+      if (!canSovereignDispatch) {
+        setDispatchedMap({});
+        return;
+      }
+      const res = await fetchSovereignDispatchedSources(signal);
+      if (signal?.aborted) return;
+      if (res.ok) {
+        setDispatchedMap(res.dispatched_map);
+      }
+    },
+    [canSovereignDispatch]
+  );
+
+  useEffect(() => {
+    if (!canSovereignDispatch) {
+      setDispatchedMap({});
+      return;
+    }
+    const controller = new AbortController();
+    void loadSovereignDispatchedMap(controller.signal);
+    const onLake4Sync = () => {
+      void loadSovereignDispatchedMap();
+    };
+    window.addEventListener(LAKE4_HARVEST_SYNC_EVENT, onLake4Sync);
+    return () => {
+      controller.abort();
+      window.removeEventListener(LAKE4_HARVEST_SYNC_EVENT, onLake4Sync);
+    };
+  }, [canSovereignDispatch, loadSovereignDispatchedMap]);
 
   // Debounce search, tag filter, and geo filter
   useEffect(() => {
@@ -548,6 +609,92 @@ export const CentralSourcesLibraryTab: React.FC<
       debouncedTagFilter ||
       debouncedGeoFilter
   );
+
+  // Sovereign Dispatch Modal Handlers (Maestro & General Manager only)
+  const openSovereignDispatchModal = (item: CentralLibraryResourceItem) => {
+    if (!canSovereignDispatch) return;
+    const existing = dispatchedMap[item.resource_id];
+    setSovereignDispatchItem(item);
+    setSovereignDirectorNote(existing?.director_note || '');
+    setSovereignDispatchError(null);
+  };
+
+  const handleConfirmSovereignDispatch = async () => {
+    if (!canSovereignDispatch || !sovereignDispatchItem || isDispatchingSovereign) {
+      return;
+    }
+    setIsDispatchingSovereign(true);
+    setSovereignDispatchError(null);
+
+    const targetItem = sovereignDispatchItem;
+    const noteText = sovereignDirectorNote.trim();
+    const res = await dispatchSourceToLake4Sovereign({
+      resource_id: targetItem.resource_id,
+      directed_by: (activeStaffName || '').trim() || 'الإدارة العليا',
+      director_note: noteText,
+    });
+
+    setIsDispatchingSovereign(false);
+    if (!res.ok) {
+      setSovereignDispatchError(
+        res.error || 'تعذر إطلاق التفريغ الفوري في المسار السيادي حالياً.'
+      );
+      return;
+    }
+
+    setDispatchedMap((prev) => {
+      const existing = prev[targetItem.resource_id];
+      const nextEntry: Lake4SovereignDispatchedSource = {
+        resource_id: targetItem.resource_id,
+        book_title:
+          res.dispatched_entry?.book_title ||
+          existing?.book_title ||
+          targetItem.title,
+        status: res.dispatched_entry?.status || 'IN_PROGRESS',
+        directed_by:
+          res.dispatched_entry?.directed_by ||
+          (activeStaffName || '').trim() ||
+          'الإدارة العليا',
+        director_note:
+          noteText ||
+          res.dispatched_entry?.director_note ||
+          existing?.director_note ||
+          null,
+        dispatched_at:
+          res.dispatched_entry?.dispatched_at || new Date().toISOString(),
+        mentions_extracted:
+          res.dispatched_entry?.mentions_extracted ??
+          existing?.mentions_extracted ??
+          0,
+        pages_peeled:
+          res.dispatched_entry?.pages_peeled ?? existing?.pages_peeled,
+        total_pages:
+          res.dispatched_entry?.total_pages ?? existing?.total_pages,
+        clusters_count:
+          res.dispatched_entry?.clusters_count ?? existing?.clusters_count,
+        volumes_completed:
+          res.dispatched_entry?.volumes_completed ??
+          existing?.volumes_completed,
+        volumes_total:
+          res.dispatched_entry?.volumes_total ??
+          existing?.volumes_total ??
+          (targetItem.volumes_count || targetItem.files.length),
+      };
+      return {
+        ...prev,
+        [targetItem.resource_id]: nextEntry,
+      };
+    });
+
+    setSovereignDispatchItem(null);
+    setSovereignDirectorNote('');
+    setSovereignDispatchError(null);
+    notify(
+      'تم إدراج المصدر في المسار السيادي المستقل وبدأ تقشيره فوراً بأولوية قصوى في منجم التفريغ الآلي',
+      'success'
+    );
+    void loadSovereignDispatchedMap();
+  };
 
   // Modal Open Helpers
   const openCreateModal = () => {
@@ -1488,6 +1635,59 @@ export const CentralSourcesLibraryTab: React.FC<
                             )}
                           </>
                         )}
+
+                        {/* Sovereign Dispatch to Data Lake 4 Mine (Strictly Maestro & General Manager) */}
+                        {canSovereignDispatch &&
+                          (item.has_pdf || item.files.length > 0) &&
+                          (() => {
+                            const dispatchedInfo =
+                              dispatchedMap[item.resource_id];
+                            if (dispatchedInfo) {
+                              return (
+                                <div className="inline-flex items-center rounded-xl bg-[#FAF3E1] border border-[#C8943A] overflow-hidden">
+                                  <span
+                                    title={
+                                      dispatchedInfo.director_note
+                                        ? `توجيه: ${dispatchedInfo.director_note}`
+                                        : 'مصدر موجه عبر المسار السيادي في منجم التفريغ الآلي'
+                                    }
+                                    className="min-h-[38px] px-3 py-1.5 text-[#8C5A14] text-xs font-display font-extrabold inline-flex items-center gap-1.5 tabular-nums whitespace-nowrap"
+                                  >
+                                    <Crown className="w-3.5 h-3.5 text-[#B47D22] shrink-0" />
+                                    <span>
+                                      👑 موجه للمنجم (
+                                      {formatNumber(
+                                        dispatchedInfo.mentions_extracted
+                                      )}{' '}
+                                      شاهد)
+                                    </span>
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      openSovereignDispatchModal(item)
+                                    }
+                                    title="إعادة توجيه المصدر أو تحديث ملاحظة الأولوية للباحثين"
+                                    className="min-h-[38px] px-2.5 py-1.5 border-r border-[#C8943A]/60 bg-[#F3E5C2]/70 hover:bg-[#ECD7A5] text-[#7A4D0D] text-[11px] font-display font-extrabold inline-flex items-center gap-1 transition cursor-pointer whitespace-nowrap"
+                                  >
+                                    <RefreshCw className="w-3 h-3 shrink-0" />
+                                    <span>إعادة توجيه</span>
+                                  </button>
+                                </div>
+                              );
+                            }
+
+                            return (
+                              <button
+                                type="button"
+                                onClick={() => openSovereignDispatchModal(item)}
+                                className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[#FAF3E1] hover:bg-[#F3E5C2] border border-[#C8943A] text-[#8C5A14] text-xs font-display font-extrabold inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap"
+                              >
+                                <Zap className="w-3.5 h-3.5 text-[#B47D22] shrink-0" />
+                                <span>⚡ توجيه لمنجم التفريغ الآلي</span>
+                              </button>
+                            );
+                          })()}
                       </div>
                     </div>
 
@@ -1701,6 +1901,39 @@ export const CentralSourcesLibraryTab: React.FC<
                 {/* Expandable Digitized Volumes */}
                 {isVolumesExpanded && item.files.length > 0 && (
                   <div className="divide-y divide-[#D8C7B2]/55 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2]/80 px-3.5 py-1">
+                    {canSovereignDispatch && (() => {
+                      const dispatchedInfo = dispatchedMap[item.resource_id];
+                      return (
+                        <div className="py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+                          <div className="inline-flex items-center gap-1.5 text-[#8C5A14] font-display font-extrabold">
+                            <Crown className="w-3.5 h-3.5 text-[#B47D22] shrink-0" />
+                            <span>
+                              {dispatchedInfo
+                                ? `👑 موجه للمنجم (${formatNumber(
+                                    dispatchedInfo.mentions_extracted
+                                  )} شاهد${
+                                    dispatchedInfo.directed_by
+                                      ? ` · بتوجيه ${dispatchedInfo.directed_by}`
+                                      : ''
+                                  })`
+                                : 'توجيه جميع مجلدات هذا المصدر إلى منجم التفريغ الآلي بالمسار السيادي'}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => openSovereignDispatchModal(item)}
+                            className="px-3 py-1 rounded-lg bg-[#FAF3E1] hover:bg-[#F3E5C2] border border-[#C8943A] text-[#8C5A14] text-[11px] font-display font-extrabold inline-flex items-center gap-1 cursor-pointer transition whitespace-nowrap"
+                          >
+                            <Zap className="w-3 h-3 text-[#B47D22] shrink-0" />
+                            <span>
+                              {dispatchedInfo
+                                ? 'إعادة التوجيه / تحديث الملاحظة'
+                                : '⚡ توجيه لمنجم التفريغ الآلي'}
+                            </span>
+                          </button>
+                        </div>
+                      );
+                    })()}
                     {item.files.map((fileItem, fIdx) => {
                       const hasDig =
                         fileItem.dig_id !== null &&
@@ -2241,6 +2474,173 @@ export const CentralSourcesLibraryTab: React.FC<
           </div>
         </div>
       )}
+
+      {/* =====================================================================
+          7.4 SOVEREIGN DISPATCH TO DATA LAKE 4 MINE MODAL (MAESTRO / GM ONLY)
+         ===================================================================== */}
+      {canSovereignDispatch && sovereignDispatchItem && (() => {
+        const existingDispatch = dispatchedMap[sovereignDispatchItem.resource_id];
+        const volumesAvailable =
+          sovereignDispatchItem.volumes_count ||
+          sovereignDispatchItem.files.length;
+        const totalPdfPages = sovereignDispatchItem.files.reduce(
+          (acc, f) => acc + Number(f.total_pages || f.pages || 0),
+          0
+        );
+
+        return (
+          <div
+            className="fixed inset-0 z-50 bg-[#1F1F1C]/55 backdrop-blur-[2px] flex items-center justify-center p-4"
+            onClick={() => {
+              if (!isDispatchingSovereign) {
+                setSovereignDispatchItem(null);
+              }
+            }}
+          >
+            <div
+              dir="rtl"
+              role="dialog"
+              aria-modal="true"
+              aria-label="توجيه مصدر لمنجم التفريغ الآلي"
+              className="w-full max-w-xl rounded-3xl bg-[#FAF7F2] border border-[#C8943A] shadow-2xl overflow-hidden"
+              onClick={(e) => e.stopPropagation()}
+            >
+              {/* Modal Header */}
+              <div className="px-5 py-4 bg-[#FAF3E1] border-b border-[#C8943A]/60 flex items-start justify-between gap-3">
+                <div className="flex items-start gap-2.5 min-w-0">
+                  <div className="w-9 h-9 rounded-xl bg-[#F3E5C2] border border-[#C8943A] flex items-center justify-center shrink-0 mt-0.5">
+                    <Crown className="w-4 h-4 text-[#8C5A14]" />
+                  </div>
+                  <div className="min-w-0 space-y-0.5">
+                    <h3 className="text-base font-display font-extrabold text-[#1F1F1C]">
+                      {existingDispatch
+                        ? 'إعادة توجيه المصدر في المسار السيادي'
+                        : 'توجيه مصدر لمنجم التفريغ الآلي'}
+                    </h3>
+                    <p className="text-[11.5px] text-[#8C5A14] font-bold">
+                      مسار سيادي مستقل بأولوية قصوى · Data Lake 4 Mine
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={isDispatchingSovereign}
+                  onClick={() => setSovereignDispatchItem(null)}
+                  className="p-1.5 rounded-xl bg-[#FAF7F2] hover:bg-[#F5F1E8] border border-[#D8C7B2] text-[#1F1F1C]/70 cursor-pointer disabled:opacity-50"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {/* Modal Body */}
+              <div className="p-5 space-y-4">
+                {/* Source Summary Card */}
+                <div className="rounded-2xl bg-[#F5F1E8] border border-[#D8C7B2] p-3.5 space-y-2">
+                  <div className="text-sm font-display font-extrabold text-[#1F1F1C] leading-snug">
+                    {sovereignDispatchItem.title}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#1F1F1C]/75 tabular-nums">
+                    <span className="inline-flex items-center gap-1 font-bold text-[#2E5239]">
+                      <FileText className="w-3.5 h-3.5 shrink-0" />
+                      <span>
+                        {formatNumber(volumesAvailable)} مجلد PDF متاح للتفريغ
+                      </span>
+                    </span>
+                    {totalPdfPages > 0 && (
+                      <>
+                        <span aria-hidden="true" className="text-[#D8C7B2]">
+                          ·
+                        </span>
+                        <span>{formatNumber(totalPdfPages)} صفحة إجمالاً</span>
+                      </>
+                    )}
+                    {sovereignDispatchItem.author && (
+                      <>
+                        <span aria-hidden="true" className="text-[#D8C7B2]">
+                          ·
+                        </span>
+                        <span>المؤلف: {sovereignDispatchItem.author}</span>
+                      </>
+                    )}
+                  </div>
+                  {existingDispatch && (
+                    <div className="pt-2 border-t border-[#D8C7B2]/70 flex flex-wrap items-center gap-2 text-[11px] text-[#8C5A14] font-bold tabular-nums">
+                      <span>
+                        👑 حالة التوجيه السابقة: استُخرج{' '}
+                        {formatNumber(existingDispatch.mentions_extracted)} شاهد
+                      </span>
+                      {existingDispatch.directed_by && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span>بواسطة: {existingDispatch.directed_by}</span>
+                        </>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {/* Optional Director Note Field */}
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="sovereign-director-note-input"
+                    className="block text-xs font-display font-extrabold text-[#1F1F1C]"
+                  >
+                    ملاحظة توجيهية للباحثين (تظهر على تذاكر هذا المصدر في المنجم)
+                  </label>
+                  <textarea
+                    id="sovereign-director-note-input"
+                    rows={3}
+                    value={sovereignDirectorNote}
+                    onChange={(e) => setSovereignDirectorNote(e.target.value)}
+                    disabled={isDispatchingSovereign}
+                    placeholder="مثال: أولوية قصوى لتوثيق بطون وأفخاذ هذا المصدر"
+                    className="w-full rounded-xl bg-[#FDFBF7] border border-[#D8C7B2] px-3.5 py-2.5 text-xs text-[#1F1F1C] leading-relaxed focus:outline-none focus:border-[#C8943A] disabled:opacity-60"
+                  />
+                  <p className="text-[11px] text-[#1F1F1C]/60">
+                    سيُوثّق التوجيه باسم:{' '}
+                    <strong className="text-[#1F1F1C]">
+                      {activeStaffName || 'الإدارة العليا'}
+                    </strong>{' '}
+                    وسيظهر في أعلى طابور منجم التفريغ الآلي فور الإطلاق.
+                  </p>
+                </div>
+
+                {sovereignDispatchError && (
+                  <div className="rounded-xl bg-[#FDF1EE] border border-[#D97757]/60 px-3.5 py-2.5 text-xs font-bold text-[#A84327] flex items-center gap-2">
+                    <AlertCircle className="w-4 h-4 shrink-0" />
+                    <span>{sovereignDispatchError}</span>
+                  </div>
+                )}
+
+                {/* Modal Footer */}
+                <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-[#D8C7B2]">
+                  <button
+                    type="button"
+                    disabled={isDispatchingSovereign}
+                    onClick={() => setSovereignDispatchItem(null)}
+                    className="min-h-[40px] px-4 py-2 rounded-xl bg-[#F5F1E8] hover:bg-[#E8DED2] border border-[#D8C7B2] text-xs font-display font-bold text-[#1F1F1C] cursor-pointer disabled:opacity-50"
+                  >
+                    إلغاء
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isDispatchingSovereign}
+                    onClick={() => void handleConfirmSovereignDispatch()}
+                    className="min-h-[40px] px-5 py-2 rounded-xl bg-[#B47D22] hover:bg-[#9A6B2F] disabled:opacity-60 text-[#FAF7F2] text-xs font-display font-extrabold inline-flex items-center gap-1.5 cursor-pointer transition"
+                  >
+                    {isDispatchingSovereign ? (
+                      <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                    ) : (
+                      <Rocket className="w-4 h-4 shrink-0" />
+                    )}
+                    <span>🚀 إطلاق التفريغ الفوري في المسار السيادي</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* =====================================================================
           7.5 INTERACTIVE DUPLICATE EDITIONS COMPARISON LAB MODAL
