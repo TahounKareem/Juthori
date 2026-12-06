@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   blurActiveInputElement,
   forceScrollToTop,
@@ -35,6 +35,8 @@ import {
   RotateCcw,
   Search,
   Send,
+  ShieldCheck,
+  Ticket,
   Trash2,
   UserPlus,
   Users,
@@ -92,8 +94,10 @@ import { MaestroSovereignApprovalView } from './MaestroSovereignApprovalView';
 import { KashafiAdminStudio } from './KashafiAdminStudio';
 import { AdminSubscriptionsLedgerTab } from './AdminSubscriptionsLedgerTab';
 import {
+  AdminBillingLedgerRow,
   AdminBillingLedgerSummary,
   fetchAdminBillingLedger,
+  getPlanCycleArabicLabel,
 } from '../services/billingService';
 import {
   ADAM_STAGING_SYNC_EVENT,
@@ -370,18 +374,17 @@ function getAllowedTabsForRole(role: TeamRoleType | string): AdminModuleTab[] {
     case 'مدير عام':
       return [
         'command_hub',
-        'maestro_sovereign_approval',
+        'orders_support',
+        'research_studio',
         'central_library',
         'lake4_harvest_mine',
-        'direct_search_inspection',
-        'research_studio',
         'adam_tree_management',
-        'orders_support',
-        'billing_subscriptions',
+        'direct_search_inspection',
+        'maestro_sovereign_approval',
         'knowledge_cms',
-        'kashafi_studio',
-        'users_rbac',
         'executive_reports',
+        'users_rbac',
+        'kashafi_studio',
       ];
     case 'أمين المكتبة':
       return ['command_hub', 'central_library'];
@@ -401,9 +404,33 @@ function getAllowedTabsForRole(role: TeamRoleType | string): AdminModuleTab[] {
         'direct_search_inspection',
       ];
     case 'مدير إدارة الطلبات وخدمة العملاء':
-      return ['command_hub', 'orders_support', 'billing_subscriptions'];
+      return ['command_hub', 'orders_support'];
     case 'مدير تحرير المركز المعرفي':
       return ['command_hub', 'knowledge_cms'];
+  }
+}
+
+function normalizeFamilyMatchKey(raw?: string): string {
+  if (!raw) return '';
+  return raw
+    .trim()
+    .replace(/^(عائلة|أسرة|آل|ال)\s+/u, '')
+    .replace(/\s+/g, ' ')
+    .toLowerCase();
+}
+
+function formatShortArabicDate(raw?: string): string {
+  if (!raw) return '';
+  const d = new Date(raw);
+  if (Number.isNaN(d.getTime())) return raw;
+  try {
+    return d.toLocaleDateString('ar-SA', {
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric',
+    });
+  } catch {
+    return d.toISOString().slice(0, 10);
   }
 }
 
@@ -697,17 +724,51 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
 
   const [liveBillingSummary, setLiveBillingSummary] =
     useState<AdminBillingLedgerSummary | null>(null);
+  const [liveBillingRows, setLiveBillingRows] = useState<AdminBillingLedgerRow[]>([]);
+  const [isRefreshingBillingLedger, setIsRefreshingBillingLedger] = useState(false);
+  const [ordersWorkspaceTab, setOrdersWorkspaceTab] = useState<
+    'orders_subs' | 'billing_ledger' | 'charters_support'
+  >('orders_subs');
+
+  const syncLiveBillingLedger = useCallback(async () => {
+    setIsRefreshingBillingLedger(true);
+    try {
+      const res = await fetchAdminBillingLedger();
+      if (res.ok) {
+        setLiveBillingSummary(res.summary);
+        const mergedRows =
+          res.subscribers && res.subscribers.length > 0
+            ? res.subscribers
+            : res.rows;
+        setLiveBillingRows(mergedRows);
+      }
+    } catch {
+      // Non-fatal: keep last synced snapshot
+    } finally {
+      setIsRefreshingBillingLedger(false);
+    }
+  }, []);
+
+  const handleEmbeddedLedgerLoaded = useCallback(
+    (payload: {
+      summary: AdminBillingLedgerSummary;
+      rows: AdminBillingLedgerRow[];
+      recentTransactions: AdminBillingLedgerRow[];
+    }) => {
+      setLiveBillingSummary(payload.summary);
+      setLiveBillingRows(
+        payload.rows.length > 0 ? payload.rows : payload.recentTransactions
+      );
+    },
+    []
+  );
 
   useEffect(() => {
     if (loggedInMember) {
       refreshAllFirebaseData();
-      fetchAdminBillingLedger()
-        .then((res) => {
-          if (res.ok) setLiveBillingSummary(res.summary);
-        })
-        .catch(() => {});
+      void syncLiveBillingLedger();
     }
-  }, [loggedInMember]);
+  }, [loggedInMember, syncLiveBillingLedger]);
 
   useEffect(() => {
     if (
@@ -718,11 +779,7 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
         activeTab === 'billing_subscriptions' ||
         activeTab === 'executive_reports')
     ) {
-      fetchAdminBillingLedger()
-        .then((res) => {
-          if (res.ok) setLiveBillingSummary(res.summary);
-        })
-        .catch(() => {});
+      void syncLiveBillingLedger();
       ensureActiveStaffMirrorAuthSession(loggedInMember)
         .catch(() => false)
         .then(() =>
@@ -738,7 +795,7 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
         })
         .catch(() => {});
     }
-  }, [loggedInMember, activeTab]);
+  }, [loggedInMember, activeTab, syncLiveBillingLedger]);
 
   // 4. Add / Invite Team Member Modal State (in لوحة إدارة المستخدمين)
   const [showAddStaffModal, setShowAddStaffModal] = useState(false);
@@ -1405,23 +1462,81 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
     }
   };
 
-  // Filtered Orders
-  const filteredOrders = useMemo(() => {
-    return orders.filter((o) => {
-      const matchesSearch =
-        !orderSearchQuery.trim() ||
-        o.fullName.includes(orderSearchQuery) ||
-        o.familyName.includes(orderSearchQuery) ||
-        o.id.toLowerCase().includes(orderSearchQuery.toLowerCase()) ||
-        o.email.toLowerCase().includes(orderSearchQuery.toLowerCase()) ||
-        o.originCountry.includes(orderSearchQuery);
+  // Cross-match Firebase customer orders with live Billing Ledger rows (by user_id, email, or family_name)
+  const orderWithBillingEntries = useMemo(() => {
+    const byUserId = new Map<string, AdminBillingLedgerRow>();
+    const byEmail = new Map<string, AdminBillingLedgerRow>();
+    const byFamily = new Map<string, AdminBillingLedgerRow>();
 
-      const matchesFilter =
-        orderFilterMatch === 'ALL' || o.matchStatus === orderFilterMatch;
+    for (const row of liveBillingRows) {
+      const uid = (row.userId || '').trim();
+      const email = (row.userEmail || '').trim().toLowerCase();
+      const fam = normalizeFamilyMatchKey(row.familyName);
+      if (uid && !byUserId.has(uid)) byUserId.set(uid, row);
+      if (email && email !== '—' && !byEmail.has(email)) byEmail.set(email, row);
+      if (fam && fam !== '—' && !byFamily.has(fam)) byFamily.set(fam, row);
+    }
 
-      return matchesSearch && matchesFilter;
+    return orders.map((order) => {
+      const uid = (order.userId || '').trim();
+      const email = (order.email || '').trim().toLowerCase();
+      const fam = normalizeFamilyMatchKey(order.familyName);
+
+      const billingRow =
+        (uid ? byUserId.get(uid) : undefined) ||
+        (email ? byEmail.get(email) : undefined) ||
+        (fam ? byFamily.get(fam) : undefined) ||
+        null;
+
+      const effectiveTier: 'premium' | 'basic' | 'free' = billingRow
+        ? billingRow.planTier
+        : order.accountStatus === 'annual_vip'
+        ? 'premium'
+        : order.accountStatus === 'paid_5_root'
+        ? 'basic'
+        : 'free';
+
+      const effectiveChannel: 'STRIPE' | 'INVITE_CODE' | 'ADMIN' | null = billingRow
+        ? billingRow.activationChannel
+        : null;
+
+      return {
+        order,
+        billingRow,
+        effectiveTier,
+        effectiveChannel,
+      };
     });
-  }, [orders, orderSearchQuery, orderFilterMatch]);
+  }, [orders, liveBillingRows]);
+
+  // Filtered Orders + Subscriptions (Unified Search & 9 Quick Filters)
+  const filteredOrderEntries = useMemo(() => {
+    const q = orderSearchQuery.trim().toLowerCase();
+    return orderWithBillingEntries.filter((entry) => {
+      const { order: o, billingRow, effectiveTier, effectiveChannel } = entry;
+
+      const matchesSearch =
+        !q ||
+        o.fullName.toLowerCase().includes(q) ||
+        o.familyName.toLowerCase().includes(q) ||
+        o.id.toLowerCase().includes(q) ||
+        o.email.toLowerCase().includes(q) ||
+        o.originCountry.toLowerCase().includes(q) ||
+        (o.originRegion || '').toLowerCase().includes(q) ||
+        (billingRow?.stripeSessionId || '').toLowerCase().includes(q) ||
+        (billingRow?.inviteReference || '').toLowerCase().includes(q);
+
+      if (!matchesSearch) return false;
+
+      if (orderFilterMatch === 'ALL') return true;
+      if (orderFilterMatch === 'STRIPE') return effectiveChannel === 'STRIPE';
+      if (orderFilterMatch === 'INVITE_CODE') return effectiveChannel === 'INVITE_CODE';
+      if (orderFilterMatch === 'plan_premium') return effectiveTier === 'premium';
+      if (orderFilterMatch === 'plan_basic') return effectiveTier === 'basic';
+      if (orderFilterMatch === 'plan_free') return effectiveTier === 'free';
+      return o.matchStatus === orderFilterMatch;
+    });
+  }, [orderWithBillingEntries, orderSearchQuery, orderFilterMatch]);
 
   // Live Executive Metrics computed strictly from real Firebase collections
   const metrics = useMemo(() => {
@@ -1477,70 +1592,32 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
       : effectiveHubRole;
 
   const ALL_WORKSPACE_WINDOWS: Array<{
-    id: Exclude<AdminModuleTab, 'command_hub'>;
+    id: Exclude<AdminModuleTab, 'command_hub' | 'billing_subscriptions'>;
     emoji: string;
     title: string;
     description: string;
     liveCounterLabel: string;
     liveCounterValue: string | number;
-    accentBadge: string;
     customLogoUrl?: string;
   }> = [
     {
-      id: 'maestro_sovereign_approval',
-      emoji: '👑',
-      title: '👑 التصديق السيادي لإثراء شجرة آدم',
+      id: 'orders_support',
+      emoji: '🎧',
+      title: '🎧 إدارة الطلبات وخدمة العملاء',
       description:
-        'غرفة التصديق السيادي الحصرية للمايسترو والمدير العام لمراجعة وتأكيد إضافات وتعديلات فريق البحوث على شجرة آدم بضغطة زر واحدة، مع سجل تدقيق كامل.',
-      liveCounterLabel: 'طبقة الحماية (Adam Staging)',
-      liveCounterValue:
-        pendingSovereignAdamCount > 0
-          ? `${pendingSovereignAdamCount} تعديل جاهز للتصديق ⏳`
-          : 'الطابور صافٍ · شجرة آدم محصّنة ✓',
-      accentBadge: 'حصري للمايسترو والمدير العام',
-    },
-    {
-      id: 'central_library',
-      emoji: '🏛️',
-      title: '🏛️ مكتبة المصادر المركزية',
-      description:
-        'الكتالوج المركزي ثنائي الاتجاه بين جذوري وآدم برايم (PostgreSQL RDS) وبوكت Amazon S3 الموحد: إضافة وتعديل المصادر والطبعات، رفع مجلدات PDF حياً، رادار الازدواجية، والكنوز غير المستثمرة.',
-      liveCounterLabel: 'الربط الثنائي الموحد',
-      liveCounterValue: '22,960+ مصدر · S3 + آدم برايم',
-      accentBadge: '📚 أمين المكتبة والإدارة العليا',
-    },
-    {
-      id: 'lake4_harvest_mine',
-      emoji: '⛏️',
-      title: '⛏️ منجم Data Lake 4 (التفريغ الآلي)',
-      description:
-        'مصنع الحصاد الآلي المجاني (0$ Local PyMuPDF + Tesseract OCR) لاستخراج الأسر من الكتب غير المفرغة، التجميع الذكي متعدد المصادر، والمراجعة البشرية السريعة قبل التصديق السيادي.',
-      liveCounterLabel: 'التواطؤ المرجعي والتذاكر الاستباقية',
-      liveCounterValue:
-        lake4Stats.ready_proactive_tickets > 0 ||
-        lake4Stats.multi_source_corroborated_clusters > 0
-          ? `🔥 ${lake4Stats.multi_source_corroborated_clusters.toLocaleString('ar-EG')} متعددة المصادر · ${lake4Stats.ready_proactive_tickets.toLocaleString('ar-EG')} تذكرة جاهزة`
-          : `${(lake4Stats.queued_volumes_total || 6198).toLocaleString('ar-EG')} مجلد في خط الحصاد الآلي`,
-      accentBadge: '🟢 مسار P4 · معزول عن شجرة آدم',
-    },
-    {
-      id: 'direct_search_inspection',
-      emoji: '🧭',
-      title: '🧭 بوصلة الجذور',
-      description:
-        'منظومة البحث والفحص وحسم المسارات النسبية، وتتبع المصادر التاريخية وأمهات الكتب لإثراء شجرة آدم للأجداد.',
-      liveCounterLabel: 'محرك الفحص الثلاثي',
-      liveCounterValue: 'جاهز < 150ms',
-      accentBadge: 'الأداة المرجعية للباحثين',
-      customLogoUrl: '/assets/aistudio/Logo_Boslet_Alansab_8349b12d.jpg',
+        'مساحة موحدة لطلبات العملاء، اشتراكات Stripe وأكواد الدعوة الحية، مواثيق أمين السجل، وتذاكر الدعم الفني.',
+      liveCounterLabel: 'الطلبات والاشتراكات',
+      liveCounterValue: liveBillingSummary
+        ? `${orders.length} طلب · ${liveBillingSummary.totalActiveSubscribers} مشترك حي`
+        : `${orders.length} طلب · ${metrics.openSupportCount} تذكرة`,
     },
     {
       id: 'research_studio',
       emoji: '🔬',
       title: '🔬 مرصد البحوث',
       description:
-        'منصة العمل الموحدة للباحثين ومدير البحوث: التذاكر البحثية، إسناد المهام، إثراء كشّافي، وتوثيق المصادر وربط شجرة آدم.',
-      liveCounterLabel: 'التذاكر ومراسلات العملاء',
+        'منصة العمل الموحدة للباحثين ومدير البحوث: التذاكر البحثية، إسناد المهام، وتوثيق المصادر وربط شجرة آدم.',
+      liveCounterLabel: 'التذاكر والمراسلات',
       liveCounterValue: (() => {
         const pendingReplies = researchTicketsList.filter((t) => {
           const msgs = t.messages || [];
@@ -1551,29 +1628,61 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
           ? `${researchTicketsCount} تذكرة · 🔔 ${pendingReplies} رد عميل`
           : `${researchTicketsCount} تذكرة نشطة`;
       })(),
-      accentBadge: 'غرفة عمليات الباحثين',
+    },
+    {
+      id: 'central_library',
+      emoji: '🏛️',
+      title: '🏛️ مكتبة مصادر جذوري',
+      description:
+        'الكتالوج المركزي ثنائي الاتجاه مع آدم برايم وS3: إدارة المصادر والطبعات، رفع مجلدات PDF، ورادار الازدواجية.',
+      liveCounterLabel: 'الكتالوج المركزي',
+      liveCounterValue: '22,960+ مصدر · S3',
+    },
+    {
+      id: 'lake4_harvest_mine',
+      emoji: '⛏️',
+      title: '⛏️ منجم التفريغ الآلي',
+      description:
+        'مصنع الحصاد الآلي لاستخراج الأسر من الكتب غير المفرغة، التجميع متعدد المصادر، والمراجعة البشرية السريعة.',
+      liveCounterLabel: 'خط الحصاد الآلي',
+      liveCounterValue:
+        lake4Stats.ready_proactive_tickets > 0 ||
+        lake4Stats.multi_source_corroborated_clusters > 0
+          ? `${lake4Stats.multi_source_corroborated_clusters.toLocaleString('ar-EG')} مجمّعة · ${lake4Stats.ready_proactive_tickets.toLocaleString('ar-EG')} تذكرة`
+          : `${(lake4Stats.queued_volumes_total || 6198).toLocaleString('ar-EG')} مجلد في الطابور`,
     },
     {
       id: 'adam_tree_management',
       emoji: '🌳',
       title: '🌳 شجرة آدم للأجداد',
       description:
-        'تصفح وتحرير شجرة آدم للأجداد التي تعد قاعدة البيانات الأكثر شمولاً عن القبائل والعائلات في الوطن العربي.',
-      liveCounterLabel: 'إجمالي العُقد الموثقة',
+        'تصفح وتحرير شجرة آدم للأجداد، قاعدة البيانات الأكثر شمولاً عن القبائل والعائلات في الوطن العربي.',
+      liveCounterLabel: 'العُقد الموثقة',
       liveCounterValue: '474,949+ عقدة',
-      accentBadge: 'قاعدة البيانات الموثقة.',
       customLogoUrl:
         '/assets/aistudio/Adam-Ancestral-Tree-Logo.209224b_dd7396cf.png',
     },
     {
-      id: 'orders_support',
-      emoji: '🎧',
-      title: '🎧 إدارة الطلبات وخدمة العملاء',
+      id: 'direct_search_inspection',
+      emoji: '🧭',
+      title: '🧭 بوصلة الجذور',
       description:
-        'متابعة طلبات المشتركين وخدمة العملاء، اعتماد مواثيق الأسر، ومعالجة تذاكر الدعم الفني المباشر.',
-      liveCounterLabel: 'الطلبات وتذاكر الدعم',
-      liveCounterValue: `${orders.length} طلب · ${metrics.openSupportCount} تذكرة`,
-      accentBadge: 'واجهة العناية بالمشتركين',
+        'منظومة البحث والفحص وحسم المسارات النسبية، وتتبع المصادر التاريخية وأمهات الكتب لإثراء شجرة آدم.',
+      liveCounterLabel: 'محرك الفحص الثلاثي',
+      liveCounterValue: 'جاهز < 150ms',
+      customLogoUrl: '/assets/aistudio/Logo_Boslet_Alansab_8349b12d.jpg',
+    },
+    {
+      id: 'maestro_sovereign_approval',
+      emoji: '👑',
+      title: '👑 التصديق السيادي لإثراء شجرة آدم',
+      description:
+        'غرفة التصديق السيادي الحصرية لمراجعة وتأكيد إضافات وتعديلات فريق البحوث على شجرة آدم بسجل تدقيق كامل.',
+      liveCounterLabel: 'طابور التصديق',
+      liveCounterValue:
+        pendingSovereignAdamCount > 0
+          ? `${pendingSovereignAdamCount} تعديل بانتظار التصديق`
+          : 'الطابور صافٍ · محصّنة ✓',
     },
     {
       id: 'knowledge_cms',
@@ -1581,41 +1690,8 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
       title: '✍️ إدارة تحرير المركز المعرفي',
       description:
         'إدارة المقالات والمحتوى التاريخي والمعرفي، تحرير الدراسات الوثائقية، ونشر المرئيات المحكّمة.',
-      liveCounterLabel: 'المواد المعرفية المسجلة',
+      liveCounterLabel: 'المواد المسجلة',
       liveCounterValue: `${knowledgeArticles.length} مادة معرفية`,
-      accentBadge: 'المنبر العلمي والتحريري',
-    },
-    {
-      id: 'users_rbac',
-      emoji: '👥',
-      title: '👥 إدارة المستخدمين والصلاحيات',
-      description:
-        'إدارة حسابات الفريق والعملاء وتحديد الصلاحيات للأدوار الإدارية الخمسة عبر Firebase RBAC.',
-      liveCounterLabel: 'أعضاء الفريق المسجلون',
-      liveCounterValue: `${staffList.length} عضو فريق`,
-      accentBadge: 'الحوكمة والصلاحيات السيادية',
-    },
-    {
-      id: 'kashafi_studio',
-      emoji: '✦',
-      title: '✦ استوديو كشّافي والخدمات الموجهة',
-      description:
-        'مكتبة المقترحات الجاهزة (12 قالباً)، نشر الخدمات البحثية والمزايا الرقمية للعملاء المؤهلين، والإسناد التلقائي لمدير البحوث.',
-      liveCounterLabel: 'طلبات وبعثات كشّافي',
-      liveCounterValue: `${kashafiOpenOrdersCount} طلب قيد التنفيذ`,
-      accentBadge: 'إدارة كشّافي والإسناد الآلي',
-    },
-    {
-      id: 'billing_subscriptions',
-      emoji: '💳',
-      title: '💳 مراقبة الاشتراكات والإيرادات الحية',
-      description:
-        'سجل الاشتراكات الحي المربوط بـ Stripe وأكواد الدعوة المجانية، تفصيل الباقات الأربع، وتقارير الإيرادات اللحظية.',
-      liveCounterLabel: 'المشتركون النشطون (Stripe / دعوة)',
-      liveCounterValue: liveBillingSummary
-        ? `${liveBillingSummary.totalActiveSubscribers} مشترك · $${liveBillingSummary.totalStripeRevenueUsd.toLocaleString('en-US')}`
-        : 'متصل حي بـ Stripe',
-      accentBadge: 'Stripe & أكواد الدعوة الحية',
     },
     {
       id: 'executive_reports',
@@ -1623,21 +1699,87 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
       title: '📊 التقارير والتحليلات العليا',
       description:
         'تقارير الأداء الشامل والإحصائيات المالية والتشغيلية، مؤشرات الإيرادات، ومعدلات إنجاز الفرق.',
-      liveCounterLabel: 'إجمالي الإيرادات المحققة',
+      liveCounterLabel: 'إجمالي الإيرادات',
       liveCounterValue: `$${(
         liveBillingSummary?.totalStripeRevenueUsd ?? metrics.totalRevenue
-      ).toLocaleString('en-US')}`,
-      accentBadge: 'الرقابة التنفيذية العليا',
+      ).toLocaleString('en-US', {
+        minimumFractionDigits: 0,
+        maximumFractionDigits: 2,
+      })}`,
+    },
+    {
+      id: 'users_rbac',
+      emoji: '👥',
+      title: '👥 إدارة المستخدمين والصلاحيات',
+      description:
+        'إدارة حسابات الفريق والعملاء وتحديد الصلاحيات للأدوار الإدارية المعتمدة عبر Firebase RBAC.',
+      liveCounterLabel: 'أعضاء الفريق',
+      liveCounterValue: `${staffList.length} عضو فريق`,
+    },
+    {
+      id: 'kashafi_studio',
+      emoji: '✦',
+      title: '✦ استوديو كشّافي والخدمات الموجهة',
+      description:
+        'مكتبة المقترحات الجاهزة (12 قالباً)، نشر الخدمات البحثية والمزايا الرقمية، والإسناد التلقائي للبحوث.',
+      liveCounterLabel: 'بعثات كشّافي',
+      liveCounterValue: `${kashafiOpenOrdersCount} طلب قيد التنفيذ`,
+    },
+  ];
+
+  const HUB_WORKSPACE_GROUPS: Array<{
+    id: string;
+    title: string;
+    windowIds: Array<Exclude<AdminModuleTab, 'command_hub' | 'billing_subscriptions'>>;
+  }> = [
+    {
+      id: 'care_ops',
+      title: 'الحزمة الأولى: العناية بالمشتركين والعمليات اليومية',
+      windowIds: ['orders_support', 'research_studio'],
+    },
+    {
+      id: 'scientific_adam',
+      title: 'الحزمة الثانية: المنظومة العلمية وإثراء شجرة آدم',
+      windowIds: [
+        'central_library',
+        'lake4_harvest_mine',
+        'adam_tree_management',
+        'direct_search_inspection',
+        'maestro_sovereign_approval',
+      ],
+    },
+    {
+      id: 'editorial',
+      title: 'الحزمة الثالثة: التحرير المعرفي',
+      windowIds: ['knowledge_cms'],
+    },
+    {
+      id: 'governance_analytics',
+      title: 'الحزمة الرابعة: الحوكمة الإدارية والتحليلات العليا',
+      windowIds: ['executive_reports', 'users_rbac'],
+    },
+    {
+      id: 'upcoming_services',
+      title: 'الحزمة الخامسة: الخدمات الموجهة للإطلاق قريباً',
+      windowIds: ['kashafi_studio'],
     },
   ];
 
   const authorizedHubWindowIds = getAllowedTabsForRole(effectiveHubRole).filter(
-    (id): id is Exclude<AdminModuleTab, 'command_hub'> => id !== 'command_hub'
+    (id): id is Exclude<AdminModuleTab, 'command_hub' | 'billing_subscriptions'> =>
+      id !== 'command_hub' && id !== 'billing_subscriptions'
   );
 
   const visibleWorkspaceWindows = ALL_WORKSPACE_WINDOWS.filter((w) =>
     authorizedHubWindowIds.includes(w.id)
   );
+
+  const visibleWorkspaceGroups = HUB_WORKSPACE_GROUPS.map((group) => ({
+    ...group,
+    windows: group.windowIds
+      .map((wid) => visibleWorkspaceWindows.find((w) => w.id === wid))
+      .filter((w): w is (typeof ALL_WORKSPACE_WINDOWS)[number] => Boolean(w)),
+  })).filter((group) => group.windows.length > 0);
 
   const activeStaffCount = staffList.filter((s) => s.status === 'نشط').length;
   const publishedArticlesCount = knowledgeArticles.filter(
@@ -2577,307 +2719,141 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
             }
           >
             {/* -----------------------------------------------------------------
-                أ) لوحات التحكم المخصصة لصلاحيتكم — تنسيق فروع الشجرة (Tree-Branch Launchpad)
+                أ) لوحات التحكم المخصصة لصلاحيتكم — شبكة حزم منظمة ومتراصة (Compact Grouped Grid)
                ----------------------------------------------------------------- */}
             <div
               data-testid="command-hub-workspace-launchpad"
-              className={
-                visibleWorkspaceWindows.length === 1
-                  ? 'relative py-1'
-                  : 'relative py-4'
-              }
+              className="space-y-5"
             >
-              {/* Tree Crown Header (تاج الشجرة القيادي — مضغوط للبطاقة الواحدة لضمان الظهور Above the Fold) */}
-              {visibleWorkspaceWindows.length === 1 ? (
-                <div className="flex flex-col items-center justify-center text-center relative z-10 mb-2">
-                  <div className="inline-flex items-center gap-2.5 px-4 py-1.5 rounded-full bg-gradient-to-r from-[#F5F1E8] via-[#F5F1E8] to-[#F5F1E8] border border-[#D97757] shadow-2xs">
-                    <span className="text-base">🌳</span>
-                    <h2 className="text-sm sm:text-base font-extrabold font-display text-[#1F1F1C]">
-                      لوحة التحكم المخصصة لصلاحيتكم
-                    </h2>
-                    <span className="px-2 py-0.5 rounded-full bg-[#D97757] text-[#F5F1E8] text-[10px] font-extrabold font-mono">
-                      1
-                    </span>
-                  </div>
-                  <div className="w-1 h-3 bg-gradient-to-b from-[#D97757] to-[#D97757] rounded-full mt-0.5" />
+              {/* Clean Hub Header Strip */}
+              <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[#D8C7B2]">
+                <div>
+                  <h2 className="text-base sm:text-lg font-extrabold font-display text-[#1F1F1C]">
+                    لوحات التحكم المخصصة لصلاحيتكم
+                  </h2>
+                  <p className="text-xs text-[#1F1F1C]/65 mt-0.5">
+                    وصول مباشر إلى مساحات العمل المصنّفة حسب الاختصاص التشغيلي والعلمي
+                  </p>
                 </div>
-              ) : (
-                <div className="flex flex-col items-center justify-center text-center relative z-10 mb-6 sm:mb-8 px-1">
-                  <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-full bg-gradient-to-br from-[#F5F1E8] via-[#F5F1E8] to-[#E8DED2] border-2 border-[#D97757] shadow-md flex items-center justify-center text-2xl mb-3 relative">
-                    <span>🌳</span>
-                    <span className="absolute -bottom-2 px-2.5 py-0.5 rounded-full bg-[#D97757] text-[#F5F1E8] text-[10px] font-extrabold font-mono shadow-2xs">
-                      {visibleWorkspaceWindows.length}
-                    </span>
-                  </div>
-                  <div className="inline-block max-w-full px-4 sm:px-7 py-2.5 sm:py-3 rounded-full bg-gradient-to-r from-[#F5F1E8] via-[#F5F1E8] to-[#F5F1E8] border-2 border-[#D97757] shadow-sm">
-                    <h2 className="text-base sm:text-xl font-extrabold font-display text-[#1F1F1C] leading-snug">
-                      لوحات التحكم المخصصة لصلاحيتكم
-                    </h2>
-                  </div>
-                  {/* Upper Trunk Stem */}
-                  <div className="w-1.5 h-6 sm:h-8 bg-gradient-to-b from-[#D97757] to-[#D97757] rounded-full mt-1" />
-                </div>
-              )}
+                <span className="text-xs font-extrabold text-[#1F1F1C]/75 bg-[#FFFEFA] border border-[#D8C7B2] rounded-xl px-3 py-1.5 tabular-nums">
+                  {visibleWorkspaceWindows.length}{' '}
+                  {visibleWorkspaceWindows.length === 1 ? 'لوحة متاحة' : 'لوحات متاحة'}
+                </span>
+              </div>
 
-              {/* Tree Trunk & Alternating Organic Branches Container */}
-              {visibleWorkspaceWindows.length === 1 ? (
-                <div className="relative w-full max-w-[800px] mx-auto px-2 sm:px-0 flex flex-col items-center">
-                  {visibleWorkspaceWindows.map((win) => {
-                    const isKnowledgeHero = win.id === 'knowledge_cms';
-                    const livePublishedCount = knowledgeArticles.filter(
-                      (a) => a.status !== 'draft'
-                    ).length;
-
-                    return (
-                      <div key={win.id} className="w-full relative z-10">
-                        <div
-                          data-testid={`launchpad-window-card-${win.id}`}
-                          onClick={() => setActiveTab(win.id)}
-                          className="group relative bg-gradient-to-br from-[#F5F1E8] via-[#F5F1E8] to-[#E8DED2] border-2 border-[#D97757]/85 hover:border-[#D97757] p-6 sm:px-[34px] sm:py-[28px] shadow-md hover:shadow-lg transition-all cursor-pointer flex flex-col gap-5 overflow-hidden rounded-tr-[2.25rem] rounded-bl-[2.25rem] rounded-tl-2xl rounded-br-2xl"
-                        >
-                          <div
-                            aria-hidden="true"
-                            className="pointer-events-none absolute -top-8 -left-8 w-28 h-28 rounded-full bg-[#D97757]/12 border border-[#D97757]/25"
-                          />
-
-                          <div className="flex flex-wrap sm:flex-nowrap items-start justify-between gap-4 relative z-10">
-                            <div className="flex items-start gap-4 min-w-0">
-                              {win.customLogoUrl ? (
-                                <div className="w-15 h-15 sm:w-16 sm:h-16 rounded-2xl bg-[#F5F1E8] border-2 border-[#D97757] p-1.5 shadow-sm flex items-center justify-center shrink-0 overflow-hidden">
-                                  <img
-                                    src={win.customLogoUrl}
-                                    alt={win.title}
-                                    className="w-full h-full object-cover rounded-xl"
-                                  />
-                                </div>
-                              ) : (
-                                <div className="w-15 h-15 sm:w-16 sm:h-16 rounded-2xl bg-gradient-to-br from-[#F5F1E8] via-[#F5F1E8] to-[#E8DED2] border-2 border-[#D97757]/85 flex items-center justify-center text-3xl sm:text-[34px] shrink-0 shadow-sm">
-                                  {win.emoji}
-                                </div>
-                              )}
-
-                              <div className="min-w-0 pt-0.5">
-                                <div className="flex flex-wrap items-center gap-2.5">
-                                  <h3 className="text-[22px] sm:text-[24px] font-extrabold font-display text-[#1F1F1C] group-hover:text-[#D97757] transition-colors leading-snug">
-                                    {win.title}
-                                  </h3>
-                                  <span className="px-3 py-1 rounded-full bg-[#F5F1E8]/95 border border-[#D97757]/70 text-[#D97757] text-[11px] font-extrabold shadow-2xs">
-                                    🌿 {win.accentBadge}
-                                  </span>
-                                </div>
-                                <p className="text-xs sm:text-sm text-[#1F1F1C]/70 leading-relaxed mt-1.5">
-                                  {win.description}
-                                </p>
-                              </div>
-                            </div>
-                          </div>
-
-                          <div className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-[#D8C7B2] relative z-10">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <div className="inline-flex items-center gap-2 bg-[#F5F1E8]/95 px-3.5 py-2 rounded-xl border border-[#D8C7B2] shadow-2xs">
-                                <span className="text-xs font-bold text-[#1F1F1C]/70">
-                                  {win.liveCounterLabel}:
-                                </span>
-                                <span className="text-sm font-extrabold text-[#D97757] font-mono">
-                                  {win.liveCounterValue}
-                                </span>
-                              </div>
-
-                              {isKnowledgeHero && (
-                                <div className="inline-flex items-center gap-1.5 bg-[#F5F1E8]/90 px-3 py-2 rounded-xl border border-[#D8C7B2] shadow-2xs">
-                                  <span className="w-1.5 h-1.5 rounded-full bg-[#D97757]" />
-                                  <span className="text-xs font-bold text-[#1F1F1C]">
-                                    المنشور:
-                                  </span>
-                                  <span className="text-sm font-extrabold text-[#D97757] font-mono">
-                                    {livePublishedCount}
-                                  </span>
-                                </div>
-                              )}
-                            </div>
-
-                            <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto">
-                              {isKnowledgeHero && (
-                                <button
-                                  type="button"
-                                  data-testid="hero-quick-add-article-btn"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    openNewArticleModal();
-                                  }}
-                                  className="flex-1 sm:flex-initial py-2.5 sm:py-3 px-4 sm:px-5 rounded-xl bg-[#F5F1E8] hover:bg-[#E8DED2] text-[#D97757] border-2 border-[#D97757]/80 hover:border-[#D97757] text-xs sm:text-sm font-extrabold shadow-2xs transition-all inline-flex items-center justify-center gap-1.5 cursor-pointer"
-                                >
-                                  <span>+ إضافة مادة جديدة</span>
-                                </button>
-                              )}
-
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setActiveTab(win.id);
-                                }}
-                                className="flex-1 sm:flex-initial sm:min-w-[215px] py-2.5 sm:py-3 px-6 rounded-xl bg-[#D97757] group-hover:bg-[#D97757] text-[#F5F1E8] text-sm font-extrabold shadow-sm hover:shadow-md transition-all inline-flex items-center justify-center gap-2 cursor-pointer"
-                              >
-                                <span>🚀 فتح لوحة التحكم</span>
-                              </button>
-                            </div>
-                          </div>
-                        </div>
-                      </div>
-                    );
-                  })}
-                  {/* Compact Lower Trunk Stem into Root Medallion */}
-                  <div className="w-1 h-4 bg-gradient-to-b from-[#D97757] to-[#D97757] rounded-full mt-1.5" />
-                  <div className="w-2.5 h-2.5 rounded-full bg-[#D97757] border border-[#D97757] shadow-xs mt-0.5" />
-                </div>
-              ) : (
-              <div className="relative w-full mx-auto">
-                {/* Central Vertical Tree Trunk (Desktop Center Only — Mobile Cards Centered Cleanly) */}
-                <div
-                  aria-hidden="true"
-                  className="hidden lg:block absolute top-0 bottom-6 left-1/2 -translate-x-1/2 w-2 rounded-full bg-gradient-to-b from-[#D97757] via-[#D97757] to-[#D97757] shadow-[0_0_15px_rgba(217,119,87,0.35)]"
-                />
-
-                <div className="space-y-4 sm:space-y-5 lg:space-y-0">
-                  {visibleWorkspaceWindows.map((win, idx) => {
-                    // In RTL: idx % 2 === 0 branches to the Right side, idx % 2 === 1 branches to the Left side
-                    const isRightBranch = idx % 2 === 0;
-
-                    return (
-                      <div
-                        key={win.id}
-                        className={`relative flex flex-col lg:flex-row items-center ${
-                          idx > 0 ? 'lg:-mt-6' : ''
-                        } ${
-                          isRightBranch
-                            ? 'lg:justify-start'
-                            : 'lg:justify-end'
-                        }`}
-                      >
-                        {/* Central Tree Node & Organic Curved Branch Connector (Desktop) */}
-                        <div
+              {/* Grouped Workspace Sections (RBAC-filtered) */}
+              <div className="space-y-5">
+                {visibleWorkspaceGroups.map((group) => (
+                  <section
+                    key={group.id}
+                    data-testid={`hub-group-${group.id}`}
+                    className="space-y-3"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <span
                           aria-hidden="true"
-                          className="hidden lg:flex items-center justify-center absolute left-1/2 -translate-x-1/2 z-20"
-                        >
-                          {/* Horizontal curved wooden/golden branch arm reaching toward the card */}
-                          <div
-                            className={`absolute top-1/2 -translate-y-1/2 h-3 w-20 flex items-center ${
-                              isRightBranch
-                                ? 'left-1/2 rounded-r-full bg-gradient-to-r from-[#D97757] via-[#D97757] to-[#E8DED2]'
-                                : 'right-1/2 rounded-l-full bg-gradient-to-l from-[#D97757] via-[#D97757] to-[#E8DED2]'
-                            }`}
-                          >
-                            {/* Sprouting Golden Leaf on the Branch */}
-                            <span
-                              className={`text-xs select-none -mt-5 ${
-                                isRightBranch ? 'mr-auto ml-2' : 'ml-auto mr-2'
-                              }`}
-                            >
-                              🌿
-                            </span>
-                          </div>
+                          className="w-2 h-2 rounded-full bg-[#D97757] shrink-0"
+                        />
+                        <h3 className="text-xs sm:text-sm font-extrabold text-[#1F1F1C]">
+                          {group.title}
+                        </h3>
+                      </div>
+                      <span className="text-[11px] font-bold text-[#1F1F1C]/55 tabular-nums">
+                        {group.windows.length}{' '}
+                        {group.windows.length === 1 ? 'لوحة' : 'لوحات'}
+                      </span>
+                    </div>
 
-                          {/* Trunk Junction Ring */}
-                          <div className="w-10 h-10 rounded-full bg-[#F5F1E8] border-2 border-[#D97757] shadow-sm flex items-center justify-center text-xs font-extrabold text-[#D97757] font-mono z-10">
-                            {idx + 1}
-                          </div>
-                        </div>
+                    <div
+                      className={
+                        visibleWorkspaceWindows.length === 1
+                          ? 'grid grid-cols-1 max-w-xl mx-auto gap-3.5'
+                          : 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5'
+                      }
+                    >
+                      {group.windows.map((win) => {
+                        const isKnowledgeSingleHero =
+                          win.id === 'knowledge_cms' &&
+                          visibleWorkspaceWindows.length === 1;
 
-                        {/* Mobile Centered Connecting Stem Between Cards */}
-                        {idx > 0 && (
+                        return (
                           <div
-                            aria-hidden="true"
-                            className="lg:hidden w-1 h-4 rounded-full bg-[#D97757]/55 -mt-2 mb-2"
-                          />
-                        )}
-
-                        {/* Branch Leaf Card (100% Centered & Full Width on Mobile/Tablet, Alternating Branches on Desktop) */}
-                        <div
-                          className={`w-full max-w-xl mx-auto lg:max-w-none lg:mx-0 lg:w-[44%] ${
-                            isRightBranch ? 'lg:pl-8' : 'lg:pr-8'
-                          }`}
-                        >
-                          <div
+                            key={win.id}
                             data-testid={`launchpad-window-card-${win.id}`}
                             onClick={() => setActiveTab(win.id)}
-                            className={`group relative bg-gradient-to-br from-[#F5F1E8] via-[#F5F1E8] to-[#F5F1E8] border-2 border-[#D97757]/70 hover:border-[#D97757] p-5 sm:p-6 shadow-sm hover:shadow-md transition-all cursor-pointer flex flex-col justify-between space-y-4 overflow-hidden ${
-                              isRightBranch
-                                ? 'rounded-tr-[2.5rem] rounded-bl-[2.5rem] rounded-tl-2xl rounded-br-2xl'
-                                : 'rounded-tl-[2.5rem] rounded-br-[2.5rem] rounded-tr-2xl rounded-bl-2xl'
-                            }`}
+                            className="group bg-[#FFFEFA] border border-[#D8C7B2] hover:border-[#D97757] rounded-2xl p-4 transition-colors cursor-pointer flex flex-col justify-between gap-3.5"
                           >
-                            {/* Subtle Botanical Corner Accent */}
-                            <div
-                              aria-hidden="true"
-                              className="pointer-events-none absolute -top-6 -left-6 w-24 h-24 rounded-full bg-[#D97757]/10 border border-[#D97757]/20"
-                            />
-
-                            <div className="space-y-3 relative z-10">
-                              <div className="flex items-start justify-between gap-3">
+                            <div className="space-y-2.5">
+                              <div className="flex items-start gap-3">
                                 {win.customLogoUrl ? (
-                                  <div className="w-14 h-14 rounded-2xl bg-[#F5F1E8] border-2 border-[#D97757] p-1 shadow-xs flex items-center justify-center shrink-0 overflow-hidden">
+                                  <div className="w-10 h-10 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] p-1 flex items-center justify-center shrink-0 overflow-hidden">
                                     <img
                                       src={win.customLogoUrl}
                                       alt={win.title}
-                                      className="w-full h-full object-cover rounded-xl"
+                                      className="w-full h-full object-cover rounded-lg"
                                     />
                                   </div>
                                 ) : (
-                                  <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-[#F5F1E8] to-[#E8DED2] border-2 border-[#D97757]/70 flex items-center justify-center text-2xl shrink-0 shadow-xs">
+                                  <div className="w-10 h-10 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] flex items-center justify-center text-lg shrink-0">
                                     {win.emoji}
                                   </div>
                                 )}
 
-                                <span className="px-3 py-1 rounded-full bg-[#F5F1E8]/90 border border-[#D97757]/60 text-[#D97757] text-[11px] font-extrabold shadow-2xs">
-                                  🌿 {win.accentBadge}
-                                </span>
+                                <h4 className="text-sm sm:text-[15px] font-extrabold font-display text-[#1F1F1C] group-hover:text-[#D97757] transition-colors leading-snug pt-0.5">
+                                  {win.title}
+                                </h4>
                               </div>
 
-                              <div>
-                                <h3 className="text-lg font-extrabold font-display text-[#1F1F1C] group-hover:text-[#D97757] transition-colors">
-                                  {win.title}
-                                </h3>
-                                <p className="text-xs text-[#1F1F1C]/70 leading-relaxed mt-1">
-                                  {win.description}
-                                </p>
-                              </div>
+                              <p className="text-xs text-[#1F1F1C]/70 leading-relaxed line-clamp-2">
+                                {win.description}
+                              </p>
                             </div>
 
-                            <div className="space-y-3 pt-3 border-t border-[#D8C7B2]/80 relative z-10">
-                              <div className="flex flex-wrap items-center justify-between gap-2 bg-[#F5F1E8]/90 px-3.5 py-2 rounded-xl border border-[#D8C7B2]">
-                                <span className="text-[11px] font-bold text-[#1F1F1C]/70">
-                                  {win.liveCounterLabel}:
+                            <div className="space-y-2.5 pt-2.5 border-t border-[#EAE0D2]">
+                              <div className="flex items-center justify-between gap-2 bg-[#F5F1E8]/85 px-2.5 py-1.5 rounded-xl border border-[#E5D8C6]">
+                                <span className="text-[11px] font-semibold text-[#1F1F1C]/65 truncate">
+                                  {win.liveCounterLabel}
                                 </span>
-                                <span className="text-xs font-extrabold text-[#D97757] font-mono">
+                                <span className="text-[11px] font-extrabold text-[#1F1F1C] tabular-nums whitespace-nowrap">
                                   {win.liveCounterValue}
                                 </span>
                               </div>
 
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setActiveTab(win.id);
-                                }}
-                                className="w-full py-2.5 px-4 rounded-xl bg-[#D97757] group-hover:bg-[#D97757] text-[#F5F1E8] text-xs sm:text-sm font-extrabold shadow-2xs transition-all flex items-center justify-center gap-2 cursor-pointer"
-                              >
-                                <span>🚀 فتح لوحة التحكم</span>
-                              </button>
+                              <div className="flex items-center gap-2">
+                                {isKnowledgeSingleHero && (
+                                  <button
+                                    type="button"
+                                    data-testid="hero-quick-add-article-btn"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      openNewArticleModal();
+                                    }}
+                                    className="flex-1 py-2 px-3 rounded-xl bg-[#F5F1E8] hover:bg-[#E8DED2] text-[#D97757] border border-[#D97757]/60 text-xs font-extrabold transition-colors cursor-pointer whitespace-nowrap"
+                                  >
+                                    + إضافة مادة جديدة
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setActiveTab(win.id);
+                                  }}
+                                  className="flex-1 py-2 px-3.5 rounded-xl bg-[#D97757] hover:bg-[#C46546] text-[#F5F1E8] text-xs font-extrabold transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+                                >
+                                  <span>فتح اللوحة</span>
+                                  <ChevronLeft className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
                             </div>
                           </div>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-
-                {/* Tree Root Base Medallion (جذر الشجرة المتصل بدوائر المؤشرات) */}
-                <div className="hidden lg:flex flex-col items-center justify-center mt-4 relative z-10">
-                  <div className="w-4 h-4 rounded-full bg-[#D97757] border-2 border-[#D97757] shadow-xs" />
-                </div>
+                        );
+                      })}
+                    </div>
+                  </section>
+                ))}
               </div>
-              )}
             </div>
 
             {/* -----------------------------------------------------------------
@@ -3311,310 +3287,683 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
           )}
 
         {/* =====================================================================
-            PANEL 3: لوحة إدارة الطلبات وخدمة العملاء (Orders & Customer Care)
+            PANEL 3: لوحة إدارة الطلبات وخدمة العملاء الموحدة (Orders, Live Subscriptions & Customer Care)
            ===================================================================== */}
-        {activeTab === 'orders_support' && allowedTabs.includes('orders_support') && (
-          <div className="space-y-6">
-            {/* Search & Filters */}
-            <div className="bg-[#F5F1E8] rounded-2xl border border-[#D8C7B2] p-4 shadow-sm flex flex-wrap items-center justify-between gap-3">
-              <div className="relative flex-1 min-w-[260px]">
-                <Search className="w-4 h-4 text-[#1F1F1C]/70 absolute right-3.5 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  value={orderSearchQuery}
-                  onChange={(e) => setOrderSearchQuery(e.target.value)}
-                  placeholder="ابحث برقم الطلب، اسم العميل، اللقب، الدولة، أو البريد..."
-                  className="w-full pr-10 pl-4 py-2 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] text-xs text-[#1F1F1C] focus:outline-none focus:border-[#D97757]"
-                />
-              </div>
+        {activeTab === 'orders_support' &&
+          allowedTabs.includes('orders_support') &&
+          (() => {
+            const approvedChartersCount = charterRequests.filter(
+              (c) => c.status !== 'بانتظار الاعتماد'
+            ).length;
+            const totalActiveSubs =
+              liveBillingSummary?.totalActiveSubscribers ?? liveBillingRows.length;
+            const stripeSubsCount = liveBillingSummary?.stripePaidSubscribers ?? 0;
+            const stripeRevenueUsd = liveBillingSummary?.totalStripeRevenueUsd ?? 0;
+            const inviteSubsCount = liveBillingSummary?.inviteCodeSubscribers ?? 0;
+            const planBreakdown = liveBillingSummary?.breakdown ?? {
+              basic_monthly: 0,
+              basic_yearly: 0,
+              premium_monthly: 0,
+              premium_yearly: 0,
+            };
+            const chartersSupportTotal =
+              charterRequests.length + supportTickets.length;
+            const chartersSupportPending =
+              metrics.pendingChartersCount + metrics.openSupportCount;
 
-              <div className="flex items-center gap-2 flex-wrap">
-                <Filter className="w-3.5 h-3.5 text-[#1F1F1C]/70" />
-                {[
-                  { id: 'ALL', label: 'كل الطلبات' },
-                  { id: 'auto_adam_full', label: 'تطابق شجرة آدم' },
-                  { id: 'staged_3_nodes', label: 'مشاريع ألفا (3 عُقد)' },
-                  { id: 'open_research_ticket', label: 'تذكرة بحث مفتوحة' },
-                ].map((f) => (
-                  <button
-                    key={f.id}
-                    type="button"
-                    onClick={() => setOrderFilterMatch(f.id)}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
-                      orderFilterMatch === f.id
-                        ? 'bg-[#D97757] text-[#F5F1E8]'
-                        : 'bg-[#F5F1E8] text-[#1F1F1C]/70 hover:bg-[#E8DED2]'
-                    }`}
+            return (
+              <div
+                data-testid="unified-orders-subscriptions-workspace"
+                className="space-y-5"
+              >
+                {/* Compact Unified KPI Strip (4 balanced cards in 1 row) */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5">
+                  {/* KPI 1: Total Customers & Registered Orders */}
+                  <div className="bg-[#FFFEFA] rounded-2xl border border-[#D8C7B2] p-4 flex flex-col justify-between">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-[#1F1F1C]/75">
+                        إجمالي العملاء والطلبات المسجلة
+                      </span>
+                      <span className="w-8 h-8 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] flex items-center justify-center text-[#1C2A3A] shrink-0">
+                        <Users className="w-4 h-4" />
+                      </span>
+                    </div>
+                    <div className="mt-3">
+                      <div className="flex items-baseline justify-between gap-2">
+                        <span className="text-2xl font-black text-[#1F1F1C] tabular-nums">
+                          {orders.length.toLocaleString('en-US')}
+                        </span>
+                        <span className="text-[11px] font-extrabold text-[#1C2A3A] bg-[#F5F1E8] border border-[#D8C7B2] px-2 py-0.5 rounded-md tabular-nums">
+                          {totalActiveSubs} مشترك نشط
+                        </span>
+                      </div>
+                      <div className="text-[11px] font-semibold text-[#1F1F1C]/60 mt-1">
+                        سجل الطلبات المتزامن مع محرك الاشتراكات الحي
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* KPI 2: Stripe Paid Subscribers & Confirmed Revenue */}
+                  <div className="bg-[#FFFEFA] rounded-2xl border border-[#D8C7B2] p-4 flex flex-col justify-between">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-extrabold text-[#2E5239]">
+                        💳 مشتركون بدفع حقيقي عبر Stripe
+                      </span>
+                      <span className="w-8 h-8 rounded-xl bg-[#EEF5F0] border border-[#C7DFCE] flex items-center justify-center text-[#2E5239] shrink-0">
+                        <CreditCard className="w-4 h-4" />
+                      </span>
+                    </div>
+                    <div className="mt-3">
+                      <div className="flex items-baseline justify-between gap-2">
+                        <span className="text-2xl font-black text-[#1F1F1C] tabular-nums">
+                          {stripeSubsCount.toLocaleString('en-US')}
+                        </span>
+                        <span
+                          dir="ltr"
+                          className="text-sm font-black text-[#2E5239] bg-[#EEF5F0] border border-[#C7DFCE] px-2.5 py-0.5 rounded-md tabular-nums"
+                        >
+                          $
+                          {stripeRevenueUsd.toLocaleString('en-US', {
+                            minimumFractionDigits: 2,
+                            maximumFractionDigits: 2,
+                          })}
+                        </span>
+                      </div>
+                      <div className="text-[11px] font-semibold text-[#1F1F1C]/60 mt-1">
+                        إيرادات فعلية مؤكدة عبر بوابة Stripe
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* KPI 3: Invite Code Subscribers + 4-Plan Breakdown */}
+                  <div className="bg-[#FFFEFA] rounded-2xl border border-[#D8C7B2] p-4 flex flex-col justify-between">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-extrabold text-[#8B5E1A]">
+                        🎟️ مشتركون عبر كود الدعوة المجاني
+                      </span>
+                      <span className="w-8 h-8 rounded-xl bg-[#FBF3E4] border border-[#E6CFA6] flex items-center justify-center text-[#8B5E1A] shrink-0">
+                        <Ticket className="w-4 h-4" />
+                      </span>
+                    </div>
+                    <div className="mt-2.5 space-y-2">
+                      <div className="text-2xl font-black text-[#1F1F1C] tabular-nums leading-none">
+                        {inviteSubsCount.toLocaleString('en-US')}
+                      </div>
+                      <div className="grid grid-cols-2 gap-1 text-[10px] font-bold">
+                        <span className="rounded-md bg-[#F5F1E8] border border-[#E5D8C6] px-1.5 py-0.5 flex items-center justify-between text-[#1F1F1C]/80">
+                          <span>أساسية شهري</span>
+                          <span className="font-black tabular-nums">
+                            {planBreakdown.basic_monthly}
+                          </span>
+                        </span>
+                        <span className="rounded-md bg-[#F5F1E8] border border-[#E5D8C6] px-1.5 py-0.5 flex items-center justify-between text-[#1F1F1C]/80">
+                          <span>أساسية سنوي</span>
+                          <span className="font-black tabular-nums">
+                            {planBreakdown.basic_yearly}
+                          </span>
+                        </span>
+                        <span className="rounded-md bg-[#FBF3E4] border border-[#E6CFA6] px-1.5 py-0.5 flex items-center justify-between text-[#8B5E1A]">
+                          <span>مميزة شهري</span>
+                          <span className="font-black tabular-nums">
+                            {planBreakdown.premium_monthly}
+                          </span>
+                        </span>
+                        <span className="rounded-md bg-[#FBF3E4] border border-[#E6CFA6] px-1.5 py-0.5 flex items-center justify-between text-[#8B5E1A]">
+                          <span>مميزة سنوي</span>
+                          <span className="font-black tabular-nums">
+                            {planBreakdown.premium_yearly}
+                          </span>
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* KPI 4: Charters & Open Support Tickets */}
+                  <div className="bg-[#FFFEFA] rounded-2xl border border-[#D8C7B2] p-4 flex flex-col justify-between">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-[#1F1F1C]/75">
+                        🛡️ مواثيق أمين السجل وتذاكر الدعم
+                      </span>
+                      <span className="w-8 h-8 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] flex items-center justify-center text-[#D97757] shrink-0">
+                        <ShieldCheck className="w-4 h-4" />
+                      </span>
+                    </div>
+                    <div className="mt-3">
+                      <div className="flex items-baseline justify-between gap-2">
+                        <span className="text-2xl font-black text-[#1F1F1C] tabular-nums">
+                          {approvedChartersCount}
+                          <span className="text-sm font-bold text-[#1F1F1C]/45">
+                            /{charterRequests.length}
+                          </span>
+                        </span>
+                        <span
+                          className={`text-[11px] font-extrabold px-2 py-0.5 rounded-md border tabular-nums ${
+                            metrics.openSupportCount > 0
+                              ? 'bg-[#FDEEE9] text-[#B85030] border-[#F0C2B2]'
+                              : 'bg-[#EEF5F0] text-[#2E5239] border-[#C7DFCE]'
+                          }`}
+                        >
+                          {metrics.openSupportCount} تذكرة مفتوحة
+                        </span>
+                      </div>
+                      <div className="text-[11px] font-semibold text-[#1F1F1C]/60 mt-1">
+                        مواثيق معتمدة وتذاكر الدعم الفني النشطة
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* 3 Clean Workspace Tabs */}
+                <div className="bg-[#FFFEFA] rounded-2xl border border-[#D8C7B2] p-1.5 flex flex-wrap items-center justify-between gap-2">
+                  <div
+                    role="tablist"
+                    className="flex flex-wrap items-center gap-1.5"
                   >
-                    {f.label}
-                  </button>
-                ))}
-              </div>
-            </div>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={ordersWorkspaceTab === 'orders_subs'}
+                      onClick={() => setOrdersWorkspaceTab('orders_subs')}
+                      className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-extrabold transition-colors cursor-pointer whitespace-nowrap ${
+                        ordersWorkspaceTab === 'orders_subs'
+                          ? 'bg-[#D97757] text-[#F5F1E8]'
+                          : 'text-[#1F1F1C]/75 hover:bg-[#F5F1E8]'
+                      }`}
+                    >
+                      <span>📋 سجل طلبات واشتراكات العملاء</span>
+                      <span
+                        className={`px-2 py-0.5 rounded-md text-[11px] tabular-nums ${
+                          ordersWorkspaceTab === 'orders_subs'
+                            ? 'bg-white/20 text-white'
+                            : 'bg-[#F5F1E8] text-[#1F1F1C]'
+                        }`}
+                      >
+                        {filteredOrderEntries.length}
+                      </span>
+                    </button>
 
-            {/* Customer Orders Table */}
-            <div className="bg-[#F5F1E8] rounded-2xl border border-[#D8C7B2] overflow-hidden shadow-sm">
-              <div className="px-5 py-4 border-b border-[#D8C7B2] flex items-center justify-between">
-                <h3 className="text-sm font-bold text-[#1F1F1C]">
-                  سجل طلبات العملاء
-                </h3>
-              </div>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={ordersWorkspaceTab === 'billing_ledger'}
+                      onClick={() => setOrdersWorkspaceTab('billing_ledger')}
+                      className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-extrabold transition-colors cursor-pointer whitespace-nowrap ${
+                        ordersWorkspaceTab === 'billing_ledger'
+                          ? 'bg-[#D97757] text-[#F5F1E8]'
+                          : 'text-[#1F1F1C]/75 hover:bg-[#F5F1E8]'
+                      }`}
+                    >
+                      <span>💳 سجل حركات الاشتراكات والتفصيل المالي</span>
+                      <span
+                        className={`px-2 py-0.5 rounded-md text-[11px] tabular-nums ${
+                          ordersWorkspaceTab === 'billing_ledger'
+                            ? 'bg-white/20 text-white'
+                            : 'bg-[#F5F1E8] text-[#1F1F1C]'
+                        }`}
+                      >
+                        {totalActiveSubs}
+                      </span>
+                    </button>
 
-              {filteredOrders.length === 0 ? (
-                <div className="p-12 text-center">
-                  <p className="text-sm font-bold text-[#1F1F1C]/70">
-                    لا توجد سجلات حالياً
-                  </p>
-                  <p className="text-xs text-[#1F1F1C]/70 mt-1">
-                    ستظهر هنا طلبات العملاء الحقيقية فور تسجيلهم أو ترقية باقاتهم في المنصة.
-                  </p>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={ordersWorkspaceTab === 'charters_support'}
+                      onClick={() => setOrdersWorkspaceTab('charters_support')}
+                      className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-extrabold transition-colors cursor-pointer whitespace-nowrap ${
+                        ordersWorkspaceTab === 'charters_support'
+                          ? 'bg-[#D97757] text-[#F5F1E8]'
+                          : 'text-[#1F1F1C]/75 hover:bg-[#F5F1E8]'
+                      }`}
+                    >
+                      <span>🛡️ مواثيق أمين السجل وتذاكر الدعم الفني</span>
+                      <span
+                        className={`px-2 py-0.5 rounded-md text-[11px] tabular-nums ${
+                          ordersWorkspaceTab === 'charters_support'
+                            ? 'bg-white/20 text-white'
+                            : chartersSupportPending > 0
+                            ? 'bg-[#FDEEE9] text-[#B85030]'
+                            : 'bg-[#F5F1E8] text-[#1F1F1C]'
+                        }`}
+                      >
+                        {chartersSupportTotal}
+                      </span>
+                    </button>
+                  </div>
+
+                  {ordersWorkspaceTab === 'orders_subs' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void syncLiveBillingLedger();
+                        void refreshAllFirebaseData();
+                      }}
+                      disabled={isRefreshingBillingLedger}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#1C2A3A] hover:bg-[#13202E] text-white text-xs font-extrabold transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap"
+                    >
+                      <RefreshCw
+                        className={`w-3.5 h-3.5 ${
+                          isRefreshingBillingLedger ? 'animate-spin' : ''
+                        }`}
+                      />
+                      <span>تحديث حي</span>
+                    </button>
+                  )}
                 </div>
-              ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full min-w-[780px] text-right border-collapse">
-                    <thead>
-                      <tr className="bg-[#E8DED2] text-[#1F1F1C] border-b border-[#D97757]/35 text-[11px] font-bold">
-                        <th className="py-3.5 px-4">رقم الطلب</th>
-                        <th className="py-3.5 px-4">العميل واللقب</th>
-                        <th className="py-3.5 px-4">الدولة / المنطقة</th>
-                        <th className="py-3.5 px-4">الباقة والمحفظة</th>
-                        <th className="py-3.5 px-4">حالة التطابق</th>
-                        <th className="py-3.5 px-4">إجراءات</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-[#D8C7B2] text-xs">
-                      {filteredOrders.map((order) => (
-                        <tr key={order.id} className="hover:bg-[#F5F1E8] transition">
-                          <td className="py-3.5 px-4 font-mono font-bold text-[#1F1F1C]">
-                            {order.id}
-                          </td>
-                          <td className="py-3.5 px-4">
-                            <div className="font-bold text-[#1F1F1C]">
-                              {order.fullName}
-                            </div>
-                            <div className="text-[11px] text-[#1F1F1C]/70">
-                              اللقب: <span className="font-bold">{order.familyName}</span> ·{' '}
-                              {order.email}
-                            </div>
-                          </td>
-                          <td className="py-3.5 px-4">
-                            <span className="font-bold text-[#1F1F1C]">
-                              {order.originCountry}
-                            </span>
-                            {order.originRegion && (
-                              <div className="text-[11px] text-[#1F1F1C]/70">
-                                {order.originRegion}
+
+                {/* TAB 1: Unified Customer Orders & Live Subscriptions */}
+                {ordersWorkspaceTab === 'orders_subs' && (
+                  <div className="space-y-4">
+                    {/* Single-Row Unified Search & Quick Filters */}
+                    <div className="bg-[#FFFEFA] rounded-2xl border border-[#D8C7B2] p-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                      <div className="relative lg:w-72 shrink-0">
+                        <Search className="w-4 h-4 text-[#1F1F1C]/50 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <input
+                          type="text"
+                          value={orderSearchQuery}
+                          onChange={(e) => setOrderSearchQuery(e.target.value)}
+                          placeholder="ابحث بالاسم، العائلة، البريد، الكود أو رقم الطلب..."
+                          className="w-full pr-9 pl-3 py-2 rounded-xl bg-[#FAF8F4] border border-[#D8C7B2] text-xs font-semibold text-[#1F1F1C] placeholder:text-[#1F1F1C]/45 focus:outline-none focus:border-[#D97757]"
+                        />
+                      </div>
+
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <Filter className="w-3.5 h-3.5 text-[#1F1F1C]/55 ml-0.5 shrink-0" />
+                        {[
+                          { id: 'ALL', label: 'كل العملاء' },
+                          { id: 'STRIPE', label: '💳 دفع Stripe' },
+                          { id: 'INVITE_CODE', label: '🎟️ كود دعوة' },
+                          { id: 'plan_premium', label: 'الباقة المميزة' },
+                          { id: 'plan_basic', label: 'الباقة الأساسية' },
+                          { id: 'plan_free', label: 'مجاني' },
+                          { id: 'auto_adam_full', label: 'تطابق شجرة آدم' },
+                          { id: 'staged_3_nodes', label: 'مشاريع ألفا' },
+                          { id: 'open_research_ticket', label: 'تذكرة بحث مفتوحة' },
+                        ].map((f) => (
+                          <button
+                            key={f.id}
+                            type="button"
+                            onClick={() => setOrderFilterMatch(f.id)}
+                            className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition-colors cursor-pointer border whitespace-nowrap ${
+                              orderFilterMatch === f.id
+                                ? 'bg-[#D97757] text-[#F5F1E8] border-[#D97757]'
+                                : 'bg-[#F5F1E8]/75 text-[#1F1F1C]/75 border-[#D8C7B2] hover:bg-[#E8DED2]'
+                            }`}
+                          >
+                            {f.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Unified Customer Orders & Subscriptions Table */}
+                    <div className="bg-[#FFFEFA] rounded-2xl border border-[#D8C7B2] overflow-hidden">
+                      <div className="px-5 py-3.5 bg-[#F5F1E8]/80 border-b border-[#D8C7B2] flex items-center justify-between gap-2">
+                        <h3 className="text-sm font-extrabold text-[#1F1F1C]">
+                          سجل طلبات واشتراكات العملاء
+                        </h3>
+                        <span className="text-[11px] font-bold text-[#1F1F1C]/65 tabular-nums">
+                          عرض {filteredOrderEntries.length} من أصل {orders.length} عميل
+                        </span>
+                      </div>
+
+                      {filteredOrderEntries.length === 0 ? (
+                        <div className="p-10 text-center">
+                          <p className="text-sm font-bold text-[#1F1F1C]/75">
+                            لا توجد سجلات مطابقة للفلتر الحالي
+                          </p>
+                          <p className="text-xs text-[#1F1F1C]/60 mt-1">
+                            جرّب اختيار «كل العملاء» أو مسح نص البحث لعرض جميع الطلبات والاشتراكات المسجلة.
+                          </p>
+                        </div>
+                      ) : (
+                        <div className="overflow-x-auto">
+                          <table className="w-full min-w-[860px] text-right border-collapse">
+                            <thead>
+                              <tr className="bg-[#FAF8F4] text-[#1F1F1C]/75 border-b border-[#E5D8C6] text-[11px] font-extrabold">
+                                <th className="py-3 px-4">رقم الطلب</th>
+                                <th className="py-3 px-4">العميل واللقب</th>
+                                <th className="py-3 px-4">الدولة / المنطقة</th>
+                                <th className="py-3 px-4">الباقة وقناة التفعيل</th>
+                                <th className="py-3 px-4">حالة التطابق</th>
+                                <th className="py-3 px-4">إجراءات</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-[#EFE7DA] text-xs">
+                              {filteredOrderEntries.map(
+                                ({ order, billingRow, effectiveTier }) => {
+                                  const planDisplayLabel = billingRow
+                                    ? getPlanCycleArabicLabel(
+                                        billingRow.planTier,
+                                        billingRow.billingCycle
+                                      )
+                                    : order.accountStatus === 'annual_vip'
+                                    ? 'الباقة المميزة — سنوي'
+                                    : order.accountStatus === 'paid_5_root'
+                                    ? 'الباقة الأساسية'
+                                    : 'مجاني';
+
+                                  const isStripe =
+                                    billingRow?.activationChannel === 'STRIPE';
+                                  const isInvite =
+                                    billingRow?.activationChannel === 'INVITE_CODE';
+
+                                  return (
+                                    <tr
+                                      key={order.id}
+                                      className="hover:bg-[#FAF8F4] transition-colors"
+                                    >
+                                      <td className="py-3.5 px-4 font-mono font-bold text-[#1F1F1C] align-top">
+                                        {order.id}
+                                      </td>
+                                      <td className="py-3.5 px-4 align-top">
+                                        <div className="font-extrabold text-[#1F1F1C]">
+                                          {order.fullName}
+                                        </div>
+                                        <div className="text-[11px] text-[#1F1F1C]/70 mt-0.5">
+                                          اللقب:{' '}
+                                          <span className="font-bold text-[#D97757]">
+                                            {order.familyName}
+                                          </span>{' '}
+                                          ·{' '}
+                                          <span className="font-mono">
+                                            {order.email}
+                                          </span>
+                                        </div>
+                                      </td>
+                                      <td className="py-3.5 px-4 align-top">
+                                        <span className="font-bold text-[#1F1F1C]">
+                                          {order.originCountry}
+                                        </span>
+                                        {order.originRegion && (
+                                          <div className="text-[11px] text-[#1F1F1C]/65 mt-0.5">
+                                            {order.originRegion}
+                                          </div>
+                                        )}
+                                      </td>
+                                      <td className="py-3.5 px-4 align-top">
+                                        <div className="space-y-1.5">
+                                          <span
+                                            className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg text-[11px] font-extrabold border whitespace-nowrap ${
+                                              effectiveTier === 'premium'
+                                                ? 'bg-[#1C2A3A] text-[#E6B86A] border-[#1C2A3A]'
+                                                : effectiveTier === 'basic'
+                                                ? 'bg-[#F5F1E8] text-[#1C2A3A] border-[#D8C7B2]'
+                                                : 'bg-[#F5F1E8]/60 text-[#1F1F1C]/65 border-[#E5D8C6]'
+                                            }`}
+                                          >
+                                            {effectiveTier === 'premium' && (
+                                              <Crown className="w-3 h-3" />
+                                            )}
+                                            <span>{planDisplayLabel}</span>
+                                          </span>
+
+                                          {billingRow ? (
+                                            <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-bold">
+                                              {isStripe ? (
+                                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#EEF5F0] text-[#2E5239] border border-[#C7DFCE] whitespace-nowrap">
+                                                  💳 دفع Stripe
+                                                </span>
+                                              ) : isInvite ? (
+                                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#FBF3E4] text-[#8B5E1A] border border-[#E6CFA6] whitespace-nowrap">
+                                                  🎟️ كود دعوة
+                                                  {billingRow.inviteReference
+                                                    ? ` (${billingRow.inviteReference})`
+                                                    : ''}
+                                                </span>
+                                              ) : (
+                                                <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 border border-slate-200 whitespace-nowrap">
+                                                  تفعيل إداري
+                                                </span>
+                                              )}
+
+                                              <span
+                                                dir="ltr"
+                                                className="font-extrabold text-[#1F1F1C]/80 tabular-nums"
+                                              >
+                                                ${billingRow.amountUsd.toFixed(2)}
+                                              </span>
+                                              {billingRow.activatedAt && (
+                                                <span className="text-[#1F1F1C]/55">
+                                                  ·{' '}
+                                                  {formatShortArabicDate(
+                                                    billingRow.activatedAt
+                                                  )}
+                                                </span>
+                                              )}
+                                            </div>
+                                          ) : order.paidRevenueUsd > 0 ? (
+                                            <div
+                                              dir="ltr"
+                                              className="text-[10px] font-bold text-[#1F1F1C]/60 tabular-nums text-right"
+                                            >
+                                              ${order.paidRevenueUsd}
+                                            </div>
+                                          ) : null}
+                                        </div>
+                                      </td>
+                                      <td className="py-3.5 px-4 align-top">
+                                        <span className="text-[11px] font-bold text-[#1F1F1C]/75">
+                                          {order.nodesCountLabel}
+                                        </span>
+                                      </td>
+                                      <td className="py-3.5 px-4 align-top">
+                                        <div className="flex items-center gap-1.5">
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              setSelectedOrderForModal(order)
+                                            }
+                                            className="px-2.5 py-1.5 rounded-lg bg-[#F5F1E8] hover:bg-[#E8DED2] border border-[#D8C7B2] text-[#1F1F1C] font-bold text-[11px] cursor-pointer whitespace-nowrap"
+                                          >
+                                            إدارة الحساب
+                                          </button>
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              const stateMode =
+                                                effectiveTier === 'premium' ||
+                                                order.accountStatus === 'annual_vip'
+                                                  ? DashboardStateMode.AnnualVip
+                                                  : effectiveTier === 'basic' ||
+                                                    order.accountStatus ===
+                                                      'paid_5_root'
+                                                  ? DashboardStateMode.State1Paid5Basic
+                                                  : order.matchStatus ===
+                                                    'open_research_ticket'
+                                                  ? DashboardStateMode.State3Unmatched
+                                                  : DashboardStateMode.State2MatchedUnpaid;
+
+                                              onPreviewClientOrder({
+                                                firstName: order.firstName,
+                                                fatherName: order.fatherName,
+                                                grandfatherName:
+                                                  order.grandfatherName,
+                                                familyName: order.familyName,
+                                                originCountry: order.originCountry,
+                                                originRegion: order.originRegion,
+                                                accountType:
+                                                  order.legalRole ===
+                                                  'record_keeper'
+                                                    ? AccountLegalType.RecordKeeper
+                                                    : AccountLegalType.Individual,
+                                                stateMode,
+                                                email: order.email,
+                                              });
+                                            }}
+                                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#D97757] hover:bg-[#C46546] text-[#F5F1E8] font-bold text-[11px] cursor-pointer whitespace-nowrap"
+                                          >
+                                            <Eye className="w-3 h-3" />
+                                            <span>معاينة</span>
+                                          </button>
+                                        </div>
+                                      </td>
+                                    </tr>
+                                  );
+                                }
+                              )}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {/* TAB 2: Live Subscriptions & Financial Ledger (Embedded — No Duplicate KPIs) */}
+                {ordersWorkspaceTab === 'billing_ledger' && (
+                  <AdminSubscriptionsLedgerTab
+                    embeddedMode
+                    onLedgerLoaded={handleEmbeddedLedgerLoaded}
+                  />
+                )}
+
+                {/* TAB 3: Record Keeper Charter Requests & Support Tickets */}
+                {ordersWorkspaceTab === 'charters_support' && (
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+                    {/* Record Keeper Charter Requests */}
+                    <div className="bg-[#FFFEFA] rounded-2xl border border-[#D8C7B2] p-5">
+                      <div className="flex items-center justify-between mb-4">
+                        <div className="flex items-center gap-2">
+                          <FileSignature className="w-5 h-5 text-[#D97757]" />
+                          <h3 className="text-sm font-extrabold text-[#1F1F1C]">
+                            طلبات توثيق &quot;ميثاق أمين السجل&quot; (
+                            {charterRequests.length})
+                          </h3>
+                        </div>
+                      </div>
+
+                      {charterRequests.length === 0 ? (
+                        <div className="p-8 rounded-xl bg-[#F5F1E8]/70 border border-[#D8C7B2] text-center text-xs font-bold text-[#1F1F1C]/65">
+                          لا توجد سجلات حالياً
+                        </div>
+                      ) : (
+                        <div className="space-y-3">
+                          {charterRequests.map((req) => (
+                            <div
+                              key={req.id}
+                              className="p-3.5 rounded-xl bg-[#FAF8F4] border border-[#D8C7B2] flex items-center justify-between gap-3"
+                            >
+                              <div>
+                                <div className="text-xs font-extrabold text-[#1F1F1C]">
+                                  {req.clientName} — عائلة ({req.familyName})
+                                </div>
+                                <div className="text-[11px] text-[#1F1F1C]/70 mt-0.5">
+                                  {req.country} · رمز الشهادة:{' '}
+                                  <span className="font-mono font-bold text-[#1F1F1C]">
+                                    {req.charterCode}
+                                  </span>
+                                  {req.contractVersion
+                                    ? ` · الإصدار: ${req.contractVersion}`
+                                    : ''}
+                                  {req.ipAddress ? ` · IP: ${req.ipAddress}` : ''}
+                                </div>
                               </div>
-                            )}
-                          </td>
-                          <td className="py-3.5 px-4">
-                            {order.accountStatus === 'annual_vip' ? (
-                              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-[#E8DED2] text-[#1F1F1C] border border-[#D8C7B2] font-bold text-[11px]">
-                                اشتراك سنوي ($60)
-                              </span>
-                            ) : order.accountStatus === 'paid_5_root' ? (
-                              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-[#F5F1E8] text-[#1F1F1C] border border-[#D8C7B2] font-bold text-[11px]">
-                                فتح الجذر ($5)
-                              </span>
-                            ) : (
-                              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-[#E8DED2] text-[#1F1F1C]/70 border border-[#D8C7B2] font-bold text-[11px]">
-                                مجاني ($0)
-                              </span>
-                            )}
-                          </td>
-                          <td className="py-3.5 px-4">
-                            <span className="text-[11px] font-bold text-[#1F1F1C]/70">
-                              {order.nodesCountLabel}
-                            </span>
-                          </td>
-                          <td className="py-3.5 px-4">
-                            <div className="flex items-center gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() => setSelectedOrderForModal(order)}
-                                className="px-2.5 py-1.5 rounded-lg bg-[#F5F1E8] hover:bg-[#E8DED2] border border-[#D8C7B2] text-[#1F1F1C] font-bold text-[11px] cursor-pointer"
-                              >
-                                إدارة الحساب
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  const stateMode =
-                                    order.accountStatus === 'annual_vip'
-                                      ? DashboardStateMode.AnnualVip
-                                      : order.accountStatus === 'paid_5_root'
-                                      ? DashboardStateMode.State1Paid5Basic
-                                      : order.matchStatus === 'open_research_ticket'
-                                      ? DashboardStateMode.State3Unmatched
-                                      : DashboardStateMode.State2MatchedUnpaid;
 
-                                  onPreviewClientOrder({
-                                    firstName: order.firstName,
-                                    fatherName: order.fatherName,
-                                    grandfatherName: order.grandfatherName,
-                                    familyName: order.familyName,
-                                    originCountry: order.originCountry,
-                                    originRegion: order.originRegion,
-                                    accountType:
-                                      order.legalRole === 'record_keeper'
-                                        ? AccountLegalType.RecordKeeper
-                                        : AccountLegalType.Individual,
-                                    stateMode,
-                                    email: order.email,
-                                  });
-                                }}
-                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#D97757] hover:bg-[#D97757]/90 text-[#F5F1E8] font-bold text-[11px] cursor-pointer"
-                              >
-                                <Eye className="w-3 h-3" />
-                                <span>معاينة</span>
-                              </button>
+                              {req.status === 'بانتظار الاعتماد' ? (
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    await approveCharterRequestInFirebase(req.id);
+                                    setCharterRequests((prev) =>
+                                      prev.map((c) =>
+                                        c.id === req.id
+                                          ? {
+                                              ...c,
+                                              status: 'معتمد (شجرتي مفعّلة)',
+                                            }
+                                          : c
+                                      )
+                                    );
+                                    onManualUpgradeActiveClient(
+                                      currentClientStateMode,
+                                      AccountLegalType.RecordKeeper
+                                    );
+                                    triggerToast(
+                                      `تم اعتماد ميثاق أمين السجل للعميل "${req.clientName}" ✓`
+                                    );
+                                  }}
+                                  className="px-3 py-1.5 rounded-xl bg-[#D97757] hover:bg-[#C46546] text-[#F5F1E8] text-[11px] font-bold cursor-pointer whitespace-nowrap"
+                                >
+                                  اعتماد الميثاق
+                                </button>
+                              ) : (
+                                <span className="px-2.5 py-1 rounded-lg bg-[#EEF5F0] text-[#2E5239] border border-[#C7DFCE] text-[11px] font-bold whitespace-nowrap">
+                                  {req.status}
+                                </span>
+                              )}
                             </div>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </div>
-
-            {/* Record Keeper Charter Requests & Support Tickets Grid */}
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-              {/* Record Keeper Charter Requests */}
-              <div className="bg-[#F5F1E8] rounded-2xl border border-[#D8C7B2] p-5 shadow-sm">
-                <div className="flex items-center justify-between mb-4">
-                  <div className="flex items-center gap-2">
-                    <FileSignature className="w-5 h-5 text-[#D97757]" />
-                    <h3 className="text-sm font-bold text-[#1F1F1C]">
-                      طلبات توثيق &quot;ميثاق أمين السجل&quot; ({charterRequests.length})
-                    </h3>
-                  </div>
-                </div>
-
-                {charterRequests.length === 0 ? (
-                  <div className="p-8 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] text-center text-xs font-bold text-[#1F1F1C]/70">
-                    لا توجد سجلات حالياً
-                  </div>
-                ) : (
-                  <div className="space-y-3">
-                    {charterRequests.map((req) => (
-                      <div
-                        key={req.id}
-                        className="p-3.5 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] flex items-center justify-between gap-3"
-                      >
-                        <div>
-                          <div className="text-xs font-bold text-[#1F1F1C]">
-                            {req.clientName} — عائلة ({req.familyName})
-                          </div>
-                          <div className="text-[11px] text-[#1F1F1C]/70 mt-0.5">
-                            {req.country} · رمز الشهادة:{' '}
-                            <span className="font-mono font-bold text-[#1F1F1C]">
-                              {req.charterCode}
-                            </span>
-                            {req.contractVersion
-                              ? ` · الإصدار: ${req.contractVersion}`
-                              : ''}
-                            {req.ipAddress ? ` · IP: ${req.ipAddress}` : ''}
-                          </div>
+                          ))}
                         </div>
+                      )}
+                    </div>
 
-                        {req.status === 'بانتظار الاعتماد' ? (
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              await approveCharterRequestInFirebase(req.id);
-                              setCharterRequests((prev) =>
-                                prev.map((c) =>
-                                  c.id === req.id
-                                    ? { ...c, status: 'معتمد (شجرتي مفعّلة)' }
-                                    : c
-                                )
-                              );
-                              onManualUpgradeActiveClient(
-                                currentClientStateMode,
-                                AccountLegalType.RecordKeeper
-                              );
-                              triggerToast(
-                                `تم اعتماد ميثاق أمين السجل للعميل "${req.clientName}" ✓`
-                              );
-                            }}
-                            className="px-3 py-1.5 rounded-xl bg-[#D97757] hover:bg-[#D97757]/90 text-[#F5F1E8] text-[11px] font-bold cursor-pointer"
-                          >
-                            اعتماد الميثاق
-                          </button>
-                        ) : (
-                          <span className="px-2.5 py-1 rounded-lg bg-[#E8DED2] text-[#1F1F1C] text-[11px] font-bold">
-                            {req.status}
-                          </span>
-                        )}
+                    {/* Support Tickets */}
+                    <div className="bg-[#FFFEFA] rounded-2xl border border-[#D8C7B2] p-5">
+                      <div className="flex items-center justify-between mb-4">
+                        <div className="flex items-center gap-2">
+                          <MessageSquare className="w-5 h-5 text-[#D97757]" />
+                          <h3 className="text-sm font-extrabold text-[#1F1F1C]">
+                            تذاكر الدعم الفني والاستفسارات ({supportTickets.length})
+                          </h3>
+                        </div>
                       </div>
-                    ))}
+
+                      {supportTickets.length === 0 ? (
+                        <div className="p-8 rounded-xl bg-[#F5F1E8]/70 border border-[#D8C7B2] text-center text-xs font-bold text-[#1F1F1C]/65">
+                          لا توجد سجلات حالياً
+                        </div>
+                      ) : (
+                        <div className="space-y-3">
+                          {supportTickets.map((t) => (
+                            <div
+                              key={t.id}
+                              className="p-3.5 rounded-xl bg-[#FAF8F4] border border-[#D8C7B2] flex items-center justify-between gap-3"
+                            >
+                              <div>
+                                <div className="text-xs font-extrabold text-[#1F1F1C]">
+                                  {t.clientName} ({t.email})
+                                </div>
+                                <div className="text-[11px] text-[#1F1F1C]/70 mt-0.5">
+                                  {t.subject}
+                                </div>
+                              </div>
+
+                              {t.status === 'مفتوح' ? (
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    await resolveSupportTicketInFirebase(t.id);
+                                    setSupportTickets((prev) =>
+                                      prev.map((item) =>
+                                        item.id === t.id
+                                          ? { ...item, status: 'تم الحل' }
+                                          : item
+                                      )
+                                    );
+                                    triggerToast(
+                                      `تم إغلاق تذكرة الدعم (${t.id}) ✓`
+                                    );
+                                  }}
+                                  className="px-3 py-1.5 rounded-xl bg-[#D97757] hover:bg-[#C46546] text-[#F5F1E8] text-[11px] font-bold cursor-pointer whitespace-nowrap"
+                                >
+                                  تحديد كـ &quot;تم الحل&quot;
+                                </button>
+                              ) : (
+                                <span className="px-2.5 py-1 rounded-lg bg-[#EEF5F0] text-[#2E5239] border border-[#C7DFCE] text-[11px] font-bold whitespace-nowrap">
+                                  تم الحل ✓
+                                </span>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
                   </div>
                 )}
               </div>
-
-              {/* Support Tickets */}
-              <div className="bg-[#F5F1E8] rounded-2xl border border-[#D8C7B2] p-5 shadow-sm">
-                <div className="flex items-center justify-between mb-4">
-                  <div className="flex items-center gap-2">
-                    <MessageSquare className="w-5 h-5 text-[#D97757]" />
-                    <h3 className="text-sm font-bold text-[#1F1F1C]">
-                      تذاكر الدعم الفني والاستفسارات ({supportTickets.length})
-                    </h3>
-                  </div>
-                </div>
-
-                {supportTickets.length === 0 ? (
-                  <div className="p-8 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] text-center text-xs font-bold text-[#1F1F1C]/70">
-                    لا توجد سجلات حالياً
-                  </div>
-                ) : (
-                  <div className="space-y-3">
-                    {supportTickets.map((t) => (
-                      <div
-                        key={t.id}
-                        className="p-3.5 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] flex items-center justify-between gap-3"
-                      >
-                        <div>
-                          <div className="text-xs font-bold text-[#1F1F1C]">
-                            {t.clientName} ({t.email})
-                          </div>
-                          <div className="text-[11px] text-[#1F1F1C]/70 mt-0.5">
-                            {t.subject}
-                          </div>
-                        </div>
-
-                        {t.status === 'مفتوح' ? (
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              await resolveSupportTicketInFirebase(t.id);
-                              setSupportTickets((prev) =>
-                                prev.map((item) =>
-                                  item.id === t.id
-                                    ? { ...item, status: 'تم الحل' }
-                                    : item
-                                )
-                              );
-                              triggerToast(`تم إغلاق تذكرة الدعم (${t.id}) ✓`);
-                            }}
-                            className="px-3 py-1.5 rounded-xl bg-[#D97757] hover:bg-[#D97757]/90 text-[#F5F1E8] text-[11px] font-bold cursor-pointer"
-                          >
-                            تحديد كـ &quot;تم الحل&quot;
-                          </button>
-                        ) : (
-                          <span className="px-2.5 py-1 rounded-lg bg-[#E8DED2] text-[#1F1F1C] text-[11px] font-bold">
-                            تم الحل ✓
-                          </span>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </div>
-          </div>
-        )}
+            );
+          })()}
 
         {/* =====================================================================
             PANEL 4: إدارة تحرير المركز المعرفي (Knowledge Center CMS)
@@ -4353,13 +4702,7 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
             />
           )}
 
-        {/* =====================================================================
-            PANEL 4C: مراقبة الاشتراكات والإيرادات الحية (Stripe & Invite Codes)
-           ===================================================================== */}
-        {activeTab === 'billing_subscriptions' &&
-          allowedTabs.includes('billing_subscriptions') && (
-            <AdminSubscriptionsLedgerTab />
-          )}
+        {/* Live Subscriptions Ledger is now unified inside PANEL 3 (orders_support) */}
 
         {/* =====================================================================
             PANEL 5: لوحة التقارير والإدارة العليا (Executive Reports)

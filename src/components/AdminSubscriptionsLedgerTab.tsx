@@ -7,6 +7,7 @@ import {
   CreditCard,
   Crown,
   Filter,
+  History,
   Loader2,
   RefreshCw,
   Search,
@@ -23,6 +24,18 @@ import {
 
 interface AdminSubscriptionsLedgerTabProps {
   compactHeader?: boolean;
+  /**
+   * When rendered inside Tab 2 of «إدارة الطلبات وخدمة العملاء», hides the
+   * redundant top banner and KPI cards because the parent workspace already
+   * renders a single unified KPI strip above the 3 tabs.
+   */
+  embeddedMode?: boolean;
+  /** Optional callback to propagate fresh live ledger snapshots back to the parent panel. */
+  onLedgerLoaded?: (payload: {
+    summary: AdminBillingLedgerSummary;
+    rows: AdminBillingLedgerRow[];
+    recentTransactions: AdminBillingLedgerRow[];
+  }) => void;
 }
 
 const EMPTY_SUMMARY: AdminBillingLedgerSummary = {
@@ -57,7 +70,13 @@ function formatStatusAr(raw?: string): { label: string; isPositive: boolean } {
   const clean = String(raw || 'active')
     .trim()
     .toLowerCase();
-  if (clean === 'active' || clean === 'paid' || clean === 'completed' || clean === 'trialing') {
+  if (
+    clean === 'active' ||
+    clean === 'paid' ||
+    clean === 'completed' ||
+    clean === 'succeeded' ||
+    clean === 'trialing'
+  ) {
     return { label: 'نشط', isPositive: true };
   }
   if (clean === 'past_due' || clean === 'pending') {
@@ -74,14 +93,16 @@ function formatStatusAr(raw?: string): { label: string; isPositive: boolean } {
 
 export const AdminSubscriptionsLedgerTab: React.FC<
   AdminSubscriptionsLedgerTabProps
-> = ({ compactHeader = false }) => {
+> = ({ compactHeader = false, embeddedMode = false, onLedgerLoaded }) => {
   const [channelFilter, setChannelFilter] = useState<'ALL' | 'STRIPE' | 'INVITE_CODE'>('ALL');
   const [planFilter, setPlanFilter] = useState<'ALL' | 'basic' | 'premium'>('ALL');
   const [searchInput, setSearchInput] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
+  const [dataView, setDataView] = useState<'subscribers' | 'transactions'>('subscribers');
 
   const [summary, setSummary] = useState<AdminBillingLedgerSummary>(EMPTY_SUMMARY);
-  const [rows, setRows] = useState<AdminBillingLedgerRow[]>([]);
+  const [subscriberRows, setSubscriberRows] = useState<AdminBillingLedgerRow[]>([]);
+  const [transactionRows, setTransactionRows] = useState<AdminBillingLedgerRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
@@ -90,7 +111,7 @@ export const AdminSubscriptionsLedgerTab: React.FC<
   useEffect(() => {
     const timer = window.setTimeout(() => {
       setDebouncedQuery(searchInput.trim());
-    }, 280);
+    }, 260);
     return () => window.clearTimeout(timer);
   }, [searchInput]);
 
@@ -111,8 +132,19 @@ export const AdminSubscriptionsLedgerTab: React.FC<
       return;
     }
 
+    const nextSubscribers =
+      resp.subscribers && resp.subscribers.length > 0 ? resp.subscribers : resp.rows;
+    const nextTransactions = resp.recentTransactions ?? [];
+
     setSummary(resp.summary);
-    setRows(resp.rows);
+    setSubscriberRows(nextSubscribers);
+    setTransactionRows(nextTransactions);
+
+    // If active view is empty while the other dataset has records, automatically switch
+    if (nextSubscribers.length === 0 && nextTransactions.length > 0) {
+      setDataView('transactions');
+    }
+
     setLastSyncedAt(
       new Date().toLocaleTimeString('ar-SA', {
         hour: '2-digit',
@@ -120,12 +152,33 @@ export const AdminSubscriptionsLedgerTab: React.FC<
         second: '2-digit',
       })
     );
+
+    if (
+      onLedgerLoaded &&
+      channelFilter === 'ALL' &&
+      planFilter === 'ALL' &&
+      !debouncedQuery
+    ) {
+      onLedgerLoaded({
+        summary: resp.summary,
+        rows: nextSubscribers,
+        recentTransactions: nextTransactions,
+      });
+    }
+
     setLoading(false);
-  }, [channelFilter, planFilter, debouncedQuery]);
+  }, [channelFilter, planFilter, debouncedQuery, onLedgerLoaded]);
 
   useEffect(() => {
     void loadLedger();
   }, [loadLedger]);
+
+  const displayedRows =
+    dataView === 'transactions' && transactionRows.length > 0
+      ? transactionRows
+      : subscriberRows.length > 0
+      ? subscriberRows
+      : transactionRows;
 
   const handleCopySession = async (sessionId: string) => {
     try {
@@ -141,162 +194,160 @@ export const AdminSubscriptionsLedgerTab: React.FC<
     <div
       dir="rtl"
       data-testid="admin-live-subscriptions-ledger"
-      className="space-y-5 font-['IBM_Plex_Sans_Arabic']"
+      className="space-y-4 font-['IBM_Plex_Sans_Arabic']"
     >
-      {/* Header Banner */}
-      <div className="bg-[#F5F1E8] rounded-3xl border border-[#D8C7B2] p-5 sm:p-6 shadow-sm">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="space-y-1">
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#1C2A3A] text-[#E6B86A] text-xs font-extrabold">
-              <CreditCard className="w-3.5 h-3.5" />
-              <span>مراقبة الاشتراكات والإيرادات الحية — Stripe &amp; أكواد الدعوة</span>
+      {/* Standalone Header & KPI Cards (hidden in embeddedMode to avoid duplicating parent KPIs) */}
+      {!embeddedMode && (
+        <>
+          <div className="bg-[#F5F1E8] rounded-2xl border border-[#D8C7B2] p-5">
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div className="space-y-1">
+                <div className="inline-flex items-center gap-2 text-xs font-extrabold text-[#1C2A3A]">
+                  <CreditCard className="w-3.5 h-3.5 text-[#D97757]" />
+                  <span>مراقبة الاشتراكات والإيرادات الحية — Stripe وأكواد الدعوة</span>
+                </div>
+                <h2
+                  className={`${
+                    compactHeader ? 'text-lg sm:text-xl' : 'text-xl sm:text-2xl'
+                  } font-extrabold text-[#1F1F1C]`}
+                >
+                  سجل المشتركين الحي وتفصيل القنوات والباقات الأربع
+                </h2>
+                <p className="text-xs sm:text-sm text-[#1F1F1C]/70">
+                  متصل مباشرةً بمحرك الاشتراكات الحي — يفرّق فورياً بين مدفوعات Stripe الفعلية وتفعيلات أكواد الدعوة المجانية.
+                </p>
+              </div>
+
+              <div className="flex items-center gap-2.5">
+                {lastSyncedAt && (
+                  <span className="text-[11px] font-bold text-[#1F1F1C]/65 bg-[#FFFEFA] border border-[#D8C7B2] rounded-xl px-3 py-2 tabular-nums">
+                    آخر تحديث: {lastSyncedAt}
+                  </span>
+                )}
+                <button
+                  type="button"
+                  onClick={() => void loadLedger()}
+                  disabled={loading}
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#1C2A3A] hover:bg-[#13202E] text-white text-xs font-extrabold transition-colors cursor-pointer disabled:opacity-60"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+                  <span>تحديث حي</span>
+                </button>
+              </div>
             </div>
-            <h2
-              className={`${
-                compactHeader ? 'text-lg sm:text-xl' : 'text-xl sm:text-2xl'
-              } font-extrabold text-[#1F1F1C] pt-1`}
-            >
-              سجل المشتركين الحي وتفصيل القنوات والباقات الأربع
-            </h2>
-            <p className="text-xs sm:text-sm text-[#1F1F1C]/70">
-              متصل مباشرةً بمحرك الاشتراكات الحي — يفرّق فورياً بين مدفوعات Stripe الفعلية وتفعيلات أكواد الدعوة المجانية.
-            </p>
           </div>
 
-          <div className="flex items-center gap-2.5">
-            {lastSyncedAt && (
-              <span className="text-[11px] font-bold text-[#1F1F1C]/65 bg-white/80 border border-[#D8C7B2] rounded-xl px-3 py-2">
-                آخر تحديث: {lastSyncedAt}
-              </span>
-            )}
-            <button
-              type="button"
-              onClick={() => void loadLedger()}
-              disabled={loading}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#1C2A3A] hover:bg-[#13202E] text-white text-xs font-extrabold transition-colors cursor-pointer disabled:opacity-60 shadow-sm"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-              <span>تحديث حي</span>
-            </button>
-          </div>
-        </div>
-      </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5">
+            <div className="bg-[#FFFEFA] rounded-2xl border border-[#D8C7B2] p-4 flex flex-col justify-between">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-bold text-[#1F1F1C]/70">
+                  إجمالي المشتركين النشطين
+                </span>
+                <span className="w-8 h-8 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] flex items-center justify-center text-[#1C2A3A]">
+                  <Users className="w-4 h-4" />
+                </span>
+              </div>
+              <div className="mt-3">
+                <div className="text-2xl font-black text-[#1F1F1C] tabular-nums">
+                  {summary.totalActiveSubscribers.toLocaleString('en-US')}
+                </div>
+                <div className="text-[11px] font-semibold text-[#1F1F1C]/60 mt-1">
+                  جميع الباقات المفعّلة (أساسية ومميزة)
+                </div>
+              </div>
+            </div>
 
-      {/* Live KPI Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-        {/* KPI 1: Total Active Subscribers */}
-        <div className="bg-white rounded-2xl border border-[#D8C7B2] p-5 shadow-sm flex flex-col justify-between">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-bold text-[#1F1F1C]/70">
-              إجمالي المشتركين النشطين
-            </span>
-            <span className="w-9 h-9 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] flex items-center justify-center text-[#1C2A3A]">
-              <Users className="w-4 h-4" />
-            </span>
-          </div>
-          <div className="mt-3">
-            <div className="text-3xl font-black text-[#1F1F1C] tabular-nums">
-              {summary.totalActiveSubscribers.toLocaleString('en-US')}
+            <div className="bg-[#FFFEFA] rounded-2xl border border-[#D8C7B2] p-4 flex flex-col justify-between">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-extrabold text-[#2E5239]">
+                  💳 مشتركون بدفع حقيقي عبر Stripe
+                </span>
+                <span className="w-8 h-8 rounded-xl bg-[#EEF5F0] border border-[#C7DFCE] flex items-center justify-center text-[#2E5239]">
+                  <CreditCard className="w-4 h-4" />
+                </span>
+              </div>
+              <div className="mt-3">
+                <div className="flex items-baseline justify-between gap-2">
+                  <span className="text-2xl font-black text-[#1F1F1C] tabular-nums">
+                    {summary.stripePaidSubscribers.toLocaleString('en-US')}
+                  </span>
+                  <span
+                    dir="ltr"
+                    className="text-sm font-black text-[#2E5239] bg-[#EEF5F0] border border-[#C7DFCE] px-2.5 py-0.5 rounded-lg tabular-nums"
+                  >
+                    ${summary.totalStripeRevenueUsd.toLocaleString('en-US', {
+                      minimumFractionDigits: 2,
+                      maximumFractionDigits: 2,
+                    })}
+                  </span>
+                </div>
+                <div className="text-[11px] font-semibold text-[#1F1F1C]/60 mt-1">
+                  إيرادات فعلية مؤكدة عبر بوابة Stripe
+                </div>
+              </div>
             </div>
-            <div className="text-[11px] font-semibold text-[#1F1F1C]/60 mt-1">
-              جميع الباقات المفعّلة (أساسية ومميزة)
-            </div>
-          </div>
-        </div>
 
-        {/* KPI 2: Stripe Paid Subscribers */}
-        <div className="bg-gradient-to-br from-emerald-50 to-white rounded-2xl border border-emerald-200 p-5 shadow-sm flex flex-col justify-between">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-extrabold text-emerald-900">
-              💳 مشتركون بدفع حقيقي عبر Stripe
-            </span>
-            <span className="w-9 h-9 rounded-xl bg-emerald-100 border border-emerald-200 flex items-center justify-center text-emerald-700">
-              <CreditCard className="w-4 h-4" />
-            </span>
-          </div>
-          <div className="mt-3">
-            <div className="flex items-baseline justify-between gap-2">
-              <span className="text-3xl font-black text-emerald-900 tabular-nums">
-                {summary.stripePaidSubscribers.toLocaleString('en-US')}
-              </span>
-              <span
-                dir="ltr"
-                className="text-sm font-black text-emerald-700 bg-emerald-100/90 border border-emerald-200 px-2.5 py-1 rounded-lg tabular-nums"
-              >
-                ${summary.totalStripeRevenueUsd.toLocaleString('en-US', {
-                  minimumFractionDigits: 2,
-                  maximumFractionDigits: 2,
-                })}
-              </span>
+            <div className="bg-[#FFFEFA] rounded-2xl border border-[#D8C7B2] p-4 flex flex-col justify-between">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-extrabold text-[#9A6B2F]">
+                  🎟️ مشتركون عبر كود الدعوة المجاني
+                </span>
+                <span className="w-8 h-8 rounded-xl bg-[#FBF3E4] border border-[#E6CFA6] flex items-center justify-center text-[#9A6B2F]">
+                  <Ticket className="w-4 h-4" />
+                </span>
+              </div>
+              <div className="mt-3">
+                <div className="text-2xl font-black text-[#1F1F1C] tabular-nums">
+                  {summary.inviteCodeSubscribers.toLocaleString('en-US')}
+                </div>
+                <div className="text-[11px] font-semibold text-[#1F1F1C]/60 mt-1">
+                  تفعيل فوري بكود دعوة موثّق من الخادم ($0)
+                </div>
+              </div>
             </div>
-            <div className="text-[11px] font-semibold text-emerald-800/80 mt-1">
-              إيرادات فعلية مؤكدة عبر بوابة Stripe
-            </div>
-          </div>
-        </div>
 
-        {/* KPI 3: Invite Code Free Subscribers */}
-        <div className="bg-gradient-to-br from-amber-50/90 to-purple-50/40 rounded-2xl border border-amber-200 p-5 shadow-sm flex flex-col justify-between">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-extrabold text-amber-950">
-              🎟️ مشتركون عبر كود الدعوة المجاني
-            </span>
-            <span className="w-9 h-9 rounded-xl bg-amber-100 border border-amber-200 flex items-center justify-center text-amber-800">
-              <Ticket className="w-4 h-4" />
-            </span>
-          </div>
-          <div className="mt-3">
-            <div className="text-3xl font-black text-amber-950 tabular-nums">
-              {summary.inviteCodeSubscribers.toLocaleString('en-US')}
+            <div className="bg-[#1C2A3A] text-white rounded-2xl border border-[#2B3D52] p-4 flex flex-col justify-between">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-extrabold text-[#E6B86A]">
+                  توزيع الباقات الأربع
+                </span>
+                <Crown className="w-4 h-4 text-[#E6B86A]" />
+              </div>
+              <div className="grid grid-cols-2 gap-1.5 mt-2.5 text-[11px]">
+                <div className="rounded-lg bg-white/8 border border-white/10 px-2.5 py-1.5 flex items-center justify-between">
+                  <span className="text-white/80 font-semibold">أساسية شهري</span>
+                  <span className="font-black text-white tabular-nums">
+                    {summary.breakdown.basic_monthly}
+                  </span>
+                </div>
+                <div className="rounded-lg bg-white/8 border border-white/10 px-2.5 py-1.5 flex items-center justify-between">
+                  <span className="text-white/80 font-semibold">أساسية سنوي</span>
+                  <span className="font-black text-white tabular-nums">
+                    {summary.breakdown.basic_yearly}
+                  </span>
+                </div>
+                <div className="rounded-lg bg-[#E6B86A]/15 border border-[#E6B86A]/30 px-2.5 py-1.5 flex items-center justify-between">
+                  <span className="text-[#F5E0B5] font-semibold">مميزة شهري</span>
+                  <span className="font-black text-[#E6B86A] tabular-nums">
+                    {summary.breakdown.premium_monthly}
+                  </span>
+                </div>
+                <div className="rounded-lg bg-[#E6B86A]/20 border border-[#E6B86A]/45 px-2.5 py-1.5 flex items-center justify-between">
+                  <span className="text-[#F5E0B5] font-semibold">مميزة سنوي</span>
+                  <span className="font-black text-[#E6B86A] tabular-nums">
+                    {summary.breakdown.premium_yearly}
+                  </span>
+                </div>
+              </div>
             </div>
-            <div className="text-[11px] font-semibold text-amber-900/75 mt-1">
-              تفعيل فوري بكود دعوة موثّق من الخادم ($0)
-            </div>
           </div>
-        </div>
+        </>
+      )}
 
-        {/* KPI 4: 4-Way Plan Breakdown */}
-        <div className="bg-[#1C2A3A] text-white rounded-2xl border border-[#2B3D52] p-5 shadow-sm flex flex-col justify-between">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-extrabold text-[#E6B86A]">
-              توزيع الباقات الأربع
-            </span>
-            <Crown className="w-4 h-4 text-[#E6B86A]" />
-          </div>
-          <div className="grid grid-cols-2 gap-2 mt-3 text-[11px]">
-            <div className="rounded-xl bg-white/8 border border-white/10 px-2.5 py-2 flex items-center justify-between">
-              <span className="text-white/80 font-semibold">أساسية شهري</span>
-              <span className="font-black text-white tabular-nums">
-                {summary.breakdown.basic_monthly}
-              </span>
-            </div>
-            <div className="rounded-xl bg-white/8 border border-white/10 px-2.5 py-2 flex items-center justify-between">
-              <span className="text-white/80 font-semibold">أساسية سنوي</span>
-              <span className="font-black text-white tabular-nums">
-                {summary.breakdown.basic_yearly}
-              </span>
-            </div>
-            <div className="rounded-xl bg-[#E6B86A]/15 border border-[#E6B86A]/30 px-2.5 py-2 flex items-center justify-between">
-              <span className="text-[#F5E0B5] font-semibold">مميزة شهري</span>
-              <span className="font-black text-[#E6B86A] tabular-nums">
-                {summary.breakdown.premium_monthly}
-              </span>
-            </div>
-            <div className="rounded-xl bg-[#E6B86A]/20 border border-[#E6B86A]/45 px-2.5 py-2 flex items-center justify-between">
-              <span className="text-[#F5E0B5] font-semibold">مميزة سنوي</span>
-              <span className="font-black text-[#E6B86A] tabular-nums">
-                {summary.breakdown.premium_yearly}
-              </span>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Quick Filters & Search Bar */}
-      <div className="bg-white rounded-2xl border border-[#D8C7B2] p-4 shadow-sm flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-        {/* Channel Quick Filters */}
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-[#1F1F1C]/70 ml-1">
+      {/* Unified Filters, Search & Refresh Bar */}
+      <div className="bg-[#FFFEFA] rounded-2xl border border-[#D8C7B2] p-3.5 flex flex-col xl:flex-row xl:items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="inline-flex items-center gap-1 text-xs font-extrabold text-[#1F1F1C]/65 ml-1">
             <Filter className="w-3.5 h-3.5" />
             القناة:
           </span>
@@ -311,9 +362,9 @@ export const AdminSubscriptionsLedgerTab: React.FC<
                 key={opt.id}
                 type="button"
                 onClick={() => setChannelFilter(opt.id)}
-                className={`px-3.5 py-2 rounded-xl text-xs font-extrabold transition-all cursor-pointer border ${
+                className={`px-3 py-1.5 rounded-lg text-xs font-extrabold transition-colors cursor-pointer border whitespace-nowrap ${
                   active
-                    ? 'bg-[#1C2A3A] text-white border-[#1C2A3A] shadow-sm'
+                    ? 'bg-[#1C2A3A] text-white border-[#1C2A3A]'
                     : 'bg-[#F5F1E8]/70 text-[#1F1F1C]/80 border-[#D8C7B2] hover:bg-[#F5F1E8]'
                 }`}
               >
@@ -324,7 +375,6 @@ export const AdminSubscriptionsLedgerTab: React.FC<
 
           <div className="h-5 w-px bg-[#D8C7B2] mx-1 hidden sm:block" />
 
-          {/* Plan Filter */}
           {[
             { id: 'ALL' as const, label: 'كل الباقات' },
             { id: 'basic' as const, label: 'الأساسية' },
@@ -336,9 +386,9 @@ export const AdminSubscriptionsLedgerTab: React.FC<
                 key={opt.id}
                 type="button"
                 onClick={() => setPlanFilter(opt.id)}
-                className={`px-3 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer border ${
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer border whitespace-nowrap ${
                   active
-                    ? 'bg-[#D97757] text-white border-[#D97757] shadow-sm'
+                    ? 'bg-[#D97757] text-white border-[#D97757]'
                     : 'bg-white text-[#1F1F1C]/75 border-[#D8C7B2] hover:bg-[#F5F1E8]/60'
                 }`}
               >
@@ -348,30 +398,43 @@ export const AdminSubscriptionsLedgerTab: React.FC<
           })}
         </div>
 
-        {/* Live Search Input */}
-        <div className="relative w-full lg:w-72 shrink-0">
-          <Search className="w-4 h-4 text-[#1F1F1C]/45 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-          <input
-            type="text"
-            value={searchInput}
-            onChange={(e) => setSearchInput(e.target.value)}
-            placeholder="بحث بالاسم، العائلة، البريد، أو Session..."
-            className="w-full pr-9 pl-3 py-2 rounded-xl bg-[#FAF8F4] border border-[#D8C7B2] text-xs font-semibold text-[#1F1F1C] placeholder:text-[#1F1F1C]/45 focus:outline-none focus:ring-2 focus:ring-[#D97757]/40 focus:border-[#D97757]"
-          />
+        <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 shrink-0">
+          <div className="relative flex-1 sm:w-64">
+            <Search className="w-3.5 h-3.5 text-[#1F1F1C]/45 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={searchInput}
+              onChange={(e) => setSearchInput(e.target.value)}
+              placeholder="بحث بالاسم، العائلة، البريد، الكود أو Session..."
+              className="w-full pr-8 pl-3 py-1.5 rounded-lg bg-[#FAF8F4] border border-[#D8C7B2] text-xs font-semibold text-[#1F1F1C] placeholder:text-[#1F1F1C]/45 focus:outline-none focus:ring-2 focus:ring-[#D97757]/35 focus:border-[#D97757]"
+            />
+          </div>
+
+          {embeddedMode && (
+            <button
+              type="button"
+              onClick={() => void loadLedger()}
+              disabled={loading}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#1C2A3A] hover:bg-[#13202E] text-white text-xs font-extrabold transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+              <span>تحديث حي</span>
+            </button>
+          )}
         </div>
       </div>
 
       {/* Error State */}
       {errorMessage && (
-        <div className="rounded-2xl bg-red-50 border border-red-200 p-4 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 text-red-800 text-xs sm:text-sm font-bold">
+        <div className="rounded-xl bg-red-50 border border-red-200 p-3.5 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2 text-red-800 text-xs font-bold">
             <AlertCircle className="w-4 h-4 shrink-0" />
             <span>{errorMessage}</span>
           </div>
           <button
             type="button"
             onClick={() => void loadLedger()}
-            className="px-3.5 py-1.5 rounded-xl bg-red-700 hover:bg-red-800 text-white text-xs font-extrabold cursor-pointer"
+            className="px-3 py-1.5 rounded-lg bg-red-700 hover:bg-red-800 text-white text-xs font-extrabold cursor-pointer"
           >
             إعادة المحاولة
           </button>
@@ -379,48 +442,91 @@ export const AdminSubscriptionsLedgerTab: React.FC<
       )}
 
       {/* Live Ledger Table */}
-      <div className="bg-white rounded-3xl border border-[#D8C7B2] shadow-sm overflow-hidden">
-        <div className="px-5 py-4 bg-[#F5F1E8]/70 border-b border-[#D8C7B2] flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2 text-xs sm:text-sm font-extrabold text-[#1F1F1C]">
-            <Sparkles className="w-4 h-4 text-[#D97757]" />
-            <span>سجل الاشتراكات الحي</span>
-            <span className="px-2.5 py-0.5 rounded-full bg-white border border-[#D8C7B2] text-[11px] font-black text-[#1C2A3A] tabular-nums">
-              {rows.length} سجل
-            </span>
-          </div>
-          {loading && (
-            <div className="inline-flex items-center gap-1.5 text-xs font-bold text-[#1C2A3A]/75">
-              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              <span>جارٍ المزامنة...</span>
+      <div className="bg-[#FFFEFA] rounded-2xl border border-[#D8C7B2] overflow-hidden">
+        <div className="px-4 py-3 bg-[#F5F1E8]/80 border-b border-[#D8C7B2] flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex items-center gap-2 text-xs sm:text-sm font-extrabold text-[#1F1F1C]">
+              <Sparkles className="w-4 h-4 text-[#D97757]" />
+              <span>
+                {dataView === 'transactions'
+                  ? 'سجل الحركات والتفعيلات الأخيرة'
+                  : 'سجل المشتركين النشطين'}
+              </span>
+              <span className="px-2 py-0.5 rounded-md bg-white border border-[#D8C7B2] text-[11px] font-black text-[#1C2A3A] tabular-nums">
+                {displayedRows.length} سجل
+              </span>
             </div>
-          )}
+
+            {transactionRows.length > 0 && subscriberRows.length > 0 && (
+              <div className="inline-flex items-center rounded-lg bg-white border border-[#D8C7B2] p-0.5 text-[11px] font-bold">
+                <button
+                  type="button"
+                  onClick={() => setDataView('subscribers')}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                    dataView === 'subscribers'
+                      ? 'bg-[#1C2A3A] text-white'
+                      : 'text-[#1F1F1C]/70 hover:text-[#1F1F1C]'
+                  }`}
+                >
+                  <Users className="w-3 h-3" />
+                  <span>المشتركون ({subscriberRows.length})</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDataView('transactions')}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                    dataView === 'transactions'
+                      ? 'bg-[#1C2A3A] text-white'
+                      : 'text-[#1F1F1C]/70 hover:text-[#1F1F1C]'
+                  }`}
+                >
+                  <History className="w-3 h-3" />
+                  <span>الحركات الأخيرة ({transactionRows.length})</span>
+                </button>
+              </div>
+            )}
+          </div>
+
+          <div className="flex items-center gap-2">
+            {embeddedMode && lastSyncedAt && !loading && (
+              <span className="text-[11px] font-semibold text-[#1F1F1C]/55 tabular-nums">
+                آخر مزامنة: {lastSyncedAt}
+              </span>
+            )}
+            {loading && (
+              <div className="inline-flex items-center gap-1.5 text-xs font-bold text-[#1C2A3A]/75">
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                <span>جارٍ المزامنة...</span>
+              </div>
+            )}
+          </div>
         </div>
 
         <div className="overflow-x-auto">
           <table className="w-full text-right border-collapse">
             <thead>
               <tr className="bg-[#FAF8F4] border-b border-[#E7DCCB] text-[11px] font-extrabold text-[#1F1F1C]/70">
-                <th className="py-3.5 px-4">المشترك والعائلة</th>
-                <th className="py-3.5 px-4">الباقة والدورة</th>
-                <th className="py-3.5 px-4">قناة التفعيل والمرجع</th>
-                <th className="py-3.5 px-4">القيمة</th>
-                <th className="py-3.5 px-4">التفعيل والتجديد</th>
-                <th className="py-3.5 px-4">الحالة</th>
+                <th className="py-3 px-4">المشترك والعائلة</th>
+                <th className="py-3 px-4">الباقة والدورة</th>
+                <th className="py-3 px-4">قناة التفعيل والمرجع</th>
+                <th className="py-3 px-4">القيمة</th>
+                <th className="py-3 px-4">التفعيل والتجديد</th>
+                <th className="py-3 px-4">الحالة</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#EFE7DA] text-xs">
-              {loading && rows.length === 0 ? (
+              {loading && displayedRows.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="py-12 text-center text-[#1F1F1C]/65">
+                  <td colSpan={6} className="py-10 text-center text-[#1F1F1C]/65">
                     <div className="inline-flex items-center gap-2 font-bold">
                       <Loader2 className="w-4 h-4 animate-spin text-[#D97757]" />
                       <span>جارٍ تحميل سجل الاشتراكات الحي من السيرفر...</span>
                     </div>
                   </td>
                 </tr>
-              ) : rows.length === 0 ? (
+              ) : displayedRows.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="py-12 text-center text-[#1F1F1C]/65">
+                  <td colSpan={6} className="py-10 text-center text-[#1F1F1C]/65">
                     <div className="font-bold text-sm text-[#1F1F1C]">
                       لا توجد اشتراكات مطابقة لمعايير التصفية الحالية
                     </div>
@@ -430,7 +536,7 @@ export const AdminSubscriptionsLedgerTab: React.FC<
                   </td>
                 </tr>
               ) : (
-                rows.map((row) => {
+                displayedRows.map((row) => {
                   const planLabel = getPlanCycleArabicLabel(
                     row.planTier,
                     row.billingCycle
@@ -446,7 +552,7 @@ export const AdminSubscriptionsLedgerTab: React.FC<
                       className="hover:bg-[#FAF8F4]/90 transition-colors"
                     >
                       {/* Subscriber & Family */}
-                      <td className="py-3.5 px-4 align-top">
+                      <td className="py-3 px-4 align-top">
                         <div className="font-extrabold text-[#1F1F1C]">
                           {row.userName}
                         </div>
@@ -462,9 +568,9 @@ export const AdminSubscriptionsLedgerTab: React.FC<
                       </td>
 
                       {/* Plan & Cycle */}
-                      <td className="py-3.5 px-4 align-top">
+                      <td className="py-3 px-4 align-top">
                         <span
-                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[11px] font-extrabold border ${
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-extrabold border whitespace-nowrap ${
                             isPremium
                               ? 'bg-[#1C2A3A] text-[#E6B86A] border-[#1C2A3A]'
                               : 'bg-[#F5F1E8] text-[#1C2A3A] border-[#D8C7B2]'
@@ -476,18 +582,21 @@ export const AdminSubscriptionsLedgerTab: React.FC<
                       </td>
 
                       {/* Activation Channel & Reference */}
-                      <td className="py-3.5 px-4 align-top">
+                      <td className="py-3 px-4 align-top">
                         <div className="space-y-1.5">
                           {isStripe ? (
-                            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-100 text-emerald-900 border border-emerald-200 text-[11px] font-extrabold">
-                              <span>💳 دفع إلكتروني (Stripe)</span>
+                            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#EEF5F0] text-[#2E5239] border border-[#C7DFCE] text-[11px] font-extrabold whitespace-nowrap">
+                              <span>💳 دفع Stripe</span>
                             </span>
                           ) : isInvite ? (
-                            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-gradient-to-r from-amber-100 to-purple-100 text-amber-950 border border-amber-300 text-[11px] font-extrabold">
-                              <span>🎟️ كود دعوة مجاني</span>
+                            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#FBF3E4] text-[#8B5E1A] border border-[#E6CFA6] text-[11px] font-extrabold whitespace-nowrap">
+                              <span>
+                                🎟️ كود دعوة
+                                {row.inviteReference ? ` (${row.inviteReference})` : ''}
+                              </span>
                             </span>
                           ) : (
-                            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100 text-slate-800 border border-slate-200 text-[11px] font-extrabold">
+                            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100 text-slate-800 border border-slate-200 text-[11px] font-extrabold whitespace-nowrap">
                               <span>⚙️ تفعيل إداري</span>
                             </span>
                           )}
@@ -517,25 +626,19 @@ export const AdminSubscriptionsLedgerTab: React.FC<
                               </button>
                             </div>
                           )}
-
-                          {isInvite && row.inviteReference && (
-                            <div className="text-[10px] font-semibold text-amber-900/75">
-                              المرجع: {row.inviteReference}
-                            </div>
-                          )}
                         </div>
                       </td>
 
                       {/* Amount */}
-                      <td className="py-3.5 px-4 align-top">
+                      <td className="py-3 px-4 align-top">
                         {isInvite || row.amountUsd === 0 ? (
-                          <span className="inline-flex items-center px-2.5 py-1 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 font-extrabold text-[11px]">
+                          <span className="inline-flex items-center px-2.5 py-0.5 rounded-md bg-[#FBF3E4] border border-[#E6CFA6] text-[#8B5E1A] font-extrabold text-[11px] tabular-nums">
                             $0 · مجاني
                           </span>
                         ) : (
                           <span
                             dir="ltr"
-                            className="inline-block font-black text-emerald-800 text-sm tabular-nums"
+                            className="inline-block font-black text-[#2E5239] text-sm tabular-nums"
                           >
                             ${row.amountUsd.toFixed(2)}
                           </span>
@@ -543,7 +646,7 @@ export const AdminSubscriptionsLedgerTab: React.FC<
                       </td>
 
                       {/* Dates */}
-                      <td className="py-3.5 px-4 align-top text-[11px]">
+                      <td className="py-3 px-4 align-top text-[11px]">
                         <div className="font-bold text-[#1F1F1C]">
                           تفعيل: {formatDateAr(row.activatedAt)}
                         </div>
@@ -553,12 +656,12 @@ export const AdminSubscriptionsLedgerTab: React.FC<
                       </td>
 
                       {/* Status */}
-                      <td className="py-3.5 px-4 align-top">
+                      <td className="py-3 px-4 align-top">
                         <span
-                          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-extrabold border ${
+                          className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-[11px] font-extrabold border whitespace-nowrap ${
                             statusMeta.isPositive
-                              ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                              : 'bg-amber-50 text-amber-800 border-amber-200'
+                              ? 'bg-[#EEF5F0] text-[#2E5239] border-[#C7DFCE]'
+                              : 'bg-[#FBF3E4] text-[#8B5E1A] border-[#E6CFA6]'
                           }`}
                         >
                           <CheckCircle2 className="w-3 h-3" />

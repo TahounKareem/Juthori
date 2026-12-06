@@ -103,6 +103,8 @@ export interface AdminBillingLedgerResponse {
   ok: boolean;
   summary: AdminBillingLedgerSummary;
   rows: AdminBillingLedgerRow[];
+  subscribers?: AdminBillingLedgerRow[];
+  recentTransactions?: AdminBillingLedgerRow[];
   error?: string;
 }
 
@@ -723,6 +725,177 @@ export async function fetchLiveBillingStatus(params: {
   }
 }
 
+function normalizeRawBillingLedgerRow(
+  item: Record<string, unknown>,
+  idx: number,
+  prefix = 'sub'
+): AdminBillingLedgerRow {
+  const tier =
+    normalizePaidPlanTier(
+      String(
+        item.plan_tier ??
+          item.planTier ??
+          item.plan ??
+          item.tier ??
+          'basic'
+      )
+    ) || 'basic';
+  const cycle = toBackendBillingCycle(
+    String(
+      item.billing_cycle ??
+        item.billingCycle ??
+        item.cycle ??
+        item.interval ??
+        'monthly'
+    )
+  );
+  const rawInviteCode = String(
+    item.invite_code ??
+      item.inviteCode ??
+      item.invite_code_used ??
+      item.invite_code_label ??
+      item.invite_code_masked ??
+      item.invite_reference ??
+      item.coupon_code ??
+      item.reference_id ??
+      ''
+  ).trim();
+  const rawChannelSource = String(
+    item.activation_channel ??
+      item.activationChannel ??
+      item.channel ??
+      item.payment_method ??
+      item.source ??
+      (rawInviteCode ? 'INVITE_CODE' : 'STRIPE')
+  );
+  const channel = normalizeActivationChannel(rawChannelSource);
+  const rawAmount = Number(
+    item.amount_usd ??
+      item.amountUsd ??
+      item.amount_paid_usd ??
+      item.amount ??
+      NaN
+  );
+  const amountUsd =
+    Number.isFinite(rawAmount) && rawAmount >= 0
+      ? Number(rawAmount.toFixed(2))
+      : channel === 'INVITE_CODE'
+      ? 0
+      : getPlanPriceUsd(tier, toAppBillingCycle(cycle));
+
+  return {
+    id: String(
+      item.id ??
+        item.transaction_id ??
+        item.subscription_id ??
+        item.stripe_session_id ??
+        `${prefix}_${idx}`
+    ),
+    userId: String(item.user_id ?? item.userId ?? '').trim(),
+    userName: String(
+      item.user_name ??
+        item.userName ??
+        item.full_name ??
+        item.fullName ??
+        item.customer_name ??
+        'مشترك جذوري'
+    ).trim(),
+    familyName: String(
+      item.family_name ?? item.familyName ?? '—'
+    ).trim(),
+    userEmail: String(
+      item.user_email ??
+        item.userEmail ??
+        item.email ??
+        item.customer_email ??
+        '—'
+    ).trim(),
+    planTier: tier,
+    billingCycle: cycle,
+    activationChannel: channel,
+    status: String(item.status ?? item.event_status ?? 'active').trim(),
+    stripeSessionId:
+      String(
+        item.stripe_session_id ??
+          item.stripeSessionId ??
+          item.session_id ??
+          ''
+      ).trim() || undefined,
+    inviteReference: rawInviteCode || undefined,
+    amountUsd,
+    activatedAt:
+      String(
+        item.activated_at ??
+          item.activatedAt ??
+          item.paid_at ??
+          item.created_at ??
+          item.createdAt ??
+          item.timestamp ??
+          ''
+      ).trim() || undefined,
+    expiresAt:
+      String(
+        item.expires_at ??
+          item.expiresAt ??
+          item.current_period_end ??
+          item.renewal_at ??
+          ''
+      ).trim() || undefined,
+  };
+}
+
+function applyLedgerRowFilters(
+  list: AdminBillingLedgerRow[],
+  params?: {
+    channel?: 'ALL' | 'STRIPE' | 'INVITE_CODE';
+    plan?: 'ALL' | 'basic' | 'premium';
+    q?: string;
+  }
+): AdminBillingLedgerRow[] {
+  const normChannel = String(params?.channel || 'ALL')
+    .trim()
+    .toUpperCase();
+  const normPlan = String(params?.plan || 'ALL')
+    .trim()
+    .toLowerCase();
+  const normQ = String(params?.q || '')
+    .trim()
+    .toLowerCase();
+
+  return list.filter((row) => {
+    if (normChannel && normChannel !== 'ALL') {
+      if (row.activationChannel.toUpperCase() !== normChannel) {
+        return false;
+      }
+    }
+    if (normPlan && normPlan !== 'all') {
+      if (row.planTier.toLowerCase() !== normPlan) {
+        return false;
+      }
+    }
+    if (normQ) {
+      const haystack = [
+        row.id,
+        row.userId,
+        row.userName,
+        row.familyName,
+        row.userEmail,
+        row.stripeSessionId || '',
+        row.inviteReference || '',
+        row.planTier,
+        row.billingCycle,
+        row.activationChannel,
+      ]
+        .join(' ')
+        .toLowerCase();
+      if (!haystack.includes(normQ)) {
+        return false;
+      }
+    }
+    return true;
+  });
+}
+
 /**
  * Fetches live subscriptions & revenue ledger for the Admin Dashboard.
  */
@@ -732,10 +905,23 @@ export async function fetchAdminBillingLedger(params?: {
   q?: string;
 }): Promise<AdminBillingLedgerResponse> {
   const qs = new URLSearchParams();
-  qs.set('channel', params?.channel || 'ALL');
-  qs.set('plan', params?.plan || 'ALL');
-  if (params?.q && params.q.trim()) {
-    qs.set('q', params.q.trim());
+  const requestedChannel = String(params?.channel || 'ALL')
+    .trim()
+    .toUpperCase();
+  const requestedPlan = String(params?.plan || 'ALL')
+    .trim()
+    .toLowerCase();
+  const requestedQ = String(params?.q || '').trim();
+
+  // Only pass narrowing query params when not ALL so strict backends never reject "ALL"
+  if (requestedChannel && requestedChannel !== 'ALL') {
+    qs.set('channel', requestedChannel);
+  }
+  if (requestedPlan && requestedPlan !== 'all') {
+    qs.set('plan', requestedPlan);
+  }
+  if (requestedQ) {
+    qs.set('q', requestedQ);
   }
 
   const emptySummary: AdminBillingLedgerSummary = {
@@ -752,8 +938,9 @@ export async function fetchAdminBillingLedger(params?: {
   };
 
   try {
+    const querySuffix = qs.toString() ? `?${qs.toString()}` : '';
     const resp = await fetchJuthoriWithTimeout(
-      `${JUTHORI_BILLING_ADMIN_LEDGER_URL}?${qs.toString()}`,
+      `${JUTHORI_BILLING_ADMIN_LEDGER_URL}${querySuffix}`,
       {
         method: 'GET',
         headers: { Accept: 'application/json' },
@@ -769,120 +956,94 @@ export async function fetchAdminBillingLedger(params?: {
         ok: false,
         summary: emptySummary,
         rows: [],
+        subscribers: [],
+        recentTransactions: [],
         error:
           parsed.error ||
           'تعذّر تحميل سجل الاشتراكات الحي من السيرفر حالياً.',
       };
     }
 
-    const rawRows = (
-      Array.isArray(data.items)
-        ? data.items
-        : Array.isArray(data.subscriptions)
-        ? data.subscriptions
-        : Array.isArray(data.rows)
-        ? data.rows
-        : Array.isArray(data.ledger)
-        ? data.ledger
+    const nestedData =
+      data.data && typeof data.data === 'object' && !Array.isArray(data.data)
+        ? (data.data as Record<string, unknown>)
+        : null;
+    const payload = nestedData || data;
+
+    // Parse active subscribers array (supports `subscribers`, `items`, `subscriptions`, `rows`, `ledger`)
+    const rawSubscribers = (
+      Array.isArray(payload.subscribers)
+        ? payload.subscribers
+        : Array.isArray(data.subscribers)
+        ? data.subscribers
+        : Array.isArray(payload.items)
+        ? payload.items
+        : Array.isArray(payload.subscriptions)
+        ? payload.subscriptions
+        : Array.isArray(payload.rows)
+        ? payload.rows
+        : Array.isArray(payload.ledger)
+        ? payload.ledger
         : []
     ) as Array<Record<string, unknown>>;
 
-    const rows: AdminBillingLedgerRow[] = rawRows.map((item, idx) => {
-      const tier =
-        normalizePaidPlanTier(
-          String(item.plan_tier ?? item.planTier ?? item.plan ?? 'basic')
-        ) || 'basic';
-      const cycle = toBackendBillingCycle(
-        String(item.billing_cycle ?? item.billingCycle ?? item.cycle ?? 'monthly')
-      );
-      const channel = normalizeActivationChannel(
-        String(
-          item.activation_channel ??
-            item.activationChannel ??
-            item.channel ??
-            'STRIPE'
-        )
-      );
-      const rawAmount = Number(
-        item.amount_usd ?? item.amountUsd ?? item.amount_paid_usd ?? item.amount ?? NaN
-      );
-      const amountUsd =
-        Number.isFinite(rawAmount) && rawAmount >= 0
-          ? Number(rawAmount.toFixed(2))
-          : channel === 'INVITE_CODE'
-          ? 0
-          : getPlanPriceUsd(tier, toAppBillingCycle(cycle));
+    // Parse recent transactions array (`recent_transactions`, `transactions`, `events`)
+    const rawTransactions = (
+      Array.isArray(payload.recent_transactions)
+        ? payload.recent_transactions
+        : Array.isArray(data.recent_transactions)
+        ? data.recent_transactions
+        : Array.isArray(payload.transactions)
+        ? payload.transactions
+        : Array.isArray(data.transactions)
+        ? data.transactions
+        : []
+    ) as Array<Record<string, unknown>>;
 
-      return {
-        id: String(item.id ?? item.subscription_id ?? item.stripe_session_id ?? `sub_${idx}`),
-        userId: String(item.user_id ?? item.userId ?? ''),
-        userName: String(
-          item.user_name ?? item.userName ?? item.full_name ?? item.fullName ?? 'مشترك جذوري'
-        ).trim(),
-        familyName: String(item.family_name ?? item.familyName ?? '—').trim(),
-        userEmail: String(item.user_email ?? item.userEmail ?? item.email ?? '—').trim(),
-        planTier: tier,
-        billingCycle: cycle,
-        activationChannel: channel,
-        status: String(item.status ?? 'active').trim(),
-        stripeSessionId:
-          String(
-            item.stripe_session_id ??
-              item.stripeSessionId ??
-              item.session_id ??
-              ''
-          ).trim() || undefined,
-        inviteReference:
-          String(
-            item.invite_code_label ??
-              item.invite_code_masked ??
-              item.invite_reference ??
-              item.reference_id ??
-              ''
-          ).trim() || undefined,
-        amountUsd,
-        activatedAt:
-          String(
-            item.activated_at ??
-              item.activatedAt ??
-              item.created_at ??
-              item.createdAt ??
-              ''
-          ).trim() || undefined,
-        expiresAt:
-          String(
-            item.expires_at ??
-              item.expiresAt ??
-              item.current_period_end ??
-              item.renewal_at ??
-              ''
-          ).trim() || undefined,
-      };
-    });
+    const allSubscribers = rawSubscribers.map((item, idx) =>
+      normalizeRawBillingLedgerRow(item, idx, 'sub')
+    );
+    const allTransactions = rawTransactions.map((item, idx) =>
+      normalizeRawBillingLedgerRow(item, idx, 'txn')
+    );
+
+    // Primary display rows: prefer subscribers, falling back to recent_transactions if subscribers is empty
+    const primaryUnfiltered =
+      allSubscribers.length > 0 ? allSubscribers : allTransactions;
+
+    const filteredSubscribers = applyLedgerRowFilters(allSubscribers, params);
+    const filteredTransactions = applyLedgerRowFilters(allTransactions, params);
+    const rows =
+      filteredSubscribers.length > 0 || allSubscribers.length > 0
+        ? filteredSubscribers
+        : filteredTransactions;
 
     const rawStats =
+      (payload.kpis as Record<string, unknown> | undefined) ||
+      (payload.summary as Record<string, unknown> | undefined) ||
+      (payload.stats as Record<string, unknown> | undefined) ||
       (data.kpis as Record<string, unknown> | undefined) ||
       (data.summary as Record<string, unknown> | undefined) ||
-      (data.stats as Record<string, unknown> | undefined) ||
-      data;
+      payload;
 
     const rawBreakdown =
       (rawStats.breakdown as Record<string, unknown> | undefined) ||
       (rawStats.plan_breakdown as Record<string, unknown> | undefined) ||
+      (payload.breakdown as Record<string, unknown> | undefined) ||
       (data.breakdown as Record<string, unknown> | undefined) ||
       rawStats;
 
     const computedBreakdown = {
-      basic_monthly: rows.filter(
+      basic_monthly: primaryUnfiltered.filter(
         (r) => r.planTier === 'basic' && r.billingCycle === 'monthly'
       ).length,
-      basic_yearly: rows.filter(
+      basic_yearly: primaryUnfiltered.filter(
         (r) => r.planTier === 'basic' && r.billingCycle === 'yearly'
       ).length,
-      premium_monthly: rows.filter(
+      premium_monthly: primaryUnfiltered.filter(
         (r) => r.planTier === 'premium' && r.billingCycle === 'monthly'
       ).length,
-      premium_yearly: rows.filter(
+      premium_yearly: primaryUnfiltered.filter(
         (r) => r.planTier === 'premium' && r.billingCycle === 'yearly'
       ).length,
     };
@@ -893,14 +1054,19 @@ export async function fetchAdminBillingLedger(params?: {
       fallbackVal: number
     ): number => {
       for (const k of keys) {
+        if (obj[k] === undefined || obj[k] === null || obj[k] === '') continue;
         const val = Number(obj[k]);
         if (Number.isFinite(val) && val >= 0) return val;
       }
       return fallbackVal;
     };
 
-    const computedStripe = rows.filter((r) => r.activationChannel === 'STRIPE');
-    const computedInvite = rows.filter((r) => r.activationChannel === 'INVITE_CODE');
+    const computedStripe = primaryUnfiltered.filter(
+      (r) => r.activationChannel === 'STRIPE'
+    );
+    const computedInvite = primaryUnfiltered.filter(
+      (r) => r.activationChannel === 'INVITE_CODE'
+    );
     const computedRevenue = Number(
       computedStripe.reduce((acc, r) => acc + (r.amountUsd || 0), 0).toFixed(2)
     );
@@ -914,7 +1080,7 @@ export async function fetchAdminBillingLedger(params?: {
           'total_subscribers',
           'totalActiveSubscribers',
         ],
-        rows.length
+        primaryUnfiltered.length
       ),
       stripePaidSubscribers: pickCount(
         rawStats,
@@ -974,12 +1140,16 @@ export async function fetchAdminBillingLedger(params?: {
       ok: true,
       summary,
       rows,
+      subscribers: filteredSubscribers,
+      recentTransactions: filteredTransactions,
     };
   } catch {
     return {
       ok: false,
       summary: emptySummary,
       rows: [],
+      subscribers: [],
+      recentTransactions: [],
       error: 'تعذّر الاتصال بسجل الاشتراكات الحي على الخادم.',
     };
   }
