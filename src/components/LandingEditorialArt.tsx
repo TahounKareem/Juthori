@@ -6,8 +6,12 @@ import React from 'react';
  * Warm Heritage Ivory (#F5F1E8, #FAF7F2, #E8DED2, #D8C7B2, #D97757, #1F1F1C).
  */
 
-export const JourneyStepVignette: React.FC<{ stepNumber: string }> = ({
+export const JourneyStepVignette: React.FC<{
+  stepNumber: string;
+  className?: string;
+}> = ({
   stepNumber,
+  className = 'w-full h-auto max-w-[340px] mx-auto select-none',
 }) => {
   switch (stepNumber) {
     // 01 — ابدأ بما تعرفه (ابنِ مشجرتك.): 3 refined ivory genealogical nodes connected with precision lines
@@ -17,7 +21,7 @@ export const JourneyStepVignette: React.FC<{ stepNumber: string }> = ({
           viewBox="0 0 360 190"
           fill="none"
           xmlns="http://www.w3.org/2000/svg"
-          className="w-full h-auto max-w-[340px] mx-auto select-none"
+          className={className}
           aria-hidden="true"
         >
           {/* Soft architectural aura */}
@@ -137,7 +141,7 @@ export const JourneyStepVignette: React.FC<{ stepNumber: string }> = ({
           viewBox="0 0 360 190"
           fill="none"
           xmlns="http://www.w3.org/2000/svg"
-          className="w-full h-auto max-w-[340px] mx-auto select-none"
+          className={className}
           aria-hidden="true"
         >
           {/* Manuscript sheet base */}
@@ -253,7 +257,7 @@ export const JourneyStepVignette: React.FC<{ stepNumber: string }> = ({
           viewBox="0 0 360 190"
           fill="none"
           xmlns="http://www.w3.org/2000/svg"
-          className="w-full h-auto max-w-[340px] mx-auto select-none"
+          className={className}
           aria-hidden="true"
         >
           <defs>
@@ -341,7 +345,7 @@ export const JourneyStepVignette: React.FC<{ stepNumber: string }> = ({
           viewBox="0 0 360 190"
           fill="none"
           xmlns="http://www.w3.org/2000/svg"
-          className="w-full h-auto max-w-[340px] mx-auto select-none"
+          className={className}
           aria-hidden="true"
         >
           {/* Ambient cushion */}
@@ -442,7 +446,7 @@ export const JourneyStepVignette: React.FC<{ stepNumber: string }> = ({
           viewBox="0 0 360 190"
           fill="none"
           xmlns="http://www.w3.org/2000/svg"
-          className="w-full h-auto max-w-[340px] mx-auto select-none"
+          className={className}
           aria-hidden="true"
         >
           {/* Luxury Vault Frame Base */}
@@ -597,25 +601,28 @@ export const HeritageArchitecturalWatermark: React.FC = () => (
  * Concentric Tree-Rings & Heritage Roots Watermark
  * For Station 4 — Signature Invitation Card ("ابدأ من هنا")
  */
-export const HeritageRootsRingsWatermark: React.FC = () => (
+export const HeritageRootsRingsWatermark: React.FC<{
+  strokeColor?: string;
+  opacityClass?: string;
+}> = ({ strokeColor = '#8C5A3C', opacityClass = 'opacity-[0.065]' }) => (
   <svg
     aria-hidden="true"
     viewBox="0 0 600 380"
     fill="none"
     xmlns="http://www.w3.org/2000/svg"
-    className="pointer-events-none absolute inset-0 w-full h-full object-cover opacity-[0.065]"
+    className={`pointer-events-none absolute inset-0 w-full h-full object-cover ${opacityClass}`}
     preserveAspectRatio="xMidYMid slice"
   >
     {/* Concentric generational tree rings */}
-    <circle cx="300" cy="190" r="64" stroke="#8C5A3C" strokeWidth="1.2" />
-    <circle cx="300" cy="190" r="102" stroke="#8C5A3C" strokeWidth="1.1" strokeDasharray="6 6" />
-    <circle cx="300" cy="190" r="144" stroke="#8C5A3C" strokeWidth="1" />
-    <circle cx="300" cy="190" r="190" stroke="#8C5A3C" strokeWidth="0.9" strokeDasharray="3 7" />
-    <circle cx="300" cy="190" r="242" stroke="#8C5A3C" strokeWidth="0.85" />
+    <circle cx="300" cy="190" r="64" stroke={strokeColor} strokeWidth="1.2" />
+    <circle cx="300" cy="190" r="102" stroke={strokeColor} strokeWidth="1.1" strokeDasharray="6 6" />
+    <circle cx="300" cy="190" r="144" stroke={strokeColor} strokeWidth="1" />
+    <circle cx="300" cy="190" r="190" stroke={strokeColor} strokeWidth="0.9" strokeDasharray="3 7" />
+    <circle cx="300" cy="190" r="242" stroke={strokeColor} strokeWidth="0.85" />
     {/* Graceful stylized trunk & symmetrical roots */}
     <path
       d="M300 54 V326 M300 132 C264 114 234 94 210 74 M300 132 C336 114 366 94 390 74 M300 248 C264 268 232 288 198 310 M300 248 C336 268 368 288 402 310 M300 190 C252 186 214 176 176 164 M300 190 C348 186 386 176 424 164"
-      stroke="#8C5A3C"
+      stroke={strokeColor}
       strokeWidth="1.2"
       strokeLinecap="round"
     />

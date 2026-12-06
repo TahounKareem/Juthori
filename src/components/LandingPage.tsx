@@ -4,10 +4,12 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { forceScrollToTop } from '../utils/scrollToTop';
 import {
   ArrowDown,
+  ArrowLeft,
   ArrowRight,
   BookOpenCheck,
   CheckCircle2,
   ChevronDown,
+  ChevronLeft,
   ChevronUp,
   Languages,
   Loader2,
@@ -832,16 +834,16 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             </section>
 
             {/* ==============================================================
-                STATION 2 — WHAT WILL HAPPEN TO ME? (ALTERNATING VISUAL STORYLINE)
+                STATION 2 — WHAT WILL HAPPEN TO ME? (5-CARD RTL HORIZONTAL JOURNEY)
             ============================================================== */}
             <section
               id="how-juthori-works"
-              className="scroll-mt-20 relative bg-[#F5F1E8] py-22 sm:py-28 lg:py-36 overflow-hidden"
+              className="scroll-mt-20 relative bg-[#F5F1E8] py-16 sm:py-22 lg:py-24 overflow-hidden"
             >
               {/* Soft Ambient Parchment Lighting */}
               <div
                 aria-hidden="true"
-                className="pointer-events-none absolute inset-x-0 top-0 h-56 bg-gradient-to-b from-[#E8DED2]/40 to-transparent"
+                className="pointer-events-none absolute inset-x-0 top-0 h-44 bg-gradient-to-b from-[#E8DED2]/40 to-transparent"
               />
 
               <div className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
@@ -850,19 +852,19 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   whileInView={{ opacity: 1, y: 0 }}
                   viewport={{ once: true, amount: 0.3 }}
                   transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
-                  className="max-w-2xl mx-auto text-center space-y-3.5 mb-16 sm:mb-22"
+                  className="max-w-2xl mx-auto text-center space-y-3 mb-11 sm:mb-14"
                 >
                   {/* Quiet Ornamental Heritage Hairline */}
                   <div
                     aria-hidden="true"
-                    className="flex items-center justify-center gap-3 pb-1"
+                    className="flex items-center justify-center gap-3 pb-0.5"
                   >
                     <span className="h-px w-10 bg-gradient-to-l from-[#D97757]/60 to-transparent" />
                     <span className="w-2 h-2 rotate-45 bg-[#D97757]/80" />
                     <span className="h-px w-10 bg-gradient-to-r from-[#D97757]/60 to-transparent" />
                   </div>
 
-                  <h2 className="text-3xl sm:text-4xl lg:text-[44px] font-display font-extrabold text-[#1F1F1C] leading-tight text-balance">
+                  <h2 className="text-3xl sm:text-4xl lg:text-[42px] font-display font-extrabold text-[#1F1F1C] leading-tight text-balance">
                     رحلتك في جذوري
                   </h2>
                   <p className="text-base sm:text-lg text-[#1F1F1C]/72 leading-relaxed text-balance">
@@ -871,147 +873,83 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   </p>
                 </motion.div>
 
-                {/* Central Vertical Genealogical Spine + Alternating Storyline */}
-                <div className="relative max-w-6xl mx-auto">
-                  {/* Desktop Central Lineage Spine */}
+                {/* Horizontal RTL 5-Stage Progression (5 Unified Cards Total) */}
+                <div className="relative">
+                  {/* Desktop RTL Continuous Horizontal Spine behind top medallions */}
                   <div
                     aria-hidden="true"
-                    className="hidden lg:block absolute top-10 bottom-10 left-1/2 -translate-x-1/2 w-[2px] bg-gradient-to-b from-[#D8C7B2]/35 via-[#D97757]/65 to-[#D8C7B2]/35"
-                  />
-                  {/* Mobile Right-Side Lineage Spine */}
-                  <div
-                    aria-hidden="true"
-                    className="lg:hidden absolute top-8 bottom-8 right-6 w-[2px] bg-gradient-to-b from-[#D8C7B2]/45 via-[#D97757]/60 to-[#D8C7B2]/45"
+                    className="hidden lg:block pointer-events-none absolute top-[22px] right-[10%] left-[10%] h-[1.5px] bg-gradient-to-l from-[#D97757]/75 via-[#D8C7B2] to-[#D97757]/75"
                   />
 
-                  <ol className="space-y-10 sm:space-y-12 lg:space-y-16">
+                  <ol className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-5 lg:gap-4 xl:gap-5 items-stretch">
                     {JOURNEY_STEPS.map((step, index) => {
-                      const isTextFirst = index % 2 === 0;
+                      const isLast = index === JOURNEY_STEPS.length - 1;
                       return (
                         <motion.li
                           key={step.number}
-                          initial={{ opacity: 0, y: 22 }}
+                          initial={{ opacity: 0, y: 18 }}
                           whileInView={{ opacity: 1, y: 0 }}
-                          viewport={{ once: true, amount: 0.22 }}
+                          viewport={{ once: true, amount: 0.2 }}
                           transition={{
-                            duration: 0.5,
-                            delay: 0.04,
+                            duration: 0.45,
+                            delay: index * 0.06,
                             ease: [0.16, 1, 0.3, 1],
                           }}
-                          className="group relative"
+                          className="group relative flex flex-col"
                         >
-                          {/* DESKTOP 3-COLUMN ALTERNATING STORYLINE */}
-                          <div className="hidden lg:grid lg:grid-cols-[1fr_84px_1fr] items-center gap-8">
-                            {/* Right Column (Start in RTL) */}
-                            <div className="relative">
-                              {isTextFirst ? (
-                                <div className="relative rounded-3xl bg-[#FAF7F2] border border-[#D8C7B2]/90 px-8 py-8 shadow-[0_12px_32px_-22px_rgba(31,31,28,0.12)] transition-all duration-300 group-hover:-translate-y-1 group-hover:border-[#D97757]/55 group-hover:shadow-[0_18px_38px_-22px_rgba(31,31,28,0.18)]">
-                                  <div
-                                    aria-hidden="true"
-                                    className="pointer-events-none absolute inset-2.5 rounded-[18px] border border-[#E8DED2]/85"
-                                  />
-                                  <div className="relative z-10 space-y-2.5 text-right">
-                                    <h3 className="text-xl xl:text-2xl font-display font-extrabold text-[#1F1F1C] leading-snug text-balance">
-                                      {step.title}
-                                    </h3>
-                                    <p className="text-base text-[#1F1F1C]/74 leading-relaxed">
-                                      {step.description}
-                                    </p>
-                                  </div>
-                                </div>
-                              ) : (
-                                <div className="relative rounded-3xl bg-gradient-to-br from-[#FDFBF7] via-[#FAF7F2] to-[#EFE6D8]/75 border border-[#D8C7B2]/85 p-5 shadow-[0_12px_32px_-24px_rgba(31,31,28,0.14)] transition-all duration-300 group-hover:-translate-y-1 group-hover:border-[#D97757]/50">
-                                  <MuseumCornerFlourishes
-                                    colorClass="border-[#D8C7B2]/90"
-                                    insetClass="inset-3"
-                                  />
-                                  <JourneyStepVignette
-                                    stepNumber={step.number}
-                                  />
-                                </div>
-                              )}
-                            </div>
-
-                            {/* Center Column: Sculpted Genealogical Numbered Medallion */}
-                            <div className="relative flex items-center justify-center">
-                              {/* Horizontal subtle hairline connector */}
-                              <span
-                                aria-hidden="true"
-                                className={`absolute top-1/2 -translate-y-1/2 h-px w-8 bg-gradient-to-r from-[#D8C7B2] to-[#D97757]/60 ${
-                                  isTextFirst ? 'right-1/2 mr-7' : 'left-1/2 ml-7'
-                                }`}
-                              />
-                              <div
-                                aria-hidden="true"
-                                className="relative z-10 w-15 h-15 rounded-full bg-[#FAF7F2] border border-[#D8C7B2] p-1.5 shadow-[0_8px_22px_-12px_rgba(31,31,28,0.22)] transition-transform duration-300 group-hover:scale-105 group-hover:border-[#D97757]"
-                              >
-                                <div className="w-full h-full rounded-full bg-gradient-to-br from-[#F5F1E8] to-[#E8DED2] border border-[#D8C7B2]/80 flex items-center justify-center">
-                                  <span className="font-mono text-base font-extrabold text-[#D97757] tabular-nums">
-                                    {step.number}
-                                  </span>
-                                </div>
-                              </div>
-                            </div>
-
-                            {/* Left Column (End in RTL) */}
-                            <div className="relative">
-                              {isTextFirst ? (
-                                <div className="relative rounded-3xl bg-gradient-to-br from-[#FDFBF7] via-[#FAF7F2] to-[#EFE6D8]/75 border border-[#D8C7B2]/85 p-5 shadow-[0_12px_32px_-24px_rgba(31,31,28,0.14)] transition-all duration-300 group-hover:-translate-y-1 group-hover:border-[#D97757]/50">
-                                  <MuseumCornerFlourishes
-                                    colorClass="border-[#D8C7B2]/90"
-                                    insetClass="inset-3"
-                                  />
-                                  <JourneyStepVignette
-                                    stepNumber={step.number}
-                                  />
-                                </div>
-                              ) : (
-                                <div className="relative rounded-3xl bg-[#FAF7F2] border border-[#D8C7B2]/90 px-8 py-8 shadow-[0_12px_32px_-22px_rgba(31,31,28,0.12)] transition-all duration-300 group-hover:-translate-y-1 group-hover:border-[#D97757]/55 group-hover:shadow-[0_18px_38px_-22px_rgba(31,31,28,0.18)]">
-                                  <div
-                                    aria-hidden="true"
-                                    className="pointer-events-none absolute inset-2.5 rounded-[18px] border border-[#E8DED2]/85"
-                                  />
-                                  <div className="relative z-10 space-y-2.5 text-right">
-                                    <h3 className="text-xl xl:text-2xl font-display font-extrabold text-[#1F1F1C] leading-snug text-balance">
-                                      {step.title}
-                                    </h3>
-                                    <p className="text-base text-[#1F1F1C]/74 leading-relaxed">
-                                      {step.description}
-                                    </p>
-                                  </div>
-                                </div>
-                              )}
-                            </div>
-                          </div>
-
-                          {/* MOBILE / TABLET COHESIVE RAIL CARD */}
-                          <div className="lg:hidden relative pr-14">
-                            {/* Rail Numbered Medallion */}
+                          {/* Desktop Top Numbered Medallion + RTL Direction Cue */}
+                          <div className="hidden lg:flex items-center justify-center relative mb-4">
                             <div
                               aria-hidden="true"
-                              className="absolute top-6 right-0 w-12 h-12 rounded-full bg-[#FAF7F2] border border-[#D8C7B2] p-1 shadow-xs"
+                              className="relative z-10 w-11 h-11 rounded-full bg-[#FAF7F2] border border-[#D8C7B2] p-1 shadow-[0_6px_16px_-10px_rgba(31,31,28,0.22)] transition-all duration-300 group-hover:scale-105 group-hover:border-[#D97757]"
                             >
                               <div className="w-full h-full rounded-full bg-gradient-to-br from-[#F5F1E8] to-[#E8DED2] flex items-center justify-center">
-                                <span className="font-mono text-sm font-extrabold text-[#D97757] tabular-nums">
+                                <span className="font-mono text-xs font-extrabold text-[#D97757] tabular-nums">
                                   {step.number}
                                 </span>
                               </div>
                             </div>
 
-                            <div className="rounded-3xl bg-[#FAF7F2] border border-[#D8C7B2]/90 overflow-hidden shadow-[0_10px_26px_-18px_rgba(31,31,28,0.12)]">
-                              <div className="px-5 sm:px-7 pt-6 pb-5 space-y-2 text-right">
-                                <h3 className="text-lg sm:text-xl font-display font-extrabold text-[#1F1F1C] leading-snug">
-                                  {step.title}
-                                </h3>
-                                <p className="text-sm sm:text-base text-[#1F1F1C]/74 leading-relaxed">
-                                  {step.description}
-                                </p>
-                              </div>
-                              <div className="relative bg-gradient-to-br from-[#FDFBF7] to-[#EFE6D8]/70 border-t border-[#E8DED2] px-4 py-4">
-                                <JourneyStepVignette stepNumber={step.number} />
-                              </div>
-                            </div>
+                            {!isLast && (
+                              <span
+                                aria-hidden="true"
+                                className="absolute top-1/2 -left-[18px] xl:-left-[20px] -translate-y-1/2 z-10 w-5 h-5 rounded-full bg-[#F5F1E8] border border-[#D8C7B2]/90 flex items-center justify-center text-[#D97757]/80"
+                              >
+                                <ChevronLeft className="w-3 h-3 stroke-[2.2]" />
+                              </span>
+                            )}
                           </div>
+
+                          {/* Single Unified Heritage Card (Illustration + Copy Together) */}
+                          <article className="relative flex-1 flex flex-col rounded-[24px] bg-[#FAF7F2] border border-[#D8C7B2]/90 overflow-hidden shadow-[0_12px_30px_-22px_rgba(31,31,28,0.14)] transition-all duration-300 group-hover:-translate-y-1.5 group-hover:border-[#D97757]/60 group-hover:shadow-[0_22px_40px_-22px_rgba(31,31,28,0.2)]">
+                            {/* Visual Vignette Band */}
+                            <div className="relative bg-gradient-to-b from-[#FDFBF7] via-[#F7F1E7] to-[#EFE6D8]/75 border-b border-[#E8DED2]/90 px-3 pt-4 pb-3">
+                              {/* Mobile / Tablet Step Number (hidden on desktop where rail shows it) */}
+                              <div
+                                aria-hidden="true"
+                                className="lg:hidden absolute top-3 right-3 z-10 w-8 h-8 rounded-full bg-[#FAF7F2]/95 border border-[#D8C7B2] flex items-center justify-center shadow-xs"
+                              >
+                                <span className="font-mono text-[11px] font-extrabold text-[#D97757] tabular-nums">
+                                  {step.number}
+                                </span>
+                              </div>
+
+                              <JourneyStepVignette
+                                stepNumber={step.number}
+                                className="w-full h-auto max-w-[240px] lg:max-w-none mx-auto select-none transition-transform duration-300 group-hover:scale-[1.03]"
+                              />
+                            </div>
+
+                            {/* Step Text Content */}
+                            <div className="flex-1 flex flex-col items-center justify-start px-5 pt-4 pb-5 text-center space-y-2">
+                              <h3 className="text-[17px] lg:text-[15.5px] xl:text-[16.5px] font-display font-extrabold text-[#1F1F1C] leading-snug text-balance">
+                                {step.title}
+                              </h3>
+                              <p className="text-sm lg:text-[13px] xl:text-[13.5px] text-[#1F1F1C]/72 leading-relaxed text-balance">
+                                {step.description}
+                              </p>
+                            </div>
+                          </article>
                         </motion.li>
                       );
                     })}
@@ -1109,70 +1047,73 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             </section>
 
             {/* ==============================================================
-                STATION 4 — SIGNATURE HERITAGE INVITATION ("ابدأ من هنا")
+                STATION 4 — COMPACT PREMIUM SIGNATURE INVITATION ("ابدأ من هنا")
             ============================================================== */}
             <section
               id="start-here"
-              className="scroll-mt-20 bg-[#F5F1E8] py-22 sm:py-28 lg:py-36"
+              className="scroll-mt-20 bg-[#F5F1E8] py-12 sm:py-16"
             >
               <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
                 <motion.div
-                  initial={{ opacity: 0, y: 20 }}
+                  initial={{ opacity: 0, y: 18 }}
                   whileInView={{ opacity: 1, y: 0 }}
                   viewport={{ once: true, amount: 0.3 }}
-                  transition={{ duration: 0.5, ease: [0.16, 1, 0.3, 1] }}
-                  className="relative max-w-5xl mx-auto rounded-[32px] bg-[#FAF7F2] border border-[#D8C7B2] px-6 sm:px-14 lg:px-20 py-16 sm:py-22 lg:py-24 text-center overflow-hidden shadow-[0_24px_60px_-34px_rgba(31,31,28,0.18)]"
+                  transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
+                  className="relative max-w-4xl mx-auto rounded-[26px] bg-gradient-to-br from-[#24211D] via-[#1C1B18] to-[#27201A] border border-[#D8C7B2]/25 px-6 sm:px-10 lg:px-12 py-8 sm:py-9 overflow-hidden shadow-[0_24px_54px_-24px_rgba(28,25,21,0.52)]"
                 >
-                  {/* Warm Ivory-to-Sand Radial Glow */}
+                  {/* Warm Ambient Terracotta & Brass Lighting */}
                   <div
                     aria-hidden="true"
-                    className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_center,rgba(253,251,247,0.96)_0%,rgba(245,241,232,0.82)_54%,rgba(232,222,210,0.68)_100%)]"
-                  />
-                  {/* Soft Terracotta Ambient Center Halo */}
-                  <div
-                    aria-hidden="true"
-                    className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_50%_45%,rgba(217,119,87,0.09)_0%,transparent_58%)]"
+                    className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_88%_18%,rgba(217,119,87,0.2)_0%,transparent_54%),radial-gradient(ellipse_at_12%_88%,rgba(216,180,128,0.12)_0%,transparent_50%)]"
                   />
 
-                  {/* Concentric Tree-Rings & Roots Heritage Watermark */}
-                  <HeritageRootsRingsWatermark />
+                  {/* Concentric Tree-Rings & Roots Heritage Watermark in Warm Brass */}
+                  <HeritageRootsRingsWatermark
+                    strokeColor="#DFC092"
+                    opacityClass="opacity-[0.09]"
+                  />
 
-                  {/* Double Hairline Invitation Frame + Corner Flourishes */}
+                  {/* Crisp Inner Hairline + Delicate Museum Corner Flourishes */}
                   <div
                     aria-hidden="true"
-                    className="pointer-events-none absolute inset-3 sm:inset-4 rounded-[24px] border border-[#D8C7B2]/75"
+                    className="pointer-events-none absolute inset-2.5 rounded-[19px] border border-[#DFC092]/18"
                   />
                   <MuseumCornerFlourishes
-                    colorClass="border-[#D97757]/55"
-                    insetClass="inset-5 sm:inset-7"
+                    colorClass="border-[#D97757]/60"
+                    insetClass="inset-4"
                   />
 
-                  <div className="relative z-10 space-y-6">
-                    {/* Delicate Geometric Crest Divider */}
-                    <div
-                      aria-hidden="true"
-                      className="flex items-center justify-center gap-3 pb-1"
-                    >
-                      <span className="h-px w-12 bg-gradient-to-l from-[#D97757]/65 to-transparent" />
-                      <span className="w-2.5 h-2.5 rotate-45 border border-[#D97757] bg-[#FAF7F2]" />
-                      <span className="h-px w-12 bg-gradient-to-r from-[#D97757]/65 to-transparent" />
+                  <div className="relative z-10 flex flex-col md:flex-row items-center justify-between gap-6 md:gap-8 text-center md:text-right">
+                    <div className="space-y-2.5 max-w-xl">
+                      {/* Quiet Heritage Crest Line */}
+                      <div
+                        aria-hidden="true"
+                        className="flex items-center justify-center md:justify-start gap-2.5"
+                      >
+                        <span className="w-2 h-2 rotate-45 bg-[#D97757]" />
+                        <span className="h-px w-12 bg-gradient-to-l from-[#DFC092]/55 to-transparent" />
+                      </div>
+
+                      <h2 className="text-2xl sm:text-3xl lg:text-[32px] font-display font-extrabold text-[#FAF7F2] leading-tight">
+                        ابدأ من هنا
+                      </h2>
+
+                      <p className="text-sm sm:text-base text-[#E8DED2]/82 leading-relaxed">
+                        ما تعرفه عن عائلتك هو كل ما تحتاجه لتبدأ.
+                      </p>
                     </div>
 
-                    <h2 className="text-3xl sm:text-4xl lg:text-[46px] font-display font-extrabold text-[#1F1F1C] leading-tight text-balance">
-                      ابدأ من هنا
-                    </h2>
-
-                    <p className="text-base sm:text-lg lg:text-xl text-[#1F1F1C]/78 leading-relaxed max-w-xl mx-auto text-balance">
-                      ما تعرفه عن عائلتك هو كل ما تحتاجه لتبدأ.
-                    </p>
-
-                    <div className="pt-4 flex justify-center">
+                    <div className="shrink-0">
                       <button
                         type="button"
                         onClick={() => openStartJourney(null)}
-                        className="min-h-[56px] px-12 py-4 rounded-2xl bg-[#D97757] hover:bg-[#C46546] text-[#F5F1E8] text-base sm:text-lg font-display font-extrabold transition-all duration-200 hover:-translate-y-0.5 whitespace-nowrap shrink-0 cursor-pointer shadow-[0_18px_36px_-12px_rgba(217,119,87,0.68)] hover:shadow-[0_22px_42px_-12px_rgba(217,119,87,0.78)]"
+                        className="group inline-flex items-center justify-center gap-2.5 min-h-[50px] px-8 py-3.5 rounded-xl bg-[#D97757] hover:bg-[#E18363] text-[#FAF7F2] text-base font-display font-extrabold transition-all duration-200 hover:-translate-y-0.5 whitespace-nowrap shrink-0 cursor-pointer shadow-[0_14px_30px_-10px_rgba(217,119,87,0.62)] hover:shadow-[0_18px_36px_-10px_rgba(217,119,87,0.75)]"
                       >
-                        ابدأ مجانًا
+                        <span>ابدأ مجانًا</span>
+                        <ArrowLeft
+                          className="w-4 h-4 stroke-[2.2] transition-transform duration-200 group-hover:-translate-x-1"
+                          aria-hidden="true"
+                        />
                       </button>
                     </div>
                   </div>
