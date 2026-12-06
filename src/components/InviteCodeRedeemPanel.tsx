@@ -4,7 +4,6 @@ import {
   ChevronDown,
   ChevronUp,
   Loader2,
-  Sparkles,
   Ticket,
 } from 'lucide-react';
 import { BillingCycle } from '../config/subscriptionPlans';
@@ -51,7 +50,6 @@ export const InviteCodeRedeemPanel: React.FC<InviteCodeRedeemPanelProps> = ({
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
 
-  const planCycleLabel = getPlanCycleArabicLabel(planTier, billingCycle);
   const isAuthenticated = Boolean(
     userContext && (userContext.userId?.trim() || userContext.userEmail?.trim())
   );
@@ -155,15 +153,13 @@ export const InviteCodeRedeemPanel: React.FC<InviteCodeRedeemPanelProps> = ({
         <div
           className={`${
             compact ? 'px-3.5 pb-3.5' : 'px-4 pb-4'
-          } pt-1 space-y-2.5 border-t border-[#D8C7B2]/70`}
+          } pt-2 space-y-3 border-t border-[#D8C7B2]/70`}
         >
-          <p className="text-[11px] text-[#1F1F1C]/72 leading-relaxed">
-            أدخل كود الدعوة المعتمد لتفعيل{' '}
-            <strong className="font-bold text-[#1F1F1C]">{planCycleLabel}</strong>{' '}
-            فوراً والانتقال مباشرةً إلى «مساحتي».
+          <p className="text-xs font-medium text-[#1F1F1C]/75 leading-relaxed">
+            أدخل كود الدعوة المعتمد لتفعيل الباقة
           </p>
 
-          <div className="flex flex-col sm:flex-row gap-2">
+          <div className="flex items-stretch gap-2">
             <input
               type="text"
               dir="ltr"
@@ -178,27 +174,24 @@ export const InviteCodeRedeemPanel: React.FC<InviteCodeRedeemPanelProps> = ({
                   void handleRedeem();
                 }
               }}
-              placeholder="أدخل كود الدعوة الخاص..."
+              placeholder="أدخل كود الدعوة..."
               disabled={isRedeeming}
               autoComplete="off"
-              className="flex-1 min-w-0 rounded-xl bg-[#FDFBF7] border border-[#D8C7B2] focus:border-[#D97757] focus:outline-none px-3 py-2 text-xs font-mono font-bold text-[#1F1F1C] placeholder:text-[#1F1F1C]/40 placeholder:font-sans text-center sm:text-left"
+              className="flex-1 min-w-0 min-h-[44px] rounded-xl bg-[#FDFBF7] border border-[#D8C7B2] focus:border-[#D97757] focus:ring-2 focus:ring-[#D97757]/15 focus:outline-none px-3.5 py-2.5 text-sm font-mono font-bold tracking-wide text-[#1F1F1C] placeholder:text-[#1F1F1C]/40 placeholder:font-sans placeholder:tracking-normal text-center sm:text-left"
             />
             <button
               type="button"
               disabled={isRedeeming || !inviteCode.trim()}
               onClick={() => void handleRedeem()}
-              className="px-4 py-2 rounded-xl bg-[#1F1F1C] hover:bg-[#D97757] text-[#F5F1E8] text-xs font-display font-extrabold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed shrink-0 whitespace-nowrap"
+              className="min-h-[44px] px-4 sm:px-5 py-2.5 rounded-xl bg-[#1F1F1C] hover:bg-[#D97757] text-[#F5F1E8] text-xs sm:text-sm font-display font-extrabold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed shrink-0 whitespace-nowrap"
             >
               {isRedeeming ? (
                 <>
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  <Loader2 className="w-4 h-4 animate-spin" />
                   <span>جارٍ التحقق...</span>
                 </>
               ) : (
-                <>
-                  <Sparkles className="w-3.5 h-3.5" />
-                  <span>تفعيل فوري للباقة</span>
-                </>
+                <span>إشترك</span>
               )}
             </button>
           </div>

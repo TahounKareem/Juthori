@@ -106,6 +106,9 @@ export const OnboardingJourneyFlow: React.FC<OnboardingJourneyFlowProps> = ({
     form.familyName || ''
   );
   const [billingCycle, setBillingCycle] = useState<BillingCycle>('monthly');
+  const [activePlanCard, setActivePlanCard] = useState<'basic' | 'premium' | null>(null);
+  const [hoveredPlanCard, setHoveredPlanCard] = useState<'basic' | 'premium' | null>(null);
+  const highlightedPlanCard = hoveredPlanCard ?? activePlanCard;
 
   const firstNameInputRef = useRef<HTMLInputElement | null>(null);
   const hasInteractedWithCountryRef = useRef<boolean>(false);
@@ -1359,10 +1362,20 @@ export const OnboardingJourneyFlow: React.FC<OnboardingJourneyFlowProps> = ({
                   </div>
                 </div>
 
-                {/* Paid Plan Cards (Basic & Premium — Warm Ivory Palette) */}
+                {/* Paid Plan Cards (Basic & Premium — Warm Ivory Palette with Dynamic Terracotta Active Highlight) */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-5 text-right">
                   {/* Basic Plan */}
-                  <div className="rounded-2xl bg-[#FDFBF7] border border-[#D8C7B2] p-6 flex flex-col justify-between space-y-6">
+                  <div
+                    onMouseEnter={() => setHoveredPlanCard('basic')}
+                    onMouseLeave={() => setHoveredPlanCard(null)}
+                    onClick={() => setActivePlanCard('basic')}
+                    onFocus={() => setActivePlanCard('basic')}
+                    className={`rounded-2xl bg-[#FDFBF7] border-2 p-6 flex flex-col justify-between space-y-6 transition-all duration-200 ${
+                      highlightedPlanCard === 'basic'
+                        ? 'border-[#D97757] shadow-[0_12px_30px_-18px_rgba(217,119,87,0.38)]'
+                        : 'border-[#D8C7B2]'
+                    }`}
+                  >
                     <div className="space-y-4">
                       <div className="space-y-1">
                         <h2 className="text-lg sm:text-xl font-display font-extrabold text-[#1F1F1C]">
@@ -1404,12 +1417,17 @@ export const OnboardingJourneyFlow: React.FC<OnboardingJourneyFlowProps> = ({
                     <div className="space-y-3">
                       <button
                         type="button"
-                        onClick={() =>
-                          onSelectPaidPlan({ planId: 'basic', billingCycle })
-                        }
-                        className="w-full min-h-[48px] rounded-xl bg-[#E8DED2] hover:bg-[#DFD2C2] border border-[#D8C7B2] text-[#1F1F1C] text-sm font-display font-extrabold transition-colors cursor-pointer"
+                        onClick={() => {
+                          setActivePlanCard('basic');
+                          onSelectPaidPlan({ planId: 'basic', billingCycle });
+                        }}
+                        className={`w-full min-h-[48px] rounded-xl text-sm font-display font-extrabold transition-colors cursor-pointer ${
+                          highlightedPlanCard === 'basic'
+                            ? 'bg-[#D97757] hover:bg-[#C46546] text-[#F5F1E8] shadow-xs border border-[#D97757]'
+                            : 'bg-[#E8DED2] hover:bg-[#D97757] hover:text-[#F5F1E8] border border-[#D8C7B2] text-[#1F1F1C]'
+                        }`}
                       >
-                        اختيار الباقة الأساسية عبر Stripe
+                        اختيار الباقة الأساسية
                       </button>
                       <InviteCodeRedeemPanel
                         planTier="basic"
@@ -1427,7 +1445,17 @@ export const OnboardingJourneyFlow: React.FC<OnboardingJourneyFlowProps> = ({
                   </div>
 
                   {/* Premium Plan */}
-                  <div className="rounded-2xl bg-[#FDFBF7] border-2 border-[#D97757] p-6 flex flex-col justify-between space-y-6 relative shadow-[0_12px_30px_-18px_rgba(217,119,87,0.35)]">
+                  <div
+                    onMouseEnter={() => setHoveredPlanCard('premium')}
+                    onMouseLeave={() => setHoveredPlanCard(null)}
+                    onClick={() => setActivePlanCard('premium')}
+                    onFocus={() => setActivePlanCard('premium')}
+                    className={`rounded-2xl bg-[#FDFBF7] border-2 p-6 flex flex-col justify-between space-y-6 relative transition-all duration-200 ${
+                      highlightedPlanCard === 'premium'
+                        ? 'border-[#D97757] shadow-[0_12px_30px_-18px_rgba(217,119,87,0.38)]'
+                        : 'border-[#D8C7B2]'
+                    }`}
+                  >
                     <div className="space-y-4">
                       <div className="flex items-start justify-between gap-2">
                         <div className="space-y-1">
@@ -1474,12 +1502,17 @@ export const OnboardingJourneyFlow: React.FC<OnboardingJourneyFlowProps> = ({
                     <div className="space-y-3">
                       <button
                         type="button"
-                        onClick={() =>
-                          onSelectPaidPlan({ planId: 'premium', billingCycle })
-                        }
-                        className="w-full min-h-[48px] rounded-xl bg-[#D97757] hover:bg-[#C46546] text-[#F5F1E8] text-sm font-display font-extrabold transition-colors cursor-pointer shadow-xs"
+                        onClick={() => {
+                          setActivePlanCard('premium');
+                          onSelectPaidPlan({ planId: 'premium', billingCycle });
+                        }}
+                        className={`w-full min-h-[48px] rounded-xl text-sm font-display font-extrabold transition-colors cursor-pointer ${
+                          highlightedPlanCard === 'premium'
+                            ? 'bg-[#D97757] hover:bg-[#C46546] text-[#F5F1E8] shadow-xs border border-[#D97757]'
+                            : 'bg-[#E8DED2] hover:bg-[#D97757] hover:text-[#F5F1E8] border border-[#D8C7B2] text-[#1F1F1C]'
+                        }`}
                       >
-                        اختيار الباقة المميزة عبر Stripe
+                        اختيار الباقة المميزة
                       </button>
                       <InviteCodeRedeemPanel
                         planTier="premium"

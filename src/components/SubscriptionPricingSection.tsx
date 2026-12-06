@@ -54,6 +54,9 @@ export const SubscriptionPricingSection: React.FC<
   onSubscriptionActivated,
 }) => {
   const [billingCycle, setBillingCycle] = useState<BillingCycle>(initialCycle);
+  const [activePlanCard, setActivePlanCard] = useState<SubscriptionPlanId | null>(null);
+  const [hoveredPlanCard, setHoveredPlanCard] = useState<SubscriptionPlanId | null>(null);
+  const highlightedPlanCard = hoveredPlanCard ?? activePlanCard;
 
   const renderComparisonCell = (cell: SubscriptionComparisonCell) => {
     if (cell.status === 'included') {
@@ -202,15 +205,23 @@ export const SubscriptionPricingSection: React.FC<
               ? ScrollText
               : Sprout;
 
+          const isHighlighted = highlightedPlanCard === planId;
+
           return (
             <article
               key={plan.id}
-              className={`rounded-3xl p-6 sm:p-7 flex flex-col justify-between transition-transform duration-150 ${
-                isPremium
-                  ? 'bg-[#FDFBF7] border-2 border-[#D97757] shadow-[0_18px_40px_-24px_rgba(217,119,87,0.45)]'
-                  : isBasic
-                    ? 'bg-[#FAF7F2] border border-[#D8C7B2]'
-                    : 'bg-[#F5F1E8] border border-[#D8C7B2]'
+              onMouseEnter={() => setHoveredPlanCard(planId)}
+              onMouseLeave={() => setHoveredPlanCard(null)}
+              onClick={() => setActivePlanCard(planId)}
+              onFocus={() => setActivePlanCard(planId)}
+              className={`rounded-3xl p-6 sm:p-7 flex flex-col justify-between transition-all duration-200 border-2 ${
+                isHighlighted
+                  ? 'bg-[#FDFBF7] border-[#D97757] shadow-[0_18px_40px_-24px_rgba(217,119,87,0.45)]'
+                  : isPremium
+                    ? 'bg-[#FDFBF7] border-[#D8C7B2]'
+                    : isBasic
+                      ? 'bg-[#FAF7F2] border-[#D8C7B2]'
+                      : 'bg-[#F5F1E8] border-[#D8C7B2]'
               }`}
             >
               <div className="space-y-5">
@@ -310,35 +321,38 @@ export const SubscriptionPricingSection: React.FC<
                   <>
                     <button
                       type="button"
-                      onClick={() => onSelectPlan(plan.id, billingCycle)}
+                      onClick={() => {
+                        setActivePlanCard(plan.id);
+                        onSelectPlan(plan.id, billingCycle);
+                      }}
                       className={`w-full min-h-[44px] py-3 px-5 rounded-2xl text-xs sm:text-sm font-display font-extrabold flex items-center justify-center gap-2 transition-colors cursor-pointer whitespace-nowrap ${
-                        isPremium
-                          ? 'bg-[#D97757] hover:bg-[#C46546] text-[#F5F1E8] shadow-xs'
-                          : isBasic
-                            ? 'bg-[#E8DED2] hover:bg-[#D97757] text-[#1F1F1C] hover:text-[#F5F1E8] border border-[#D8C7B2]'
-                            : 'bg-[#FAF7F2] hover:bg-[#E8DED2] text-[#1F1F1C] border border-[#D97757]/60'
+                        isHighlighted
+                          ? 'bg-[#D97757] hover:bg-[#C46546] text-[#F5F1E8] shadow-xs border border-[#D97757]'
+                          : plan.id === 'free'
+                            ? 'bg-[#FAF7F2] hover:bg-[#E8DED2] text-[#1F1F1C] border border-[#D8C7B2]'
+                            : 'bg-[#E8DED2] hover:bg-[#D97757] text-[#1F1F1C] hover:text-[#F5F1E8] border border-[#D8C7B2]'
                       }`}
                     >
                       <span>
                         {mode === 'dashboard'
-                          ? `الترقية عبر Stripe إلى ${
-                              plan.id === 'basic'
-                                ? 'الأساسية'
-                                : plan.id === 'premium'
-                                  ? 'المميزة'
-                                  : plan.nameAr
-                            } (${formatPlanPriceUsd(price)}${
-                              billingCycle === 'annual' ? '/سنة' : '/شهر'
-                            })`
+                          ? plan.id === 'basic'
+                            ? `اختيار الباقة الأساسية (${formatPlanPriceUsd(price)}${
+                                billingCycle === 'annual' ? '/سنة' : '/شهر'
+                              })`
+                            : plan.id === 'premium'
+                              ? `اختيار الباقة المميزة (${formatPlanPriceUsd(price)}${
+                                  billingCycle === 'annual' ? '/سنة' : '/شهر'
+                                })`
+                              : plan.nameAr
                           : plan.id === 'free'
                             ? plan.ctaLabelAr
-                            : `اختر ${
-                                plan.id === 'basic'
-                                  ? 'الباقة الأساسية'
-                                  : 'المميزة'
-                              } (${formatPlanPriceUsd(price)}${
-                                billingCycle === 'annual' ? '/سنة' : '/شهر'
-                              })`}
+                            : plan.id === 'basic'
+                              ? `اختيار الباقة الأساسية (${formatPlanPriceUsd(price)}${
+                                  billingCycle === 'annual' ? '/سنة' : '/شهر'
+                                })`
+                              : `اختيار الباقة المميزة (${formatPlanPriceUsd(price)}${
+                                  billingCycle === 'annual' ? '/سنة' : '/شهر'
+                                })`}
                       </span>
                       <ArrowLeft className="w-4 h-4 shrink-0" aria-hidden="true" />
                     </button>
