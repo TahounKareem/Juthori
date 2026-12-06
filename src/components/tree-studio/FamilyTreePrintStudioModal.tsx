@@ -6,13 +6,14 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Crown,
   Download,
   FileCode2,
   FileText,
+  GitBranch,
   Grid2x2,
   History,
   Image as ImageIcon,
-  Layers,
   Loader2,
   Lock,
   Maximize2,
@@ -34,9 +35,18 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
-import type { InteractiveTreePerson } from '../InteractiveFamilyTreeBuilder';
+import type {
+  InteractiveTreePerson,
+  TreeSpineDepthMode,
+} from '../InteractiveFamilyTreeBuilder';
 import type { TreeDisplaySettings } from '../../utils/treeStudioConfig';
-import type { LineageSearchResult } from '../../types/juthori';
+import type {
+  AncestorCapsule,
+  DashboardAccessCapabilities,
+  LineageSearchResult,
+  UpperAncestorNode,
+} from '../../types/juthori';
+import type { UpgradePromptRequest } from '../UpgradeToPremiumModal';
 import {
   HERITAGE_POSTER_TEMPLATES,
   HeritageTreePosterRenderer,
@@ -44,9 +54,12 @@ import {
   PosterTemplateId,
 } from './HeritageTreePosterRenderer';
 import {
+  PosterRootScope,
   buildMyTreeFilterSnapshot,
   computeTreeStructureSignature,
   mapMyTreeToPosterTree,
+  resolveInitialPosterRootScope,
+  resolvePosterSubscriptionContext,
 } from './myTreeToPosterMapper';
 import {
   PAPER_SIZE_SPECS,
@@ -83,8 +96,22 @@ export interface FamilyTreePrintStudioModalProps {
   isInvitedGuestHideFemales?: boolean;
   focusSubtreeRootId: string | null;
   collapsedBranchIds: Set<string>;
-  /** Real family search/lineage result & verified Adam Tree spine ancestors */
+  /** Real family search/lineage result & verified Adam Tree spine metadata */
   result: LineageSearchResult;
+  /** Real subscription capabilities governing Basic vs Premium vs Free node access */
+  caps?: Partial<DashboardAccessCapabilities>;
+  /** Real structured upper spine nodes from «شجرتي» (governed by caps & unlockedCapsules) */
+  spineNodes?: UpperAncestorNode[];
+  /** Real ancestor capsules & unlocked capsule IDs from «شجرتي» */
+  capsules?: AncestorCapsule[];
+  unlockedCapsules?: string[];
+  /** Active depth selector currently chosen on «شجرتي» */
+  activeSpineDepth?: TreeSpineDepthMode;
+  /** Whether lineage connection is disputed or unconfirmed */
+  isConnectionDisputedOrUnconfirmed?: boolean;
+  /** Opens real platform upgrade modal when a Basic/Free user clicks a Premium-only scope */
+  onRequirePremiumAction?: (req: UpgradePromptRequest) => void;
+  /** Legacy fallback prop (kept optional for backwards compatibility) */
   verifiedSpineNames?: string[];
   onLogExport?: (formatLabel: string, documentCode: string) => void;
 }
@@ -125,10 +152,57 @@ export const FamilyTreePrintStudioModal: React.FC<
   focusSubtreeRootId,
   collapsedBranchIds,
   result,
-  verifiedSpineNames = [],
+  caps,
+  spineNodes,
+  capsules,
+  unlockedCapsules = [],
+  activeSpineDepth,
+  isConnectionDisputedOrUnconfirmed,
+  onRequirePremiumAction,
   onLogExport,
 }) => {
   const [activeTab, setActiveTab] = useState<StudioTabId>('template');
+
+  const resolvedSpineNodes = useMemo(
+    () => spineNodes ?? result.adamSpineNodes ?? [],
+    [spineNodes, result.adamSpineNodes]
+  );
+  const resolvedCapsules = useMemo(
+    () => capsules ?? result.capsules ?? [],
+    [capsules, result.capsules]
+  );
+
+  // Real subscription governance context (Basic vs Premium vs Free — Zero Locked Leakage!)
+  const subscriptionContext = useMemo(
+    () =>
+      resolvePosterSubscriptionContext({
+        caps,
+        result,
+        spineNodes: resolvedSpineNodes,
+        capsules: resolvedCapsules,
+        unlockedCapsules,
+        isConnectionDisputedOrUnconfirmed,
+      }),
+    [
+      caps,
+      result,
+      resolvedSpineNodes,
+      resolvedCapsules,
+      unlockedCapsules,
+      isConnectionDisputedOrUnconfirmed,
+    ]
+  );
+
+  // Tree Root Scope («نطاق بداية المشجرة») synced initially with active depth selector on «شجرتي»
+  const [rootScope, setRootScope] = useState<PosterRootScope>(() =>
+    resolveInitialPosterRootScope({
+      activeSpineDepth,
+      subCtx: subscriptionContext,
+    })
+  );
+
+  // Manual user-added extra ancestors ONLY (strictly isolated from platform locked nodes)
+  const [extraCustomAncestors, setExtraCustomAncestors] = useState<string[]>([]);
 
   // Local display overrides synced initially with My Tree active filters
   const [showDates, setShowDates] = useState<boolean>(displaySettings.showDates);
@@ -143,7 +217,7 @@ export const FamilyTreePrintStudioModal: React.FC<
       isInvitedGuestHideFemales
   );
 
-  // Sync studio display toggles when modal opens with fresh My Tree state
+  // Sync studio display toggles & root scope when modal opens with fresh My Tree state
   useEffect(() => {
     if (!isOpen) return;
     setShowDates(displaySettings.showDates);
@@ -153,6 +227,12 @@ export const FamilyTreePrintStudioModal: React.FC<
       displaySettings.femalePrivacyMode === 'hide_females' ||
         isInvitedGuestHideFemales
     );
+    setRootScope(
+      resolveInitialPosterRootScope({
+        activeSpineDepth,
+        subCtx: subscriptionContext,
+      })
+    );
   }, [
     isOpen,
     displaySettings.showDates,
@@ -161,9 +241,11 @@ export const FamilyTreePrintStudioModal: React.FC<
     displaySettings.showDeceasedDignityFrame,
     displaySettings.femalePrivacyMode,
     isInvitedGuestHideFemales,
+    activeSpineDepth,
+    subscriptionContext,
   ]);
 
-  // 1. Live Zero-Isolation Mapper: transforms real «شجرتي» people & active filters -> PosterTreeNode
+  // 1. Live Zero-Isolation Mapper with Strict Tier Governance
   const mappedTree = useMemo(() => {
     const baseFilters = buildMyTreeFilterSnapshot({
       displaySettings,
@@ -182,7 +264,13 @@ export const FamilyTreePrintStudioModal: React.FC<
         showDeceasedDignityFrame: showDeceasedMarkers,
       },
       result,
-      verifiedSpineNames,
+      spineNodes: resolvedSpineNodes,
+      capsules: resolvedCapsules,
+      unlockedCapsules,
+      caps,
+      isConnectionDisputedOrUnconfirmed,
+      rootScope,
+      extraCustomAncestors,
       customTitleFallback: displaySettings.poster?.customTitle,
     });
   }, [
@@ -196,7 +284,13 @@ export const FamilyTreePrintStudioModal: React.FC<
     showTitles,
     showDeceasedMarkers,
     result,
-    verifiedSpineNames,
+    resolvedSpineNodes,
+    resolvedCapsules,
+    unlockedCapsules,
+    caps,
+    isConnectionDisputedOrUnconfirmed,
+    rootScope,
+    extraCustomAncestors,
   ]);
 
   // 2. Studio Editable Profile State (Template, Accreditation, Paper, Tiling)
@@ -209,9 +303,6 @@ export const FamilyTreePrintStudioModal: React.FC<
     mappedTree.defaultTribeOrHouseName
   );
   const [homelands, setHomelands] = useState<string>(mappedTree.defaultHomelands);
-  const [ancestorsChain, setAncestorsChain] = useState<string[]>(
-    mappedTree.defaultAncestorsChain
-  );
   const [newAncestorInput, setNewAncestorInput] = useState<string>('');
   const [bismillah, setBismillah] = useState<string>(DEFAULT_BISMILLAH);
   const [quranVerse, setQuranVerse] = useState<string>(DEFAULT_QURAN_VERSE);
@@ -275,10 +366,19 @@ export const FamilyTreePrintStudioModal: React.FC<
   const sealFileInputRef = useRef<HTMLInputElement | null>(null);
   const hydratedTreeIdRef = useRef<string | null>(null);
 
-  // Compute live structural hash incorporating edited ancestorsChain as well
+  // Compute live structural hash incorporating authorized lineage + active scope
   const liveTreeSignature = useMemo(
-    () => computeTreeStructureSignature(people, ancestorsChain),
-    [people, ancestorsChain]
+    () =>
+      computeTreeStructureSignature(
+        people,
+        mappedTree.authorizedLineage.authorizedAncestorNames,
+        mappedTree.authorizedLineage.effectiveScope
+      ),
+    [
+      people,
+      mappedTree.authorizedLineage.authorizedAncestorNames,
+      mappedTree.authorizedLineage.effectiveScope,
+    ]
   );
 
   // Fetch saved profile & sequential edition archive from German backend when opened
@@ -304,10 +404,31 @@ export const FamilyTreePrintStudioModal: React.FC<
             if (p.subtitle) setSubtitle(p.subtitle);
             if (p.tribeOrHouseName) setTribeOrHouseName(p.tribeOrHouseName);
             if (p.homelands) setHomelands(p.homelands);
-            if (Array.isArray(p.rootAncestorsChain) && p.rootAncestorsChain.length > 0) {
-              setAncestorsChain(p.rootAncestorsChain);
-            } else {
-              setAncestorsChain(mappedTree.defaultAncestorsChain);
+            if (p.rootScope) {
+              // Strictly re-enforce subscription permissions on hydrated scope
+              if (
+                p.rootScope === 'full_adam' &&
+                subscriptionContext.canUseFullAdamScope
+              ) {
+                setRootScope('full_adam');
+              } else if (
+                p.rootScope === 'tribal_roots' &&
+                subscriptionContext.canUseTribalRootsScope
+              ) {
+                setRootScope('tribal_roots');
+              } else if (p.rootScope === 'family_only') {
+                setRootScope('family_only');
+              }
+            }
+            if (Array.isArray(p.rootAncestorsChain)) {
+              // Filter out platform spine names so only manual additions stay in extraCustomAncestors
+              const spineNameSet = new Set(
+                resolvedSpineNodes.map((n) => n.name.trim())
+              );
+              const manualOnly = p.rootAncestorsChain.filter(
+                (nm) => nm.trim() && !spineNameSet.has(nm.trim())
+              );
+              setExtraCustomAncestors(manualOnly);
             }
             if (p.bismillah) setBismillah(p.bismillah);
             if (p.quranVerse) setQuranVerse(p.quranVerse);
@@ -329,7 +450,7 @@ export const FamilyTreePrintStudioModal: React.FC<
             setSubtitle(mappedTree.defaultSubtitle);
             setTribeOrHouseName(mappedTree.defaultTribeOrHouseName);
             setHomelands(mappedTree.defaultHomelands);
-            setAncestorsChain(mappedTree.defaultAncestorsChain);
+            setExtraCustomAncestors([]);
             const autoAdvice = recommendPosterSheetConfig({
               nodesCount: mappedTree.nodesCount,
               paperSize: 'A2',
@@ -348,7 +469,14 @@ export const FamilyTreePrintStudioModal: React.FC<
       active = false;
       controller.abort();
     };
-  }, [isOpen, treeId, mappedTree.treeStructureSignature]);
+  }, [
+    isOpen,
+    treeId,
+    mappedTree.treeStructureSignature,
+    subscriptionContext.canUseFullAdamScope,
+    subscriptionContext.canUseTribalRootsScope,
+    resolvedSpineNodes,
+  ]);
 
   // Reset hydration marker on close so next open picks up any newly edited tree structure
   useEffect(() => {
@@ -391,11 +519,12 @@ export const FamilyTreePrintStudioModal: React.FC<
   const buildCurrentProfilePayload = useCallback((): TreeStudioProfileData => {
     return {
       template,
+      rootScope: mappedTree.authorizedLineage.effectiveScope,
       posterTitle,
       subtitle,
       tribeOrHouseName,
       homelands,
-      rootAncestorsChain: ancestorsChain,
+      rootAncestorsChain: extraCustomAncestors,
       bismillah,
       quranVerse,
       hadithText,
@@ -416,11 +545,12 @@ export const FamilyTreePrintStudioModal: React.FC<
     };
   }, [
     template,
+    mappedTree.authorizedLineage.effectiveScope,
     posterTitle,
     subtitle,
     tribeOrHouseName,
     homelands,
-    ancestorsChain,
+    extraCustomAncestors,
     bismillah,
     quranVerse,
     hadithText,
@@ -462,6 +592,8 @@ export const FamilyTreePrintStudioModal: React.FC<
       sealTitle,
       customSealDataUrl,
       showFooterWatermark: true,
+      safeLineageRibbonText: mappedTree.authorizedLineage.safeLineageRibbonText,
+      royalNasabFriezeText: mappedTree.authorizedLineage.royalNasabFriezeText,
     }),
     [
       posterTitle,
@@ -483,6 +615,8 @@ export const FamilyTreePrintStudioModal: React.FC<
       activeDocumentCode,
       sealTitle,
       customSealDataUrl,
+      mappedTree.authorizedLineage.safeLineageRibbonText,
+      mappedTree.authorizedLineage.royalNasabFriezeText,
     ]
   );
 
@@ -590,16 +724,71 @@ export const FamilyTreePrintStudioModal: React.FC<
     }
   };
 
-  // Ancestor chips management
+  // Tree Root Scope selector handler (enforcing strict Basic vs Premium governance)
+  const handleSelectRootScope = (target: PosterRootScope) => {
+    if (target === 'family_only') {
+      setRootScope('family_only');
+      return;
+    }
+    if (target === 'tribal_roots') {
+      if (!subscriptionContext.canUseTribalRootsScope) {
+        if (subscriptionContext.isFree && onRequirePremiumAction) {
+          onRequirePremiumAction({
+            feature: 'lineage_connection',
+            requiredTier: 'basic',
+            title: 'فتح الجذر القبلي والفروع الموثقة في لوحة المشجرة',
+            description:
+              'رقِّ إلى الباقة الأساسية أو المميزة لربط مشجرتك المطبوعة بجذرها القبلي والفروع الموثقة تلقائياً.',
+          });
+        } else {
+          setStatusBanner({
+            type: 'info',
+            text: 'خيار «الجذر القبلي والفروع المعروفة» يُفعّل فور تأكيد اتصال العائلة بعمود النسب.',
+          });
+        }
+        return;
+      }
+      setRootScope('tribal_roots');
+      return;
+    }
+    if (target === 'full_adam') {
+      if (!subscriptionContext.isPremium) {
+        if (onRequirePremiumAction) {
+          onRequirePremiumAction({
+            feature: 'lineage_connection',
+            requiredTier: 'premium',
+            title: 'العمود النسبي الكامل حتى آدم عليه السلام — حصري للعضوية المميزة',
+            description:
+              'رقِّ إلى الباقة المميزة لفتح جميع الحلقات النسبية المغلقة وإخراج مشجرتك بإفريز عمود النسب السلطاني الكامل حتى آدم عليه السلام.',
+          });
+        }
+        setStatusBanner({
+          type: 'info',
+          text: '👑 خيار «العمود النسبي الكامل حتى آدم عليه السلام» حصري للعضوية المميزة — يمكنك الترقية لفتح كامل السلسلة بلا فجوات.',
+        });
+        return;
+      }
+      if (!subscriptionContext.hasAdamConnection) {
+        setStatusBanner({
+          type: 'info',
+          text: 'سيتاح خيار العمود النسبي الكامل حتى آدم عليه السلام فور اعتماد ربط عائلتك بشجرة آدم.',
+        });
+        return;
+      }
+      setRootScope('full_adam');
+    }
+  };
+
+  // Manual custom ancestors chips management (strictly separate from platform spine nodes)
   const handleAddAncestor = () => {
     const clean = newAncestorInput.trim();
     if (!clean) return;
-    setAncestorsChain((prev) => [...prev, clean]);
+    setExtraCustomAncestors((prev) => [...prev, clean]);
     setNewAncestorInput('');
   };
 
   const handleMoveAncestor = (index: number, delta: -1 | 1) => {
-    setAncestorsChain((prev) => {
+    setExtraCustomAncestors((prev) => {
       const target = index + delta;
       if (target < 0 || target >= prev.length) return prev;
       const copy = [...prev];
@@ -794,10 +983,123 @@ export const FamilyTreePrintStudioModal: React.FC<
             {/* Scrollable Tab Content */}
             <div className="flex-1 overflow-y-auto p-4 space-y-5">
               {/* ============================================================
-                  TAB 1: 7 HERITAGE TEMPLATES & LIVE DISPLAY TOGGLES
+                  TAB 1: TREE ROOT SCOPE, 7 HERITAGE TEMPLATES & DISPLAY TOGGLES
                  ============================================================ */}
               {activeTab === 'template' && (
                 <>
+                  {/* 3-Option Tree Root Scope («نطاق بداية المشجرة») synced with My Tree & Subscription Tier */}
+                  <div className="space-y-2 pb-4 border-b border-[#D8C7B2]">
+                    <div className="flex items-center justify-between gap-2">
+                      <h3 className="text-sm font-display font-extrabold text-[#1F1F1C] inline-flex items-center gap-1.5">
+                        <GitBranch className="w-4 h-4 text-[#2E5239]" />
+                        <span>نطاق بداية المشجرة</span>
+                      </h3>
+                      <span className="text-[11px] font-bold text-[#9A6B2F]">
+                        {subscriptionContext.isPremium
+                          ? 'العضوية المميزة'
+                          : subscriptionContext.isBasic
+                            ? 'الباقة الأساسية'
+                            : 'الباقة المجانية'}
+                      </span>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      {(
+                        [
+                          {
+                            id: 'tribal_roots' as PosterRootScope,
+                            title: 'من الجذر القبلي والفروع المعروفة',
+                            desc: subscriptionContext.hasLockedIntermediateNodes
+                              ? 'الافتراضي الأصيل — يعرض البيت والمحطات المفتوحة مع إشارة «اتصال نسبي موثق» للحلقات المغلقة'
+                              : 'الافتراضي الأصيل — يعرض بيت العائلة والفروع الموثقة حتى القبيلة الأم',
+                            locked: !subscriptionContext.canUseTribalRootsScope,
+                            lockLabel: subscriptionContext.isFree
+                              ? 'متاح من الباقة الأساسية'
+                              : 'بانتظار تأكيد الاتصال',
+                            isPremiumExclusive: false,
+                          },
+                          {
+                            id: 'family_only' as PosterRootScope,
+                            title: 'من اسم العائلة فقط',
+                            desc: 'يبدأ من الجد الجامع وبيت العائلة مباشرة بدون الجذور القبلية العليا',
+                            locked: false,
+                            lockLabel: '',
+                            isPremiumExclusive: false,
+                          },
+                          {
+                            id: 'full_adam' as PosterRootScope,
+                            title: 'العمود النسبي الكامل حتى آدم عليه السلام',
+                            desc: subscriptionContext.canUseFullAdamScope
+                              ? 'أهم 5 محطات على الجذع + إفريز عمود النسب السلطاني المتصل حتى آدم عليه السلام'
+                              : !subscriptionContext.isPremium
+                                ? 'يفتح السلسلة النسبية الكاملة المتصلة بإفريز سلطاني مذهّب حتى آدم عليه السلام'
+                                : 'يتاح فور اعتماد ربط عائلتك بشجرة آدم',
+                            locked: !subscriptionContext.canUseFullAdamScope,
+                            lockLabel: !subscriptionContext.isPremium
+                              ? '👑 حصري للعضوية المميزة'
+                              : 'بانتظار الربط بشجرة آدم',
+                            isPremiumExclusive: !subscriptionContext.isPremium,
+                          },
+                        ] as const
+                      ).map((opt) => {
+                        const isActive =
+                          mappedTree.authorizedLineage.effectiveScope === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => handleSelectRootScope(opt.id)}
+                            className={`w-full text-right px-3 py-2.5 rounded-xl border transition-colors cursor-pointer flex items-start justify-between gap-2.5 ${
+                              isActive
+                                ? 'bg-[#EDF5F0] border-[#2E5239] shadow-2xs'
+                                : opt.isPremiumExclusive
+                                  ? 'bg-[#FAF3E1]/80 hover:bg-[#FAF3E1] border-[#C8943A]/55'
+                                  : opt.locked
+                                    ? 'bg-[#F5F1E8]/55 border-[#D8C7B2]/80 opacity-85'
+                                    : 'bg-[#F5F1E8]/70 hover:bg-[#F5F1E8] border-[#D8C7B2]'
+                            }`}
+                          >
+                            <div className="min-w-0 flex-1 space-y-0.5">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="text-xs font-display font-extrabold text-[#1F1F1C]">
+                                  {opt.title}
+                                </span>
+                                {opt.locked && opt.lockLabel && (
+                                  <span
+                                    className={`text-[10px] font-display font-extrabold px-1.5 py-0.5 rounded-md inline-flex items-center gap-1 ${
+                                      opt.isPremiumExclusive
+                                        ? 'bg-[#9A6B2F] text-[#FAF7F2]'
+                                        : 'bg-[#E8DED2] text-[#5B4F43]'
+                                    }`}
+                                  >
+                                    {opt.isPremiumExclusive ? (
+                                      <Crown className="w-2.5 h-2.5" />
+                                    ) : (
+                                      <Lock className="w-2.5 h-2.5" />
+                                    )}
+                                    <span>{opt.lockLabel}</span>
+                                  </span>
+                                )}
+                              </div>
+                              <p className="text-[11px] text-[#1F1F1C]/68 leading-snug">
+                                {opt.desc}
+                              </p>
+                            </div>
+                            <div className="pt-0.5 shrink-0">
+                              {isActive ? (
+                                <CheckCircle2 className="w-4 h-4 text-[#2E5239]" />
+                              ) : opt.locked ? (
+                                <Lock className="w-3.5 h-3.5 text-[#9A6B2F]" />
+                              ) : (
+                                <span className="block w-4 h-4 rounded-full border-2 border-[#C8B9A6]" />
+                              )}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
                   <div className="space-y-2.5">
                     <div className="flex items-center justify-between">
                       <h3 className="text-sm font-display font-extrabold text-[#1F1F1C]">
@@ -981,85 +1283,127 @@ export const FamilyTreePrintStudioModal: React.FC<
                     </div>
                   </div>
 
-                  {/* Upper Ancestors Column (Editable + Reorderable Chips) */}
+                  {/* Authorized Lineage Stations (Zero Locked Leakage) + Optional Manual Custom Elders */}
                   <div className="pt-3 border-t border-[#D8C7B2] space-y-2.5">
                     <div className="flex items-center justify-between gap-2">
                       <h3 className="text-xs font-display font-extrabold text-[#9A6B2F]">
-                        عمود الأجداد الأعلى (على الجذع والشريط السفلي)
+                        محطات عمود النسب المعتمدة في اللوحة (بحد أقصى 5 على الجذع)
                       </h3>
                       <span className="text-[10.5px] text-[#1F1F1C]/60">
-                        {ancestorsChain.length} أجداد
+                        {mappedTree.authorizedLineage.trunkStations.length} محطة
                       </span>
                     </div>
-                    <div className="flex gap-1.5">
-                      <input
-                        type="text"
-                        value={newAncestorInput}
-                        onChange={(e) => setNewAncestorInput(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') {
-                            e.preventDefault();
-                            handleAddAncestor();
-                          }
-                        }}
-                        placeholder="أضف جداّ أعلى (مثال: تميم)..."
-                        className="flex-1 min-h-[36px] rounded-xl bg-[#FDFBF7] border border-[#D8C7B2] px-3 text-xs text-[#1F1F1C] focus:outline-none focus:border-[#2E5239]"
-                      />
-                      <button
-                        type="button"
-                        onClick={handleAddAncestor}
-                        className="min-h-[36px] px-3 rounded-xl bg-[#2E5239] hover:bg-[#23412C] text-[#FAF7F2] text-xs font-display font-bold inline-flex items-center gap-1 cursor-pointer"
-                      >
-                        <Plus className="w-3.5 h-3.5" />
-                        <span>إضافة</span>
-                      </button>
-                    </div>
-                    {ancestorsChain.length > 0 && (
-                      <div className="space-y-1 max-h-36 overflow-y-auto pr-0.5">
-                        {ancestorsChain.map((anc, idx) => (
+
+                    {mappedTree.authorizedLineage.trunkStations.length > 0 ? (
+                      <div className="space-y-1">
+                        {mappedTree.authorizedLineage.trunkStations.map((st, idx) => (
                           <div
-                            key={`${anc}_${idx}`}
-                            className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] text-xs"
+                            key={st.id}
+                            className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl border text-xs ${
+                              st.kind === 'verified_gap'
+                                ? 'bg-[#FAF3E1] border-[#C8943A]/55 border-dashed text-[#784E14]'
+                                : 'bg-[#EDF5F0]/75 border-[#2E5239]/25 text-[#1F1F1C]'
+                            }`}
                           >
-                            <span className="font-display font-bold text-[#1F1F1C] truncate">
-                              {idx + 1}. {anc}
+                            <span className="font-display font-bold truncate">
+                              {st.kind === 'verified_gap'
+                                ? st.name
+                                : `${idx + 1}. ${st.name}`}
                             </span>
-                            <div className="flex items-center gap-1 shrink-0">
-                              <button
-                                type="button"
-                                disabled={idx === 0}
-                                onClick={() => handleMoveAncestor(idx, -1)}
-                                aria-label="تحريك لأعلى"
-                                className="p-1 rounded-lg hover:bg-[#E8DED2] disabled:opacity-35 cursor-pointer"
-                              >
-                                <ArrowUp className="w-3 h-3" />
-                              </button>
-                              <button
-                                type="button"
-                                disabled={idx === ancestorsChain.length - 1}
-                                onClick={() => handleMoveAncestor(idx, 1)}
-                                aria-label="تحريك لأسفل"
-                                className="p-1 rounded-lg hover:bg-[#E8DED2] disabled:opacity-35 cursor-pointer"
-                              >
-                                <ArrowDown className="w-3 h-3" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setAncestorsChain((prev) =>
-                                    prev.filter((_, i) => i !== idx)
-                                  )
-                                }
-                                aria-label="حذف"
-                                className="p-1 rounded-lg hover:bg-[#FDF1EE] text-[#A84327] cursor-pointer"
-                              >
-                                <Trash2 className="w-3 h-3" />
-                              </button>
-                            </div>
+                            <span className="text-[10.5px] font-semibold opacity-75 shrink-0">
+                              {st.kind === 'verified_gap'
+                                ? 'حلقات محمية · باقة مميزة'
+                                : st.roleLabel || 'موثق'}
+                            </span>
                           </div>
                         ))}
                       </div>
+                    ) : (
+                      <p className="text-[11px] text-[#1F1F1C]/65 bg-[#F5F1E8] border border-[#D8C7B2] rounded-xl px-3 py-2">
+                        النطاق النشط يعرض شجرة العائلة مباشرةً بدءاً من الجد الجامع.
+                      </p>
                     )}
+
+                    {mappedTree.authorizedLineage.royalNasabFriezeText && (
+                      <div className="rounded-xl bg-[#FAF3E1] border border-[#C8943A]/50 px-3 py-2 text-[11px] text-[#6E4711] font-display font-bold leading-relaxed">
+                        ✦ إفريز عمود النسب السلطاني مفعّل — يعرض السلسلة النسبية المتصلة كاملةً بوضوح متحفي أسفل اللوحة (أو في صدر طومار المخطوطة).
+                      </div>
+                    )}
+
+                    <div className="pt-1 space-y-2">
+                      <label className="block text-[11px] font-bold text-[#1F1F1C]/75">
+                        إضافة أجداد أسريين إضافيين يدوياً (اختياري)
+                      </label>
+                      <div className="flex gap-1.5">
+                        <input
+                          type="text"
+                          value={newAncestorInput}
+                          onChange={(e) => setNewAncestorInput(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              handleAddAncestor();
+                            }
+                          }}
+                          placeholder="أضف جداً أسرياً إضافياً..."
+                          className="flex-1 min-h-[36px] rounded-xl bg-[#FDFBF7] border border-[#D8C7B2] px-3 text-xs text-[#1F1F1C] focus:outline-none focus:border-[#2E5239]"
+                        />
+                        <button
+                          type="button"
+                          onClick={handleAddAncestor}
+                          className="min-h-[36px] px-3 rounded-xl bg-[#2E5239] hover:bg-[#23412C] text-[#FAF7F2] text-xs font-display font-bold inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          <span>إضافة</span>
+                        </button>
+                      </div>
+                      {extraCustomAncestors.length > 0 && (
+                        <div className="space-y-1 max-h-32 overflow-y-auto pr-0.5">
+                          {extraCustomAncestors.map((anc, idx) => (
+                            <div
+                              key={`${anc}_${idx}`}
+                              className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] text-xs"
+                            >
+                              <span className="font-display font-bold text-[#1F1F1C] truncate">
+                                {idx + 1}. {anc}
+                              </span>
+                              <div className="flex items-center gap-1 shrink-0">
+                                <button
+                                  type="button"
+                                  disabled={idx === 0}
+                                  onClick={() => handleMoveAncestor(idx, -1)}
+                                  aria-label="تحريك لأعلى"
+                                  className="p-1 rounded-lg hover:bg-[#E8DED2] disabled:opacity-35 cursor-pointer"
+                                >
+                                  <ArrowUp className="w-3 h-3" />
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={idx === extraCustomAncestors.length - 1}
+                                  onClick={() => handleMoveAncestor(idx, 1)}
+                                  aria-label="تحريك لأسفل"
+                                  className="p-1 rounded-lg hover:bg-[#E8DED2] disabled:opacity-35 cursor-pointer"
+                                >
+                                  <ArrowDown className="w-3 h-3" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setExtraCustomAncestors((prev) =>
+                                      prev.filter((_, i) => i !== idx)
+                                    )
+                                  }
+                                  aria-label="حذف"
+                                  className="p-1 rounded-lg hover:bg-[#FDF1EE] text-[#A84327] cursor-pointer"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                </button>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
                   </div>
 
                   {/* Quran Verse, Hadith, Historical Intro & Sources */}
@@ -1723,7 +2067,16 @@ export const FamilyTreePrintStudioModal: React.FC<
                     ref={posterSvgRef}
                     template={template}
                     root={mappedTree.root}
-                    rootAncestorsChain={ancestorsChain}
+                    rootAncestorsChain={
+                      mappedTree.authorizedLineage.authorizedAncestorNames
+                    }
+                    trunkStations={mappedTree.authorizedLineage.trunkStations}
+                    modernUpperStationsTopDown={
+                      mappedTree.authorizedLineage.modernUpperStationsTopDown
+                    }
+                    royalNasabFriezeText={
+                      mappedTree.authorizedLineage.royalNasabFriezeText
+                    }
                     metadata={posterMetadata}
                     showGenerationYears={showDates}
                     showTitles={showTitles}

@@ -8,6 +8,7 @@ import {
   PosterTemplateId,
   PosterTreeNode,
   PosterTreeStats,
+  PosterTrunkStation,
   TaperedBranchEdge,
   computeHeritagePosterLayout,
   formatNodeYears,
@@ -17,25 +18,34 @@ import {
   BoundedHeritageBox,
   CenteredPearLineageCartouche,
   CenteredSultanicTurra,
-  DecorativeBotanicalLeaf,
   HeritagePosterSvgDefs,
   JuthoriVerificationStrip,
   OfficialCircularSeal,
   PointedLeafNode,
+  RoyalContinuousNasabFrieze,
   RoyalDiwaniCrownArch,
+  RoyalSultanicNasabCartouche,
   ShamsaMedallion,
   SmartBoundedCenterText,
+  SubtleArabesqueCrestHalo,
   TeardropCartouche,
+  VerifiedLineageGapBadge,
   fitArabicFontSize,
 } from './heritageSvgOrnaments';
 
 export { HERITAGE_POSTER_TEMPLATES };
-export type { PosterDocumentMetadata, PosterTemplateId, PosterTreeNode };
+export type { PosterDocumentMetadata, PosterTemplateId, PosterTreeNode, PosterTrunkStation };
 
 export interface HeritageTreePosterRendererProps {
   template: PosterTemplateId;
   root: PosterTreeNode;
   rootAncestorsChain?: string[];
+  /** Authorized trunk stations (MAX 5, zero locked names), ordered closest-to-family -> oldest root */
+  trunkStations?: PosterTrunkStation[];
+  /** Authorized upper structural cards for Template 7 (`modern_platform`), ordered oldest/top -> closest/bottom */
+  modernUpperStationsTopDown?: PosterTrunkStation[];
+  /** Continuous archival Nasab narrative for the Royal Frieze / Ottoman top cartouche */
+  royalNasabFriezeText?: string | null;
   metadata: PosterDocumentMetadata;
   /** Optional explicit ref prop in addition to standard React forwardRef */
   svgRef?: React.Ref<SVGSVGElement>;
@@ -88,9 +98,10 @@ function resolveMetadata(
 ) {
   const cleanAncestors = ancestors.map((a) => a.trim()).filter(Boolean);
   const fullLineageBar =
-    cleanAncestors.length > 0
+    meta.safeLineageRibbonText?.trim() ||
+    (cleanAncestors.length > 0
       ? [root.name, ...cleanAncestors].join(' بن ')
-      : `ذرية ${root.name}`;
+      : `ذرية ${root.name}`);
 
   const totalMembers = stats?.totalNodes ?? 1;
   const generationsCount = (stats?.maxDepth ?? 0) + 1;
@@ -247,36 +258,133 @@ const OrganicBranchesLayer: React.FC<{
 };
 
 /**
- * Shared Wood-Anchored Botanical Foliage Layer (Zero Floating Leaves!)
- * Every single leaf is rooted at `(lf.stemX, lf.stemY)` directly on a drawn wooden branch/twig curve with a real petiole.
+ * Shared Authorized Trunk Stations Renderer (MAX 5 dignified root milestones + verified-gap badges)
+ * Guarantees every authorized root station (`سمالوس`, `الغيار`, `يوسف الهمداني`, etc.) and any
+ * folded locked gap (`⋯ اتصال نسبي موثق ⋯`) renders cleanly & legibly across ALL 5 Canopy templates!
  */
-const LushCanopyFoliageLayer: React.FC<{
+const TrunkStationsLayer: React.FC<{
   layout: CanopyPosterLayout;
-  shades: [string, string, string];
-  stroke: string;
-  opacity?: number;
-  leafScaleMultiplier?: number;
-}> = ({
-  layout,
-  shades,
-  stroke,
-  opacity = 0.88,
-  leafScaleMultiplier = 1.0,
-}) => {
-  if (layout.decorativeLeaves.length === 0) return null;
+  template: PosterTemplateId;
+  idPrefix: string;
+  scale: number;
+}> = ({ layout, template, idPrefix, scale }) => {
+  if (layout.trunkAncestorSlots.length === 0) return null;
+
   return (
-    <g opacity={opacity}>
-      {layout.decorativeLeaves.map((lf, i) => (
-        <DecorativeBotanicalLeaf
-          key={i}
-          x={lf.stemX}
-          y={lf.stemY}
-          rotationDeg={lf.rotationDeg}
-          scale={lf.scale * leafScaleMultiplier}
-          fill={shades[lf.shadeIndex % 3]}
-          stroke={stroke}
-        />
-      ))}
+    <g>
+      {layout.trunkAncestorSlots.map((slot, idx) => {
+        if (slot.kind === 'verified_gap') {
+          const gapW = Math.min(Math.max(slot.maxWidth * 1.06, 178 * scale), 218 * scale);
+          const gapH = Math.max(30 * scale, slot.fontSize * 1.72);
+          return (
+            <VerifiedLineageGapBadge
+              key={slot.id}
+              cx={slot.x}
+              cy={slot.y}
+              width={gapW}
+              height={gapH}
+              text={slot.name}
+              fill={template === 'fruitful_medallions' ? '#FFFCEB' : '#FAF2DF'}
+              borderColor={template === 'classic_emerald' ? '#217A3C' : '#C59B43'}
+              textColor="#5D3A0D"
+              fontSize={Math.max(12, Math.round(slot.fontSize * 0.88))}
+            />
+          );
+        }
+
+        const plaqueW = Math.min(Math.max(slot.maxWidth * 1.12, 148 * scale), 206 * scale);
+        const plaqueH = Math.max(32 * scale, slot.fontSize * 1.78);
+        const fitted = fitArabicFontSize(
+          slot.name,
+          slot.fontSize,
+          plaqueW - 22 * scale,
+          11,
+          0.54
+        );
+
+        let fill = '#2A1708';
+        let stroke = '#DFB252';
+        let textColor = '#FCE8A6';
+        let innerStroke: string | null = null;
+
+        if (template === 'diwani_gold') {
+          const isGold = idx % 2 === 0;
+          fill = isGold ? `url(#${idPrefix}_goldSoft)` : '#1F1B16';
+          stroke = isGold ? '#6F4B10' : '#DFB252';
+          textColor = isGold ? '#1C1408' : '#F8E3A0';
+        } else if (template === 'classic_emerald') {
+          const isTribe = slot.tier === 'tribe';
+          fill = isTribe ? '#1A5E30' : '#2E1A0B';
+          stroke = '#E2B756';
+          textColor = isTribe ? '#FFFFFF' : '#F9E39D';
+        } else if (template === 'tribal_grand') {
+          fill = slot.tier === 'tribe' ? '#1D5B3B' : '#321D0B';
+          stroke = '#DFB252';
+          textColor = '#FDF2CE';
+        } else if (template === 'najdi_documentary') {
+          fill = slot.tier === 'tribe' ? '#266A3E' : '#4E2E14';
+          stroke = '#E5C073';
+          textColor = '#FAF0D7';
+        } else if (template === 'fruitful_medallions') {
+          const isTribe = slot.tier === 'tribe';
+          fill = isTribe ? `url(#${idPrefix}_fruitGold)` : '#1E6B3A';
+          stroke = isTribe ? '#9E6E14' : '#F6DF6B';
+          textColor = isTribe ? '#1E1406' : '#FFFBE6';
+          innerStroke = isTribe ? '#FFFBE0' : '#D4A62D';
+        }
+
+        const innerW = Math.max(40, plaqueW - 16 * scale);
+
+        return (
+          <g key={slot.id} filter={`url(#${idPrefix}_softShadow)`}>
+            <rect
+              x={slot.x - plaqueW / 2}
+              y={slot.y - plaqueH / 2}
+              width={plaqueW}
+              height={plaqueH}
+              rx={plaqueH / 2}
+              fill={fill}
+              stroke={stroke}
+              strokeWidth={1.9 * scale}
+            />
+            {innerStroke && (
+              <rect
+                x={slot.x - plaqueW / 2 + 3.2 * scale}
+                y={slot.y - plaqueH / 2 + 3.2 * scale}
+                width={plaqueW - 6.4 * scale}
+                height={plaqueH - 6.4 * scale}
+                rx={(plaqueH - 6.4 * scale) / 2}
+                fill="none"
+                stroke={innerStroke}
+                strokeWidth={0.9 * scale}
+                strokeOpacity="0.7"
+              />
+            )}
+            <svg
+              x={slot.x - innerW / 2}
+              y={slot.y - plaqueH / 2}
+              width={innerW}
+              height={plaqueH}
+              overflow="hidden"
+            >
+              <text
+                x={innerW / 2}
+                y={plaqueH / 2}
+                direction="rtl"
+                unicodeBidi="embed"
+                textAnchor="middle"
+                dominantBaseline="central"
+                fill={textColor}
+                fontSize={fitted}
+                fontWeight="800"
+                className="jp-serif jp-rtl"
+              >
+                {slot.name}
+              </text>
+            </svg>
+          </g>
+        );
+      })}
     </g>
   );
 };
@@ -443,6 +551,9 @@ export const HeritageTreePosterRenderer = forwardRef<
     template,
     root,
     rootAncestorsChain = [],
+    trunkStations,
+    modernUpperStationsTopDown,
+    royalNasabFriezeText,
     metadata,
     svgRef,
     className,
@@ -464,9 +575,26 @@ export const HeritageTreePosterRenderer = forwardRef<
     [rootAncestorsChain]
   );
 
+  const resolvedFriezeText =
+    royalNasabFriezeText !== undefined
+      ? royalNasabFriezeText
+      : metadata.royalNasabFriezeText ?? null;
+
   const layout = useMemo(
-    () => computeHeritagePosterLayout(template, root, cleanAncestors),
-    [template, root, cleanAncestors]
+    () =>
+      computeHeritagePosterLayout(template, root, cleanAncestors, {
+        trunkStations,
+        modernUpperStationsTopDown,
+        royalNasabFriezeText: resolvedFriezeText,
+      }),
+    [
+      template,
+      root,
+      cleanAncestors,
+      trunkStations,
+      modernUpperStationsTopDown,
+      resolvedFriezeText,
+    ]
   );
 
   const resolvedMeta = useMemo(
@@ -582,52 +710,30 @@ export const HeritageTreePosterRenderer = forwardRef<
           </textPath>
         </text>
 
-        {/* Sculpted Wooden Trunk + Ornamental Canopy Skeleton Boughs + Wood-Anchored Foliage + Real Lineage Limbs */}
+        {/* Subtle Non-Botanical Arabesque Crest Halo for Compact Founding Trees (ZERO empty leaves!) */}
+        {cLayout.crestHalo && (
+          <SubtleArabesqueCrestHalo
+            cx={cLayout.crestHalo.cx}
+            cy={cLayout.crestHalo.cy}
+            outerRadius={cLayout.crestHalo.outerRadius}
+            innerRadius={cLayout.crestHalo.innerRadius}
+            primaryColor="#C69738"
+            accentColor="#1F6F5C"
+            scale={scale}
+          />
+        )}
+
+        {/* Sculpted Wooden Trunk + 100% Real Lineage Wooden Limbs (Zero Phantom Branches / Zero Empty Leaves) */}
         <OrganicWoodenTrunk layout={cLayout} idPrefix={idPrefix} />
-        <OrganicBranchesLayer edges={cLayout.ornamentalEdges} idPrefix={idPrefix} />
-        <LushCanopyFoliageLayer
-          layout={cLayout}
-          shades={['#2B846E', '#1F6F5C', '#389980']}
-          stroke="#12473B"
-          opacity={0.86}
-          leafScaleMultiplier={1.0}
-        />
         <OrganicBranchesLayer edges={cLayout.edges} idPrefix={idPrefix} />
 
-        {/* Vertical Ancestors Column on Trunk in Alternating Gold & Deep Ink Plaques */}
-        {cLayout.trunkAncestorSlots.map((slot, idx) => {
-          const isGoldPlaque = idx % 2 === 0;
-          const plaqueW = Math.min(slot.maxWidth * 1.08, 138 * scale);
-          const plaqueH = Math.max(26 * scale, slot.fontSize * 1.52);
-          const fitted = fitArabicFontSize(slot.name, slot.fontSize, plaqueW - 18, 10, 0.55);
-          return (
-            <g key={slot.index}>
-              <rect
-                x={slot.x - plaqueW / 2}
-                y={slot.y - plaqueH / 2}
-                width={plaqueW}
-                height={plaqueH}
-                rx={plaqueH / 2}
-                fill={isGoldPlaque ? `url(#${idPrefix}_goldSoft)` : '#1F1B16'}
-                stroke={isGoldPlaque ? '#6F4B10' : '#DFB252'}
-                strokeWidth={1.5 * scale}
-              />
-              <text
-                x={slot.x}
-                y={slot.y}
-                direction="rtl"
-                textAnchor="middle"
-                dominantBaseline="central"
-                fill={isGoldPlaque ? '#1C1408' : '#F8E3A0'}
-                fontSize={fitted}
-                fontWeight="700"
-                className="jp-naskh jp-rtl"
-              >
-                {slot.name}
-              </text>
-            </g>
-          );
-        })}
+        {/* Authorized Root Stations & Verified-Gap Badges along the Trunk (MAX 5 stations) */}
+        <TrunkStationsLayer
+          layout={cLayout}
+          template="diwani_gold"
+          idPrefix={idPrefix}
+          scale={scale}
+        />
 
         {/* Canopy Nodes: Yellow-Gold Middle Fathers & Dark Emerald (#1F6F5C) Pointed Terminal Leaves */}
         {cLayout.nodes
@@ -721,19 +827,21 @@ export const HeritageTreePosterRenderer = forwardRef<
           variant="emerald"
           showYears={showGenerationYears}
         />
-        {cLayout.isSparseOrLinear && cLayout.absorbedTrunkNodes.length === 0 && (
-          <OrnateTrunkHouseShield
-            cx={cx}
-            topY={Math.min(
-              crownRootNode.y + crownRootNode.nodeRadius + 24 * scale,
-              cLayout.trunkBaseY - 128 * scale
-            )}
-            scale={scale}
-            idPrefix={idPrefix}
-            houseName={resolvedMeta.tribeOrHouseName}
-            fillPrimary="#1F6F5C"
-          />
-        )}
+        {cLayout.isSparseOrLinear &&
+          cLayout.absorbedTrunkNodes.length === 0 &&
+          cLayout.trunkAncestorSlots.length === 0 && (
+            <OrnateTrunkHouseShield
+              cx={cx}
+              topY={Math.min(
+                crownRootNode.y + crownRootNode.nodeRadius + 24 * scale,
+                cLayout.trunkBaseY - 128 * scale
+              )}
+              scale={scale}
+              idPrefix={idPrefix}
+              houseName={resolvedMeta.tribeOrHouseName}
+              fillPrimary="#1F6F5C"
+            />
+          )}
         <ShamsaMedallion
           cx={crownRootNode.x}
           cy={crownRootNode.y}
@@ -821,31 +929,66 @@ export const HeritageTreePosterRenderer = forwardRef<
           maxLines={2}
         />
 
-        {/* Upper Lineage Ribbon Bar at Base of Trunk */}
-        <g>
-          <rect
-            x={margin + 24 * scale}
-            y={height - margin - 62 * scale}
-            width={width - (margin + 24 * scale) * 2}
-            height={50 * scale}
-            rx={10 * scale}
-            fill="#1F6F5C"
-            stroke={`url(#${idPrefix}_goldRoyal)`}
-            strokeWidth={2.4 * scale}
+        {/* Optional Museum-Grade Royal Continuous Nasab Frieze (Full Adam / >5 Unlocked Stations) */}
+        {cLayout.nasabFriezeBand && (
+          <RoyalContinuousNasabFrieze
+            x={cLayout.nasabFriezeBand.x}
+            y={cLayout.nasabFriezeBand.y}
+            width={cLayout.nasabFriezeBand.width}
+            height={cLayout.nasabFriezeBand.height}
+            text={cLayout.nasabFriezeBand.text}
+            bgFill="#FAF2DC"
+            headerBg="#1F6F5C"
+            borderColor="#C69738"
+            textColor="#241709"
+            titleColor="#FAF2DC"
+            scale={scale}
           />
-          <SmartBoundedCenterText
+        )}
+
+        {/* Base Ribbon: Verification Strip when Royal Frieze is active, else Safe Lineage Ribbon */}
+        {cLayout.nasabFriezeBand ? (
+          <JuthoriVerificationStrip
             idPrefix={idPrefix}
-            clipKey="diwani_lineage"
-            cx={cx}
-            cy={height - margin - 37 * scale}
-            maxWidth={width - (margin + 40 * scale) * 2}
-            text={`عمود النسب الأعلى: ${resolvedMeta.fullLineageBar}`}
-            fontSize={Math.round(21 * scale)}
-            fill="#FAF2DA"
-            fontWeight="700"
-            className="jp-serif jp-rtl"
+            x={margin + 24 * scale}
+            y={height - margin - 48 * scale}
+            width={width - (margin + 24 * scale) * 2}
+            height={42 * scale}
+            bgFill="#1F6F5C"
+            textColor="#FAF2DA"
+            borderColor="#C69738"
+            verificationCode={resolvedMeta.verificationCode}
+            editionLabel={resolvedMeta.editionNumber}
+            dateLabel={resolvedMeta.hijriDate}
+            totalNodes={cLayout.stats.totalNodes}
+            fontSize={Math.round(15 * scale)}
           />
-        </g>
+        ) : (
+          <g>
+            <rect
+              x={margin + 24 * scale}
+              y={height - margin - 62 * scale}
+              width={width - (margin + 24 * scale) * 2}
+              height={50 * scale}
+              rx={10 * scale}
+              fill="#1F6F5C"
+              stroke={`url(#${idPrefix}_goldRoyal)`}
+              strokeWidth={2.4 * scale}
+            />
+            <SmartBoundedCenterText
+              idPrefix={idPrefix}
+              clipKey="diwani_lineage"
+              cx={cx}
+              cy={height - margin - 37 * scale}
+              maxWidth={width - (margin + 40 * scale) * 2}
+              text={`عمود النسب الموثق: ${resolvedMeta.fullLineageBar}`}
+              fontSize={Math.round(21 * scale)}
+              fill="#FAF2DA"
+              fontWeight="700"
+              className="jp-serif jp-rtl"
+            />
+          </g>
+        )}
       </>
     );
   };
@@ -934,37 +1077,30 @@ export const HeritageTreePosterRenderer = forwardRef<
           className="jp-naskh jp-rtl"
         />
 
-        {/* Grooved Wooden Trunk + Sculpted Canopy Skeleton + Wood-Anchored Foliage + Real Lineage Limbs */}
+        {/* Subtle Non-Botanical Arabesque Crest Halo for Compact Founding Trees */}
+        {cLayout.crestHalo && (
+          <SubtleArabesqueCrestHalo
+            cx={cLayout.crestHalo.cx}
+            cy={cLayout.crestHalo.cy}
+            outerRadius={cLayout.crestHalo.outerRadius}
+            innerRadius={cLayout.crestHalo.innerRadius}
+            primaryColor="#C69738"
+            accentColor="#217A3C"
+            scale={scale}
+          />
+        )}
+
+        {/* Grooved Wooden Trunk + 100% Real Lineage Wooden Limbs (Zero Empty Leaves) */}
         <OrganicWoodenTrunk layout={cLayout} idPrefix={idPrefix} />
-        <OrganicBranchesLayer edges={cLayout.ornamentalEdges} idPrefix={idPrefix} />
-        <LushCanopyFoliageLayer
-          layout={cLayout}
-          shades={['#2E8E49', '#217A3C', '#40A65E']}
-          stroke="#145026"
-          opacity={0.9}
-          leafScaleMultiplier={1.02}
-        />
         <OrganicBranchesLayer edges={cLayout.edges} idPrefix={idPrefix} />
 
-        {/* Ancestors Inscribed in Gold along the Wooden Trunk */}
-        {cLayout.trunkAncestorSlots.map((slot) => (
-          <text
-            key={slot.index}
-            x={slot.x}
-            y={slot.y}
-            direction="rtl"
-            textAnchor="middle"
-            dominantBaseline="central"
-            fill="#F7DD8B"
-            stroke="#2C1608"
-            strokeWidth={0.8 * scale}
-            fontSize={fitArabicFontSize(slot.name, slot.fontSize * 1.05, slot.maxWidth, 11, 0.55)}
-            fontWeight="700"
-            className="jp-serif jp-rtl"
-          >
-            {slot.name}
-          </text>
-        ))}
+        {/* Authorized Root Stations & Verified-Gap Badges along the Trunk */}
+        <TrunkStationsLayer
+          layout={cLayout}
+          template="classic_emerald"
+          idPrefix={idPrefix}
+          scale={scale}
+        />
 
         {/* Yellow Nodes for Fathers + Lush Green (#217A3C) Growth-Angled Leaves for Children */}
         {cLayout.nodes
@@ -1041,19 +1177,21 @@ export const HeritageTreePosterRenderer = forwardRef<
           variant="emerald"
           showYears={showGenerationYears}
         />
-        {cLayout.isSparseOrLinear && cLayout.absorbedTrunkNodes.length === 0 && (
-          <OrnateTrunkHouseShield
-            cx={cx}
-            topY={Math.min(
-              crownRootNode.y + crownRootNode.nodeRadius + 24 * scale,
-              cLayout.trunkBaseY - 128 * scale
-            )}
-            scale={scale}
-            idPrefix={idPrefix}
-            houseName={resolvedMeta.tribeOrHouseName}
-            fillPrimary="#217A3C"
-          />
-        )}
+        {cLayout.isSparseOrLinear &&
+          cLayout.absorbedTrunkNodes.length === 0 &&
+          cLayout.trunkAncestorSlots.length === 0 && (
+            <OrnateTrunkHouseShield
+              cx={cx}
+              topY={Math.min(
+                crownRootNode.y + crownRootNode.nodeRadius + 24 * scale,
+                cLayout.trunkBaseY - 128 * scale
+              )}
+              scale={scale}
+              idPrefix={idPrefix}
+              houseName={resolvedMeta.tribeOrHouseName}
+              fillPrimary="#217A3C"
+            />
+          )}
         <ShamsaMedallion
           cx={crownRootNode.x}
           cy={crownRootNode.y}
@@ -1104,6 +1242,22 @@ export const HeritageTreePosterRenderer = forwardRef<
           fontSize={cLayout.adaptiveFont.bodyBoxSize}
           maxLines={6}
         />
+
+        {cLayout.nasabFriezeBand && (
+          <RoyalContinuousNasabFrieze
+            x={cLayout.nasabFriezeBand.x}
+            y={cLayout.nasabFriezeBand.y}
+            width={cLayout.nasabFriezeBand.width}
+            height={cLayout.nasabFriezeBand.height}
+            text={cLayout.nasabFriezeBand.text}
+            bgFill="#FAF5E9"
+            headerBg="#217A3C"
+            borderColor="#C69738"
+            textColor="#1F1D18"
+            titleColor="#FAF6EC"
+            scale={scale}
+          />
+        )}
 
         {resolvedMeta.showFooterWatermark && (
           <JuthoriVerificationStrip
@@ -1249,16 +1403,21 @@ export const HeritageTreePosterRenderer = forwardRef<
           ))}
         </defs>
 
-        {/* Wide Majestic Trunk + Sculpted Canopy Skeleton + Wood-Anchored Foliage + Thick Golden Major Clan Boughs */}
+        {/* Subtle Non-Botanical Arabesque Crest Halo for Compact Founding Trees */}
+        {cLayout.crestHalo && (
+          <SubtleArabesqueCrestHalo
+            cx={cLayout.crestHalo.cx}
+            cy={cLayout.crestHalo.cy}
+            outerRadius={cLayout.crestHalo.outerRadius}
+            innerRadius={cLayout.crestHalo.innerRadius}
+            primaryColor="#B9872B"
+            accentColor="#1F6B43"
+            scale={scale}
+          />
+        )}
+
+        {/* Wide Majestic Trunk + 100% Real Golden Major Clan Boughs (Zero Phantom Branches / Zero Empty Leaves) */}
         <OrganicWoodenTrunk layout={cLayout} idPrefix={idPrefix} useGoldenTint />
-        <OrganicBranchesLayer edges={cLayout.ornamentalEdges} idPrefix={idPrefix} />
-        <LushCanopyFoliageLayer
-          layout={cLayout}
-          shades={['#2B7A4A', '#1F6B43', '#498A48']}
-          stroke="#164A2C"
-          opacity={0.88}
-          leafScaleMultiplier={1.0}
-        />
         <OrganicBranchesLayer
           edges={cLayout.edges}
           idPrefix={idPrefix}
@@ -1291,23 +1450,13 @@ export const HeritageTreePosterRenderer = forwardRef<
             </text>
           ))}
 
-        {/* Ancestors Lineage at Base of Wide Trunk */}
-        {cLayout.trunkAncestorSlots.map((slot) => (
-          <text
-            key={slot.index}
-            x={slot.x}
-            y={slot.y}
-            direction="rtl"
-            textAnchor="middle"
-            dominantBaseline="central"
-            fill="#FCE8A6"
-            fontSize={fitArabicFontSize(slot.name, slot.fontSize, slot.maxWidth, 11, 0.55)}
-            fontWeight="700"
-            className="jp-serif jp-rtl"
-          >
-            {slot.name}
-          </text>
-        ))}
+        {/* Authorized Root Stations & Verified-Gap Badges along the Wide Tribal Trunk */}
+        <TrunkStationsLayer
+          layout={cLayout}
+          template="tribal_grand"
+          idPrefix={idPrefix}
+          scale={scale}
+        />
 
         {/* Sub-branches & Harmonious Green Leaves */}
         {cLayout.nodes
@@ -1399,8 +1548,10 @@ export const HeritageTreePosterRenderer = forwardRef<
           showYears={showGenerationYears}
         />
 
-        {/* Central Ornate Tribal Shield / Crest in Heart of Trunk (if space permits) */}
-        {shieldTopY < cLayout.trunkBaseY - 96 * scale && (
+        {/* Central Ornate Tribal Shield / Crest in Heart of Trunk (only when trunk has no root station plaques) */}
+        {cLayout.trunkAncestorSlots.length === 0 &&
+          cLayout.absorbedTrunkNodes.length === 0 &&
+          shieldTopY < cLayout.trunkBaseY - 96 * scale && (
           <g filter={`url(#${idPrefix}_softShadow)`}>
             <path
               d={[
@@ -1503,6 +1654,22 @@ export const HeritageTreePosterRenderer = forwardRef<
           sealTitle={resolvedMeta.sealTitle}
           customSealDataUrl={resolvedMeta.customSealDataUrl}
         />
+
+        {cLayout.nasabFriezeBand && (
+          <RoyalContinuousNasabFrieze
+            x={cLayout.nasabFriezeBand.x}
+            y={cLayout.nasabFriezeBand.y}
+            width={cLayout.nasabFriezeBand.width}
+            height={cLayout.nasabFriezeBand.height}
+            text={cLayout.nasabFriezeBand.text}
+            bgFill="#FAF4E6"
+            headerBg="#1D5B3B"
+            borderColor="#B8872B"
+            textColor="#241709"
+            titleColor="#FAF2DC"
+            scale={scale}
+          />
+        )}
 
         {/* Bottom Golden Digital Verification Ribbon */}
         <JuthoriVerificationStrip
@@ -1645,35 +1812,30 @@ export const HeritageTreePosterRenderer = forwardRef<
           className="jp-sans jp-rtl"
         />
 
-        {/* Wooden Trunk + Sculpted Canopy Skeleton + Wood-Anchored Olive-Sage Foliage + Real Lineage Limbs */}
+        {/* Subtle Non-Botanical Arabesque Crest Halo for Compact Founding Trees */}
+        {cLayout.crestHalo && (
+          <SubtleArabesqueCrestHalo
+            cx={cLayout.crestHalo.cx}
+            cy={cLayout.crestHalo.cy}
+            outerRadius={cLayout.crestHalo.outerRadius}
+            innerRadius={cLayout.crestHalo.innerRadius}
+            primaryColor="#8C5E2A"
+            accentColor="#266A3E"
+            scale={scale}
+          />
+        )}
+
+        {/* Wooden Trunk + 100% Real Lineage Wooden Limbs (Zero Phantom Branches / Zero Empty Leaves) */}
         <OrganicWoodenTrunk layout={cLayout} idPrefix={idPrefix} />
-        <OrganicBranchesLayer edges={cLayout.ornamentalEdges} idPrefix={idPrefix} />
-        <LushCanopyFoliageLayer
-          layout={cLayout}
-          shades={['#3B8953', '#266A3E', '#4F915B']}
-          stroke="#194B2A"
-          opacity={0.86}
-          leafScaleMultiplier={1.0}
-        />
         <OrganicBranchesLayer edges={cLayout.edges} idPrefix={idPrefix} />
 
-        {/* Early Ancestors Inscribed in Gilded Cream along Wide Trunk */}
-        {cLayout.trunkAncestorSlots.map((slot) => (
-          <text
-            key={slot.index}
-            x={slot.x}
-            y={slot.y}
-            direction="rtl"
-            textAnchor="middle"
-            dominantBaseline="central"
-            fill="#FAF0D7"
-            fontSize={fitArabicFontSize(slot.name, slot.fontSize * 1.04, slot.maxWidth, 11, 0.55)}
-            fontWeight="700"
-            className="jp-serif jp-rtl"
-          >
-            {slot.name}
-          </text>
-        ))}
+        {/* Authorized Root Stations & Verified-Gap Badges along the Najdi Trunk */}
+        <TrunkStationsLayer
+          layout={cLayout}
+          template="najdi_documentary"
+          idPrefix={idPrefix}
+          scale={scale}
+        />
 
         {/* Canopy Specialty: Fathers in Cream Medallions with Double Gold Border (+ Deceased Star) & Green Leaves */}
         {cLayout.nodes
@@ -1782,19 +1944,21 @@ export const HeritageTreePosterRenderer = forwardRef<
           variant="bronze"
           showYears={showGenerationYears}
         />
-        {cLayout.isSparseOrLinear && cLayout.absorbedTrunkNodes.length === 0 && (
-          <OrnateTrunkHouseShield
-            cx={cx}
-            topY={Math.min(
-              crownRootNode.y + crownRootNode.nodeRadius + 24 * scale,
-              cLayout.trunkBaseY - 128 * scale
-            )}
-            scale={scale}
-            idPrefix={idPrefix}
-            houseName={resolvedMeta.tribeOrHouseName}
-            fillPrimary="#6F4521"
-          />
-        )}
+        {cLayout.isSparseOrLinear &&
+          cLayout.absorbedTrunkNodes.length === 0 &&
+          cLayout.trunkAncestorSlots.length === 0 && (
+            <OrnateTrunkHouseShield
+              cx={cx}
+              topY={Math.min(
+                crownRootNode.y + crownRootNode.nodeRadius + 24 * scale,
+                cLayout.trunkBaseY - 128 * scale
+              )}
+              scale={scale}
+              idPrefix={idPrefix}
+              houseName={resolvedMeta.tribeOrHouseName}
+              fillPrimary="#6F4521"
+            />
+          )}
         <ShamsaMedallion
           cx={crownRootNode.x}
           cy={crownRootNode.y}
@@ -1897,29 +2061,66 @@ export const HeritageTreePosterRenderer = forwardRef<
           maxLines={3}
         />
 
-        {/* Continuous Wide Base Band for Full Upper Lineage Chain */}
-        <rect
-          x={leftBaseX}
-          y={height - margin - 62 * scale}
-          width={width - leftBaseX * 2}
-          height={50 * scale}
-          rx={8 * scale}
-          fill="#6F4521"
-          stroke="#E5C073"
-          strokeWidth={2.2 * scale}
-        />
-        <SmartBoundedCenterText
-          idPrefix={idPrefix}
-          clipKey="najdi_lineage"
-          cx={cx}
-          cy={height - margin - 37 * scale}
-          maxWidth={width - leftBaseX * 2 - 36 * scale}
-          text={`عمود النسب الأعلى المتصل: ${resolvedMeta.fullLineageBar}`}
-          fontSize={Math.round(20 * scale)}
-          fill="#FAF0D7"
-          fontWeight="700"
-          className="jp-serif jp-rtl"
-        />
+        {/* Optional Museum-Grade Royal Continuous Nasab Frieze */}
+        {cLayout.nasabFriezeBand && (
+          <RoyalContinuousNasabFrieze
+            x={cLayout.nasabFriezeBand.x}
+            y={cLayout.nasabFriezeBand.y}
+            width={cLayout.nasabFriezeBand.width}
+            height={cLayout.nasabFriezeBand.height}
+            text={cLayout.nasabFriezeBand.text}
+            bgFill="#FAF4E8"
+            headerBg="#6F4521"
+            borderColor="#8C5E2A"
+            textColor="#23160A"
+            titleColor="#FAF0D7"
+            scale={scale}
+          />
+        )}
+
+        {/* Base Band: Verification Strip when Royal Frieze is active, else Safe Lineage Band */}
+        {cLayout.nasabFriezeBand ? (
+          <JuthoriVerificationStrip
+            idPrefix={idPrefix}
+            x={leftBaseX}
+            y={height - margin - 48 * scale}
+            width={width - leftBaseX * 2}
+            height={42 * scale}
+            bgFill="#6F4521"
+            textColor="#FAF0D7"
+            borderColor="#E5C073"
+            verificationCode={resolvedMeta.verificationCode}
+            editionLabel={resolvedMeta.editionNumber}
+            dateLabel={resolvedMeta.hijriDate}
+            totalNodes={cLayout.stats.totalNodes}
+            fontSize={Math.round(15 * scale)}
+          />
+        ) : (
+          <>
+            <rect
+              x={leftBaseX}
+              y={height - margin - 62 * scale}
+              width={width - leftBaseX * 2}
+              height={50 * scale}
+              rx={8 * scale}
+              fill="#6F4521"
+              stroke="#E5C073"
+              strokeWidth={2.2 * scale}
+            />
+            <SmartBoundedCenterText
+              idPrefix={idPrefix}
+              clipKey="najdi_lineage"
+              cx={cx}
+              cy={height - margin - 37 * scale}
+              maxWidth={width - leftBaseX * 2 - 36 * scale}
+              text={`عمود النسب الموثق: ${resolvedMeta.fullLineageBar}`}
+              fontSize={Math.round(20 * scale)}
+              fill="#FAF0D7"
+              fontWeight="700"
+              className="jp-serif jp-rtl"
+            />
+          </>
+        )}
       </>
     );
   };
@@ -2019,43 +2220,57 @@ export const HeritageTreePosterRenderer = forwardRef<
           className="jp-naskh jp-rtl"
         />
 
-        {/* Wooden Trunk + Sculpted Canopy Skeleton + Wood-Anchored Lush Green Foliage + Real Lineage Limbs */}
+        {/* Subtle Non-Botanical Arabesque Crest Halo for Compact Founding Trees (ZERO empty leaves!) */}
+        {cLayout.crestHalo && (
+          <SubtleArabesqueCrestHalo
+            cx={cLayout.crestHalo.cx}
+            cy={cLayout.crestHalo.cy}
+            outerRadius={cLayout.crestHalo.outerRadius}
+            innerRadius={cLayout.crestHalo.innerRadius}
+            primaryColor="#D4A62D"
+            accentColor="#287D44"
+            scale={scale}
+          />
+        )}
+
+        {/* Wooden Trunk + 100% Real Lineage Wooden Limbs (ZERO Empty Leaves & ZERO Phantom Branches!) */}
         <OrganicWoodenTrunk layout={cLayout} idPrefix={idPrefix} />
-        <OrganicBranchesLayer edges={cLayout.ornamentalEdges} idPrefix={idPrefix} />
-        <LushCanopyFoliageLayer
-          layout={cLayout}
-          shades={['#287D44', '#359B56', '#1F6335']}
-          stroke="#154D26"
-          opacity={0.94}
-          leafScaleMultiplier={1.12}
-        />
         <OrganicBranchesLayer edges={cLayout.edges} idPrefix={idPrefix} />
 
-        {/* Every Individual Inside a Bright Golden Fruit / Medallion (#F6DF6B with Gold Rim) */}
+        {/* ALL Authorized Root Stations & Verified-Gap Badges Rendered Clearly Along the Wooden Trunk */}
+        <TrunkStationsLayer
+          layout={cLayout}
+          template="fruitful_medallions"
+          idPrefix={idPrefix}
+          scale={scale}
+        />
+
+        {/* EVERY Real Family Member Inside a Luminous Golden Fruit (#F6DF6B with Double Gold Rim) */}
         {cLayout.nodes
           .filter((n) => !n.isRoot)
           .map((item) => {
             const years = showGenerationYears ? formatNodeYears(item.node) : '';
             const r = item.isLeaf
-              ? Math.max(item.nodeRadius * 1.06, item.fontSize * 1.72)
-              : item.nodeRadius * 1.1;
-            const fittedName = fitArabicFontSize(item.node.name, item.fontSize, r * 1.66, 11, 0.55);
+              ? Math.max(item.nodeRadius * 1.12, item.fontSize * 1.85)
+              : item.nodeRadius * 1.12;
+            const fittedName = fitArabicFontSize(
+              item.node.name,
+              item.fontSize,
+              r * 1.66,
+              11,
+              0.54
+            );
+            const innerBoxW = r * 1.72;
+            const innerBoxH = r * 1.52;
             return (
               <g key={item.id} filter={`url(#${idPrefix}_softShadow)`}>
-                {/* Decorative green leaf sprig crowning each golden fruit */}
-                <path
-                  d={`M ${(item.x - r * 0.4).toFixed(1)} ${(item.y - r * 0.92).toFixed(1)} Q ${item.x.toFixed(1)} ${(item.y - r * 1.48).toFixed(1)}, ${(item.x + r * 0.45).toFixed(1)} ${(item.y - r * 0.92).toFixed(1)} Z`}
-                  fill="#287D44"
-                  stroke="#154D27"
-                  strokeWidth="1"
-                />
                 <circle
                   cx={item.x}
                   cy={item.y}
                   r={r}
                   fill={`url(#${idPrefix}_fruitGold)`}
                   stroke="#B5831C"
-                  strokeWidth={2.2 * scale}
+                  strokeWidth={2.5 * scale}
                 />
                 <circle
                   cx={item.x}
@@ -2063,53 +2278,122 @@ export const HeritageTreePosterRenderer = forwardRef<
                   r={r * 0.87}
                   fill="none"
                   stroke="#FFFBE0"
-                  strokeWidth={1.1 * scale}
+                  strokeWidth={1.3 * scale}
                 />
-                <text
-                  x={item.x}
-                  y={item.y + (years ? -fittedName * 0.28 : 0)}
-                  direction="rtl"
-                  textAnchor="middle"
-                  dominantBaseline="central"
-                  fill="#1C1407"
-                  fontSize={fittedName}
-                  fontWeight="800"
-                  className="jp-naskh jp-rtl"
+                <svg
+                  x={item.x - innerBoxW / 2}
+                  y={item.y - innerBoxH / 2}
+                  width={innerBoxW}
+                  height={innerBoxH}
+                  overflow="hidden"
                 >
-                  {item.node.name}
-                </text>
-                {years && (
                   <text
-                    x={item.x}
-                    y={item.y + fittedName * 0.56}
+                    x={innerBoxW / 2}
+                    y={innerBoxH / 2 + (years ? -fittedName * 0.28 : 0)}
                     direction="rtl"
+                    unicodeBidi="embed"
                     textAnchor="middle"
                     dominantBaseline="central"
-                    fill="#63420C"
-                    fontSize={Math.max(9, Math.round(fittedName * 0.56))}
-                    fontWeight="700"
-                    className="jp-sans jp-rtl"
+                    fill="#1C1407"
+                    fontSize={fittedName}
+                    fontWeight="800"
+                    className="jp-naskh jp-rtl"
                   >
-                    {years}
+                    {item.node.name}
                   </text>
-                )}
+                  {years && (
+                    <text
+                      x={innerBoxW / 2}
+                      y={innerBoxH / 2 + fittedName * 0.56}
+                      direction="rtl"
+                      unicodeBidi="embed"
+                      textAnchor="middle"
+                      dominantBaseline="central"
+                      fill="#63420C"
+                      fontSize={Math.max(9, Math.round(fittedName * 0.54))}
+                      fontWeight="700"
+                      className="jp-sans jp-rtl"
+                    >
+                      {years}
+                    </text>
+                  )}
+                </svg>
               </g>
             );
           })}
 
-        {/* Royal Cascading Medallions on the Trunk: Crown Patriarch + Absorbed Ancestors (or Tribe Crest) */}
-        <ShamsaMedallion
-          cx={crownRootNode.x}
-          cy={crownRootNode.y}
-          radius={crownRootNode.nodeRadius}
-          idPrefix={idPrefix}
-          variant="gold"
-          titleLines={[crownRootNode.node.name]}
-          subtitle={
-            cLayout.absorbedTrunkNodes.length > 0 ? 'تاج التفرع' : 'الجد المؤسس'
-          }
-          fontSize={cLayout.adaptiveFont.rootMedallionSize}
-        />
+        {/* Royal Crown Golden Fruit Medallion for Patriarch (`شريف` / Crown Root) */}
+        <g filter={`url(#${idPrefix}_softShadow)`}>
+          <circle
+            cx={crownRootNode.x}
+            cy={crownRootNode.y}
+            r={crownRootNode.nodeRadius}
+            fill={`url(#${idPrefix}_fruitGold)`}
+            stroke="#9E6E14"
+            strokeWidth={3.6 * scale}
+          />
+          <circle
+            cx={crownRootNode.x}
+            cy={crownRootNode.y}
+            r={crownRootNode.nodeRadius * 0.88}
+            fill="none"
+            stroke="#FFFBE0"
+            strokeWidth={1.8 * scale}
+          />
+          <circle
+            cx={crownRootNode.x}
+            cy={crownRootNode.y}
+            r={crownRootNode.nodeRadius * 0.81}
+            fill="none"
+            stroke="#287D44"
+            strokeWidth={1.1 * scale}
+            strokeDasharray={`${6 * scale} ${4 * scale}`}
+          />
+          <svg
+            x={crownRootNode.x - crownRootNode.nodeRadius * 0.82}
+            y={crownRootNode.y - crownRootNode.nodeRadius * 0.72}
+            width={crownRootNode.nodeRadius * 1.64}
+            height={crownRootNode.nodeRadius * 1.44}
+            overflow="hidden"
+          >
+            <text
+              x={crownRootNode.nodeRadius * 0.82}
+              y={crownRootNode.nodeRadius * 0.58}
+              direction="rtl"
+              unicodeBidi="embed"
+              textAnchor="middle"
+              dominantBaseline="central"
+              fill="#1A1205"
+              fontSize={fitArabicFontSize(
+                crownRootNode.node.name,
+                cLayout.adaptiveFont.rootMedallionSize,
+                crownRootNode.nodeRadius * 1.5,
+                13,
+                0.54
+              )}
+              fontWeight="800"
+              className="jp-serif jp-rtl"
+            >
+              {crownRootNode.node.name}
+            </text>
+            <text
+              x={crownRootNode.nodeRadius * 0.82}
+              y={crownRootNode.nodeRadius * 1.06}
+              direction="rtl"
+              unicodeBidi="embed"
+              textAnchor="middle"
+              dominantBaseline="central"
+              fill="#1E6B3A"
+              fontSize={Math.max(11, Math.round(15 * scale))}
+              fontWeight="700"
+              className="jp-sans jp-rtl"
+            >
+              {cLayout.absorbedTrunkNodes.length > 0 ? 'تاج التفرع' : 'الجد المؤسس'}
+            </text>
+          </svg>
+        </g>
+
+        {/* Absorbed Trunk Medallions (or Fallback House Crest ONLY when trunkAncestorSlots is empty) */}
         {cLayout.absorbedTrunkNodes.length > 0 ? (
           <AbsorbedTrunkMedallionsLayer
             layout={cLayout}
@@ -2117,7 +2401,7 @@ export const HeritageTreePosterRenderer = forwardRef<
             variant="emerald"
             showYears={showGenerationYears}
           />
-        ) : (
+        ) : cLayout.trunkAncestorSlots.length === 0 ? (
           <ShamsaMedallion
             cx={cx}
             cy={Math.min(
@@ -2131,7 +2415,7 @@ export const HeritageTreePosterRenderer = forwardRef<
             subtitle="دوحة وبيت الأسرة"
             fontSize={Math.round(cLayout.adaptiveFont.rootMedallionSize * 0.88)}
           />
-        )}
+        ) : null}
 
         {/* Bright Documentary Footnotes (Hard-Clipped Nested SVG BoundedHeritageBox) */}
         <BoundedHeritageBox
@@ -2168,6 +2452,22 @@ export const HeritageTreePosterRenderer = forwardRef<
           fontSize={cLayout.adaptiveFont.bodyBoxSize}
           maxLines={5}
         />
+
+        {cLayout.nasabFriezeBand && (
+          <RoyalContinuousNasabFrieze
+            x={cLayout.nasabFriezeBand.x}
+            y={cLayout.nasabFriezeBand.y}
+            width={cLayout.nasabFriezeBand.width}
+            height={cLayout.nasabFriezeBand.height}
+            text={cLayout.nasabFriezeBand.text}
+            bgFill="#FFFBE8"
+            headerBg="#287D44"
+            borderColor="#D4A62D"
+            textColor="#1F1A10"
+            titleColor="#FFFFFF"
+            scale={scale}
+          />
+        )}
 
         {resolvedMeta.showFooterWatermark && (
           <JuthoriVerificationStrip
@@ -2301,6 +2601,19 @@ export const HeritageTreePosterRenderer = forwardRef<
           />
         </g>
 
+        {/* Top Gilded Sultanic Narrative Cartouche in صدر الطومار above Grand Patriarch Shamsa (Full Adam / >5 ancestors) */}
+        {sLayout.topNasabCartouche && (
+          <RoyalSultanicNasabCartouche
+            x={sLayout.topNasabCartouche.x}
+            y={sLayout.topNasabCartouche.y}
+            width={sLayout.topNasabCartouche.width}
+            height={sLayout.topNasabCartouche.height}
+            title={sLayout.topNasabCartouche.title}
+            text={sLayout.topNasabCartouche.text}
+            idPrefix={idPrefix}
+          />
+        )}
+
         {/* Central Gilded Vertical Lineage Spine — Exact Center Axis (width / 2) */}
         <line
           x1={spineX}
@@ -2379,8 +2692,24 @@ export const HeritageTreePosterRenderer = forwardRef<
           ) : null
         )}
 
-        {/* Shamsa Spine Medallions & Calligraphic Descendant Circles */}
+        {/* Shamsa Spine Medallions, Verified-Gap Connectors & Calligraphic Descendant Circles */}
         {sLayout.nodes.map((item) => {
+          if (item.isVerifiedGap) {
+            return (
+              <VerifiedLineageGapBadge
+                key={item.id}
+                cx={item.x}
+                cy={item.y}
+                width={Math.max(240, item.radius * 4.6)}
+                height={42}
+                text={item.name}
+                fill="#FBF1D9"
+                borderColor="#B4852D"
+                textColor="#5C3B0C"
+                fontSize={Math.max(14, item.fontSize)}
+              />
+            );
+          }
           const years = showGenerationYears ? item.yearsLabel : '';
           if (item.isSpineAncestor || item.isRoot || item.isMajorSpine) {
             return (
@@ -2633,36 +2962,7 @@ export const HeritageTreePosterRenderer = forwardRef<
           className="jp-sans jp-rtl"
         />
 
-        {/* Upper Ancestors Lineage Bar (if present) */}
-        {resolvedMeta.cleanAncestors.length > 0 && (
-          <g>
-            <rect
-              x={margin}
-              y={gLayout.ancestorsStripY}
-              width={width - margin * 2}
-              height={62}
-              rx={12}
-              fill="#EDF5F0"
-              stroke="#2E5239"
-              strokeOpacity="0.35"
-              strokeWidth={1.5}
-            />
-            <SmartBoundedCenterText
-              idPrefix={idPrefix}
-              clipKey="mod_anc"
-              cx={cx}
-              cy={gLayout.ancestorsStripY + 31}
-              maxWidth={width - margin * 2 - 48}
-              text={`سلسلة الأجداد العليا: ${resolvedMeta.fullLineageBar}`}
-              fontSize={21}
-              fill="#21402B"
-              fontWeight="700"
-              className="jp-naskh jp-rtl"
-            />
-          </g>
-        )}
-
-        {/* Elegant Inner Decorative Heritage Frame Surrounding the Centered Orthogonal Tree */}
+        {/* Elegant Inner Decorative Heritage Frame Surrounding the Complete Unified Orthogonal Tree */}
         <g>
           <rect
             x={gLayout.innerFrame.x}
@@ -2716,9 +3016,23 @@ export const HeritageTreePosterRenderer = forwardRef<
           />
         </g>
 
-        {/* Orthogonal Rounded Tree Connectors */}
+        {/* Orthogonal Rounded Tree Connectors (Authorized Upper Spine + Family Generations) */}
         <g>
           {gLayout.edges.map((edge) => {
+            if (edge.isUpperSpineEdge) {
+              return (
+                <path
+                  key={edge.id}
+                  d={edge.pathD}
+                  fill="none"
+                  stroke="#9A6B2F"
+                  strokeOpacity="0.88"
+                  strokeWidth="3.8"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              );
+            }
             const genStyle =
               MODERN_GENERATION_PALETTE[
                 edge.generationIndex % MODERN_GENERATION_PALETTE.length
@@ -2738,26 +3052,89 @@ export const HeritageTreePosterRenderer = forwardRef<
           })}
         </g>
 
-        {/* Structured Platform Member Cards (100% Nested SVG Hard-Clipped + textAnchor="middle") */}
+        {/* Complete Unified Hierarchy Cards (Upper Authorized Stations + Verified Gaps + Real Family Members) */}
         {gLayout.nodes.map((item) => {
+          if (item.nodeKind === 'verified_gap') {
+            return (
+              <VerifiedLineageGapBadge
+                key={item.id}
+                cx={item.x}
+                cy={item.y + item.height / 2}
+                width={item.width}
+                height={item.height}
+                text={item.node.name}
+                fill="#FAF3E1"
+                borderColor="#C69738"
+                textColor="#6F4712"
+                fontSize={item.fontSize}
+              />
+            );
+          }
+
+          const isUpperStation = item.nodeKind !== 'member';
           const palette =
-            MODERN_GENERATION_PALETTE[
-              item.generationIndex % MODERN_GENERATION_PALETTE.length
-            ];
+            item.nodeKind === 'tribe'
+              ? {
+                  band: '#8C5E2A',
+                  border: '#B6852C',
+                  badgeBg: '#FAF0D7',
+                  badgeText: '#6F4712',
+                  cardBg: '#FFFDF7',
+                }
+              : item.nodeKind === 'branch'
+                ? {
+                    band: '#1E4D6B',
+                    border: '#2A6387',
+                    badgeBg: '#E7F1F7',
+                    badgeText: '#163B52',
+                    cardBg: '#FFFFFF',
+                  }
+                : item.nodeKind === 'family_house'
+                  ? {
+                      band: '#2E5239',
+                      border: '#2E5239',
+                      badgeBg: '#E7F2EB',
+                      badgeText: '#21402B',
+                      cardBg: '#FFFFFF',
+                    }
+                  : item.nodeKind === 'historical' || item.nodeKind === 'ancestor'
+                    ? {
+                        band: '#6B4C7A',
+                        border: '#7F5C91',
+                        badgeBg: '#F3ECF6',
+                        badgeText: '#4F345C',
+                        cardBg: '#FFFFFF',
+                      }
+                    : {
+                        ...MODERN_GENERATION_PALETTE[
+                          item.generationIndex % MODERN_GENERATION_PALETTE.length
+                        ],
+                        cardBg: '#FFFFFF',
+                      };
+
           const cardX = item.x - item.width / 2;
           const cardY = item.y;
-          const years = showGenerationYears ? formatNodeYears(item.node) : '';
+          const years = !isUpperStation && showGenerationYears ? formatNodeYears(item.node) : '';
           const deceasedMark =
-            showDeceasedMarkers && item.node.isDeceased ? 'رحمه الله' : '';
-          const subLine = [showTitles ? item.node.title : '', years, deceasedMark]
-            .filter(Boolean)
-            .join(' · ');
-          const topBadgeLabel = [
-            item.isRoot ? 'الجد الجامع' : `الجيل ${item.generationIndex + 1}`,
-            item.node.badge ? `✓ ${item.node.badge}` : '',
-          ]
-            .filter(Boolean)
-            .join(' · ');
+            !isUpperStation && showDeceasedMarkers && item.node.isDeceased ? 'رحمه الله' : '';
+          const subLine = isUpperStation
+            ? item.nodeKind === 'tribe'
+              ? 'الأصل القبلي الموثق'
+              : item.nodeKind === 'family_house'
+                ? 'نقطة اتصال الأسرة بعمود النسب'
+                : 'محطة نسبية موثقة'
+            : [showTitles ? item.node.title : '', years, deceasedMark]
+                .filter(Boolean)
+                .join(' · ');
+
+          const topBadgeLabel = isUpperStation
+            ? `${item.roleLabel || 'محطة نسبية'} · موثق ✓`
+            : [
+                item.isRoot ? 'الجد الجامع' : `الجيل ${item.generationIndex + 1}`,
+                item.node.badge ? `✓ ${item.node.badge}` : '',
+              ]
+                .filter(Boolean)
+                .join(' · ');
 
           const innerCardW = Math.max(60, item.width - 16);
           const fittedNameFont = fitArabicFontSize(
@@ -2769,7 +3146,7 @@ export const HeritageTreePosterRenderer = forwardRef<
           );
           const fittedSubFont = fitArabicFontSize(
             subLine,
-            Math.max(11, Math.round(item.fontSize * 0.56)),
+            Math.max(11, Math.round(item.fontSize * 0.54)),
             innerCardW - 12,
             9,
             0.54
@@ -2790,11 +3167,11 @@ export const HeritageTreePosterRenderer = forwardRef<
                 width={item.width}
                 height={item.height}
                 rx={14}
-                fill="#FFFFFF"
+                fill={palette.cardBg}
                 stroke={palette.border}
-                strokeWidth={item.isRoot ? 3.2 : 2}
+                strokeWidth={item.isRoot || item.nodeKind === 'tribe' ? 3.2 : 2}
               />
-              {/* Generation Accent Top Bar */}
+              {/* Generation / Hierarchy Tier Accent Top Bar */}
               <path
                 d={`M ${cardX + 14} ${cardY} H ${cardX + item.width - 14} Q ${cardX + item.width} ${cardY} ${cardX + item.width} ${cardY + 14} V ${cardY + 12} H ${cardX} V ${cardY + 14} Q ${cardX} ${cardY} ${cardX + 14} ${cardY} Z`}
                 fill={palette.band}
@@ -2808,11 +3185,11 @@ export const HeritageTreePosterRenderer = forwardRef<
                 height={Math.max(30, item.height - 16)}
                 overflow="hidden"
               >
-                {/* Centered Generation & Verification Pill */}
+                {/* Centered Tier / Generation & Verification Pill */}
                 <rect
-                  x={innerCardW * 0.14}
+                  x={innerCardW * 0.1}
                   y={6}
-                  width={innerCardW * 0.72}
+                  width={innerCardW * 0.8}
                   height={22}
                   rx={11}
                   fill={palette.badgeBg}
@@ -2832,7 +3209,7 @@ export const HeritageTreePosterRenderer = forwardRef<
                   {topBadgeLabel}
                 </text>
 
-                {/* Individual Name Centered */}
+                {/* Individual / Station Name Centered */}
                 <text
                   x={innerCardW / 2}
                   y={(item.height - 16) * (subLine ? 0.54 : 0.62)}
@@ -2848,7 +3225,7 @@ export const HeritageTreePosterRenderer = forwardRef<
                   {item.node.name}
                 </text>
 
-                {/* Title / Years / Deceased Dignity Centered */}
+                {/* Subtitle / Years / Deceased Dignity Centered */}
                 {subLine && (
                   <text
                     x={innerCardW / 2}
@@ -2913,6 +3290,22 @@ export const HeritageTreePosterRenderer = forwardRef<
           fontSize={gLayout.adaptiveFont.bodyBoxSize}
           maxLines={4}
         />
+
+        {gLayout.nasabFriezeBand && (
+          <RoyalContinuousNasabFrieze
+            x={gLayout.nasabFriezeBand.x}
+            y={gLayout.nasabFriezeBand.y}
+            width={gLayout.nasabFriezeBand.width}
+            height={gLayout.nasabFriezeBand.height}
+            text={gLayout.nasabFriezeBand.text}
+            bgFill="#FAF6EC"
+            headerBg="#2E5239"
+            borderColor="#9A6B2F"
+            textColor="#1F1F1C"
+            titleColor="#FAF7F2"
+            scale={1}
+          />
+        )}
 
         <JuthoriVerificationStrip
           idPrefix={idPrefix}

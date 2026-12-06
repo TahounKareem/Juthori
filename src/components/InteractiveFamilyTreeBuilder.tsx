@@ -9093,7 +9093,13 @@ export const InteractiveFamilyTreeBuilder: React.FC<
         focusSubtreeRootId={focusSubtreeRootId}
         collapsedBranchIds={collapsedBranchIds}
         result={result}
-        verifiedSpineNames={spineNodes.map((n) => n.name)}
+        caps={caps}
+        spineNodes={spineNodes}
+        capsules={capsulesList}
+        unlockedCapsules={unlockedCapsules}
+        activeSpineDepth={spineDepth}
+        isConnectionDisputedOrUnconfirmed={isConnectionDisputedOrUnconfirmed}
+        onRequirePremiumAction={onRequirePremiumAction}
         onLogExport={(fmt, docCode) =>
           onLogActivity(
             'تصدير مشجرة العائلة الفاخرة',

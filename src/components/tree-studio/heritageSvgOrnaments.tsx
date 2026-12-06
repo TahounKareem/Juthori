@@ -1405,3 +1405,425 @@ export const JuthoriVerificationStrip: React.FC<{
     </g>
   );
 };
+
+/**
+ * Subtle Non-Botanical Islamic Arabesque Medallion Ring (`SubtleArabesqueCrestHalo`)
+ * Frames compact founding-family crests (1–5 real individuals) with quiet museum-grade
+ * geometric heritage poise — ZERO empty botanical leaves or fake branches!
+ */
+export const SubtleArabesqueCrestHalo: React.FC<{
+  cx: number;
+  cy: number;
+  outerRadius: number;
+  innerRadius: number;
+  primaryColor?: string;
+  accentColor?: string;
+  scale?: number;
+}> = ({
+  cx,
+  cy,
+  outerRadius,
+  innerRadius,
+  primaryColor = '#C69738',
+  accentColor = '#1F6F5C',
+  scale = 1,
+}) => {
+  const petals = 16;
+  const starPts: string[] = [];
+  const innerStarPts: string[] = [];
+  for (let i = 0; i < petals * 2; i++) {
+    const ang = (i * Math.PI) / petals - Math.PI / 2;
+    const r = i % 2 === 0 ? outerRadius : outerRadius * 0.915;
+    starPts.push(`${(cx + r * Math.cos(ang)).toFixed(1)},${(cy + r * Math.sin(ang)).toFixed(1)}`);
+    const r2 = i % 2 === 0 ? innerRadius * 1.04 : innerRadius * 0.95;
+    innerStarPts.push(`${(cx + r2 * Math.cos(ang)).toFixed(1)},${(cy + r2 * Math.sin(ang)).toFixed(1)}`);
+  }
+
+  return (
+    <g pointerEvents="none" opacity="0.34">
+      {/* Soft radial sunlit parchment aura */}
+      <circle
+        cx={cx}
+        cy={cy}
+        r={outerRadius * 1.03}
+        fill={primaryColor}
+        fillOpacity="0.06"
+      />
+      {/* Outer 16-point gilded Arabesque geometric polygon */}
+      <polygon
+        points={starPts.join(' ')}
+        fill="none"
+        stroke={primaryColor}
+        strokeWidth={2.2 * scale}
+      />
+      {/* Fine concentric ceremonial hairline rings */}
+      <circle
+        cx={cx}
+        cy={cy}
+        r={outerRadius * 0.915}
+        fill="none"
+        stroke={primaryColor}
+        strokeWidth={1.2 * scale}
+        strokeDasharray={`${8 * scale} ${5 * scale}`}
+      />
+      <circle
+        cx={cx}
+        cy={cy}
+        r={innerRadius}
+        fill="none"
+        stroke={accentColor}
+        strokeWidth={1.3 * scale}
+        strokeOpacity="0.72"
+      />
+      <polygon
+        points={innerStarPts.join(' ')}
+        fill="none"
+        stroke={primaryColor}
+        strokeWidth={1.1 * scale}
+      />
+      {/* 16 cardinal & intercardinal miniature gilded diamond finials along the ring */}
+      {Array.from({ length: petals }).map((_, i) => {
+        const ang = (i * 2 * Math.PI) / petals - Math.PI / 2;
+        const px = cx + outerRadius * 0.96 * Math.cos(ang);
+        const py = cy + outerRadius * 0.96 * Math.sin(ang);
+        return (
+          <circle
+            key={i}
+            cx={px}
+            cy={py}
+            r={i % 2 === 0 ? 4.2 * scale : 2.6 * scale}
+            fill={i % 2 === 0 ? primaryColor : accentColor}
+          />
+        );
+      })}
+    </g>
+  );
+};
+
+/**
+ * Dignified Verified Lineage Gap Connector Badge (`⋯ اتصال نسبي موثق ⋯`)
+ * Rendered between two open root stations when Basic tier has locked intermediate links —
+ * conveys authenticated continuity cleanly while revealing ZERO locked names!
+ */
+export const VerifiedLineageGapBadge: React.FC<{
+  cx: number;
+  cy: number;
+  width: number;
+  height: number;
+  text?: string;
+  fill?: string;
+  borderColor?: string;
+  textColor?: string;
+  fontSize?: number;
+}> = ({
+  cx,
+  cy,
+  width,
+  height,
+  text = '⋯ اتصال نسبي موثق ⋯',
+  fill = '#FAF2DF',
+  borderColor = '#C59B43',
+  textColor = '#6F4712',
+  fontSize = 15,
+}) => {
+  const fitted = fitArabicFontSize(text, fontSize, width - 22, 10, 0.54);
+  return (
+    <g>
+      <rect
+        x={cx - width / 2}
+        y={cy - height / 2}
+        width={width}
+        height={height}
+        rx={height / 2}
+        fill={fill}
+        stroke={borderColor}
+        strokeWidth={1.7}
+        strokeDasharray="6 4"
+      />
+      <svg
+        x={cx - width / 2 + 8}
+        y={cy - height / 2}
+        width={Math.max(40, width - 16)}
+        height={height}
+        overflow="hidden"
+      >
+        <text
+          x={Math.max(40, width - 16) / 2}
+          y={height / 2}
+          direction="rtl"
+          unicodeBidi="embed"
+          textAnchor="middle"
+          dominantBaseline="central"
+          fill={textColor}
+          fontSize={fitted}
+          fontWeight="700"
+          className="jp-naskh jp-rtl"
+        >
+          {text}
+        </text>
+      </svg>
+    </g>
+  );
+};
+
+/**
+ * Museum-Grade `Royal Continuous Nasab Frieze` (`إفريز عمود النسب السلطاني المذهّب`)
+ * Displays complete unbroken historical lineage up to آدم عليه السلام (30–60+ ancestors)
+ * across crisp multi-line gilded calligraphy at the base of the poster without overcrowding the trunk!
+ */
+export const RoyalContinuousNasabFrieze: React.FC<{
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  text: string;
+  title?: string;
+  bgFill?: string;
+  headerBg?: string;
+  borderColor?: string;
+  textColor?: string;
+  titleColor?: string;
+  scale?: number;
+}> = ({
+  x,
+  y,
+  width,
+  height,
+  text,
+  title = '✦ إفريز عمود النسب السلطاني المتصل ✦',
+  bgFill = '#FAF2DC',
+  headerBg = '#1F5C49',
+  borderColor = '#C69738',
+  textColor = '#241709',
+  titleColor = '#FAF2DC',
+  scale = 1,
+}) => {
+  const headerH = Math.max(28, Math.round(30 * scale));
+  const padX = Math.max(20, Math.round(24 * scale));
+  const padY = Math.max(6, Math.round(8 * scale));
+  const innerW = Math.max(120, width - padX * 2);
+  const innerH = Math.max(36, height - headerH - padY * 2);
+
+  // Iterative auto-fit font sizing so 15–75 ancestor names wrap gracefully inside the frieze
+  let currentFont = Math.round(18 * scale);
+  const minFont = Math.max(10, Math.round(11 * scale));
+  let lines: string[] = [];
+  let lineH = currentFont * 1.42;
+
+  while (currentFont >= minFont) {
+    lineH = currentFont * 1.42;
+    const charsPerLine = Math.max(26, Math.floor((innerW - 14) / (currentFont * 0.53)));
+    const maxLinesFit = Math.max(1, Math.min(5, Math.floor(innerH / lineH)));
+    const wrappedAll = wrapArabicLines(text, charsPerLine);
+    if (wrappedAll.length <= maxLinesFit || currentFont === minFont) {
+      lines = wrapArabicTextLines(text, charsPerLine, maxLinesFit);
+      break;
+    }
+    currentFont -= 1;
+  }
+
+  const totalTextH = lines.length * lineH;
+  const firstLineY = Math.max(0, (innerH - totalTextH) * 0.5) + lineH * 0.5;
+  const titleFont = fitArabicFontSize(title, Math.round(15 * scale), innerW - 20, 10, 0.56);
+
+  return (
+    <g>
+      <rect
+        x={x}
+        y={y}
+        width={width}
+        height={height}
+        rx={12 * scale}
+        fill={bgFill}
+        stroke={borderColor}
+        strokeWidth={2.4 * scale}
+      />
+      <rect
+        x={x + 5 * scale}
+        y={y + 5 * scale}
+        width={width - 10 * scale}
+        height={height - 10 * scale}
+        rx={8 * scale}
+        fill="none"
+        stroke={borderColor}
+        strokeOpacity="0.45"
+        strokeWidth={1.1 * scale}
+      />
+      {/* Top gilded frieze header band */}
+      <path
+        d={`M ${x + 12 * scale} ${y} H ${x + width - 12 * scale} Q ${x + width} ${y} ${x + width} ${y + 12 * scale} V ${y + headerH} H ${x} V ${y + 12 * scale} Q ${x} ${y} ${x + 12 * scale} ${y} Z`}
+        fill={headerBg}
+      />
+      <svg x={x + padX} y={y + 1} width={innerW} height={headerH - 2} overflow="hidden">
+        <text
+          x={innerW / 2}
+          y={(headerH - 2) / 2}
+          direction="rtl"
+          unicodeBidi="embed"
+          textAnchor="middle"
+          dominantBaseline="central"
+          fill={titleColor}
+          fontSize={titleFont}
+          fontWeight="700"
+          className="jp-serif jp-rtl"
+        >
+          {title}
+        </text>
+      </svg>
+
+      {/* Hard-clipped nested SVG for centered multi-line Arabic Nasab prose */}
+      <svg
+        x={x + padX}
+        y={y + headerH + padY}
+        width={innerW}
+        height={innerH}
+        overflow="hidden"
+      >
+        {lines.map((line, i) => (
+          <text
+            key={i}
+            x={innerW / 2}
+            y={firstLineY + i * lineH}
+            direction="rtl"
+            unicodeBidi="embed"
+            textAnchor="middle"
+            dominantBaseline="central"
+            fill={textColor}
+            fontSize={currentFont}
+            fontWeight="700"
+            className="jp-naskh jp-rtl"
+          >
+            {line}
+          </text>
+        ))}
+      </svg>
+    </g>
+  );
+};
+
+/**
+ * Top Gilded Sultanic Narrative Cartouche (`قلادة سردية مذهّبة في صدر الطومار أعلى شمسة الجد الجامع`)
+ * Exclusive to Template 6 (`ottoman_scroll`) when Full Adam / extended upper lineage is displayed!
+ */
+export const RoyalSultanicNasabCartouche: React.FC<{
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  title: string;
+  text: string;
+  idPrefix: string;
+}> = ({ x, y, width, height, title, text, idPrefix }) => {
+  const hw = width / 2;
+  const hh = height / 2;
+  const sideNotch = 34;
+
+  const pathD = [
+    `M ${(x - hw).toFixed(1)} ${y.toFixed(1)}`,
+    `Q ${(x - hw + sideNotch * 0.6).toFixed(1)} ${(y - hh).toFixed(1)}, ${(x - hw + sideNotch + 16).toFixed(1)} ${(y - hh).toFixed(1)}`,
+    `H ${(x + hw - sideNotch - 16).toFixed(1)}`,
+    `Q ${(x + hw - sideNotch * 0.6).toFixed(1)} ${(y - hh).toFixed(1)}, ${(x + hw).toFixed(1)} ${y.toFixed(1)}`,
+    `Q ${(x + hw - sideNotch * 0.6).toFixed(1)} ${(y + hh).toFixed(1)}, ${(x + hw - sideNotch - 16).toFixed(1)} ${(y + hh).toFixed(1)}`,
+    `H ${(x - hw + sideNotch + 16).toFixed(1)}`,
+    `Q ${(x - hw + sideNotch * 0.6).toFixed(1)} ${(y + hh).toFixed(1)}, ${(x - hw).toFixed(1)} ${y.toFixed(1)}`,
+    'Z',
+  ].join(' ');
+
+  const innerW = Math.max(180, width - sideNotch * 2 - 42);
+  const titleH = 30;
+  const bodyH = Math.max(48, height - titleH - 22);
+
+  let currentFont = 17;
+  const minFont = 11;
+  let lines: string[] = [];
+  let lineH = currentFont * 1.44;
+  while (currentFont >= minFont) {
+    lineH = currentFont * 1.44;
+    const chars = Math.max(24, Math.floor((innerW - 14) / (currentFont * 0.53)));
+    const maxL = Math.max(1, Math.min(5, Math.floor(bodyH / lineH)));
+    const all = wrapArabicLines(text, chars);
+    if (all.length <= maxL || currentFont === minFont) {
+      lines = wrapArabicTextLines(text, chars, maxL);
+      break;
+    }
+    currentFont -= 1;
+  }
+
+  const totalTextH = lines.length * lineH;
+  const firstY = Math.max(0, (bodyH - totalTextH) * 0.5) + lineH * 0.5;
+
+  return (
+    <g filter={`url(#${idPrefix}_softShadow)`}>
+      <path
+        d={pathD}
+        fill="#FBF1D9"
+        stroke={`url(#${idPrefix}_goldRoyal)`}
+        strokeWidth="3.8"
+      />
+      <path
+        d={pathD}
+        fill="none"
+        stroke="#1E4D8C"
+        strokeWidth="1.2"
+        strokeDasharray="6 4"
+        transform={`translate(${x.toFixed(1)}, ${y.toFixed(1)}) scale(0.96, 0.90) translate(${(-x).toFixed(1)}, ${(-y).toFixed(1)})`}
+      />
+      <circle cx={x - hw + 14} cy={y} r="5.5" fill={`url(#${idPrefix}_goldRoyal)`} stroke="#5C3B0C" strokeWidth="1.2" />
+      <circle cx={x + hw - 14} cy={y} r="5.5" fill={`url(#${idPrefix}_goldRoyal)`} stroke="#5C3B0C" strokeWidth="1.2" />
+
+      {/* Title band */}
+      <svg x={x - innerW / 2} y={y - hh + 8} width={innerW} height={titleH} overflow="hidden">
+        <text
+          x={innerW / 2}
+          y={titleH / 2}
+          direction="rtl"
+          unicodeBidi="embed"
+          textAnchor="middle"
+          dominantBaseline="central"
+          fill="#1E4D8C"
+          fontSize={fitArabicFontSize(title, 18, innerW - 16, 12, 0.56)}
+          fontWeight="800"
+          className="jp-serif jp-rtl"
+        >
+          ✦ {title} ✦
+        </text>
+      </svg>
+      <line
+        x1={x - innerW * 0.34}
+        y1={y - hh + titleH + 10}
+        x2={x + innerW * 0.34}
+        y2={y - hh + titleH + 10}
+        stroke="#C69738"
+        strokeWidth="1.4"
+      />
+
+      {/* Multi-line unbroken Nasab prose */}
+      <svg
+        x={x - innerW / 2}
+        y={y - hh + titleH + 14}
+        width={innerW}
+        height={bodyH}
+        overflow="hidden"
+      >
+        {lines.map((line, i) => (
+          <text
+            key={i}
+            x={innerW / 2}
+            y={firstY + i * lineH}
+            direction="rtl"
+            unicodeBidi="embed"
+            textAnchor="middle"
+            dominantBaseline="central"
+            fill="#32200D"
+            fontSize={currentFont}
+            fontWeight="700"
+            className="jp-naskh jp-rtl"
+          >
+            {line}
+          </text>
+        ))}
+      </svg>
+    </g>
+  );
+};
+

@@ -34,6 +34,7 @@ export interface TreeStudioProfileData {
   showDates: boolean;
   showTitles: boolean;
   showDeceasedMarkers: boolean;
+  rootScope?: 'tribal_roots' | 'family_only' | 'full_adam';
 }
 
 export interface TreeStudioEditionArchiveEntry {
