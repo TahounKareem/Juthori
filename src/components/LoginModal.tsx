@@ -452,6 +452,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
       '';
     const resolvedAccountType =
       storedProfile?.accountType === 'record_keeper' ||
+      storedProfile?.recordKeeperCharterSigned === true ||
       (shouldMigrateGuestHandoff &&
         activeHandoff?.accountType === AccountLegalType.RecordKeeper)
         ? AccountLegalType.RecordKeeper

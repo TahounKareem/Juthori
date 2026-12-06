@@ -1,8 +1,21 @@
 import React from 'react';
-import { CheckCircle2, FileText, Lock, ShieldCheck, X } from 'lucide-react';
-import { TERMS_AND_PRIVACY_VERSION } from '../data/recordKeeperContractData';
+import {
+  CheckCircle2,
+  FileSignature,
+  FileText,
+  Lock,
+  ShieldCheck,
+  X,
+} from 'lucide-react';
+import {
+  RECORD_KEEPER_ARTICLES,
+  RECORD_KEEPER_CONTRACT_METADATA,
+  RECORD_KEEPER_CONTRACT_VERSION,
+  RECORD_KEEPER_PREAMBLE,
+  TERMS_AND_PRIVACY_VERSION,
+} from '../data/recordKeeperContractData';
 
-export type LegalDocumentType = 'terms' | 'privacy';
+export type LegalDocumentType = 'terms' | 'privacy' | 'contract';
 
 interface TermsAndPrivacyModalProps {
   isOpen: boolean;
@@ -20,6 +33,7 @@ export const TermsAndPrivacyModal: React.FC<TermsAndPrivacyModalProps> = ({
   if (!isOpen) return null;
 
   const isPrivacy = documentType === 'privacy';
+  const isContract = documentType === 'contract';
 
   return (
     <div
@@ -33,7 +47,9 @@ export const TermsAndPrivacyModal: React.FC<TermsAndPrivacyModalProps> = ({
         <div className="bg-[#E8DED2] text-[#1F1F1C] px-5 py-4 flex items-center justify-between gap-3 border-b border-[#D8C7B2]">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-[#FDFBF7] border border-[#D8C7B2] text-[#D97757] flex items-center justify-center shrink-0">
-              {isPrivacy ? (
+              {isContract ? (
+                <FileSignature className="w-5 h-5" />
+              ) : isPrivacy ? (
                 <Lock className="w-5 h-5" />
               ) : (
                 <FileText className="w-5 h-5" />
@@ -41,13 +57,19 @@ export const TermsAndPrivacyModal: React.FC<TermsAndPrivacyModalProps> = ({
             </div>
             <div>
               <div className="text-[11px] font-mono font-bold text-[#D97757]">
-                {TERMS_AND_PRIVACY_VERSION} · GeneaLab LLC (USA)
+                {isContract
+                  ? `${RECORD_KEEPER_CONTRACT_VERSION} · ${RECORD_KEEPER_CONTRACT_METADATA.providerEntity} (USA)`
+                  : `${TERMS_AND_PRIVACY_VERSION} · GeneaLab LLC (USA)`}
               </div>
               <h3
                 id="terms-and-privacy-modal-title"
                 className="text-sm sm:text-base font-display font-extrabold text-[#1F1F1C]"
               >
-                {isPrivacy ? 'سياسة الخصوصية وحماية البيانات' : 'شروط الاستخدام'}
+                {isContract
+                  ? RECORD_KEEPER_CONTRACT_METADATA.mainTitle
+                  : isPrivacy
+                  ? 'سياسة الخصوصية وحماية البيانات'
+                  : 'شروط الاستخدام'}
               </h3>
             </div>
           </div>
@@ -62,7 +84,39 @@ export const TermsAndPrivacyModal: React.FC<TermsAndPrivacyModalProps> = ({
         </div>
 
         <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-4 text-xs sm:text-sm text-[#1F1F1C]/90 leading-relaxed bg-[#FDFBF7]">
-          {isPrivacy ? (
+          {isContract ? (
+            <>
+              <div className="rounded-2xl bg-[#F5F1E8] border border-[#D8C7B2] p-4 space-y-2">
+                <div className="font-display font-bold text-[#1F1F1C]">
+                  تمهيد وبيانات الأطراف — {RECORD_KEEPER_CONTRACT_METADATA.subTitle}
+                </div>
+                {RECORD_KEEPER_PREAMBLE.map((paragraph, idx) => (
+                  <p key={idx}>{paragraph}</p>
+                ))}
+              </div>
+
+              {RECORD_KEEPER_ARTICLES.map((article) => (
+                <div
+                  key={article.id}
+                  className="rounded-2xl bg-[#F5F1E8] border border-[#D8C7B2] p-4 space-y-2"
+                >
+                  <div className="font-display font-bold text-[#1F1F1C]">
+                    {article.number}: {article.title}
+                  </div>
+                  {article.paragraphs.map((paragraph, pIdx) => (
+                    <p key={pIdx}>{paragraph}</p>
+                  ))}
+                </div>
+              ))}
+
+              <div className="rounded-2xl bg-[#E8DED2]/70 border border-[#D97757]/45 p-4 space-y-1.5">
+                <div className="font-display font-bold text-[#1F1F1C]">
+                  الإقرار بالتوقيع الإلكتروني وسجل التدقيق (Audit Trail)
+                </div>
+                <p>{RECORD_KEEPER_CONTRACT_METADATA.finalConsentCheckboxLabel}</p>
+              </div>
+            </>
+          ) : isPrivacy ? (
             <>
               <div className="rounded-2xl bg-[#F5F1E8] border border-[#D8C7B2] p-4 space-y-2">
                 <div className="font-display font-bold text-[#1F1F1C]">
@@ -104,10 +158,10 @@ export const TermsAndPrivacyModal: React.FC<TermsAndPrivacyModalProps> = ({
 
               <div className="rounded-2xl bg-[#F5F1E8] border border-[#D8C7B2] p-4 space-y-2">
                 <div className="font-display font-bold text-[#1F1F1C]">
-                  2. طبيعة نتائج البحث والتوثيق المرجعي
+                  2. طبيعة نتائج البحث والتوثيق المرجعي وعقد تقديم الخدمة
                 </div>
                 <p>
-                  تعتمد المنصة على المطابقة العلمية والأرشيفية مع أمهات كتب ومصادر الأنساب العربية المعتمدة، وتُقدم النتائج بوصفها عملاً بحثياً وتوثيقياً مرجعياً لا يُعد إثباتاً قضائياً أو اعتماداً حكومياً رسمياً. كما يخضع البدء في تأسيس شجرة العائلة في «شجرتي» أو رفع المستندات والوثائق في «خزانتي» لتوقيع «عقد أمين السجل» المستقل قبل تفعيل الإضافة والرفع.
+                  تعتمد المنصة على المطابقة العلمية والأرشيفية مع أمهات كتب ومصادر الأنساب العربية المعتمدة، وتُقدم النتائج بوصفها عملاً بحثياً وتوثيقياً مرجعياً لا يُعد إثباتاً قضائياً أو اعتماداً حكومياً رسمياً. وتُعد موافقتك عند إنشاء الحساب توقيعاً إلكترونياً معتمداً على «عقد تقديم الخدمة» يفعّل صلاحياتك في «شجرتي» و«خزانتي» فوراً دون الحاجة لتوقيع منفصل.
                 </p>
               </div>
 
@@ -116,7 +170,7 @@ export const TermsAndPrivacyModal: React.FC<TermsAndPrivacyModalProps> = ({
                   3. التوثيق في سجل التدقيق الإلكتروني (Audit Trail)
                 </div>
                 <p>
-                  عند إنشاء الحساب، يقوم النظام آلياً بتسجيل موافقة المستخدم الإلكترونية على شروط الاستخدام، ورقم الإصدار ({TERMS_AND_PRIVACY_VERSION})، والبصمة الزمنية، وعنوان البروتوكول (IP) في سجل التدقيق القانوني (Audit Trail) المرتبط بالحساب لضمان الحجية والشفافية.
+                  عند إنشاء الحساب، يقوم النظام آلياً بتسجيل موافقة المستخدم الإلكترونية على شروط الاستخدام وسياسة الخصوصية وعقد تقديم الخدمة، ورقم الإصدار ({TERMS_AND_PRIVACY_VERSION} / {RECORD_KEEPER_CONTRACT_VERSION})، والبصمة الزمنية، وعنوان البروتوكول (IP) في سجل التدقيق القانوني (Audit Trail) المرتبط بالحساب لضمان الحجية والشفافية.
                 </p>
               </div>
             </>
@@ -139,7 +193,9 @@ export const TermsAndPrivacyModal: React.FC<TermsAndPrivacyModalProps> = ({
                 <CheckCircle2 className="w-4 h-4" />
               )}
               <span>
-                {isPrivacy
+                {isContract
+                  ? 'أوافق على عقد تقديم الخدمة'
+                  : isPrivacy
                   ? 'قرأت سياسة الخصوصية وأوافق عليها'
                   : 'أوافق على شروط الاستخدام'}
               </span>

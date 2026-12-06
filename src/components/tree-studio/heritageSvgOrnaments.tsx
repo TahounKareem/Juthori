@@ -1,7 +1,7 @@
 import React from 'react';
 import {
+  wrapArabicLines,
   wrapArabicTextLines,
-  wrapArabicTextToLines,
 } from './treePosterLayoutEngine';
 
 export interface OrnamentPalette {
@@ -41,7 +41,7 @@ export const HeritagePosterSvgDefs: React.FC<{
         .jp-serif { font-family: 'Amiri', 'Scheherazade New', 'Noto Naskh Arabic', Georgia, serif; }
         .jp-naskh { font-family: 'Noto Naskh Arabic', 'Amiri', serif; }
         .jp-sans  { font-family: 'Cairo', 'IBM Plex Sans Arabic', 'Tajawal', sans-serif; }
-        .jp-rtl   { direction: rtl; unicode-bidi: plaintext; }
+        .jp-rtl   { direction: rtl; unicode-bidi: embed; }
         .jp-ltr   { direction: ltr; unicode-bidi: embed; }
       `}</style>
 
@@ -248,7 +248,8 @@ export const HeritagePosterSvgDefs: React.FC<{
 };
 
 /**
- * Auto-fitting, clipped centered Arabic single-line text for banners, headers, and ribbons.
+ * Auto-fitting, hard-clipped nested-SVG centered Arabic single-line text for banners, headers, and ribbons.
+ * Uses nested <svg overflow="hidden"> + textAnchor="middle" + unicodeBidi="embed" (100% immune to RTL overflow).
  */
 export const SmartBoundedCenterText: React.FC<{
   idPrefix: string;
@@ -264,8 +265,6 @@ export const SmartBoundedCenterText: React.FC<{
   fontWeight?: string | number;
   className?: string;
 }> = ({
-  idPrefix,
-  clipKey,
   cx,
   cy,
   maxWidth,
@@ -277,36 +276,32 @@ export const SmartBoundedCenterText: React.FC<{
   fontWeight = '700',
   className = 'jp-serif jp-rtl',
 }) => {
-  const fittedSize = fitArabicFontSize(text, fontSize, maxWidth - 16, minFontSize, 0.56);
-  const clipH = boxHeight || fittedSize * 2.4;
-  const clipId = `${idPrefix}_txtclip_${clipKey}`;
+  const safeW = Math.max(24, maxWidth);
+  const fittedSize = fitArabicFontSize(text, fontSize, safeW - 18, minFontSize, 0.56);
+  const clipH = Math.max(24, boxHeight || fittedSize * 2.4);
   return (
-    <g>
-      <defs>
-        <clipPath id={clipId}>
-          <rect
-            x={cx - maxWidth / 2}
-            y={cy - clipH / 2}
-            width={Math.max(20, maxWidth)}
-            height={clipH}
-          />
-        </clipPath>
-      </defs>
+    <svg
+      x={cx - safeW / 2}
+      y={cy - clipH / 2}
+      width={safeW}
+      height={clipH}
+      overflow="hidden"
+    >
       <text
-        x={cx}
-        y={cy}
+        x={safeW / 2}
+        y={clipH / 2}
         direction="rtl"
+        unicodeBidi="embed"
         textAnchor="middle"
         dominantBaseline="central"
         fill={fill}
         fontSize={fittedSize}
         fontWeight={fontWeight}
         className={className}
-        clipPath={`url(#${clipId})`}
       >
         {text}
       </text>
-    </g>
+    </svg>
   );
 };
 
@@ -700,7 +695,9 @@ export const PointedLeafNode: React.FC<{
 };
 
 /**
- * Decorative pure botanical background leaf (gives small/medium trees a lush living canopy)
+ * Wood-Anchored Botanical Leaf with Petiole Stem (ورقة شجر متصلة بالغصن بعنق حقيقي)
+ * Local origin (0, 0) sits directly on the wooden branch/twig curve (stemX, stemY),
+ * growing outward along +X rotated by `rotationDeg` so ZERO leaves ever float in mid-air!
  */
 export const DecorativeBotanicalLeaf: React.FC<{
   x: number;
@@ -709,26 +706,52 @@ export const DecorativeBotanicalLeaf: React.FC<{
   scale: number;
   fill: string;
   stroke?: string;
-}> = ({ x, y, rotationDeg, scale, fill, stroke = '#154D26' }) => {
+  petioleStroke?: string;
+}> = ({
+  x,
+  y,
+  rotationDeg,
+  scale,
+  fill,
+  stroke = '#154D26',
+  petioleStroke = '#533015',
+}) => {
   return (
     <g
       transform={`translate(${x.toFixed(1)}, ${y.toFixed(1)}) rotate(${rotationDeg.toFixed(1)}) scale(${scale.toFixed(2)})`}
-      opacity="0.86"
     >
+      {/* Petiole stem connecting wooden bark directly into the leaf base */}
       <path
-        d="M -32 0 C -16 -18, 16 -18, 34 0 C 16 18, -16 18, -32 0 Z"
+        d="M -1 0 Q 5 -1.4, 11 0"
+        fill="none"
+        stroke={petioleStroke}
+        strokeWidth="2.4"
+        strokeLinecap="round"
+      />
+      {/* Sculpted pointed botanical leaf blade */}
+      <path
+        d="M 9 0 C 20 -15.5, 42 -15.5, 58 0 C 42 15.5, 20 15.5, 9 0 Z"
         fill={fill}
         stroke={stroke}
-        strokeWidth="0.9"
+        strokeWidth="1.05"
+        strokeLinejoin="round"
       />
-      <line
-        x1="-26"
-        y1="0"
-        x2="28"
-        y2="0"
+      {/* Delicate midrib & lateral veins */}
+      <path
+        d="M 11 0 Q 32 -1.2, 53 0"
+        fill="none"
         stroke="#E9F7EC"
-        strokeOpacity="0.32"
-        strokeWidth="1"
+        strokeOpacity="0.38"
+        strokeWidth="1.1"
+        strokeLinecap="round"
+      />
+      <path
+        d="M 24 0 L 31 -6 M 24 0 L 31 6 M 36 0 L 42 -5 M 36 0 L 42 5"
+        fill="none"
+        stroke="#E9F7EC"
+        strokeOpacity="0.22"
+        strokeWidth="0.8"
+        strokeLinecap="round"
       />
     </g>
   );
@@ -969,7 +992,110 @@ export const CenteredSultanicTurra: React.FC<{
   );
 };
 
-export interface SmartBoundedDocBoxProps {
+/**
+ * Centered Pear / Teardrop Ottoman Manuscript Cartouche (طُرّة مخطوطة إجاصية متمركزة لتوثيق النسب)
+ * Rendered cleanly on the central axis `spineX` underneath linear Sultanic Shamsas.
+ */
+export const CenteredPearLineageCartouche: React.FC<{
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  title: string;
+  subtitle: string;
+  idPrefix: string;
+}> = ({ x, y, width, height, title, subtitle, idPrefix }) => {
+  const hw = width / 2;
+  const hh = height / 2;
+  const topTipY = y - hh - 26;
+  const bottomTipY = y + hh + 24;
+
+  const outerD = [
+    `M ${x.toFixed(1)} ${topTipY.toFixed(1)}`,
+    `C ${(x + hw * 0.42).toFixed(1)} ${(y - hh * 0.92).toFixed(1)}, ${(x + hw).toFixed(1)} ${(y - hh * 0.56).toFixed(1)}, ${(x + hw).toFixed(1)} ${y.toFixed(1)}`,
+    `C ${(x + hw).toFixed(1)} ${(y + hh * 0.64).toFixed(1)}, ${(x + hw * 0.38).toFixed(1)} ${(y + hh * 0.96).toFixed(1)}, ${x.toFixed(1)} ${bottomTipY.toFixed(1)}`,
+    `C ${(x - hw * 0.38).toFixed(1)} ${(y + hh * 0.96).toFixed(1)}, ${(x - hw).toFixed(1)} ${(y + hh * 0.64).toFixed(1)}, ${(x - hw).toFixed(1)} ${y.toFixed(1)}`,
+    `C ${(x - hw).toFixed(1)} ${(y - hh * 0.56).toFixed(1)}, ${(x - hw * 0.42).toFixed(1)} ${(y - hh * 0.92).toFixed(1)}, ${x.toFixed(1)} ${topTipY.toFixed(1)}`,
+    'Z',
+  ].join(' ');
+
+  const innerW = Math.max(120, width - 92);
+  const innerH = Math.max(56, height - 22);
+  const titleFont = fitArabicFontSize(title, 24, innerW - 12, 14, 0.55);
+  const subLines = wrapArabicTextLines(subtitle, Math.max(22, Math.floor(innerW / 10.5)), 2);
+
+  return (
+    <g filter={`url(#${idPrefix}_softShadow)`}>
+      <path
+        d={outerD}
+        fill="#FBF2DE"
+        stroke={`url(#${idPrefix}_goldRoyal)`}
+        strokeWidth="4.2"
+      />
+      <path
+        d={outerD}
+        fill="none"
+        stroke="#7B5C77"
+        strokeWidth="1.2"
+        strokeDasharray="6 4"
+        transform={`translate(${x.toFixed(1)}, ${y.toFixed(1)}) scale(0.93) translate(${(-x).toFixed(1)}, ${(-y).toFixed(1)})`}
+      />
+      {/* Top & bottom gilded teardrop finials */}
+      <circle cx={x} cy={topTipY} r="6.5" fill={`url(#${idPrefix}_goldRoyal)`} stroke="#5C3B0C" strokeWidth="1.3" />
+      <circle cx={x} cy={bottomTipY} r="6.5" fill={`url(#${idPrefix}_goldRoyal)`} stroke="#5C3B0C" strokeWidth="1.3" />
+
+      <svg
+        x={x - innerW / 2}
+        y={y - innerH / 2}
+        width={innerW}
+        height={innerH}
+        overflow="hidden"
+      >
+        <text
+          x={innerW / 2}
+          y={innerH * 0.34}
+          direction="rtl"
+          unicodeBidi="embed"
+          textAnchor="middle"
+          dominantBaseline="central"
+          fill="#1E4D8C"
+          fontSize={titleFont}
+          fontWeight="800"
+          className="jp-serif jp-rtl"
+        >
+          {title}
+        </text>
+        <line
+          x1={innerW * 0.22}
+          y1={innerH * 0.53}
+          x2={innerW * 0.78}
+          y2={innerH * 0.53}
+          stroke="#C69738"
+          strokeWidth="1.5"
+        />
+        {subLines.map((line, i) => (
+          <text
+            key={i}
+            x={innerW / 2}
+            y={innerH * (subLines.length === 1 ? 0.74 : 0.67 + i * 0.21)}
+            direction="rtl"
+            unicodeBidi="embed"
+            textAnchor="middle"
+            dominantBaseline="central"
+            fill="#4B3215"
+            fontSize={16}
+            fontWeight="700"
+            className="jp-naskh jp-rtl"
+          >
+            {line}
+          </text>
+        ))}
+      </svg>
+    </g>
+  );
+};
+
+export interface BoundedHeritageBoxProps {
   idPrefix?: string;
   boxKey?: string;
   x: number;
@@ -986,20 +1112,23 @@ export interface SmartBoundedDocBoxProps {
   fontSize: number;
   maxLines?: number;
   rx?: number;
+  /** Kept for backwards compatibility; all lines are strictly centered via nested SVG + textAnchor="middle" */
   align?: 'right' | 'center';
-  /** Optional left-side clearance (e.g. when a circular seal overlaps the lower-left corner) */
+  /** Optional left-side clearance (e.g. when a circular seal sits inside the lower-left corner) */
   reserveLeftWidth?: number;
 }
 
+export type SmartBoundedDocBoxProps = BoundedHeritageBoxProps;
+
 /**
- * SmartBoundedDocBox (الصندوق التوثيقي الذكي المانع للفيضان):
- * - Hard <clipPath> safety fence around the exact box frame (zero glyph overflow guaranteed)
- * - Fixes SVG RTL `textAnchor` bug: uses explicit `direction="rtl"` + `textAnchor="start"` anchored at right padding (so Arabic flows inward leftward!) or `textAnchor="middle"` when centered
- * - Iterative Auto-Fit Font Size + Arabic line wrapping with airy `lineHeight = 1.55`
+ * BoundedHeritageBox (Hard-Clipped Nested SVG Documentary & Accreditation Box):
+ * - Eliminates the browser RTL textAnchor="start"/"end" overflow bug 100%!
+ * - Places both title and wrapped body inside hard-clipped nested `<svg x={...} y={...} width={...} height={...} overflow="hidden">`
+ *   whose local coordinate space runs strictly [0 .. innerW].
+ * - Renders EVERY line at `x={innerW / 2}` with `textAnchor="middle"`, `direction="rtl"`, and `unicodeBidi="embed"`,
+ *   which is mathematically immune to RTL/LTR inversion across Chrome, Safari, Firefox, PNG, and PDF exports!
  */
-export const SmartBoundedDocBox: React.FC<SmartBoundedDocBoxProps> = ({
-  idPrefix = 'jp',
-  boxKey,
+export const BoundedHeritageBox: React.FC<BoundedHeritageBoxProps> = ({
   x,
   y,
   width,
@@ -1014,40 +1143,39 @@ export const SmartBoundedDocBox: React.FC<SmartBoundedDocBoxProps> = ({
   fontSize,
   maxLines = 8,
   rx = 12,
-  align = 'right',
   reserveLeftWidth = 0,
 }) => {
-  const safeKey =
-    boxKey ||
-    `box_${Math.round(x)}_${Math.round(y)}_${Math.round(width)}_${Math.round(height)}`;
-  const clipId = `${idPrefix}_docclip_${safeKey}`;
+  const padX = Math.max(16, Math.round(fontSize * 0.95));
+  const padY = Math.max(10, Math.round(fontSize * 0.6));
+  const headerH = Math.max(34, Math.round(fontSize * 1.98));
 
-  const paddingX = Math.max(18, Math.round(fontSize * 1.05));
-  const paddingY = Math.max(12, Math.round(fontSize * 0.72));
-  const headerH = Math.max(32, Math.round(fontSize * 1.95));
-
+  const headerInnerW = Math.max(40, width - padX * 2);
+  const headerInnerH = Math.max(20, headerH - 4);
   const titleFontSize = fitArabicFontSize(
     title,
     Math.round(fontSize * 1.02),
-    width - paddingX * 2,
+    headerInnerW - 12,
     Math.max(11, Math.round(fontSize * 0.68)),
     0.56
   );
 
-  // Iterative Auto-Fit Font Size for multi-line body text with comfortable 1.55 lineHeight
-  const usableW = Math.max(80, width - paddingX * 2 - reserveLeftWidth);
-  const usableH = Math.max(24, height - headerH - paddingY * 2);
-  const minFont = Math.max(10, Math.round(fontSize * 0.62));
+  // Local nested SVG box for body content (shifted right if a circular seal occupies the lower-left)
+  const contentX = x + padX + reserveLeftWidth;
+  const contentY = y + headerH + padY;
+  const innerW = Math.max(70, width - padX * 2 - reserveLeftWidth);
+  const contentH = Math.max(24, height - headerH - padY * 2);
 
+  // Iterative Auto-Fit Font Size using wrapArabicLines(body, charsPerLine)
+  const minFont = Math.max(10, Math.round(fontSize * 0.6));
   let currentFont = fontSize;
   let fittedLines: string[] = [];
-  let lineHeight = currentFont * 1.55;
+  let lineHeight = currentFont * 1.52;
 
   while (currentFont >= minFont) {
-    lineHeight = currentFont * 1.55;
-    const charsPerLine = Math.max(12, Math.floor(usableW / (currentFont * 0.56)));
-    const maxLinesFit = Math.max(1, Math.min(maxLines, Math.floor(usableH / lineHeight)));
-    const wrappedAll = wrapArabicTextToLines(body, charsPerLine);
+    lineHeight = currentFont * 1.52;
+    const charsPerLine = Math.max(10, Math.floor((innerW - 12) / (currentFont * 0.56)));
+    const maxLinesFit = Math.max(1, Math.min(maxLines, Math.floor(contentH / lineHeight)));
+    const wrappedAll = wrapArabicLines(body, charsPerLine);
 
     if (wrappedAll.length <= maxLinesFit || currentFont === minFont) {
       fittedLines = wrapArabicTextLines(body, charsPerLine, maxLinesFit);
@@ -1057,33 +1185,11 @@ export const SmartBoundedDocBox: React.FC<SmartBoundedDocBoxProps> = ({
   }
 
   const totalTextBlockH = fittedLines.length * lineHeight;
-  const bodyTopStart =
-    y +
-    headerH +
-    paddingY +
-    Math.max(0, (usableH - totalTextBlockH) * (align === 'center' ? 0.5 : 0.28)) +
-    lineHeight * 0.5;
-
-  const textAnchorVal = align === 'center' ? 'middle' : 'start';
-  const textX =
-    align === 'center'
-      ? x + reserveLeftWidth / 2 + (width - reserveLeftWidth) / 2
-      : x + width - paddingX;
+  const localFirstLineY =
+    Math.max(0, (contentH - totalTextBlockH) * 0.5) + lineHeight * 0.5;
 
   return (
     <g>
-      <defs>
-        <clipPath id={clipId}>
-          <rect
-            x={x + 4}
-            y={y + 4}
-            width={Math.max(10, width - 8)}
-            height={Math.max(10, height - 8)}
-            rx={Math.max(2, rx - 3)}
-          />
-        </clipPath>
-      </defs>
-
       {/* Outer & inner museum borders */}
       <rect
         x={x}
@@ -1113,12 +1219,19 @@ export const SmartBoundedDocBox: React.FC<SmartBoundedDocBoxProps> = ({
         fill={headerBg}
       />
 
-      {/* Clipped header title & auto-fitted RTL body lines */}
-      <g clipPath={`url(#${clipId})`}>
+      {/* Hard-clipped nested SVG for Header Title (local 0..headerInnerW, textAnchor="middle") */}
+      <svg
+        x={x + padX}
+        y={y + 2}
+        width={headerInnerW}
+        height={headerInnerH}
+        overflow="hidden"
+      >
         <text
-          x={x + width / 2}
-          y={y + headerH / 2}
+          x={headerInnerW / 2}
+          y={headerInnerH / 2}
           direction="rtl"
+          unicodeBidi="embed"
           textAnchor="middle"
           dominantBaseline="central"
           fill={headerTextColor}
@@ -1128,14 +1241,24 @@ export const SmartBoundedDocBox: React.FC<SmartBoundedDocBoxProps> = ({
         >
           {title}
         </text>
+      </svg>
 
+      {/* Hard-clipped nested SVG for Multi-Line Body Text (local 0..innerW, textAnchor="middle") */}
+      <svg
+        x={contentX}
+        y={contentY}
+        width={innerW}
+        height={contentH}
+        overflow="hidden"
+      >
         {fittedLines.map((line, i) => (
           <text
             key={i}
-            x={textX}
-            y={bodyTopStart + i * lineHeight}
+            x={innerW / 2}
+            y={localFirstLineY + i * lineHeight}
             direction="rtl"
-            textAnchor={textAnchorVal}
+            unicodeBidi="embed"
+            textAnchor="middle"
             dominantBaseline="central"
             fill={bodyTextColor}
             fontSize={currentFont}
@@ -1145,17 +1268,18 @@ export const SmartBoundedDocBox: React.FC<SmartBoundedDocBoxProps> = ({
             {line}
           </text>
         ))}
-      </g>
+      </svg>
     </g>
   );
 };
 
-/** Backwards-compatible alias pointing straight to SmartBoundedDocBox */
-export const HeritageEditorialBox = SmartBoundedDocBox;
+/** Backwards-compatible aliases pointing straight to BoundedHeritageBox */
+export const SmartBoundedDocBox = BoundedHeritageBox;
+export const HeritageEditorialBox = BoundedHeritageBox;
 
 /**
  * Bottom Digital Verification Strip for Juthori Platform (بصمة التوثيق الرقمي لمنصة جذوري)
- * Uses strict <clipPath> and proper SVG RTL textAnchor math so right, center, and left zones never overflow or collide.
+ * Uses 3 hard-clipped nested `<svg overflow="hidden">` zones with `textAnchor="middle"` — zero start/end RTL bugs!
  */
 export const JuthoriVerificationStrip: React.FC<{
   idPrefix?: string;
@@ -1172,7 +1296,6 @@ export const JuthoriVerificationStrip: React.FC<{
   totalNodes: number;
   fontSize: number;
 }> = ({
-  idPrefix = 'jp',
   x,
   y,
   width,
@@ -1186,34 +1309,22 @@ export const JuthoriVerificationStrip: React.FC<{
   totalNodes,
   fontSize,
 }) => {
-  const cy = y + height / 2;
-  const clipId = `${idPrefix}_vstrip_${Math.round(x)}_${Math.round(y)}`;
-  const padX = Math.max(18, Math.round(height * 0.45));
+  const padX = Math.max(12, Math.round(height * 0.35));
+  const innerW = Math.max(120, width - padX * 2);
+  const leftZoneW = innerW * 0.27;
+  const centerZoneW = innerW * 0.38;
+  const rightZoneW = innerW * 0.35;
 
-  const rightText = 'بصمة التوثيق الرقمي — منصة جذوري (Juthori.com)';
-  const centerText = `${editionLabel}  ·  ${dateLabel}  ·  الأفراد الموثقون: ${totalNodes}`;
+  const rightText = 'بصمة التوثيق الرقمي — منصة جذوري';
+  const centerText = `${editionLabel} · ${dateLabel} · الأفراد: ${totalNodes}`;
   const leftText = `VERIFIED: ${verificationCode}`;
 
-  // Scale down smoothly if total combined width approaches strip width
-  const combinedChars = rightText.length + centerText.length + leftText.length + 12;
-  const safeFont = Math.max(
-    10,
-    Math.min(fontSize, Math.floor((width - padX * 2) / (combinedChars * 0.58)))
-  );
+  const rightFont = fitArabicFontSize(rightText, fontSize, rightZoneW - 14, 10, 0.56);
+  const centerFont = fitArabicFontSize(centerText, Math.round(fontSize * 0.94), centerZoneW - 14, 10, 0.56);
+  const leftFont = fitArabicFontSize(leftText, Math.round(fontSize * 0.9), leftZoneW - 14, 9, 0.6);
 
   return (
     <g>
-      <defs>
-        <clipPath id={clipId}>
-          <rect
-            x={x + 6}
-            y={y + 2}
-            width={Math.max(20, width - 12)}
-            height={Math.max(10, height - 4)}
-            rx={6}
-          />
-        </clipPath>
-      </defs>
       <rect
         x={x}
         y={y}
@@ -1224,53 +1335,73 @@ export const JuthoriVerificationStrip: React.FC<{
         stroke={borderColor}
         strokeWidth="1.6"
       />
-      <g clipPath={`url(#${clipId})`}>
-        {/* Right-anchored Arabic label: direction="rtl" + textAnchor="start" flows inward to the LEFT */}
-        <text
-          x={x + width - padX}
-          y={cy}
-          direction="rtl"
-          textAnchor="start"
-          dominantBaseline="central"
-          fill={textColor}
-          fontSize={safeFont}
-          fontWeight="700"
-          className="jp-sans jp-rtl"
-        >
-          {rightText}
-        </text>
 
-        {/* Center edition & stats */}
+      {/* Left Zone: Verification Code (nested SVG + textAnchor="middle") */}
+      <svg x={x + padX} y={y} width={leftZoneW} height={height} overflow="hidden">
         <text
-          x={x + width / 2}
-          y={cy}
-          direction="rtl"
+          x={leftZoneW / 2}
+          y={height / 2}
+          direction="ltr"
+          unicodeBidi="embed"
           textAnchor="middle"
           dominantBaseline="central"
           fill={textColor}
-          fontSize={Math.max(10, Math.round(safeFont * 0.94))}
-          fontWeight="600"
-          className="jp-sans jp-rtl"
-        >
-          {centerText}
-        </text>
-
-        {/* Left-anchored LTR Verification Code: direction="ltr" + textAnchor="start" flows inward to the RIGHT */}
-        <text
-          x={x + padX}
-          y={cy}
-          direction="ltr"
-          textAnchor="start"
-          dominantBaseline="central"
-          fill={textColor}
-          fontSize={Math.max(10, Math.round(safeFont * 0.92))}
+          fontSize={leftFont}
           fontWeight="700"
           fontFamily="'IBM Plex Mono', monospace"
           className="jp-ltr"
         >
           {leftText}
         </text>
-      </g>
+      </svg>
+
+      {/* Center Zone: Edition, Date & Count (nested SVG + textAnchor="middle") */}
+      <svg
+        x={x + padX + leftZoneW}
+        y={y}
+        width={centerZoneW}
+        height={height}
+        overflow="hidden"
+      >
+        <text
+          x={centerZoneW / 2}
+          y={height / 2}
+          direction="rtl"
+          unicodeBidi="embed"
+          textAnchor="middle"
+          dominantBaseline="central"
+          fill={textColor}
+          fontSize={centerFont}
+          fontWeight="600"
+          className="jp-sans jp-rtl"
+        >
+          {centerText}
+        </text>
+      </svg>
+
+      {/* Right Zone: Brand Seal Label (nested SVG + textAnchor="middle") */}
+      <svg
+        x={x + padX + leftZoneW + centerZoneW}
+        y={y}
+        width={rightZoneW}
+        height={height}
+        overflow="hidden"
+      >
+        <text
+          x={rightZoneW / 2}
+          y={height / 2}
+          direction="rtl"
+          unicodeBidi="embed"
+          textAnchor="middle"
+          dominantBaseline="central"
+          fill={textColor}
+          fontSize={rightFont}
+          fontWeight="700"
+          className="jp-sans jp-rtl"
+        >
+          {rightText}
+        </text>
+      </svg>
     </g>
   );
 };

@@ -23,12 +23,17 @@ import {
   bootstrapJuthoriFirestoreDatabase,
   isEmailPrefixOrAsciiPlaceholder,
   recordLegalAuditTrailInFirebase,
+  createCharterRequestInFirebase,
   canonicalCustomerEmailUid,
   signOutAllCustomerAuthSessions,
   clearLocalCustomerCachesForUser,
   UserProfileData,
 } from './services/firestoreService';
-import { TERMS_AND_PRIVACY_VERSION } from './data/recordKeeperContractData';
+import {
+  RECORD_KEEPER_CONTRACT_METADATA,
+  RECORD_KEEPER_CONTRACT_VERSION,
+  TERMS_AND_PRIVACY_VERSION,
+} from './data/recordKeeperContractData';
 import {
   AccountLegalType,
   DashboardStateMode,
@@ -96,7 +101,7 @@ import {
 } from './config/referralAndSiteConfig';
 
 const DEFAULT_FORM_STATE: RegistrationFormState = {
-  accountType: AccountLegalType.Individual,
+  accountType: AccountLegalType.RecordKeeper,
   firstName: '',
   fatherName: '',
   grandfatherName: '',
@@ -1380,6 +1385,61 @@ export function App() {
     }
   };
 
+  // Automatically seal the electronic Service Contract in the immutable Audit Trail upon account creation
+  const recordAutoServiceContractAuditTrail = (params: {
+    userId: string;
+    userEmail: string;
+    userFullName: string;
+    familyName: string;
+    originCountry: string;
+    originRegion?: string;
+    verificationMethod: string;
+    existingCharterCode?: string;
+    alreadySigned?: boolean;
+  }): string => {
+    const certCode =
+      params.existingCharterCode ||
+      `JTH-CERT-RK-${Math.floor(100000 + Math.random() * 900000)}`;
+    if (params.alreadySigned) {
+      return certCode;
+    }
+    const orderRef = `ORD-${params.userId.slice(-6).toUpperCase()}`;
+    recordLegalAuditTrailInFirebase({
+      userId: params.userId,
+      userEmail: params.userEmail || 'user@juthori.com',
+      userFullName: params.userFullName || params.familyName || 'عميل منصة جذوري',
+      familyName: params.familyName,
+      eventType: 'RECORD_KEEPER_CONTRACT_SIGNATURE',
+      documentTitle: `${RECORD_KEEPER_CONTRACT_METADATA.mainTitle} ${RECORD_KEEPER_CONTRACT_METADATA.subTitle}`,
+      documentVersion: RECORD_KEEPER_CONTRACT_VERSION,
+      certificateCode: certCode,
+      orderReference: orderRef,
+      consentStatement:
+        RECORD_KEEPER_CONTRACT_METADATA.finalConsentCheckboxLabel,
+      ipAddress: silentGeo.ip || '127.0.0.1',
+      ipCountry:
+        silentGeo.ip_country || params.originCountry || 'السعودية',
+      ipCity: silentGeo.ip_city || params.originRegion || '',
+      verificationMethod: params.verificationMethod,
+    })
+      .then((auditEntry) => {
+        createCharterRequestInFirebase({
+          userId: params.userId,
+          clientName: params.userFullName || params.familyName,
+          familyName: params.familyName,
+          email: params.userEmail || 'user@juthori.com',
+          country: params.originCountry || 'السعودية',
+          status: 'معتمد (شجرتي مفعّلة)',
+          charterCode: auditEntry.certificateCode,
+          contractVersion: RECORD_KEEPER_CONTRACT_VERSION,
+          ipAddress: auditEntry.ipAddress,
+          auditTrailId: auditEntry.id,
+        }).catch(() => {});
+      })
+      .catch(() => {});
+    return certCode;
+  };
+
   // Product-Led Direct Free Signup from Landing Page -> Enters Dashboard immediately as Free member + runs silent background lineage radar
   const handleDirectFreeSignup = async ({
     email,
@@ -1430,7 +1490,7 @@ export function App() {
 
     const starterForm: RegistrationFormState = {
       ...form,
-      accountType: AccountLegalType.Individual,
+      accountType: AccountLegalType.RecordKeeper,
       originCountry: form.originCountry || selectedPortalCountry || 'السعودية',
       email: cleanEmail,
       password,
@@ -1465,16 +1525,24 @@ export function App() {
       existingProfile,
       immediateBaseline
     );
-    const resolvedAccountType =
-      existingProfile?.accountType === 'record_keeper'
-        ? AccountLegalType.RecordKeeper
-        : AccountLegalType.Individual;
+    const resolvedAccountType = AccountLegalType.RecordKeeper;
 
     setLineageResult(immediateBaseline);
     setDashboardStateMode(resolvedInitialMode);
 
     const agreedIso = new Date().toISOString();
     const initialSnap = buildVerifiedLineageSnapshot(immediateBaseline);
+    const autoContractCode = recordAutoServiceContractAuditTrail({
+      userId: safeUid,
+      userEmail: cleanEmail,
+      userFullName: fullName || starterForm.familyName,
+      familyName: starterForm.familyName,
+      originCountry: starterForm.originCountry,
+      originRegion: starterForm.originRegion,
+      verificationMethod: 'email_registration_auto_contract',
+      existingCharterCode: existingProfile?.recordKeeperCharterCode,
+      alreadySigned: Boolean(existingProfile?.recordKeeperCharterSigned),
+    });
 
     await createUserProfileIfMissing(
       { uid: safeUid, email: cleanEmail, displayName: fullName },
@@ -1485,10 +1553,7 @@ export function App() {
         grandfatherName: starterForm.grandfatherName,
         familyName: starterForm.familyName,
         email: cleanEmail,
-        accountType:
-          resolvedAccountType === AccountLegalType.RecordKeeper
-            ? 'record_keeper'
-            : 'individual',
+        accountType: 'record_keeper',
         subscriptionTier: existingProfile?.subscriptionTier || 'free',
         defaultCountry: starterForm.originCountry,
         originCountry: starterForm.originCountry,
@@ -1502,6 +1567,11 @@ export function App() {
         termsAndPrivacyAgreedAt: agreedIso,
         termsAndPrivacyVersion: TERMS_AND_PRIVACY_VERSION,
         termsIpAddress: silentGeo.ip || '127.0.0.1',
+        recordKeeperCharterSigned: true,
+        recordKeeperCharterSignedAt:
+          existingProfile?.recordKeeperCharterSignedAt || agreedIso,
+        recordKeeperCharterCode: autoContractCode,
+        recordKeeperContractVersion: RECORD_KEEPER_CONTRACT_VERSION,
         emailVerified: existingProfile?.emailVerified ?? false,
         emailVerifiedAt: existingProfile?.emailVerifiedAt,
       },
@@ -1520,7 +1590,7 @@ export function App() {
       documentTitle: 'شروط الاستخدام وسياسة الخصوصية — منصة جذوري',
       documentVersion: TERMS_AND_PRIVACY_VERSION,
       consentStatement:
-        'أوافق إلكترونياً على شروط الاستخدام وسياسة الخصوصية في منصة جذوري عند إنشاء الحساب المجاني.',
+        'أوافق إلكترونياً على شروط الاستخدام وسياسة الخصوصية وعقد تقديم الخدمة في منصة جذوري عند إنشاء الحساب.',
       ipAddress: silentGeo.ip || '127.0.0.1',
       ipCountry:
         silentGeo.ip_country || starterForm.originCountry || 'السعودية',
@@ -1680,8 +1750,15 @@ export function App() {
     const safeUid = uid || `usr_${Date.now()}`;
     setUserId(safeUid);
     if (avatarUrl) setUserAvatarUrl(avatarUrl);
-    setUserDefaultCountry(starterForm.originCountry || selectedPortalCountry || 'السعودية');
-    setForm(starterForm);
+    const normalizedStarterForm: RegistrationFormState = {
+      ...starterForm,
+      accountType: AccountLegalType.RecordKeeper,
+      agreedToTerms: true,
+    };
+    setUserDefaultCountry(
+      normalizedStarterForm.originCountry || selectedPortalCountry || 'السعودية'
+    );
+    setForm(normalizedStarterForm);
 
     const fullName = [
       starterForm.firstName,
@@ -1734,16 +1811,24 @@ export function App() {
       existingProfile,
       enrichedResult
     );
-    const resolvedAccountType =
-      existingProfile?.accountType === 'record_keeper'
-        ? AccountLegalType.RecordKeeper
-        : AccountLegalType.Individual;
+    const resolvedAccountType = AccountLegalType.RecordKeeper;
 
     setLineageResult(enrichedResult);
     setDashboardStateMode(resolvedInitialMode);
 
     const agreedIso = new Date().toISOString();
     const initialSnap = buildVerifiedLineageSnapshot(enrichedResult);
+    const autoContractCode = recordAutoServiceContractAuditTrail({
+      userId: safeUid,
+      userEmail: cleanEmail,
+      userFullName: fullName || starterForm.familyName,
+      familyName: starterForm.familyName,
+      originCountry: starterForm.originCountry,
+      originRegion: starterForm.originRegion,
+      verificationMethod: `${verificationMethod}_auto_contract`,
+      existingCharterCode: existingProfile?.recordKeeperCharterCode,
+      alreadySigned: Boolean(existingProfile?.recordKeeperCharterSigned),
+    });
 
     await createUserProfileIfMissing(
       { uid: safeUid, email: cleanEmail, displayName: fullName },
@@ -1755,10 +1840,7 @@ export function App() {
         familyName: starterForm.familyName,
         email: cleanEmail,
         avatarUrl: avatarUrl || existingProfile?.avatarUrl || '',
-        accountType:
-          resolvedAccountType === AccountLegalType.RecordKeeper
-            ? 'record_keeper'
-            : 'individual',
+        accountType: 'record_keeper',
         subscriptionTier: existingProfile?.subscriptionTier || 'free',
         defaultCountry: starterForm.originCountry,
         originCountry: starterForm.originCountry,
@@ -1774,6 +1856,11 @@ export function App() {
         termsAndPrivacyAgreedAt: agreedIso,
         termsAndPrivacyVersion: TERMS_AND_PRIVACY_VERSION,
         termsIpAddress: silentGeo.ip || '127.0.0.1',
+        recordKeeperCharterSigned: true,
+        recordKeeperCharterSignedAt:
+          existingProfile?.recordKeeperCharterSignedAt || agreedIso,
+        recordKeeperCharterCode: autoContractCode,
+        recordKeeperContractVersion: RECORD_KEEPER_CONTRACT_VERSION,
         emailVerified:
           verificationMethod === 'google_oauth'
             ? true
@@ -1795,6 +1882,12 @@ export function App() {
         fatherName: starterForm.fatherName,
         grandfatherName: (starterForm.grandfatherName || '').trim(),
         familyName: starterForm.familyName,
+        accountType: 'record_keeper',
+        recordKeeperCharterSigned: true,
+        recordKeeperCharterSignedAt:
+          existingProfile?.recordKeeperCharterSignedAt || agreedIso,
+        recordKeeperCharterCode: autoContractCode,
+        recordKeeperContractVersion: RECORD_KEEPER_CONTRACT_VERSION,
         defaultCountry: starterForm.originCountry,
         originCountry: starterForm.originCountry,
         originRegion: starterForm.originRegion,
@@ -1816,7 +1909,7 @@ export function App() {
       documentTitle: 'شروط الاستخدام وسياسة الخصوصية — منصة جذوري',
       documentVersion: TERMS_AND_PRIVACY_VERSION,
       consentStatement:
-        'أوافق على شروط استخدام جذوري وسياسة الخصوصية عند بدء الرحلة.',
+        'أوافق على شروط استخدام جذوري وسياسة الخصوصية وعقد تقديم الخدمة عند بدء الرحلة.',
       ipAddress: silentGeo.ip || '127.0.0.1',
       ipCountry:
         silentGeo.ip_country || starterForm.originCountry || 'السعودية',
@@ -1992,7 +2085,7 @@ export function App() {
 
       const starterForm: RegistrationFormState = {
         ...formSnapshot,
-        accountType: AccountLegalType.Individual,
+        accountType: AccountLegalType.RecordKeeper,
         email: cleanEmail,
         password,
         agreedToTerms: true,
@@ -2032,7 +2125,7 @@ export function App() {
 
       const starterForm: RegistrationFormState = {
         ...formSnapshot,
-        accountType: AccountLegalType.Individual,
+        accountType: AccountLegalType.RecordKeeper,
         email: cleanEmail,
         agreedToTerms: true,
       };
@@ -2121,10 +2214,7 @@ export function App() {
       tribeName: resolvedTribe,
       branchName: resolvedBranch,
       email: cleanEmail || 'user@juthori.com',
-      accountType:
-        existingProfile?.accountType === 'record_keeper'
-          ? AccountLegalType.RecordKeeper
-          : AccountLegalType.Individual,
+      accountType: AccountLegalType.RecordKeeper,
       agreedToTerms: true,
     };
 
@@ -2156,6 +2246,17 @@ export function App() {
       .join(' ')
       .trim();
     const agreedIso = new Date().toISOString();
+    const autoContractCode = recordAutoServiceContractAuditTrail({
+      userId: uid,
+      userEmail: cleanEmail || 'user@juthori.com',
+      userFullName: fullName || resolvedFamily,
+      familyName: resolvedFamily,
+      originCountry: resolvedCountry,
+      originRegion: resolvedRegion,
+      verificationMethod: 'google_oauth_auto_contract',
+      existingCharterCode: existingProfile?.recordKeeperCharterCode,
+      alreadySigned: Boolean(existingProfile?.recordKeeperCharterSigned),
+    });
 
     setLineageResult(immediateBaseline);
     setDashboardStateMode(resolvedMode);
@@ -2170,10 +2271,7 @@ export function App() {
         familyName: resolvedFamily,
         email: cleanEmail || 'user@juthori.com',
         avatarUrl: avatarUrl || existingProfile?.avatarUrl || '',
-        accountType:
-          starterForm.accountType === AccountLegalType.RecordKeeper
-            ? 'record_keeper'
-            : 'individual',
+        accountType: 'record_keeper',
         subscriptionTier: existingProfile?.subscriptionTier || 'free',
         defaultCountry: resolvedCountry,
         originCountry: resolvedCountry,
@@ -2187,6 +2285,11 @@ export function App() {
         termsAndPrivacyAgreedAt: agreedIso,
         termsAndPrivacyVersion: TERMS_AND_PRIVACY_VERSION,
         termsIpAddress: silentGeo.ip || '127.0.0.1',
+        recordKeeperCharterSigned: true,
+        recordKeeperCharterSignedAt:
+          existingProfile?.recordKeeperCharterSignedAt || agreedIso,
+        recordKeeperCharterCode: autoContractCode,
+        recordKeeperContractVersion: RECORD_KEEPER_CONTRACT_VERSION,
         emailVerified: true,
         emailVerifiedAt: existingProfile?.emailVerifiedAt || agreedIso,
       },
@@ -2203,6 +2306,12 @@ export function App() {
       fatherName: resolvedFather,
       grandfatherName: resolvedGrandfather,
       familyName: resolvedFamily,
+      accountType: 'record_keeper',
+      recordKeeperCharterSigned: true,
+      recordKeeperCharterSignedAt:
+        existingProfile?.recordKeeperCharterSignedAt || agreedIso,
+      recordKeeperCharterCode: autoContractCode,
+      recordKeeperContractVersion: RECORD_KEEPER_CONTRACT_VERSION,
       defaultCountry: resolvedCountry,
       originCountry: resolvedCountry,
       originRegion: resolvedRegion,
@@ -2222,7 +2331,7 @@ export function App() {
       documentTitle: 'شروط الاستخدام وسياسة الخصوصية — منصة جذوري',
       documentVersion: TERMS_AND_PRIVACY_VERSION,
       consentStatement:
-        'أوافق إلكترونياً على شروط الاستخدام وسياسة الخصوصية في منصة جذوري عند إنشاء الحساب عبر Google.',
+        'أوافق إلكترونياً على شروط الاستخدام وسياسة الخصوصية وعقد تقديم الخدمة في منصة جذوري عند إنشاء الحساب عبر Google.',
       ipAddress: silentGeo.ip || '127.0.0.1',
       ipCountry: silentGeo.ip_country || resolvedCountry || 'السعودية',
       ipCity: silentGeo.ip_city || resolvedRegion || '',
@@ -2485,7 +2594,7 @@ export function App() {
     setIsAlphaMergedIntoAdam(false);
     const searchPayload: RegistrationFormState = {
       ...form,
-      accountType: AccountLegalType.Individual,
+      accountType: form.accountType || AccountLegalType.RecordKeeper,
     };
     setForm(searchPayload);
 
@@ -2693,6 +2802,18 @@ export function App() {
       (!existingCustomerProfile.verifiedLineageSnapshot &&
         !existingCustomerProfile.lineageSnapshot);
 
+    const autoContractCode = recordAutoServiceContractAuditTrail({
+      userId: safeUid,
+      userEmail: email,
+      userFullName: fullName || form.familyName,
+      familyName: form.familyName,
+      originCountry: form.originCountry || selectedPortalCountry || 'السعودية',
+      originRegion: form.originRegion,
+      verificationMethod: 'email_registration_auto_contract',
+      existingCharterCode: existingCustomerProfile?.recordKeeperCharterCode,
+      alreadySigned: Boolean(existingCustomerProfile?.recordKeeperCharterSigned),
+    });
+
     await createUserProfileIfMissing(
       { uid: safeUid, email, displayName: fullName },
       {
@@ -2702,10 +2823,7 @@ export function App() {
         grandfatherName: form.grandfatherName,
         familyName: form.familyName,
         email,
-        accountType:
-          accountType === AccountLegalType.RecordKeeper
-            ? 'record_keeper'
-            : 'individual',
+        accountType: 'record_keeper',
         defaultCountry: form.originCountry || selectedPortalCountry,
         originCountry: form.originCountry || selectedPortalCountry,
         originRegion: form.originRegion,
@@ -2718,6 +2836,11 @@ export function App() {
         termsAndPrivacyAgreedAt: agreedIso,
         termsAndPrivacyVersion: TERMS_AND_PRIVACY_VERSION,
         termsIpAddress: silentGeo.ip || '127.0.0.1',
+        recordKeeperCharterSigned: true,
+        recordKeeperCharterSignedAt:
+          existingCustomerProfile?.recordKeeperCharterSignedAt || agreedIso,
+        recordKeeperCharterCode: autoContractCode,
+        recordKeeperContractVersion: RECORD_KEEPER_CONTRACT_VERSION,
         emailVerified: existingCustomerProfile?.emailVerified ?? false,
         emailVerifiedAt: existingCustomerProfile?.emailVerifiedAt,
       },
@@ -2734,6 +2857,12 @@ export function App() {
         fatherName: form.fatherName,
         grandfatherName: form.grandfatherName,
         familyName: form.familyName,
+        accountType: 'record_keeper',
+        recordKeeperCharterSigned: true,
+        recordKeeperCharterSignedAt:
+          existingCustomerProfile?.recordKeeperCharterSignedAt || agreedIso,
+        recordKeeperCharterCode: autoContractCode,
+        recordKeeperContractVersion: RECORD_KEEPER_CONTRACT_VERSION,
         originCountry: form.originCountry || selectedPortalCountry,
         originRegion: form.originRegion,
         tribeName: resolvedActiveResult.rootTribeName || form.tribeName,
@@ -2755,7 +2884,7 @@ export function App() {
       documentTitle: 'شروط الاستخدام وسياسة الخصوصية — منصة جذوري',
       documentVersion: TERMS_AND_PRIVACY_VERSION,
       consentStatement:
-        'أوافق إلكترونياً على شروط الاستخدام وسياسة الخصوصية في منصة جذوري عند تسجيل البريد الإلكتروني وإنشاء الحساب.',
+        'أوافق إلكترونياً على شروط الاستخدام وسياسة الخصوصية وعقد تقديم الخدمة في منصة جذوري عند تسجيل البريد الإلكتروني وإنشاء الحساب.',
       ipAddress: silentGeo.ip || '127.0.0.1',
       ipCountry:
         silentGeo.ip_country || form.originCountry || selectedPortalCountry || 'السعودية',
@@ -2833,8 +2962,7 @@ export function App() {
       originRegion: form.originRegion || '',
       email,
       phone: userPhone || '—',
-      legalRole:
-        accountType === AccountLegalType.RecordKeeper ? 'record_keeper' : 'individual',
+      legalRole: 'record_keeper',
       accountStatus:
         effectiveMode === DashboardStateMode.AnnualVip
           ? 'annual_vip'
@@ -2880,7 +3008,7 @@ export function App() {
       ...prev,
       email,
       password,
-      accountType,
+      accountType: AccountLegalType.RecordKeeper,
       agreedToTerms: true,
     }));
 
@@ -2941,6 +3069,18 @@ export function App() {
         pendingHandoff?.disambiguation_choice_id
       );
 
+      const autoContractCode = recordAutoServiceContractAuditTrail({
+        userId: user.uid,
+        userEmail: user.email || 'user@juthori.com',
+        userFullName: fullName,
+        familyName: form.familyName || 'جذوري',
+        originCountry: form.originCountry || selectedPortalCountry || 'السعودية',
+        originRegion: form.originRegion,
+        verificationMethod: 'google_oauth_auto_contract',
+        existingCharterCode: existingProfile?.recordKeeperCharterCode,
+        alreadySigned: Boolean(existingProfile?.recordKeeperCharterSigned),
+      });
+
       await createUserProfileIfMissing(
         { uid: user.uid, email: user.email, displayName: user.displayName || fullName },
         {
@@ -2951,10 +3091,7 @@ export function App() {
           familyName: form.familyName,
           email: user.email || 'user@juthori.com',
           avatarUrl: user.photoURL || '',
-          accountType:
-            form.accountType === AccountLegalType.RecordKeeper
-              ? 'record_keeper'
-              : 'individual',
+          accountType: 'record_keeper',
           defaultCountry: form.originCountry || selectedPortalCountry,
           originCountry: form.originCountry || selectedPortalCountry,
           originRegion: form.originRegion,
@@ -2967,6 +3104,11 @@ export function App() {
           termsAndPrivacyAgreedAt: agreedIso,
           termsAndPrivacyVersion: TERMS_AND_PRIVACY_VERSION,
           termsIpAddress: silentGeo.ip || '127.0.0.1',
+          recordKeeperCharterSigned: true,
+          recordKeeperCharterSignedAt:
+            existingProfile?.recordKeeperCharterSignedAt || agreedIso,
+          recordKeeperCharterCode: autoContractCode,
+          recordKeeperContractVersion: RECORD_KEEPER_CONTRACT_VERSION,
           emailVerified: true,
           emailVerifiedAt: existingProfile?.emailVerifiedAt || agreedIso,
         },
@@ -2983,6 +3125,12 @@ export function App() {
           fatherName: form.fatherName,
           grandfatherName: form.grandfatherName,
           familyName: form.familyName,
+          accountType: 'record_keeper',
+          recordKeeperCharterSigned: true,
+          recordKeeperCharterSignedAt:
+            existingProfile?.recordKeeperCharterSignedAt || agreedIso,
+          recordKeeperCharterCode: autoContractCode,
+          recordKeeperContractVersion: RECORD_KEEPER_CONTRACT_VERSION,
           originCountry: form.originCountry || selectedPortalCountry,
           originRegion: form.originRegion,
           tribeName: form.tribeName,
@@ -3011,7 +3159,7 @@ export function App() {
         documentTitle: 'شروط الاستخدام وسياسة الخصوصية — منصة جذوري',
         documentVersion: TERMS_AND_PRIVACY_VERSION,
         consentStatement:
-          'أوافق إلكترونياً على شروط الاستخدام وسياسة الخصوصية في منصة جذوري عند تسجيل الحساب عبر Google.',
+          'أوافق إلكترونياً على شروط الاستخدام وسياسة الخصوصية وعقد تقديم الخدمة في منصة جذوري عند تسجيل الحساب عبر Google.',
         ipAddress: silentGeo.ip || '127.0.0.1',
         ipCountry:
           silentGeo.ip_country || form.originCountry || selectedPortalCountry || 'السعودية',
@@ -3099,10 +3247,7 @@ export function App() {
         originRegion: form.originRegion || '',
         email: user.email || 'user@juthori.com',
         phone: userPhone || '—',
-        legalRole:
-          existingProfile?.accountType === 'record_keeper'
-            ? 'record_keeper'
-            : 'individual',
+        legalRole: 'record_keeper',
         accountStatus: googleExistingAnnual
           ? 'annual_vip'
           : googleExistingRootPaid
@@ -3137,6 +3282,7 @@ export function App() {
 
       setForm((prev) => ({
         ...prev,
+        accountType: AccountLegalType.RecordKeeper,
         email: user.email || prev.email,
         agreedToTerms: true,
       }));

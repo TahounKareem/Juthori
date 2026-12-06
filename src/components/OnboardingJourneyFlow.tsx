@@ -158,7 +158,7 @@ export const OnboardingJourneyFlow: React.FC<OnboardingJourneyFlowProps> = ({
     }
     if (!form.agreedToTerms) {
       nextErrors.agreedToTerms =
-        'يرجى الموافقة على شروط استخدام جذوري وسياسة الخصوصية للمتابعة.';
+        'يرجى الموافقة على شروط استخدام جذوري وسياسة الخصوصية وعقد تقديم الخدمة للمتابعة.';
     }
 
     setErrors(nextErrors);
@@ -1001,8 +1001,19 @@ export const OnboardingJourneyFlow: React.FC<OnboardingJourneyFlowProps> = ({
                           className="font-display font-bold text-[#D97757] hover:underline cursor-pointer"
                         >
                           سياسة الخصوصية
+                        </button>{' '}
+                        و
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.preventDefault();
+                            setActiveLegalModal('contract');
+                          }}
+                          className="font-display font-bold text-[#D97757] hover:underline cursor-pointer"
+                        >
+                          عقد تقديم الخدمة
                         </button>
-                        .
+                        ، وتوثيق موافقتي والتوقيع الإلكتروني تلقائياً في سجل التدقيق.
                       </span>
                     </label>
                     {errors.agreedToTerms && (
@@ -1474,12 +1485,22 @@ export const OnboardingJourneyFlow: React.FC<OnboardingJourneyFlowProps> = ({
         </div>
       </main>
 
-      {/* Terms & Privacy Legal Modal */}
+      {/* Terms, Privacy & Electronic Service Contract Legal Modal */}
       {activeLegalModal && (
         <TermsAndPrivacyModal
           isOpen={true}
           documentType={activeLegalModal}
           onClose={() => setActiveLegalModal(null)}
+          onAgree={() => {
+            onChangeForm((prev) => ({
+              ...prev,
+              agreedToTerms: true,
+            }));
+            setErrors((prev) => ({
+              ...prev,
+              agreedToTerms: undefined,
+            }));
+          }}
         />
       )}
     </div>

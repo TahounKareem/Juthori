@@ -14,6 +14,8 @@ import {
   wrapArabicTextLines,
 } from './treePosterLayoutEngine';
 import {
+  BoundedHeritageBox,
+  CenteredPearLineageCartouche,
   CenteredSultanicTurra,
   DecorativeBotanicalLeaf,
   HeritagePosterSvgDefs,
@@ -23,7 +25,6 @@ import {
   RoyalDiwaniCrownArch,
   ShamsaMedallion,
   SmartBoundedCenterText,
-  SmartBoundedDocBox,
   TeardropCartouche,
   fitArabicFontSize,
 } from './heritageSvgOrnaments';
@@ -93,6 +94,15 @@ function resolveMetadata(
 
   const totalMembers = stats?.totalNodes ?? 1;
   const generationsCount = (stats?.maxDepth ?? 0) + 1;
+  const genWord =
+    generationsCount === 1
+      ? 'جيل'
+      : generationsCount === 2
+        ? 'جيلين'
+        : generationsCount <= 10
+          ? 'أجيال'
+          : 'جيلاً';
+  const resolvedPosterTitle = meta.posterTitle?.trim() || `مشجرة أسرة ${root.name}`;
   const homelands = meta.homelands?.trim() || 'الجزيرة العربية والوطن العربي';
   const editionNumber = meta.editionNumber?.trim() || 'الإصدار التوثيقي الأول';
   const hijriDate = meta.hijriDate?.trim() || '١٤٤٧ هـ';
@@ -102,8 +112,8 @@ function resolveMetadata(
   const hasCustomIntro = Boolean(meta.historicalIntro?.trim());
   const hasCustomSources = Boolean(meta.sourcesAndNotes?.trim());
 
-  const autoIntro = `تُوثّق هذه المشجرة المباركة ذرية ${root.name} البالغ عددهم ${totalMembers} فرداً عبر ${generationsCount} أجيال متعاقبة في ${homelands}، صلةً للرحم وحفظاً للأنساب وتخليداً لأثر الأجداد.`;
-  const autoSources = `وُثّقت هذه النسخة بسجل «${editionNumber}» بتاريخ ${hijriDate} (${gregorianDate}) وفق بيانات المشجرة العائلية المعتمدة على منصة جذوري للأنساب (رمز التحقق: ${verificationCode}).`;
+  const autoIntro = `مشجرة توثيقية لـ ${resolvedPosterTitle} — توثق السلسلة النسبية المسجلة (${totalMembers} فرداً عبر ${generationsCount} ${genWord}) والمحفوظة رقمياً عبر منصة جذوري للأنساب في ${homelands}.`;
+  const autoSources = `مشجرة موثقة رقمياً عبر منصة جذوري للأنساب — ${editionNumber} بتاريخ ${hijriDate} (${gregorianDate}) — رمز التحقق: ${verificationCode}.`;
 
   const approvedFullLabel =
     meta.approverRole?.trim() &&
@@ -113,7 +123,7 @@ function resolveMetadata(
       : meta.approvedBy?.trim() || 'عميد الأسرة ولجنة الأنساب';
 
   return {
-    posterTitle: meta.posterTitle?.trim() || `مشجرة أسرة ${root.name}`,
+    posterTitle: resolvedPosterTitle,
     subtitle: meta.subtitle?.trim() || `تفرعات وذرية ${root.name}`,
     tribeOrHouseName:
       meta.tribeOrHouseName?.trim() ||
@@ -128,7 +138,7 @@ function resolveMetadata(
     historicalIntro: hasCustomIntro ? meta.historicalIntro!.trim() : autoIntro,
     sourcesAndNotes: hasCustomSources ? meta.sourcesAndNotes!.trim() : autoSources,
     preparedBy: meta.preparedBy?.trim() || 'لجنة الجمع والتوثيق الأسري',
-    reviewedBy: meta.reviewedBy?.trim() || '',
+    reviewedBy: meta.reviewedBy?.trim() || 'لجنة التدقيق والمراجعة — منصة جذوري',
     approverRole: meta.approverRole?.trim() || 'عميد الأسرة',
     approvedBy: meta.approvedBy?.trim() || 'عميد الأسرة ولجنة الأنساب',
     approvedFullLabel,
@@ -237,7 +247,8 @@ const OrganicBranchesLayer: React.FC<{
 };
 
 /**
- * Shared Lush Decorative Foliage Layer rendered behind branches & name leaves
+ * Shared Wood-Anchored Botanical Foliage Layer (Zero Floating Leaves!)
+ * Every single leaf is rooted at `(lf.stemX, lf.stemY)` directly on a drawn wooden branch/twig curve with a real petiole.
  */
 const LushCanopyFoliageLayer: React.FC<{
   layout: CanopyPosterLayout;
@@ -249,8 +260,8 @@ const LushCanopyFoliageLayer: React.FC<{
   layout,
   shades,
   stroke,
-  opacity = 0.42,
-  leafScaleMultiplier = 0.92,
+  opacity = 0.88,
+  leafScaleMultiplier = 1.0,
 }) => {
   if (layout.decorativeLeaves.length === 0) return null;
   return (
@@ -258,14 +269,113 @@ const LushCanopyFoliageLayer: React.FC<{
       {layout.decorativeLeaves.map((lf, i) => (
         <DecorativeBotanicalLeaf
           key={i}
-          x={lf.x}
-          y={lf.y}
+          x={lf.stemX}
+          y={lf.stemY}
           rotationDeg={lf.rotationDeg}
           scale={lf.scale * leafScaleMultiplier}
           fill={shades[lf.shadeIndex % 3]}
           stroke={stroke}
         />
       ))}
+    </g>
+  );
+};
+
+/**
+ * Ornate Family / House Crest Shield placed on the center/base of the wooden trunk for sparse/linear trees
+ * so the family surname (آل ...) anchors the trunk proudly beneath the Crown Medallion.
+ */
+const OrnateTrunkHouseShield: React.FC<{
+  cx: number;
+  topY: number;
+  scale: number;
+  idPrefix: string;
+  houseName: string;
+  label?: string;
+  fillPrimary?: string;
+  accentText?: string;
+}> = ({
+  cx,
+  topY,
+  scale,
+  idPrefix,
+  houseName,
+  label = 'دوحة وبيت',
+  fillPrimary = '#1F6F5C',
+  accentText = '#F9E59E',
+}) => {
+  const displayHouse = houseName.startsWith('آل ') || houseName.startsWith('أسرة ') || houseName.startsWith('عائلة ')
+    ? houseName
+    : `آل ${houseName}`;
+  const shieldW = 148 * scale;
+  const shieldH = 114 * scale;
+  const hw = shieldW / 2;
+  const fittedHouse = fitArabicFontSize(displayHouse, Math.round(24 * scale), shieldW - 28 * scale, 12, 0.56);
+
+  return (
+    <g filter={`url(#${idPrefix}_softShadow)`}>
+      <path
+        d={[
+          `M ${(cx - hw).toFixed(1)} ${topY.toFixed(1)}`,
+          `H ${(cx + hw).toFixed(1)}`,
+          `V ${(topY + shieldH * 0.54).toFixed(1)}`,
+          `C ${(cx + hw).toFixed(1)} ${(topY + shieldH * 0.88).toFixed(1)}, ${cx.toFixed(1)} ${(topY + shieldH).toFixed(1)}, ${cx.toFixed(1)} ${(topY + shieldH * 1.05).toFixed(1)}`,
+          `C ${cx.toFixed(1)} ${(topY + shieldH).toFixed(1)}, ${(cx - hw).toFixed(1)} ${(topY + shieldH * 0.88).toFixed(1)}, ${(cx - hw).toFixed(1)} ${(topY + shieldH * 0.54).toFixed(1)}`,
+          'Z',
+        ].join(' ')}
+        fill={`url(#${idPrefix}_goldRoyal)`}
+        stroke="#4F3009"
+        strokeWidth={2.4 * scale}
+      />
+      <path
+        d={[
+          `M ${(cx - hw + 11 * scale).toFixed(1)} ${(topY + 10 * scale).toFixed(1)}`,
+          `H ${(cx + hw - 11 * scale).toFixed(1)}`,
+          `V ${(topY + shieldH * 0.52).toFixed(1)}`,
+          `C ${(cx + hw - 11 * scale).toFixed(1)} ${(topY + shieldH * 0.78).toFixed(1)}, ${cx.toFixed(1)} ${(topY + shieldH * 0.91).toFixed(1)}, ${cx.toFixed(1)} ${(topY + shieldH * 0.95).toFixed(1)}`,
+          `C ${cx.toFixed(1)} ${(topY + shieldH * 0.91).toFixed(1)}, ${(cx - hw + 11 * scale).toFixed(1)} ${(topY + shieldH * 0.78).toFixed(1)}, ${(cx - hw + 11 * scale).toFixed(1)} ${(topY + shieldH * 0.52).toFixed(1)}`,
+          'Z',
+        ].join(' ')}
+        fill={fillPrimary}
+        stroke="#FCE8A8"
+        strokeWidth={1.4 * scale}
+      />
+      <svg
+        x={cx - hw + 14 * scale}
+        y={topY + 14 * scale}
+        width={shieldW - 28 * scale}
+        height={shieldH * 0.76}
+        overflow="hidden"
+      >
+        <text
+          x={(shieldW - 28 * scale) / 2}
+          y={shieldH * 0.2}
+          direction="rtl"
+          unicodeBidi="embed"
+          textAnchor="middle"
+          dominantBaseline="central"
+          fill={accentText}
+          fontSize={Math.round(14 * scale)}
+          fontWeight="700"
+          className="jp-sans jp-rtl"
+        >
+          {label}
+        </text>
+        <text
+          x={(shieldW - 28 * scale) / 2}
+          y={shieldH * 0.54}
+          direction="rtl"
+          unicodeBidi="embed"
+          textAnchor="middle"
+          dominantBaseline="central"
+          fill="#FFFFFF"
+          fontSize={fittedHouse}
+          fontWeight="800"
+          className="jp-serif jp-rtl"
+        >
+          {displayHouse}
+        </text>
+      </svg>
     </g>
   );
 };
@@ -448,11 +558,18 @@ export const HeritageTreePosterRenderer = forwardRef<
           className="jp-naskh jp-rtl"
         />
 
-        {/* Curved Hadith Arc directly above the tree canopy dome */}
+        {/* Wide Majestic Hadith Arc (65% Poster Width) directly crowning the canopy dome */}
         <text
           direction="rtl"
+          unicodeBidi="embed"
           fill="#5B3F12"
-          fontSize={Math.round(21 * scale)}
+          fontSize={fitArabicFontSize(
+            resolvedMeta.hadithText,
+            Math.round(21 * scale),
+            width * 0.63,
+            Math.round(13 * scale),
+            0.5
+          )}
           fontWeight="700"
           className="jp-serif jp-rtl"
         >
@@ -465,17 +582,16 @@ export const HeritageTreePosterRenderer = forwardRef<
           </textPath>
         </text>
 
-        {/* Lush background decorative botanical leaves behind limbs & name nodes */}
+        {/* Sculpted Wooden Trunk + Ornamental Canopy Skeleton Boughs + Wood-Anchored Foliage + Real Lineage Limbs */}
+        <OrganicWoodenTrunk layout={cLayout} idPrefix={idPrefix} />
+        <OrganicBranchesLayer edges={cLayout.ornamentalEdges} idPrefix={idPrefix} />
         <LushCanopyFoliageLayer
           layout={cLayout}
           shades={['#2B846E', '#1F6F5C', '#389980']}
           stroke="#12473B"
-          opacity={0.34}
-          leafScaleMultiplier={0.88}
+          opacity={0.86}
+          leafScaleMultiplier={1.0}
         />
-
-        {/* Sculpted Wooden Trunk + Tapered Limbs */}
-        <OrganicWoodenTrunk layout={cLayout} idPrefix={idPrefix} />
         <OrganicBranchesLayer edges={cLayout.edges} idPrefix={idPrefix} />
 
         {/* Vertical Ancestors Column on Trunk in Alternating Gold & Deep Ink Plaques */}
@@ -598,13 +714,26 @@ export const HeritageTreePosterRenderer = forwardRef<
             );
           })}
 
-        {/* Absorbed Single-Line Ancestors on Trunk + Grand Crown Patriarch Medallion at Fork */}
+        {/* Absorbed Single-Line Ancestors or Ornate Family Shield on Trunk + Grand Crown Patriarch Medallion at Fork */}
         <AbsorbedTrunkMedallionsLayer
           layout={cLayout}
           idPrefix={idPrefix}
           variant="emerald"
           showYears={showGenerationYears}
         />
+        {cLayout.isSparseOrLinear && cLayout.absorbedTrunkNodes.length === 0 && (
+          <OrnateTrunkHouseShield
+            cx={cx}
+            topY={Math.min(
+              crownRootNode.y + crownRootNode.nodeRadius + 24 * scale,
+              cLayout.trunkBaseY - 128 * scale
+            )}
+            scale={scale}
+            idPrefix={idPrefix}
+            houseName={resolvedMeta.tribeOrHouseName}
+            fillPrimary="#1F6F5C"
+          />
+        )}
         <ShamsaMedallion
           cx={crownRootNode.x}
           cy={crownRootNode.y}
@@ -620,8 +749,8 @@ export const HeritageTreePosterRenderer = forwardRef<
           fontSize={cLayout.adaptiveFont.rootMedallionSize}
         />
 
-        {/* Bottom Right & Left Bronze-Parchment Documentary Panels (Overflow-Proof SmartBoundedDocBox) */}
-        <SmartBoundedDocBox
+        {/* Bottom Right & Left Bronze-Parchment Documentary Panels (Hard-Clipped Nested SVG BoundedHeritageBox) */}
+        <BoundedHeritageBox
           idPrefix={idPrefix}
           boxKey="diwani_intro"
           x={rightBoxX}
@@ -638,7 +767,7 @@ export const HeritageTreePosterRenderer = forwardRef<
           fontSize={cLayout.adaptiveFont.bodyBoxSize}
           maxLines={6}
         />
-        <SmartBoundedDocBox
+        <BoundedHeritageBox
           idPrefix={idPrefix}
           boxKey="diwani_sources"
           x={leftBoxX}
@@ -657,7 +786,7 @@ export const HeritageTreePosterRenderer = forwardRef<
         />
 
         {/* Lower Cards: Preparation & Review (Right) + Edition & Hijri Date (Left) */}
-        <SmartBoundedDocBox
+        <BoundedHeritageBox
           idPrefix={idPrefix}
           boxKey="diwani_prep"
           x={rightBoxX}
@@ -665,7 +794,7 @@ export const HeritageTreePosterRenderer = forwardRef<
           width={sideBoxW}
           height={subCardH}
           title="إعداد ومراجعة واعتماد"
-          body={`إعداد: ${resolvedMeta.preparedBy}${resolvedMeta.reviewedBy ? ` · مراجعة: ${resolvedMeta.reviewedBy}` : ''} · ${resolvedMeta.approvedFullLabel}`}
+          body={`إعداد: ${resolvedMeta.preparedBy} · مراجعة: ${resolvedMeta.reviewedBy} · ${resolvedMeta.approvedFullLabel}`}
           fill="#FAF4E6"
           borderColor="#B38433"
           headerBg="#1F6F5C"
@@ -673,9 +802,8 @@ export const HeritageTreePosterRenderer = forwardRef<
           bodyTextColor="#24180B"
           fontSize={Math.round(cLayout.adaptiveFont.bodyBoxSize * 0.9)}
           maxLines={2}
-          align="center"
         />
-        <SmartBoundedDocBox
+        <BoundedHeritageBox
           idPrefix={idPrefix}
           boxKey="diwani_ed"
           x={leftBoxX}
@@ -691,7 +819,6 @@ export const HeritageTreePosterRenderer = forwardRef<
           bodyTextColor="#24180B"
           fontSize={Math.round(cLayout.adaptiveFont.bodyBoxSize * 0.9)}
           maxLines={2}
-          align="center"
         />
 
         {/* Upper Lineage Ribbon Bar at Base of Trunk */}
@@ -807,17 +934,16 @@ export const HeritageTreePosterRenderer = forwardRef<
           className="jp-naskh jp-rtl"
         />
 
-        {/* Lush botanical foliage bed behind wooden limbs */}
+        {/* Grooved Wooden Trunk + Sculpted Canopy Skeleton + Wood-Anchored Foliage + Real Lineage Limbs */}
+        <OrganicWoodenTrunk layout={cLayout} idPrefix={idPrefix} />
+        <OrganicBranchesLayer edges={cLayout.ornamentalEdges} idPrefix={idPrefix} />
         <LushCanopyFoliageLayer
           layout={cLayout}
           shades={['#2E8E49', '#217A3C', '#40A65E']}
           stroke="#145026"
-          opacity={0.42}
-          leafScaleMultiplier={0.94}
+          opacity={0.9}
+          leafScaleMultiplier={1.02}
         />
-
-        {/* Grooved Wooden Trunk + Sculpted Tapered Limbs */}
-        <OrganicWoodenTrunk layout={cLayout} idPrefix={idPrefix} />
         <OrganicBranchesLayer edges={cLayout.edges} idPrefix={idPrefix} />
 
         {/* Ancestors Inscribed in Gold along the Wooden Trunk */}
@@ -908,13 +1034,26 @@ export const HeritageTreePosterRenderer = forwardRef<
             );
           })}
 
-        {/* Absorbed Trunk Medallions + Grand Circular Gilded Medallion at Branch Fork */}
+        {/* Absorbed Trunk Medallions or Ornate Family Shield + Grand Circular Gilded Medallion at Branch Fork */}
         <AbsorbedTrunkMedallionsLayer
           layout={cLayout}
           idPrefix={idPrefix}
           variant="emerald"
           showYears={showGenerationYears}
         />
+        {cLayout.isSparseOrLinear && cLayout.absorbedTrunkNodes.length === 0 && (
+          <OrnateTrunkHouseShield
+            cx={cx}
+            topY={Math.min(
+              crownRootNode.y + crownRootNode.nodeRadius + 24 * scale,
+              cLayout.trunkBaseY - 128 * scale
+            )}
+            scale={scale}
+            idPrefix={idPrefix}
+            houseName={resolvedMeta.tribeOrHouseName}
+            fillPrimary="#217A3C"
+          />
+        )}
         <ShamsaMedallion
           cx={crownRootNode.x}
           cy={crownRootNode.y}
@@ -931,7 +1070,7 @@ export const HeritageTreePosterRenderer = forwardRef<
         />
 
         {/* Bottom Right Documentary Corner + Bottom Left Edition Card */}
-        <SmartBoundedDocBox
+        <BoundedHeritageBox
           idPrefix={idPrefix}
           boxKey="classic_intro"
           x={width - margin - 24 * scale - boxW}
@@ -939,7 +1078,7 @@ export const HeritageTreePosterRenderer = forwardRef<
           width={boxW}
           height={boxH}
           title="توثيق ونبذة الأسرة"
-          body={`${resolvedMeta.historicalIntro} المواطن: ${resolvedMeta.homelands}.`}
+          body={resolvedMeta.historicalIntro}
           fill="#FAF5E9"
           borderColor="#217A3C"
           headerBg="#217A3C"
@@ -948,7 +1087,7 @@ export const HeritageTreePosterRenderer = forwardRef<
           fontSize={cLayout.adaptiveFont.bodyBoxSize}
           maxLines={6}
         />
-        <SmartBoundedDocBox
+        <BoundedHeritageBox
           idPrefix={idPrefix}
           boxKey="classic_ed"
           x={margin + 24 * scale}
@@ -956,7 +1095,7 @@ export const HeritageTreePosterRenderer = forwardRef<
           width={boxW}
           height={boxH}
           title="بطاقة الإصدار والاعتماد"
-          body={`${resolvedMeta.editionNumber} · التاريخ: ${resolvedMeta.hijriDate} (${resolvedMeta.gregorianDate}) · إعداد: ${resolvedMeta.preparedBy}${resolvedMeta.reviewedBy ? ` · مراجعة: ${resolvedMeta.reviewedBy}` : ''} · ${resolvedMeta.approvedFullLabel}`}
+          body={`${resolvedMeta.editionNumber} · التاريخ: ${resolvedMeta.hijriDate} (${resolvedMeta.gregorianDate}) · إعداد: ${resolvedMeta.preparedBy} · مراجعة: ${resolvedMeta.reviewedBy} · ${resolvedMeta.approvedFullLabel}`}
           fill="#FAF5E9"
           borderColor="#C69738"
           headerBg="#9E7121"
@@ -1110,46 +1249,47 @@ export const HeritageTreePosterRenderer = forwardRef<
           ))}
         </defs>
 
-        {/* Lush Olive-Gold Background Foliage */}
+        {/* Wide Majestic Trunk + Sculpted Canopy Skeleton + Wood-Anchored Foliage + Thick Golden Major Clan Boughs */}
+        <OrganicWoodenTrunk layout={cLayout} idPrefix={idPrefix} useGoldenTint />
+        <OrganicBranchesLayer edges={cLayout.ornamentalEdges} idPrefix={idPrefix} />
         <LushCanopyFoliageLayer
           layout={cLayout}
           shades={['#2B7A4A', '#1F6B43', '#498A48']}
           stroke="#164A2C"
-          opacity={0.34}
-          leafScaleMultiplier={0.9}
+          opacity={0.88}
+          leafScaleMultiplier={1.0}
         />
-
-        {/* Wide Majestic Trunk + Thick Golden Major Clan Boughs + Sculpted Branches */}
-        <OrganicWoodenTrunk layout={cLayout} idPrefix={idPrefix} useGoldenTint />
         <OrganicBranchesLayer
           edges={cLayout.edges}
           idPrefix={idPrefix}
           tribalGoldMajorBoughs
         />
 
-        {/* SIGNATURE VISUAL FEATURE: Clan & Branch Names Curved along Thick Golden Boughs */}
-        {majorBoughEdges.map((edge) => (
-          <text
-            key={`lbl_${edge.id}`}
-            direction="rtl"
-            fill="#1D1204"
-            stroke="#FDF4CC"
-            strokeWidth={0.7 * scale}
-            paintOrder="stroke"
-            fontSize={Math.max(15, Math.round(23 * scale))}
-            fontWeight="800"
-            dy={Math.round(6 * scale)}
-            className="jp-serif jp-rtl"
-          >
-            <textPath
-              href={`#${idPrefix}_bough_${edge.id}`}
-              startOffset="52%"
-              textAnchor="middle"
+        {/* SIGNATURE VISUAL FEATURE: Clan & Branch Names Curved along Thick Golden Boughs (for branched trees) */}
+        {!cLayout.isSparseOrLinear &&
+          majorBoughEdges.map((edge) => (
+            <text
+              key={`lbl_${edge.id}`}
+              direction="rtl"
+              unicodeBidi="embed"
+              fill="#1D1204"
+              stroke="#FDF4CC"
+              strokeWidth={0.7 * scale}
+              paintOrder="stroke"
+              fontSize={Math.max(15, Math.round(23 * scale))}
+              fontWeight="800"
+              dy={Math.round(6 * scale)}
+              className="jp-serif jp-rtl"
             >
-              {edge.childName}
-            </textPath>
-          </text>
-        ))}
+              <textPath
+                href={`#${idPrefix}_bough_${edge.id}`}
+                startOffset="52%"
+                textAnchor="middle"
+              >
+                {edge.childName}
+              </textPath>
+            </text>
+          ))}
 
         {/* Ancestors Lineage at Base of Wide Trunk */}
         {cLayout.trunkAncestorSlots.map((slot) => (
@@ -1318,7 +1458,7 @@ export const HeritageTreePosterRenderer = forwardRef<
         )}
 
         {/* Bottom Right: Grand Title, Intro & Edition */}
-        <SmartBoundedDocBox
+        <BoundedHeritageBox
           idPrefix={idPrefix}
           boxKey="tribal_intro"
           x={width - margin - 26 * scale - boxW}
@@ -1337,7 +1477,7 @@ export const HeritageTreePosterRenderer = forwardRef<
         />
 
         {/* Bottom Left: Committee & Reviewers + Official Circular Tribal Seal (with left clearance reserved!) */}
-        <SmartBoundedDocBox
+        <BoundedHeritageBox
           idPrefix={idPrefix}
           boxKey="tribal_comm"
           x={margin + 26 * scale}
@@ -1345,7 +1485,7 @@ export const HeritageTreePosterRenderer = forwardRef<
           width={boxW}
           height={boxH}
           title="لجنة الأنساب والمراجعة والاعتماد"
-          body={`إعداد: ${resolvedMeta.preparedBy}${resolvedMeta.reviewedBy ? ` · مراجعة: ${resolvedMeta.reviewedBy}` : ''}. ${resolvedMeta.approvedFullLabel}. ${resolvedMeta.sourcesAndNotes}`}
+          body={`إعداد: ${resolvedMeta.preparedBy} · مراجعة: ${resolvedMeta.reviewedBy} · ${resolvedMeta.approvedFullLabel}. ${resolvedMeta.sourcesAndNotes}`}
           fill="#FAF4E6"
           borderColor="#B8872B"
           headerBg="#1D5B3B"
@@ -1505,17 +1645,16 @@ export const HeritageTreePosterRenderer = forwardRef<
           className="jp-sans jp-rtl"
         />
 
-        {/* Lush Olive-Sage Najdi Canopy Foliage */}
+        {/* Wooden Trunk + Sculpted Canopy Skeleton + Wood-Anchored Olive-Sage Foliage + Real Lineage Limbs */}
+        <OrganicWoodenTrunk layout={cLayout} idPrefix={idPrefix} />
+        <OrganicBranchesLayer edges={cLayout.ornamentalEdges} idPrefix={idPrefix} />
         <LushCanopyFoliageLayer
           layout={cLayout}
           shades={['#3B8953', '#266A3E', '#4F915B']}
           stroke="#194B2A"
-          opacity={0.34}
-          leafScaleMultiplier={0.9}
+          opacity={0.86}
+          leafScaleMultiplier={1.0}
         />
-
-        {/* Wooden Trunk + Sculpted Tapered Limbs */}
-        <OrganicWoodenTrunk layout={cLayout} idPrefix={idPrefix} />
         <OrganicBranchesLayer edges={cLayout.edges} idPrefix={idPrefix} />
 
         {/* Early Ancestors Inscribed in Gilded Cream along Wide Trunk */}
@@ -1636,13 +1775,26 @@ export const HeritageTreePosterRenderer = forwardRef<
             );
           })}
 
-        {/* Absorbed Trunk Medallions + Crown Patriarch Medallion */}
+        {/* Absorbed Trunk Medallions or Ornate Najdi Family Shield + Crown Patriarch Medallion */}
         <AbsorbedTrunkMedallionsLayer
           layout={cLayout}
           idPrefix={idPrefix}
           variant="bronze"
           showYears={showGenerationYears}
         />
+        {cLayout.isSparseOrLinear && cLayout.absorbedTrunkNodes.length === 0 && (
+          <OrnateTrunkHouseShield
+            cx={cx}
+            topY={Math.min(
+              crownRootNode.y + crownRootNode.nodeRadius + 24 * scale,
+              cLayout.trunkBaseY - 128 * scale
+            )}
+            scale={scale}
+            idPrefix={idPrefix}
+            houseName={resolvedMeta.tribeOrHouseName}
+            fillPrimary="#6F4521"
+          />
+        )}
         <ShamsaMedallion
           cx={crownRootNode.x}
           cy={crownRootNode.y}
@@ -1657,7 +1809,7 @@ export const HeritageTreePosterRenderer = forwardRef<
         />
 
         {/* Encyclopedic Bottom Right: Lineage & Branches Overview */}
-        <SmartBoundedDocBox
+        <BoundedHeritageBox
           idPrefix={idPrefix}
           boxKey="najdi_intro"
           x={rightBaseX}
@@ -1665,7 +1817,7 @@ export const HeritageTreePosterRenderer = forwardRef<
           width={sideW}
           height={cardH * 2 + cardGap}
           title="نسب الأسرة وتفرعاتها"
-          body={`${resolvedMeta.historicalIntro} مفتاح الرموز التوثيقية: (✦) متوفى له عقب، (✧) متوفى بلا عقب.`}
+          body={`${resolvedMeta.historicalIntro} مفتاح الرموز: (✦) متوفى له عقب، (✧) متوفى بلا عقب.`}
           fill="#FAF4E8"
           borderColor="#8C5E2A"
           headerBg="#6F4521"
@@ -1676,7 +1828,7 @@ export const HeritageTreePosterRenderer = forwardRef<
         />
 
         {/* Encyclopedic Bottom Left: 2x2 Framed Accreditation & Reference Grid */}
-        <SmartBoundedDocBox
+        <BoundedHeritageBox
           idPrefix={idPrefix}
           boxKey="najdi_ed"
           x={leftBaseX + halfLeftW + cardGap}
@@ -1692,9 +1844,8 @@ export const HeritageTreePosterRenderer = forwardRef<
           bodyTextColor="#23160A"
           fontSize={Math.round(cLayout.adaptiveFont.bodyBoxSize * 0.88)}
           maxLines={3}
-          align="center"
         />
-        <SmartBoundedDocBox
+        <BoundedHeritageBox
           idPrefix={idPrefix}
           boxKey="najdi_app"
           x={leftBaseX}
@@ -1710,9 +1861,8 @@ export const HeritageTreePosterRenderer = forwardRef<
           bodyTextColor="#23160A"
           fontSize={Math.round(cLayout.adaptiveFont.bodyBoxSize * 0.88)}
           maxLines={3}
-          align="center"
         />
-        <SmartBoundedDocBox
+        <BoundedHeritageBox
           idPrefix={idPrefix}
           boxKey="najdi_src"
           x={leftBaseX + halfLeftW + cardGap}
@@ -1729,7 +1879,7 @@ export const HeritageTreePosterRenderer = forwardRef<
           fontSize={Math.round(cLayout.adaptiveFont.bodyBoxSize * 0.84)}
           maxLines={4}
         />
-        <SmartBoundedDocBox
+        <BoundedHeritageBox
           idPrefix={idPrefix}
           boxKey="najdi_prep"
           x={leftBaseX}
@@ -1737,7 +1887,7 @@ export const HeritageTreePosterRenderer = forwardRef<
           width={halfLeftW}
           height={cardH}
           title="فريق الجمع والإعداد"
-          body={`${resolvedMeta.preparedBy}${resolvedMeta.reviewedBy ? ` · مراجعة: ${resolvedMeta.reviewedBy}` : ''}`}
+          body={`${resolvedMeta.preparedBy} · مراجعة: ${resolvedMeta.reviewedBy}`}
           fill="#FAF4E8"
           borderColor="#8C5E2A"
           headerBg="#6F4521"
@@ -1745,7 +1895,6 @@ export const HeritageTreePosterRenderer = forwardRef<
           bodyTextColor="#23160A"
           fontSize={Math.round(cLayout.adaptiveFont.bodyBoxSize * 0.86)}
           maxLines={3}
-          align="center"
         />
 
         {/* Continuous Wide Base Band for Full Upper Lineage Chain */}
@@ -1870,17 +2019,16 @@ export const HeritageTreePosterRenderer = forwardRef<
           className="jp-naskh jp-rtl"
         />
 
-        {/* Lush Natural Green Foliage Canopy Behind Golden Fruit Medallions */}
+        {/* Wooden Trunk + Sculpted Canopy Skeleton + Wood-Anchored Lush Green Foliage + Real Lineage Limbs */}
+        <OrganicWoodenTrunk layout={cLayout} idPrefix={idPrefix} />
+        <OrganicBranchesLayer edges={cLayout.ornamentalEdges} idPrefix={idPrefix} />
         <LushCanopyFoliageLayer
           layout={cLayout}
           shades={['#287D44', '#359B56', '#1F6335']}
           stroke="#154D26"
-          opacity={0.78}
-          leafScaleMultiplier={1.14}
+          opacity={0.94}
+          leafScaleMultiplier={1.12}
         />
-
-        {/* Wooden Trunk + Sculpted Tapered Limbs */}
-        <OrganicWoodenTrunk layout={cLayout} idPrefix={idPrefix} />
         <OrganicBranchesLayer edges={cLayout.edges} idPrefix={idPrefix} />
 
         {/* Every Individual Inside a Bright Golden Fruit / Medallion (#F6DF6B with Gold Rim) */}
@@ -1972,18 +2120,21 @@ export const HeritageTreePosterRenderer = forwardRef<
         ) : (
           <ShamsaMedallion
             cx={cx}
-            cy={crownRootNode.y + crownRootNode.nodeRadius * 2.15}
-            radius={62 * scale}
+            cy={Math.min(
+              crownRootNode.y + crownRootNode.nodeRadius * 2.15,
+              cLayout.trunkBaseY - 76 * scale
+            )}
+            radius={56 * scale}
             idPrefix={idPrefix}
             variant="emerald"
             titleLines={[resolvedMeta.tribeOrHouseName]}
-            subtitle="الجذر والقبيلة الكبرى"
-            fontSize={Math.round(cLayout.adaptiveFont.rootMedallionSize * 0.84)}
+            subtitle="دوحة وبيت الأسرة"
+            fontSize={Math.round(cLayout.adaptiveFont.rootMedallionSize * 0.88)}
           />
         )}
 
-        {/* Bright Documentary Footnotes */}
-        <SmartBoundedDocBox
+        {/* Bright Documentary Footnotes (Hard-Clipped Nested SVG BoundedHeritageBox) */}
+        <BoundedHeritageBox
           idPrefix={idPrefix}
           boxKey="fruit_intro"
           x={width - margin - 26 * scale - boxW}
@@ -1991,7 +2142,7 @@ export const HeritageTreePosterRenderer = forwardRef<
           width={boxW}
           height={boxH}
           title="نبذة الأسرة وحواضرها"
-          body={`${resolvedMeta.historicalIntro} الحواضر: ${resolvedMeta.homelands}.`}
+          body={resolvedMeta.historicalIntro}
           fill="#FAF6EA"
           borderColor="#D4A62D"
           headerBg="#287D44"
@@ -2000,7 +2151,7 @@ export const HeritageTreePosterRenderer = forwardRef<
           fontSize={cLayout.adaptiveFont.bodyBoxSize}
           maxLines={5}
         />
-        <SmartBoundedDocBox
+        <BoundedHeritageBox
           idPrefix={idPrefix}
           boxKey="fruit_ed"
           x={margin + 26 * scale}
@@ -2008,7 +2159,7 @@ export const HeritageTreePosterRenderer = forwardRef<
           width={boxW}
           height={boxH}
           title="الإصدار والتوثيق والاعتماد"
-          body={`${resolvedMeta.editionNumber} · ${resolvedMeta.hijriDate} (${resolvedMeta.gregorianDate}) · إعداد: ${resolvedMeta.preparedBy}${resolvedMeta.reviewedBy ? ` · مراجعة: ${resolvedMeta.reviewedBy}` : ''} · ${resolvedMeta.approvedFullLabel}`}
+          body={`${resolvedMeta.editionNumber} · ${resolvedMeta.hijriDate} (${resolvedMeta.gregorianDate}) · إعداد: ${resolvedMeta.preparedBy} · مراجعة: ${resolvedMeta.reviewedBy} · ${resolvedMeta.approvedFullLabel}`}
           fill="#FAF6EA"
           borderColor="#D4A62D"
           headerBg="#B88720"
@@ -2315,8 +2466,21 @@ export const HeritageTreePosterRenderer = forwardRef<
           );
         })}
 
-        {/* Manuscript Colophon (حرد المتن التوثيقي) */}
-        <SmartBoundedDocBox
+        {/* Centered Pear-Shaped Manuscript Cartouche beneath Linear Axial Shamsas */}
+        {sLayout.closingPearCartouche && (
+          <CenteredPearLineageCartouche
+            x={sLayout.closingPearCartouche.x}
+            y={sLayout.closingPearCartouche.y}
+            width={sLayout.closingPearCartouche.width}
+            height={sLayout.closingPearCartouche.height}
+            title={sLayout.closingPearCartouche.title}
+            subtitle={sLayout.closingPearCartouche.subtitle}
+            idPrefix={idPrefix}
+          />
+        )}
+
+        {/* Manuscript Colophon (حرد المتن التوثيقي — BoundedHeritageBox) */}
+        <BoundedHeritageBox
           idPrefix={idPrefix}
           boxKey="otto_intro"
           x={width - margin - 24 - colophonBoxW}
@@ -2333,7 +2497,7 @@ export const HeritageTreePosterRenderer = forwardRef<
           fontSize={sLayout.adaptiveFont.bodyBoxSize}
           maxLines={5}
         />
-        <SmartBoundedDocBox
+        <BoundedHeritageBox
           idPrefix={idPrefix}
           boxKey="otto_cert"
           x={margin + 24}
@@ -2341,7 +2505,7 @@ export const HeritageTreePosterRenderer = forwardRef<
           width={colophonBoxW}
           height={188}
           title="التصديق والمراجع والمخطوط"
-          body={`${resolvedMeta.sourcesAndNotes} — إعداد: ${resolvedMeta.preparedBy}${resolvedMeta.reviewedBy ? ` · مراجعة: ${resolvedMeta.reviewedBy}` : ''} · ${resolvedMeta.approvedFullLabel} (${resolvedMeta.hijriDate})`}
+          body={`${resolvedMeta.sourcesAndNotes} — إعداد: ${resolvedMeta.preparedBy} · مراجعة: ${resolvedMeta.reviewedBy} · ${resolvedMeta.approvedFullLabel} (${resolvedMeta.hijriDate})`}
           fill="#F6EBD4"
           borderColor="#9C7A97"
           headerBg="#7B5C77"
@@ -2498,6 +2662,60 @@ export const HeritageTreePosterRenderer = forwardRef<
           </g>
         )}
 
+        {/* Elegant Inner Decorative Heritage Frame Surrounding the Centered Orthogonal Tree */}
+        <g>
+          <rect
+            x={gLayout.innerFrame.x}
+            y={gLayout.innerFrame.y}
+            width={gLayout.innerFrame.width}
+            height={gLayout.innerFrame.height}
+            rx={18}
+            fill="#FDFBF6"
+            stroke="#D8C7B2"
+            strokeWidth={2}
+          />
+          <rect
+            x={gLayout.innerFrame.x + 10}
+            y={gLayout.innerFrame.y + 10}
+            width={gLayout.innerFrame.width - 20}
+            height={gLayout.innerFrame.height - 20}
+            rx={12}
+            fill="none"
+            stroke="#2E5239"
+            strokeOpacity="0.28"
+            strokeWidth={1.2}
+            strokeDasharray="8 6"
+          />
+          <FrameCornerFlourish
+            x={gLayout.innerFrame.x + 10}
+            y={gLayout.innerFrame.y + 10}
+            rotateDeg={0}
+            size={44}
+            color="#9A6B2F"
+          />
+          <FrameCornerFlourish
+            x={gLayout.innerFrame.x + gLayout.innerFrame.width - 10}
+            y={gLayout.innerFrame.y + 10}
+            rotateDeg={90}
+            size={44}
+            color="#9A6B2F"
+          />
+          <FrameCornerFlourish
+            x={gLayout.innerFrame.x + gLayout.innerFrame.width - 10}
+            y={gLayout.innerFrame.y + gLayout.innerFrame.height - 10}
+            rotateDeg={180}
+            size={44}
+            color="#9A6B2F"
+          />
+          <FrameCornerFlourish
+            x={gLayout.innerFrame.x + 10}
+            y={gLayout.innerFrame.y + gLayout.innerFrame.height - 10}
+            rotateDeg={270}
+            size={44}
+            color="#9A6B2F"
+          />
+        </g>
+
         {/* Orthogonal Rounded Tree Connectors */}
         <g>
           {gLayout.edges.map((edge) => {
@@ -2511,8 +2729,8 @@ export const HeritageTreePosterRenderer = forwardRef<
                 d={edge.pathD}
                 fill="none"
                 stroke={genStyle.border}
-                strokeOpacity="0.68"
-                strokeWidth="3"
+                strokeOpacity="0.72"
+                strokeWidth="3.2"
                 strokeLinecap="round"
                 strokeLinejoin="round"
               />
@@ -2520,7 +2738,7 @@ export const HeritageTreePosterRenderer = forwardRef<
           })}
         </g>
 
-        {/* Structured Platform Member Cards with Generation Colors, ClipPath Safety & Proper RTL Anchors */}
+        {/* Structured Platform Member Cards (100% Nested SVG Hard-Clipped + textAnchor="middle") */}
         {gLayout.nodes.map((item) => {
           const palette =
             MODERN_GENERATION_PALETTE[
@@ -2528,98 +2746,98 @@ export const HeritageTreePosterRenderer = forwardRef<
             ];
           const cardX = item.x - item.width / 2;
           const cardY = item.y;
-          const cardClipId = `${idPrefix}_card_${item.id.replace(/[^a-zA-Z0-9_]/g, '')}`;
           const years = showGenerationYears ? formatNodeYears(item.node) : '';
           const deceasedMark =
             showDeceasedMarkers && item.node.isDeceased ? 'رحمه الله' : '';
           const subLine = [showTitles ? item.node.title : '', years, deceasedMark]
             .filter(Boolean)
             .join(' · ');
+          const topBadgeLabel = [
+            item.isRoot ? 'الجد الجامع' : `الجيل ${item.generationIndex + 1}`,
+            item.node.badge ? `✓ ${item.node.badge}` : '',
+          ]
+            .filter(Boolean)
+            .join(' · ');
 
+          const innerCardW = Math.max(60, item.width - 16);
           const fittedNameFont = fitArabicFontSize(
             item.node.name,
             item.fontSize,
-            item.width - 24,
+            innerCardW - 12,
             12,
             0.55
           );
           const fittedSubFont = fitArabicFontSize(
             subLine,
-            Math.max(11, Math.round(item.fontSize * 0.58)),
-            item.width - 24,
+            Math.max(11, Math.round(item.fontSize * 0.56)),
+            innerCardW - 12,
             9,
             0.54
+          );
+          const fittedTopTagFont = fitArabicFontSize(
+            topBadgeLabel,
+            Math.max(11, Math.round(item.fontSize * 0.5)),
+            innerCardW - 16,
+            9,
+            0.55
           );
 
           return (
             <g key={item.id} filter={`url(#${idPrefix}_softShadow)`}>
-              <defs>
-                <clipPath id={cardClipId}>
-                  <rect
-                    x={cardX + 4}
-                    y={cardY + 4}
-                    width={item.width - 8}
-                    height={item.height - 8}
-                    rx={10}
-                  />
-                </clipPath>
-              </defs>
               <rect
                 x={cardX}
                 y={cardY}
                 width={item.width}
                 height={item.height}
-                rx={12}
+                rx={14}
                 fill="#FFFFFF"
                 stroke={palette.border}
-                strokeWidth={item.isRoot ? 3 : 1.8}
+                strokeWidth={item.isRoot ? 3.2 : 2}
               />
               {/* Generation Accent Top Bar */}
               <path
-                d={`M ${cardX + 12} ${cardY} H ${cardX + item.width - 12} Q ${cardX + item.width} ${cardY} ${cardX + item.width} ${cardY + 12} V ${cardY + 11} H ${cardX} V ${cardY + 12} Q ${cardX} ${cardY} ${cardX + 12} ${cardY} Z`}
+                d={`M ${cardX + 14} ${cardY} H ${cardX + item.width - 14} Q ${cardX + item.width} ${cardY} ${cardX + item.width} ${cardY + 14} V ${cardY + 12} H ${cardX} V ${cardY + 14} Q ${cardX} ${cardY} ${cardX + 14} ${cardY} Z`}
                 fill={palette.band}
               />
 
-              <g clipPath={`url(#${cardClipId})`}>
-                {/* Top-Right Generation Tag: direction="rtl" + textAnchor="start" flows inward LEFT */}
+              {/* Hard-Clipped Nested SVG Interior (textAnchor="middle" everywhere!) */}
+              <svg
+                x={cardX + 8}
+                y={cardY + 12}
+                width={innerCardW}
+                height={Math.max(30, item.height - 16)}
+                overflow="hidden"
+              >
+                {/* Centered Generation & Verification Pill */}
+                <rect
+                  x={innerCardW * 0.14}
+                  y={6}
+                  width={innerCardW * 0.72}
+                  height={22}
+                  rx={11}
+                  fill={palette.badgeBg}
+                />
                 <text
-                  x={cardX + item.width - 14}
-                  y={cardY + 26}
+                  x={innerCardW / 2}
+                  y={17}
                   direction="rtl"
-                  textAnchor="start"
+                  unicodeBidi="embed"
+                  textAnchor="middle"
                   dominantBaseline="central"
                   fill={palette.badgeText}
-                  fontSize={Math.max(11, Math.round(item.fontSize * 0.52))}
+                  fontSize={fittedTopTagFont}
                   fontWeight="700"
                   className="jp-sans jp-rtl"
                 >
-                  {item.isRoot
-                    ? 'الجد الجامع'
-                    : `الجيل ${item.generationIndex + 1}`}
+                  {topBadgeLabel}
                 </text>
-
-                {/* Top-Left Verified Badge: direction="rtl" + textAnchor="end" flows inward RIGHT */}
-                {item.node.badge && (
-                  <text
-                    x={cardX + 14}
-                    y={cardY + 26}
-                    direction="rtl"
-                    textAnchor="end"
-                    dominantBaseline="central"
-                    fill="#9A6B2F"
-                    fontSize={Math.max(10, Math.round(item.fontSize * 0.5))}
-                    fontWeight="700"
-                    className="jp-sans jp-rtl"
-                  >
-                    {`✓ ${item.node.badge}`}
-                  </text>
-                )}
 
                 {/* Individual Name Centered */}
                 <text
-                  x={item.x}
-                  y={cardY + item.height * (subLine ? 0.56 : 0.62)}
+                  x={innerCardW / 2}
+                  y={(item.height - 16) * (subLine ? 0.54 : 0.62)}
                   direction="rtl"
+                  unicodeBidi="embed"
                   textAnchor="middle"
                   dominantBaseline="central"
                   fill="#1F1F1C"
@@ -2633,9 +2851,10 @@ export const HeritageTreePosterRenderer = forwardRef<
                 {/* Title / Years / Deceased Dignity Centered */}
                 {subLine && (
                   <text
-                    x={item.x}
-                    y={cardY + item.height * 0.82}
+                    x={innerCardW / 2}
+                    y={(item.height - 16) * 0.83}
                     direction="rtl"
+                    unicodeBidi="embed"
                     textAnchor="middle"
                     dominantBaseline="central"
                     fill="#6E6458"
@@ -2646,13 +2865,13 @@ export const HeritageTreePosterRenderer = forwardRef<
                     {subLine}
                   </text>
                 )}
-              </g>
+              </svg>
             </g>
           );
         })}
 
-        {/* Symmetrical Bottom Documentary & Official Accreditation Boxes (SmartBoundedDocBox) */}
-        <SmartBoundedDocBox
+        {/* Symmetrical Bottom Documentary & Official Accreditation Boxes (BoundedHeritageBox) */}
+        <BoundedHeritageBox
           idPrefix={idPrefix}
           boxKey="mod_doc"
           x={footerRightBoxX}
@@ -2676,9 +2895,8 @@ export const HeritageTreePosterRenderer = forwardRef<
           bodyTextColor="#1F1F1C"
           fontSize={gLayout.adaptiveFont.bodyBoxSize}
           maxLines={4}
-          align={bothEmptyCustom ? 'center' : 'right'}
         />
-        <SmartBoundedDocBox
+        <BoundedHeritageBox
           idPrefix={idPrefix}
           boxKey="mod_acc"
           x={footerLeftBoxX}
@@ -2686,7 +2904,7 @@ export const HeritageTreePosterRenderer = forwardRef<
           width={footerBoxW}
           height={164}
           title="صندوق الاعتماد وختم الإصدار الرسمي"
-          body={`إعداد: ${resolvedMeta.preparedBy}${resolvedMeta.reviewedBy ? ` · مراجعة: ${resolvedMeta.reviewedBy}` : ''} · ${resolvedMeta.approvedFullLabel} · ${resolvedMeta.editionNumber} (${resolvedMeta.hijriDate} / ${resolvedMeta.gregorianDate})`}
+          body={`إعداد: ${resolvedMeta.preparedBy} · مراجعة: ${resolvedMeta.reviewedBy} · ${resolvedMeta.approvedFullLabel} · ${resolvedMeta.editionNumber} (${resolvedMeta.hijriDate} / ${resolvedMeta.gregorianDate})`}
           fill="#FFFFFF"
           borderColor="#D8C7B2"
           headerBg="#9A6B2F"
@@ -2694,7 +2912,6 @@ export const HeritageTreePosterRenderer = forwardRef<
           bodyTextColor="#1F1F1C"
           fontSize={gLayout.adaptiveFont.bodyBoxSize}
           maxLines={4}
-          align="center"
         />
 
         <JuthoriVerificationStrip

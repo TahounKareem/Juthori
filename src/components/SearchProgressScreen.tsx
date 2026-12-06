@@ -809,16 +809,27 @@ export const SearchProgressScreen: React.FC<SearchProgressScreenProps> = ({
                         >
                           سياسة الخصوصية
                         </button>{' '}
-                        في منصة جذوري، وأقرّ بتسجيل هذه الموافقة في سجل التدقيق الإلكتروني (Audit Trail) المرتبط بحسابي.
+                        و
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.preventDefault();
+                            setActiveLegalModal('contract');
+                          }}
+                          className="font-display font-bold text-[#D97757] underline hover:text-[#D97757] cursor-pointer"
+                        >
+                          عقد تقديم الخدمة
+                        </button>{' '}
+                        في منصة جذوري، وأقرّ بتوقيع العقد إلكترونياً وتسجيله تلقائياً في سجل التدقيق (Audit Trail) المرتبط بحسابي.
                       </span>
                     </label>
                     <button
                       type="button"
-                      onClick={() => setActiveLegalModal('terms')}
+                      onClick={() => setActiveLegalModal('contract')}
                       className="self-start sm:self-center shrink-0 px-2.5 py-1 rounded-lg bg-[#F5F1E8] hover:bg-[#E8DED2] border border-[#D97757]/45 text-[11px] font-display font-bold text-[#D97757] inline-flex items-center gap-1 cursor-pointer"
                     >
                       <FileText className="w-3.5 h-3.5 text-[#D97757]" />
-                      <span>قراءة البنود</span>
+                      <span>قراءة العقد</span>
                     </button>
                   </div>
                   {formErrors.agreedToTerms && (

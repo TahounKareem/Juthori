@@ -98,7 +98,7 @@ export const GoogleProfileCompletionModal: React.FC<
     }
     if (!agreedToTerms) {
       nextErrors.agreedToTerms =
-        'يرجى تأكيد الموافقة على شروط الاستخدام وسياسة الخصوصية لإتمام إنشاء الحساب.';
+        'يرجى تأكيد الموافقة على شروط الاستخدام وسياسة الخصوصية وعقد تقديم الخدمة لإتمام إنشاء الحساب.';
     }
 
     if (Object.keys(nextErrors).length > 0) {
@@ -403,7 +403,19 @@ export const GoogleProfileCompletionModal: React.FC<
                 >
                   سياسة الخصوصية
                 </button>{' '}
-                وتوثيق موافقتي في سجل التدقيق الإلكتروني.
+                و
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setActiveLegalModal('contract');
+                  }}
+                  className="font-display font-bold text-[#D97757] underline underline-offset-2 hover:text-[#C46546] cursor-pointer"
+                >
+                  عقد تقديم الخدمة
+                </button>{' '}
+                وتوثيق موافقتي والتوقيع الإلكتروني في سجل التدقيق.
               </span>
             </label>
             {errors.agreedToTerms && (

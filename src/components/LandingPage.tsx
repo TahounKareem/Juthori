@@ -369,7 +369,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     }
     if (!form.agreedToTerms) {
       errors.agreedToTerms =
-        'يرجى تأكيد الموافقة على شروط الاستخدام وسياسة الخصوصية للمتابعة.';
+        'يرجى تأكيد الموافقة على شروط الاستخدام وسياسة الخصوصية وعقد تقديم الخدمة للمتابعة.';
     }
 
     if (Object.keys(errors).length > 0) {
@@ -1583,6 +1583,18 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                         className="font-display font-bold text-[#D97757] underline underline-offset-2 hover:text-[#C46546] cursor-pointer"
                       >
                         سياسة الخصوصية
+                      </button>{' '}
+                      و
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          setActiveLegalModal('contract');
+                        }}
+                        className="font-display font-bold text-[#D97757] underline underline-offset-2 hover:text-[#C46546] cursor-pointer"
+                      >
+                        عقد تقديم الخدمة
                       </button>
                       .
                     </span>
