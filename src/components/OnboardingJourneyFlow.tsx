@@ -41,6 +41,8 @@ import {
   evaluatePasswordPolicy,
 } from '../utils/passwordValidation';
 import type { SelectedPlanIntent } from './LandingPage';
+import { LiveBillingSubscription } from '../services/billingService';
+import { InviteCodeRedeemPanel } from './InviteCodeRedeemPanel';
 
 export interface OnboardingRound1ExecutionResult {
   outcome: Round1MatchOutcome;
@@ -64,6 +66,11 @@ interface OnboardingJourneyFlowProps {
   }) => Promise<OnboardingRound1ExecutionResult | null>;
   onSelectPaidPlan: (intent: SelectedPlanIntent) => void;
   onContinueFreeToMySpace: () => void;
+  userId?: string;
+  onSubscriptionActivated?: (
+    subscription: LiveBillingSubscription,
+    messageAr?: string
+  ) => void;
 }
 
 type JourneyStage = 'step_1_form' | 'step_2_searching' | 'step_3_result' | 'step_4_plans';
@@ -80,6 +87,8 @@ export const OnboardingJourneyFlow: React.FC<OnboardingJourneyFlowProps> = ({
   onExecuteRound1Signup,
   onSelectPaidPlan,
   onContinueFreeToMySpace,
+  userId = '',
+  onSubscriptionActivated,
 }) => {
   const [stage, setStage] = useState<JourneyStage>('step_1_form');
   const [showOptionalTribeDrawer, setShowOptionalTribeDrawer] = useState<boolean>(
@@ -1392,15 +1401,29 @@ export const OnboardingJourneyFlow: React.FC<OnboardingJourneyFlowProps> = ({
                       </ul>
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onSelectPaidPlan({ planId: 'basic', billingCycle })
-                      }
-                      className="w-full min-h-[48px] rounded-xl bg-[#E8DED2] hover:bg-[#DFD2C2] border border-[#D8C7B2] text-[#1F1F1C] text-sm font-display font-extrabold transition-colors cursor-pointer"
-                    >
-                      اختيار الباقة الأساسية
-                    </button>
+                    <div className="space-y-3">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onSelectPaidPlan({ planId: 'basic', billingCycle })
+                        }
+                        className="w-full min-h-[48px] rounded-xl bg-[#E8DED2] hover:bg-[#DFD2C2] border border-[#D8C7B2] text-[#1F1F1C] text-sm font-display font-extrabold transition-colors cursor-pointer"
+                      >
+                        اختيار الباقة الأساسية عبر Stripe
+                      </button>
+                      <InviteCodeRedeemPanel
+                        planTier="basic"
+                        billingCycle={billingCycle}
+                        compact={true}
+                        userContext={{
+                          userId: userId || form.email || 'guest',
+                          userEmail: form.email || '',
+                          userName: `${form.firstName} ${form.fatherName} ${form.familyName}`.trim(),
+                          familyName: form.familyName || '',
+                        }}
+                        onSubscriptionActivated={onSubscriptionActivated}
+                      />
+                    </div>
                   </div>
 
                   {/* Premium Plan */}
@@ -1448,15 +1471,29 @@ export const OnboardingJourneyFlow: React.FC<OnboardingJourneyFlowProps> = ({
                       </ul>
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onSelectPaidPlan({ planId: 'premium', billingCycle })
-                      }
-                      className="w-full min-h-[48px] rounded-xl bg-[#D97757] hover:bg-[#C46546] text-[#F5F1E8] text-sm font-display font-extrabold transition-colors cursor-pointer shadow-xs"
-                    >
-                      اختيار الباقة المميزة
-                    </button>
+                    <div className="space-y-3">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onSelectPaidPlan({ planId: 'premium', billingCycle })
+                        }
+                        className="w-full min-h-[48px] rounded-xl bg-[#D97757] hover:bg-[#C46546] text-[#F5F1E8] text-sm font-display font-extrabold transition-colors cursor-pointer shadow-xs"
+                      >
+                        اختيار الباقة المميزة عبر Stripe
+                      </button>
+                      <InviteCodeRedeemPanel
+                        planTier="premium"
+                        billingCycle={billingCycle}
+                        compact={true}
+                        userContext={{
+                          userId: userId || form.email || 'guest',
+                          userEmail: form.email || '',
+                          userName: `${form.firstName} ${form.fatherName} ${form.familyName}`.trim(),
+                          familyName: form.familyName || '',
+                        }}
+                        onSubscriptionActivated={onSubscriptionActivated}
+                      />
+                    </div>
                   </div>
                 </div>
 

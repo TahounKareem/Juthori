@@ -94,7 +94,32 @@
         "subscriptionTier": {
           "type": "string",
           "enum": ["free", "basic_verified", "premium_annual"],
-          "description": "Current subscription tier: Free, Basic ($5 verified root), or Premium Annual ($60/yr)."
+          "description": "Current subscription tier: Free, Basic, or Premium."
+        },
+        "billingCycle": {
+          "type": "string",
+          "enum": ["monthly", "yearly", "annual"],
+          "description": "Active subscription billing cycle (monthly or yearly)."
+        },
+        "activationChannel": {
+          "type": "string",
+          "enum": ["STRIPE", "INVITE_CODE", "ADMIN", "WALLET"],
+          "description": "Verified activation channel (live Stripe payment, server-verified invite code, or admin)."
+        },
+        "stripeSessionId": {
+          "type": "string",
+          "maxLength": 160,
+          "description": "Verified Stripe Checkout Session ID when activated via Stripe."
+        },
+        "subscriptionActivatedAt": {
+          "type": "string",
+          "maxLength": 60,
+          "description": "ISO timestamp when the active subscription was activated."
+        },
+        "subscriptionExpiresAt": {
+          "type": "string",
+          "maxLength": 60,
+          "description": "ISO timestamp when the active subscription renews or expires."
         },
         "walletBalance": {
           "type": "number",
@@ -102,7 +127,7 @@
         },
         "isRootUnlocked": {
           "type": "boolean",
-          "description": "Whether the $5 connection root is unlocked."
+          "description": "Whether the verified ancestral root connection is unlocked."
         },
         "emailNotificationsEnabled": {
           "type": "boolean",
@@ -1046,8 +1071,8 @@
         },
         "referenceId": {
           "type": "string",
-          "maxLength": 100,
-          "description": "Associated order or feature reference ID."
+          "maxLength": 160,
+          "description": "Associated Stripe session ID, invite reference, or feature reference ID."
         },
         "referredInviteeUid": {
           "type": "string",

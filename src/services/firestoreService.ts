@@ -722,6 +722,11 @@ export interface UserProfileData {
   tribeName?: string;
   familyBranch?: string;
   subscriptionTier: 'free' | 'basic_verified' | 'premium_annual';
+  billingCycle?: 'monthly' | 'yearly';
+  activationChannel?: 'STRIPE' | 'INVITE_CODE' | 'ADMIN';
+  stripeSessionId?: string;
+  subscriptionActivatedAt?: string;
+  subscriptionExpiresAt?: string;
   walletBalance: number;
   extraTreeCapacity?: number;
   paidRevenueUsd?: number;
@@ -6155,6 +6160,93 @@ export async function processAnnualSubscriptionUpgrade(
     };
   } catch {
     return { success: true, newBalance: bonusWalletCreditsUsd };
+  }
+}
+
+export async function persistVerifiedSubscriptionToFirestore(params: {
+  userId: string;
+  userEmail: string;
+  userFullName?: string;
+  planTier: 'basic' | 'premium';
+  billingCycle: 'monthly' | 'yearly';
+  activationChannel: 'STRIPE' | 'INVITE_CODE' | 'ADMIN';
+  amountUsd: number;
+  stripeSessionId?: string;
+  referenceId?: string;
+  activatedAt?: string;
+  expiresAt?: string;
+}): Promise<{ ok: boolean; transactionId?: string }> {
+  const safeUid = (
+    auth.currentUser?.uid ||
+    params.userId ||
+    canonicalCustomerEmailUid(params.userEmail)
+  ).replace(/[^a-zA-Z0-9_-]/g, '_');
+
+  const nowIso = params.activatedAt || new Date().toISOString();
+  const planAr =
+    params.planTier === 'premium' ? 'الباقة المميزة' : 'الباقة الأساسية';
+  const cycleAr = params.billingCycle === 'yearly' ? 'سنوي' : 'شهري';
+  const channelAr =
+    params.activationChannel === 'INVITE_CODE'
+      ? 'كود دعوة مجاني'
+      : params.activationChannel === 'ADMIN'
+      ? 'تفعيل إداري'
+      : 'دفع إلكتروني (Stripe)';
+
+  const operationType =
+    params.planTier === 'premium' ? 'UPGRADE_ANNUAL_VIP' : 'PURCHASE_ROOT_5USD';
+
+  // Persist local billing cycle cache immediately
+  if (typeof window !== 'undefined' && params.userEmail) {
+    try {
+      window.localStorage.setItem(
+        `juthori_billing_cycle_${params.userEmail}`,
+        params.billingCycle === 'yearly' ? 'annual' : 'monthly'
+      );
+      window.localStorage.setItem(
+        `juthori_activation_channel_${params.userEmail}`,
+        params.activationChannel
+      );
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
+  if (!safeUid) {
+    return { ok: false };
+  }
+
+  try {
+    const ledgerRes = await executeAtomicWalletOperation({
+      userId: safeUid,
+      userEmail: params.userEmail,
+      userFullName: params.userFullName,
+      operationType,
+      amountUsd: Math.max(0, Number((params.amountUsd || 0).toFixed(2))),
+      paymentMethod: 'external',
+      bonusWalletCreditUsd: 0,
+      skipFeatureIdempotency: true,
+      descriptionAr: `تفعيل ${planAr} (${cycleAr}) — ${channelAr}`,
+      referenceId:
+        params.stripeSessionId ||
+        params.referenceId ||
+        `${params.activationChannel.toLowerCase()}_${params.planTier}_${params.billingCycle}`,
+    });
+
+    await updateUserProfile(safeUid, {
+      billingCycle: params.billingCycle,
+      activationChannel: params.activationChannel,
+      stripeSessionId: params.stripeSessionId || undefined,
+      subscriptionActivatedAt: nowIso,
+      subscriptionExpiresAt: params.expiresAt || undefined,
+    }).catch(() => {});
+
+    return {
+      ok: true,
+      transactionId: ledgerRes.transactionId,
+    };
+  } catch {
+    return { ok: false };
   }
 }
 

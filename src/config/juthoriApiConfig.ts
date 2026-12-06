@@ -107,6 +107,12 @@ export const JUTHORI_LAKE4_REVIEW_CLUSTER_URL = `${JUTHORI_BACKEND_HTTPS_URL}/ap
 export const JUTHORI_TREE_STUDIO_PROFILE_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/tree-studio/profile`;
 export const JUTHORI_TREE_STUDIO_SAVE_OR_EXPORT_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/tree-studio/save-or-export`;
 
+// Stage 5 — Live Stripe Payments, Server-Verified Invite Codes & Admin Revenue Ledger
+export const JUTHORI_BILLING_REDEEM_INVITE_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/billing/redeem-invite`;
+export const JUTHORI_BILLING_VERIFY_STRIPE_RETURN_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/billing/verify-stripe-return`;
+export const JUTHORI_BILLING_STATUS_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/billing/status`;
+export const JUTHORI_BILLING_ADMIN_LEDGER_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/billing/admin-ledger`;
+
 export interface SafeJsonResult<T = unknown> {
   ok: boolean;
   status: number;

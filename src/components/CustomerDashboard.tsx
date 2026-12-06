@@ -50,6 +50,7 @@ import {
   fetchUserResearchTickets,
   hydrateLineageResultFromSnapshot,
   LegalAuditTrailEntry,
+  persistVerifiedSubscriptionToFirestore,
   readCustomerDashboardWorkspaceFromLocal,
   readSyncedTreePeopleList,
   readUserFamilyTreeFromLocal,
@@ -60,6 +61,13 @@ import {
   uploadUserAvatarToFirebase,
   upsertCustomerOrderInFirebase,
 } from '../services/firestoreService';
+import {
+  ActivationChannel,
+  LiveBillingSubscription,
+  fetchLiveBillingStatus,
+  getPlanCycleArabicLabel,
+  toAppBillingCycle,
+} from '../services/billingService';
 import {
   RECORD_KEEPER_CONTRACT_METADATA,
   RECORD_KEEPER_CONTRACT_VERSION,
@@ -175,6 +183,17 @@ interface CustomerDashboardProps {
   onClearInitialPlanIntent?: () => void;
   onResyncLineageFromEngine?: () => Promise<void>;
   isResyncingLineage?: boolean;
+  subscriptionActivationBanner?: {
+    planTier: 'basic' | 'premium';
+    billingCycle: 'monthly' | 'yearly';
+    activationChannel: ActivationChannel;
+    messageAr?: string;
+  } | null;
+  onDismissSubscriptionActivationBanner?: () => void;
+  onLiveSubscriptionSynced?: (
+    subscription: LiveBillingSubscription,
+    messageAr?: string
+  ) => void;
 }
 
 const DASHBOARD_TABS: Array<{
@@ -225,6 +244,9 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({
   onClearInitialPlanIntent,
   onResyncLineageFromEngine,
   isResyncingLineage = false,
+  subscriptionActivationBanner = null,
+  onDismissSubscriptionActivationBanner,
+  onLiveSubscriptionSynced,
 }) => {
   const resolvedCustomerUid =
     userId ||
@@ -334,6 +356,28 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({
       return 'monthly';
     }
   });
+  const [activeActivationChannel, setActiveActivationChannel] = useState<
+    ActivationChannel | undefined
+  >(() => {
+    if (typeof window === 'undefined') return undefined;
+    try {
+      const saved = window.localStorage.getItem(
+        `juthori_activation_channel_${userEmail || 'guest'}`
+      );
+      if (saved === 'STRIPE' || saved === 'INVITE_CODE' || saved === 'ADMIN') {
+        return saved;
+      }
+    } catch {
+      // ignore
+    }
+    return undefined;
+  });
+  const [localActivationBanner, setLocalActivationBanner] = useState<{
+    planTier: 'basic' | 'premium';
+    billingCycle: 'monthly' | 'yearly';
+    activationChannel: ActivationChannel;
+    messageAr?: string;
+  } | null>(null);
   const [ambassadorCapacityBonus, setAmbassadorCapacityBonus] = useState<number>(0);
   const [ambassadorFreeMonths, setAmbassadorFreeMonths] = useState<number>(0);
   const [unlockedCapsules, setUnlockedCapsules] = useState<string[]>(() =>
@@ -2021,20 +2065,121 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({
     }
   };
 
-  // Opens 3-Step Realistic Checkout Modal for $5 Root Unlock (No pre-$5 spoilers!)
+  // Opens Live Stripe & Invite Code Checkout Modal for Basic Monthly
   const handleUnlockRoot5Usd = () => {
-    setActiveCheckoutOrder({
-      id: 'ord-root-5',
-      type: 'unlock_root_5',
-      title: 'فتح نقطة الربط (الجذر) — الباقة الأساسية',
-      subtitle:
-        'يكشف عقدتي الجذر الموثق (الفرع الجامع والقبيلة الأم) لعائلتك في السجل التاريخي + رفع سعة شجرتي إلى 50 فرداً وخزانتي إلى 20 وثيقة',
-      amountUsd: 5,
-      allowWalletPayment: true,
-    });
+    handleUpgradeToPlan('basic', 'monthly');
   };
 
-  // Opens 3-Step Checkout Modal for Basic or Premium (Monthly / Annual) using centralized subscriptionPlans.ts
+  // Live billing status sync on dashboard load (picks up Stripe Webhook activations automatically)
+  useEffect(() => {
+    if (!resolvedCustomerUid && !userEmail) return;
+    let cancelled = false;
+    fetchLiveBillingStatus({
+      userId: resolvedCustomerUid,
+      userEmail,
+    })
+      .then((res) => {
+        if (cancelled || !res.ok || !res.subscription || !res.subscription.active) {
+          return;
+        }
+        const sub = res.subscription;
+        setActiveBillingCycle(toAppBillingCycle(sub.billingCycle));
+        setActiveActivationChannel(sub.activationChannel);
+        const nextMode =
+          sub.planTier === 'premium'
+            ? DashboardStateMode.AnnualVip
+            : DashboardStateMode.State1Paid5Basic;
+        if (
+          nextMode === DashboardStateMode.AnnualVip &&
+          stateMode !== DashboardStateMode.AnnualVip
+        ) {
+          onChangeStateMode(DashboardStateMode.AnnualVip);
+        } else if (
+          nextMode === DashboardStateMode.State1Paid5Basic &&
+          stateMode !== DashboardStateMode.AnnualVip &&
+          stateMode !== DashboardStateMode.State1Paid5Basic
+        ) {
+          onChangeStateMode(DashboardStateMode.State1Paid5Basic);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [resolvedCustomerUid, userEmail]);
+
+  const billingUserContext = {
+    userId: resolvedCustomerUid,
+    userEmail,
+    userName: [
+      result.clientName,
+      result.fatherName,
+      result.grandfatherName,
+      result.familyName,
+    ]
+      .filter((s) => s && s !== '—')
+      .join(' '),
+    familyName: result.familyName || '',
+  };
+
+  // Unified immediate activation handler for Server-Verified Invite Code & Stripe Return
+  const handleLiveSubscriptionActivated = (
+    subscription: LiveBillingSubscription,
+    messageAr?: string
+  ) => {
+    const appCycle = toAppBillingCycle(subscription.billingCycle);
+    const nextMode =
+      subscription.planTier === 'premium'
+        ? DashboardStateMode.AnnualVip
+        : DashboardStateMode.State1Paid5Basic;
+
+    onChangeStateMode(nextMode);
+    setActiveBillingCycle(appCycle);
+    setActiveActivationChannel(subscription.activationChannel);
+    setActiveCheckoutOrder(null);
+    setActiveUpgradePrompt(null);
+    pendingUpgradePromptRef.current = null;
+    setLockedTabPromptName(null);
+    setActiveUtilityDrawer(null);
+    setActiveTab(DashboardTab.Home);
+    setLocalActivationBanner({
+      planTier: subscription.planTier,
+      billingCycle: subscription.billingCycle,
+      activationChannel: subscription.activationChannel,
+      messageAr:
+        messageAr ||
+        `مبارك! تم تفعيل ${getPlanCycleArabicLabel(
+          subscription.planTier,
+          subscription.billingCycle
+        )} بنجاح في مساحتك.`,
+    });
+
+    persistVerifiedSubscriptionToFirestore({
+      userId: resolvedCustomerUid,
+      userEmail,
+      userFullName: billingUserContext.userName,
+      planTier: subscription.planTier,
+      billingCycle: subscription.billingCycle,
+      activationChannel: subscription.activationChannel,
+      amountUsd: subscription.amountUsd,
+      stripeSessionId: subscription.stripeSessionId,
+      referenceId: subscription.referenceId,
+      activatedAt: subscription.activatedAt,
+      expiresAt: subscription.expiresAt,
+    }).catch(() => {});
+
+    appendActivity(
+      `تفعيل ${getPlanCycleArabicLabel(subscription.planTier, subscription.billingCycle)}`,
+      subscription.activationChannel === 'INVITE_CODE'
+        ? 'تم التفعيل الفوري عبر كود الدعوة المعتمد وفتح كافة صلاحيات الباقة'
+        : 'تم التأكيد الفوري عبر بوابة Stripe الرسمية وفتح كافة صلاحيات الباقة'
+    );
+
+    onLiveSubscriptionSynced?.(subscription, messageAr);
+    forceScrollToTop({ blurActive: true });
+  };
+
+  // Opens Live Stripe & Invite Code Checkout Modal for Basic or Premium (Monthly / Annual)
   const handleUpgradeToPlan = (
     planId: 'basic' | 'premium',
     billingCycle: BillingCycle = 'annual'
@@ -3621,6 +3766,63 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({
 
       {/* MAIN DASHBOARD WORKSPACE (100% Exact Horizontal & Vertical Edge Parity with Header) */}
       <main className="w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
+        {(subscriptionActivationBanner || localActivationBanner) && (() => {
+          const activeBanner = localActivationBanner || subscriptionActivationBanner!;
+          const planCycleTitle = getPlanCycleArabicLabel(
+            activeBanner.planTier,
+            activeBanner.billingCycle
+          );
+          return (
+            <div
+              role="status"
+              className="mb-6 rounded-3xl bg-[#FAF7F2] border-2 border-[#D97757]/60 shadow-[0_16px_40px_-24px_rgba(217,119,87,0.45)] p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+            >
+              <div className="flex items-start gap-3.5">
+                <div className="w-11 h-11 rounded-2xl bg-[#D97757] text-[#F5F1E8] flex items-center justify-center shrink-0 shadow-xs">
+                  <Crown className="w-5 h-5" />
+                </div>
+                <div className="space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs font-display font-extrabold text-[#D97757]">
+                      تهانينا! تم تفعيل اشتراكك بنجاح في جذوري
+                    </span>
+                    <span
+                      className={`px-2.5 py-0.5 rounded-full text-[11px] font-display font-bold border ${
+                        activeBanner.activationChannel === 'INVITE_CODE'
+                          ? 'bg-[#F8F1E1] border-[#C99B3B]/45 text-[#8F6314]'
+                          : 'bg-[#ECF5EF] border-[#2E5239]/35 text-[#2E5239]'
+                      }`}
+                    >
+                      {activeBanner.activationChannel === 'INVITE_CODE'
+                        ? '🎟️ كود دعوة مجاني'
+                        : '💳 دفع إلكتروني (Stripe)'}
+                    </span>
+                  </div>
+                  <h2 className="text-base sm:text-lg font-display font-extrabold text-[#1F1F1C]">
+                    {planCycleTitle} — جميع صلاحيات باقتك مفتوحة الآن في «مساحتي»
+                  </h2>
+                  {activeBanner.messageAr && (
+                    <p className="text-xs text-[#1F1F1C]/75 leading-relaxed">
+                      {activeBanner.messageAr}
+                    </p>
+                  )}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setLocalActivationBanner(null);
+                  onDismissSubscriptionActivationBanner?.();
+                }}
+                aria-label="إغلاق رسالة الترحيب"
+                className="self-end sm:self-center px-3.5 py-2 rounded-xl bg-[#E8DED2] hover:bg-[#D8C7B2]/70 text-[#1F1F1C] text-xs font-display font-bold cursor-pointer shrink-0"
+              >
+                حسناً
+              </button>
+            </div>
+          );
+        })()}
+
         {activeUtilityDrawer !== null ? (
           <div className="rounded-2xl bg-[#F5F1E8] border border-[#D97757]/45 p-6 sm:p-8 shadow-xs space-y-6">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-[#D97757]/25">
@@ -4399,10 +4601,15 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({
                 isVip={caps.isVip}
                 currentPlanId={caps.subscriptionPlan}
                 billingCycle={activeBillingCycle}
+                activationChannel={
+                  activeActivationChannel ||
+                  subscriptionActivationBanner?.activationChannel
+                }
                 ambassadorFreeMonths={ambassadorFreeMonths}
                 ambassadorCapacityBonus={ambassadorCapacityBonus}
                 onUpgradeSuccess={handleUpgradeAnnualVip}
                 onSelectPlanUpgrade={handleUpgradeToPlan}
+                onSubscriptionActivated={handleLiveSubscriptionActivated}
                 onNavigateToAmbassador={() => {
                   setActiveUtilityDrawer(null);
                   setActiveTab(DashboardTab.MyCommunity);
@@ -5111,11 +5318,13 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({
         }
       />
 
-      {/* MODAL 3: Direct Subscription Checkout Modal */}
+      {/* MODAL 3: Live Stripe & Invite Code Subscription Checkout Modal */}
       <CheckoutModal
         order={activeCheckoutOrder}
         walletBalance={walletBalance}
+        userContext={billingUserContext}
         onClose={() => setActiveCheckoutOrder(null)}
+        onSubscriptionActivated={handleLiveSubscriptionActivated}
         onExecutePayment={handleExecuteCheckoutPayment}
         onConfirmSuccess={handleConfirmCheckoutSuccess}
       />
@@ -5127,6 +5336,8 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({
         isVip={caps.isVip}
         currentPlanId={caps.subscriptionPlan}
         isCharterSigned={accountType === AccountLegalType.RecordKeeper}
+        userContext={billingUserContext}
+        onSubscriptionActivated={handleLiveSubscriptionActivated}
         onClose={() => {
           setActiveUpgradePrompt(null);
           pendingUpgradePromptRef.current = null;

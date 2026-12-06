@@ -33,6 +33,10 @@ import {
   getPlanPriceUsd,
 } from '../config/subscriptionPlans';
 import { SubscriptionPricingSection } from './SubscriptionPricingSection';
+import {
+  ActivationChannel,
+  LiveBillingSubscription,
+} from '../services/billingService';
 
 interface WalletViewProps {
   result: LineageSearchResult;
@@ -41,12 +45,17 @@ interface WalletViewProps {
   isVip: boolean;
   currentPlanId?: SubscriptionPlanId;
   billingCycle?: BillingCycle;
+  activationChannel?: ActivationChannel;
   ambassadorFreeMonths?: number;
   ambassadorCapacityBonus?: number;
   onUpgradeSuccess: () => void;
   onSelectPlanUpgrade?: (
     planId: 'basic' | 'premium',
     billingCycle: BillingCycle
+  ) => void;
+  onSubscriptionActivated?: (
+    subscription: LiveBillingSubscription,
+    messageAr?: string
   ) => void;
   onNavigateToAmbassador?: () => void;
   onLogActivity?: (action: string, detail: string) => void;
@@ -57,15 +66,18 @@ interface WalletViewProps {
 }
 
 export const WalletView: React.FC<WalletViewProps> = ({
+  result,
   userId,
   userEmail,
   isVip,
   currentPlanId,
   billingCycle = 'monthly',
+  activationChannel,
   ambassadorFreeMonths = 0,
   ambassadorCapacityBonus = 0,
   onUpgradeSuccess,
   onSelectPlanUpgrade,
+  onSubscriptionActivated,
   onNavigateToAmbassador,
   emailVerified = true,
   showEmailReminderBanner = false,
@@ -250,6 +262,19 @@ export const WalletView: React.FC<WalletViewProps> = ({
                 <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#F5F1E8] border border-[#D97757]/40 text-[11px] font-display font-bold text-[#D97757]">
                   {activeCyclePriceLabel}
                 </span>
+                {effectivePlanId !== 'free' && activationChannel && (
+                  <span
+                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full border text-[11px] font-display font-bold ${
+                      activationChannel === 'INVITE_CODE'
+                        ? 'bg-[#F8F1E1] border-[#C99B3B]/50 text-[#8F6314]'
+                        : 'bg-[#ECF5EF] border-[#2E5239]/35 text-[#2E5239]'
+                    }`}
+                  >
+                    {activationChannel === 'INVITE_CODE'
+                      ? '🎟️ كود دعوة مجاني'
+                      : '💳 دفع إلكتروني (Stripe)'}
+                  </span>
+                )}
               </div>
 
               <h2 className="text-2xl sm:text-3xl font-display font-extrabold text-[#1F1F1C]">
@@ -395,6 +420,19 @@ export const WalletView: React.FC<WalletViewProps> = ({
           onSelectPlan={handlePlanSelection}
           showComparisonTable={true}
           compact={true}
+          userContext={{
+            userId: currentUid,
+            userEmail,
+            userName: [
+              result.clientName,
+              result.fatherName,
+              result.familyName,
+            ]
+              .filter(Boolean)
+              .join(' '),
+            familyName: result.familyName || '',
+          }}
+          onSubscriptionActivated={onSubscriptionActivated}
         />
       </section>
 

@@ -24,6 +24,14 @@ import {
   getPlanRank,
   getRequiredPlanForFeature,
 } from '../config/subscriptionPlans';
+import {
+  LiveBillingSubscription,
+  launchStripeCheckout,
+} from '../services/billingService';
+import {
+  BillingUserContext,
+  InviteCodeRedeemPanel,
+} from './InviteCodeRedeemPanel';
 
 export type UpgradeActionFeatureKey =
   | 'lineage_connection'
@@ -66,6 +74,11 @@ interface UpgradeToPremiumModalProps {
   ) => void;
   onConfirmCharterSignature: () => Promise<LegalAuditTrailEntry>;
   onOpenFullContractModal: () => void;
+  userContext?: BillingUserContext | null;
+  onSubscriptionActivated?: (
+    subscription: LiveBillingSubscription,
+    messageAr?: string
+  ) => void;
 }
 
 const FEATURE_DEFAULTS: Record<
@@ -257,6 +270,8 @@ export const UpgradeToPremiumModal: React.FC<UpgradeToPremiumModalProps> = ({
   onSelectPlanCheckout,
   onConfirmCharterSignature,
   onOpenFullContractModal,
+  userContext,
+  onSubscriptionActivated,
 }) => {
   const effectivePlanId: SubscriptionPlanId =
     currentPlanId ?? (isVip ? 'premium' : 'free');
@@ -321,6 +336,17 @@ export const UpgradeToPremiumModal: React.FC<UpgradeToPremiumModalProps> = ({
   const activePriceUsd = getPlanPriceUsd(selectedPlan, billingCycle);
 
   const handleCheckoutNow = () => {
+    if (userContext && (userContext.userId || userContext.userEmail)) {
+      launchStripeCheckout({
+        userId: userContext.userId || userContext.userEmail,
+        userEmail: userContext.userEmail,
+        userName: userContext.userName,
+        familyName: userContext.familyName || cleanFamily,
+        planTier: selectedPlan,
+        billingCycle,
+      });
+      return;
+    }
     if (onSelectPlanCheckout) {
       onSelectPlanCheckout(selectedPlan, billingCycle);
     } else {
@@ -726,6 +752,17 @@ export const UpgradeToPremiumModal: React.FC<UpgradeToPremiumModalProps> = ({
                   متابعة التصفح
                 </button>
               </div>
+
+              {/* Server-Verified Invite Code Redemption for Selected Plan & Cycle */}
+              <InviteCodeRedeemPanel
+                planTier={selectedPlan}
+                billingCycle={billingCycle}
+                userContext={userContext}
+                onSubscriptionActivated={(sub, msg) => {
+                  onSubscriptionActivated?.(sub, msg);
+                  onClose();
+                }}
+              />
             </>
           ) : (
             <>

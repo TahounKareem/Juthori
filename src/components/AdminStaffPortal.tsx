@@ -90,6 +90,11 @@ import { CentralSourcesLibraryTab } from './CentralSourcesLibraryTab';
 import { DataLake4MineWorkspace } from './DataLake4MineWorkspace';
 import { MaestroSovereignApprovalView } from './MaestroSovereignApprovalView';
 import { KashafiAdminStudio } from './KashafiAdminStudio';
+import { AdminSubscriptionsLedgerTab } from './AdminSubscriptionsLedgerTab';
+import {
+  AdminBillingLedgerSummary,
+  fetchAdminBillingLedger,
+} from '../services/billingService';
 import {
   ADAM_STAGING_SYNC_EVENT,
   fetchAdamStagingProposals,
@@ -132,6 +137,7 @@ export type AdminModuleTab =
   | 'orders_support'
   | 'knowledge_cms'
   | 'kashafi_studio'
+  | 'billing_subscriptions'
   | 'executive_reports';
 
 interface AdminStaffPortalProps {
@@ -371,6 +377,7 @@ function getAllowedTabsForRole(role: TeamRoleType | string): AdminModuleTab[] {
         'research_studio',
         'adam_tree_management',
         'orders_support',
+        'billing_subscriptions',
         'knowledge_cms',
         'kashafi_studio',
         'users_rbac',
@@ -394,7 +401,7 @@ function getAllowedTabsForRole(role: TeamRoleType | string): AdminModuleTab[] {
         'direct_search_inspection',
       ];
     case 'مدير إدارة الطلبات وخدمة العملاء':
-      return ['command_hub', 'orders_support'];
+      return ['command_hub', 'orders_support', 'billing_subscriptions'];
     case 'مدير تحرير المركز المعرفي':
       return ['command_hub', 'knowledge_cms'];
   }
@@ -688,9 +695,17 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
       .catch(() => {});
   }, []);
 
+  const [liveBillingSummary, setLiveBillingSummary] =
+    useState<AdminBillingLedgerSummary | null>(null);
+
   useEffect(() => {
     if (loggedInMember) {
       refreshAllFirebaseData();
+      fetchAdminBillingLedger()
+        .then((res) => {
+          if (res.ok) setLiveBillingSummary(res.summary);
+        })
+        .catch(() => {});
     }
   }, [loggedInMember]);
 
@@ -699,8 +714,15 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
       loggedInMember &&
       (activeTab === 'command_hub' ||
         activeTab === 'orders_support' ||
-        activeTab === 'research_studio')
+        activeTab === 'research_studio' ||
+        activeTab === 'billing_subscriptions' ||
+        activeTab === 'executive_reports')
     ) {
+      fetchAdminBillingLedger()
+        .then((res) => {
+          if (res.ok) setLiveBillingSummary(res.summary);
+        })
+        .catch(() => {});
       ensureActiveStaffMirrorAuthSession(loggedInMember)
         .catch(() => false)
         .then(() =>
@@ -1584,13 +1606,27 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
       accentBadge: 'إدارة كشّافي والإسناد الآلي',
     },
     {
+      id: 'billing_subscriptions',
+      emoji: '💳',
+      title: '💳 مراقبة الاشتراكات والإيرادات الحية',
+      description:
+        'سجل الاشتراكات الحي المربوط بـ Stripe وأكواد الدعوة المجانية، تفصيل الباقات الأربع، وتقارير الإيرادات اللحظية.',
+      liveCounterLabel: 'المشتركون النشطون (Stripe / دعوة)',
+      liveCounterValue: liveBillingSummary
+        ? `${liveBillingSummary.totalActiveSubscribers} مشترك · $${liveBillingSummary.totalStripeRevenueUsd.toLocaleString('en-US')}`
+        : 'متصل حي بـ Stripe',
+      accentBadge: 'Stripe & أكواد الدعوة الحية',
+    },
+    {
       id: 'executive_reports',
       emoji: '📊',
       title: '📊 التقارير والتحليلات العليا',
       description:
         'تقارير الأداء الشامل والإحصائيات المالية والتشغيلية، مؤشرات الإيرادات، ومعدلات إنجاز الفرق.',
       liveCounterLabel: 'إجمالي الإيرادات المحققة',
-      liveCounterValue: `$${metrics.totalRevenue.toLocaleString('en-US')}`,
+      liveCounterValue: `$${(
+        liveBillingSummary?.totalStripeRevenueUsd ?? metrics.totalRevenue
+      ).toLocaleString('en-US')}`,
       accentBadge: 'الرقابة التنفيذية العليا',
     },
   ];
@@ -4318,11 +4354,21 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
           )}
 
         {/* =====================================================================
+            PANEL 4C: مراقبة الاشتراكات والإيرادات الحية (Stripe & Invite Codes)
+           ===================================================================== */}
+        {activeTab === 'billing_subscriptions' &&
+          allowedTabs.includes('billing_subscriptions') && (
+            <AdminSubscriptionsLedgerTab />
+          )}
+
+        {/* =====================================================================
             PANEL 5: لوحة التقارير والإدارة العليا (Executive Reports)
            ===================================================================== */}
         {activeTab === 'executive_reports' &&
           allowedTabs.includes('executive_reports') && (
             <div className="space-y-6">
+              <AdminSubscriptionsLedgerTab compactHeader />
+
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                 <div className="bg-[#F5F1E8] rounded-2xl border border-[#D8C7B2] p-5 shadow-sm">
                   <div className="text-xs font-bold text-[#1F1F1C]/70">

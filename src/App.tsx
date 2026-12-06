@@ -27,8 +27,22 @@ import {
   canonicalCustomerEmailUid,
   signOutAllCustomerAuthSessions,
   clearLocalCustomerCachesForUser,
+  persistVerifiedSubscriptionToFirestore,
   UserProfileData,
 } from './services/firestoreService';
+import {
+  ActivationChannel,
+  LiveBillingSubscription,
+  StripeReturnQueryParams,
+  cleanStripeReturnParamsFromUrl,
+  clearPendingCheckout,
+  fetchLiveBillingStatus,
+  getPlanCycleArabicLabel,
+  launchStripeCheckout,
+  readPendingCheckout,
+  readStripeReturnParamsFromWindow,
+  verifyStripeReturn,
+} from './services/billingService';
 import {
   RECORD_KEEPER_CONTRACT_METADATA,
   RECORD_KEEPER_CONTRACT_VERSION,
@@ -367,6 +381,23 @@ export function App() {
     messageAr: string;
   } | null>(null);
 
+  // Live Stripe Auto-Return Interceptor & Royal Activation Banner State
+  const [pendingStripeReturn, setPendingStripeReturn] =
+    useState<StripeReturnQueryParams | null>(() =>
+      readStripeReturnParamsFromWindow()
+    );
+  const [stripeReturnState, setStripeReturnState] = useState<
+    'idle' | 'verifying' | 'error'
+  >(() => (readStripeReturnParamsFromWindow() ? 'verifying' : 'idle'));
+  const [stripeReturnError, setStripeReturnError] = useState<string | null>(null);
+  const [stripeReturnRetryTick, setStripeReturnRetryTick] = useState<number>(0);
+  const [subscriptionWelcomeBanner, setSubscriptionWelcomeBanner] = useState<{
+    planTier: 'basic' | 'premium';
+    billingCycle: 'monthly' | 'yearly';
+    activationChannel: ActivationChannel;
+    messageAr?: string;
+  } | null>(null);
+
   // Refs to preserve active Arabic search form & matched lineageResult during Firebase Auth callbacks
   const formRef = useRef<RegistrationFormState>(form);
   const lineageResultRef = useRef<LineageSearchResult>(lineageResult);
@@ -514,6 +545,210 @@ export function App() {
     dashboardStateMode,
     isAlphaMergedIntoAdam,
   ]);
+
+  // Unified handler to activate a server-verified Stripe or Invite Code subscription and route immediately to «مساحتي»
+  const applyLiveSubscriptionAndOpenMySpace = (
+    subscription: LiveBillingSubscription,
+    messageAr?: string
+  ) => {
+    const nextMode =
+      subscription.planTier === 'premium'
+        ? DashboardStateMode.AnnualVip
+        : DashboardStateMode.State1Paid5Basic;
+
+    setDashboardStateMode(nextMode);
+    setHasActiveSession(true);
+    setSearchStep(3);
+    setPreviousPlatformView('dashboard');
+    setInitialDashboardTab(DashboardTab.Home);
+    setSelectedPlanIntentForDashboard(null);
+    setAutoOpenVipUpgradeInDashboard(false);
+    setActiveView('dashboard');
+    setSubscriptionWelcomeBanner({
+      planTier: subscription.planTier,
+      billingCycle: subscription.billingCycle,
+      activationChannel: subscription.activationChannel,
+      messageAr:
+        messageAr ||
+        `تم تفعيل ${getPlanCycleArabicLabel(
+          subscription.planTier,
+          subscription.billingCycle
+        )} بنجاح!`,
+    });
+
+    const effectiveUid =
+      userId ||
+      auth.currentUser?.uid ||
+      subscription.userId ||
+      canonicalCustomerEmailUid(subscription.userEmail || formRef.current.email || '');
+    const effectiveEmail =
+      formRef.current.email ||
+      auth.currentUser?.email ||
+      subscription.userEmail ||
+      '';
+    const effectiveName =
+      [
+        formRef.current.firstName,
+        formRef.current.fatherName,
+        formRef.current.grandfatherName,
+        formRef.current.familyName,
+      ]
+        .filter((s) => s && s !== '—')
+        .join(' ') ||
+      subscription.userName ||
+      'مشترك جذوري';
+
+    if (effectiveUid || effectiveEmail) {
+      persistVerifiedSubscriptionToFirestore({
+        userId: effectiveUid,
+        userEmail: effectiveEmail,
+        userFullName: effectiveName,
+        planTier: subscription.planTier,
+        billingCycle: subscription.billingCycle,
+        activationChannel: subscription.activationChannel,
+        amountUsd: subscription.amountUsd,
+        stripeSessionId: subscription.stripeSessionId,
+        referenceId: subscription.referenceId,
+        activatedAt: subscription.activatedAt,
+        expiresAt: subscription.expiresAt,
+      }).catch(() => {});
+    }
+
+    forceScrollToTop({ blurActive: true });
+  };
+
+  // Smart Auto-Return Interceptor after Stripe Payment (`?payment_return=stripe&session_id=...`)
+  // Intercepts on ANY route (including Landing Page `/`) so the subscriber lands directly in «مساحتي»!
+  useEffect(() => {
+    if (!pendingStripeReturn) return;
+    let cancelled = false;
+    setStripeReturnState('verifying');
+    setStripeReturnError(null);
+
+    const pendingCtx = readPendingCheckout();
+    const resolvedUid =
+      auth.currentUser?.uid ||
+      userId ||
+      pendingCtx?.userId ||
+      initialSession?.userId ||
+      '';
+    const resolvedEmail =
+      formRef.current.email ||
+      auth.currentUser?.email ||
+      pendingCtx?.userEmail ||
+      initialSession?.form?.email ||
+      '';
+    const resolvedName =
+      [
+        formRef.current.firstName,
+        formRef.current.fatherName,
+        formRef.current.familyName,
+      ]
+        .filter((s) => s && s !== '—')
+        .join(' ') ||
+      pendingCtx?.userName ||
+      '';
+    const resolvedFamily =
+      formRef.current.familyName ||
+      pendingCtx?.familyName ||
+      initialSession?.form?.familyName ||
+      '';
+
+    verifyStripeReturn({
+      sessionId: pendingStripeReturn.sessionId,
+      planTier: pendingStripeReturn.planTier || pendingCtx?.planTier,
+      billingCycle: pendingStripeReturn.billingCycle || pendingCtx?.billingCycle,
+      userId: resolvedUid,
+      userEmail: resolvedEmail,
+      userName: resolvedName,
+      familyName: resolvedFamily,
+    })
+      .then((res) => {
+        if (cancelled) return;
+        if (res.ok && res.subscription) {
+          clearPendingCheckout();
+          cleanStripeReturnParamsFromUrl();
+          setPendingStripeReturn(null);
+          setStripeReturnState('idle');
+          applyLiveSubscriptionAndOpenMySpace(res.subscription, res.messageAr);
+        } else {
+          setStripeReturnState('error');
+          setStripeReturnError(
+            res.error ||
+              'لم نتمكن من تأكيد عملية الدفع عبر Stripe لحظياً. يمكنك إعادة المحاولة الآن.'
+          );
+        }
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setStripeReturnState('error');
+        setStripeReturnError(
+          'تعذّر الاتصال بخادم تأكيد الدفع مؤقتاً. يرجى المحاولة مجدداً.'
+        );
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [pendingStripeReturn, stripeReturnRetryTick]);
+
+  // Live Billing Status Sync: keeps customer permissions in sync with Stripe Webhooks on login / session restore
+  useEffect(() => {
+    if (!hasActiveSession || pendingStripeReturn) return;
+    const effectiveUid = userId || auth.currentUser?.uid || '';
+    const effectiveEmail = form.email || auth.currentUser?.email || '';
+    if (!effectiveUid && !effectiveEmail) return;
+
+    let cancelled = false;
+    fetchLiveBillingStatus({
+      userId: effectiveUid,
+      userEmail: effectiveEmail,
+    })
+      .then((res) => {
+        if (cancelled || !res.ok || !res.subscription || !res.subscription.active) {
+          return;
+        }
+        const sub = res.subscription;
+        const targetMode =
+          sub.planTier === 'premium'
+            ? DashboardStateMode.AnnualVip
+            : DashboardStateMode.State1Paid5Basic;
+
+        setDashboardStateMode((curr) => {
+          if (targetMode === DashboardStateMode.AnnualVip) {
+            return DashboardStateMode.AnnualVip;
+          }
+          if (
+            targetMode === DashboardStateMode.State1Paid5Basic &&
+            curr !== DashboardStateMode.AnnualVip
+          ) {
+            return DashboardStateMode.State1Paid5Basic;
+          }
+          return curr;
+        });
+
+        persistVerifiedSubscriptionToFirestore({
+          userId: effectiveUid,
+          userEmail: effectiveEmail,
+          userFullName: [form.firstName, form.fatherName, form.familyName]
+            .filter(Boolean)
+            .join(' '),
+          planTier: sub.planTier,
+          billingCycle: sub.billingCycle,
+          activationChannel: sub.activationChannel,
+          amountUsd: sub.amountUsd,
+          stripeSessionId: sub.stripeSessionId,
+          referenceId: sub.referenceId,
+          activatedAt: sub.activatedAt,
+          expiresAt: sub.expiresAt,
+        }).catch(() => {});
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
+  }, [hasActiveSession, userId, form.email, pendingStripeReturn]);
 
   // Silent IP Geolocation Capture in background + Auto-Detect Country for Hero & Search Form
   useEffect(() => {
@@ -2147,13 +2382,27 @@ export function App() {
 
   const handleOnboardingSelectPaidPlan = (intent: SelectedPlanIntent) => {
     onboardingJourneyInProgressRef.current = false;
-    setSelectedPlanIntentForDashboard(intent);
-    setInitialDashboardTab(DashboardTab.Lineage);
-    setHasActiveSession(true);
-    setSearchStep(3);
-    setPreviousPlatformView('dashboard');
-    setActiveView('dashboard');
-    window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
+    const activeUid =
+      auth.currentUser?.uid ||
+      userId ||
+      canonicalCustomerEmailUid(form.email || '');
+    const fullName = [
+      form.firstName,
+      form.fatherName,
+      form.grandfatherName,
+      form.familyName,
+    ]
+      .filter((s) => s && s !== '—')
+      .join(' ');
+
+    launchStripeCheckout({
+      userId: activeUid || form.email || 'guest',
+      userEmail: form.email || auth.currentUser?.email || '',
+      userName: fullName,
+      familyName: form.familyName || '',
+      planTier: intent.planId,
+      billingCycle: intent.billingCycle,
+    });
   };
 
   const handleOnboardingContinueFreeToMySpace = () => {
@@ -4118,6 +4367,75 @@ export function App() {
 
   return (
     <>
+      {pendingStripeReturn && (
+        <div
+          dir="rtl"
+          className="fixed inset-0 z-[200] bg-[#F5F1E8] flex items-center justify-center p-6"
+          role="status"
+          aria-live="polite"
+        >
+          <div className="w-full max-w-lg rounded-3xl bg-[#FAF7F2] border-2 border-[#D97757]/55 shadow-[0_28px_70px_-24px_rgba(31,31,28,0.24)] p-8 sm:p-10 text-center space-y-6">
+            {stripeReturnState === 'verifying' ? (
+              <>
+                <div className="w-20 h-20 rounded-full bg-[#D97757]/15 border-2 border-[#D97757] text-[#D97757] flex items-center justify-center mx-auto">
+                  <span className="w-9 h-9 rounded-full border-4 border-[#D97757]/25 border-t-[#D97757] animate-spin" />
+                </div>
+                <div className="space-y-2.5">
+                  <p className="text-xs font-display font-extrabold text-[#D97757]">
+                    تأكيد الاشتراك الرسمي عبر Stripe — منصة جذوري
+                  </p>
+                  <h1 className="text-xl sm:text-2xl font-display font-extrabold text-[#1F1F1C] leading-snug">
+                    جارٍ تأكيد اشتراكك وتفعيل صلاحيات باقتك في جذوري...
+                  </h1>
+                  <p className="text-xs sm:text-sm text-[#1F1F1C]/72 leading-relaxed">
+                    لحظات قليلة وسننقلك تلقائياً إلى «مساحتي» بعد فتح جميع مزايا باقتك الموثّقة.
+                  </p>
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="w-16 h-16 rounded-2xl bg-[#E8DED2] border border-[#D97757]/50 text-[#D97757] flex items-center justify-center mx-auto text-2xl font-extrabold">
+                  !
+                </div>
+                <div className="space-y-2">
+                  <h1 className="text-lg sm:text-xl font-display font-extrabold text-[#1F1F1C]">
+                    تعذّر تأكيد عودة الدفع تلقائياً
+                  </h1>
+                  <p className="text-xs sm:text-sm text-[#1F1F1C]/75 leading-relaxed">
+                    {stripeReturnError ||
+                      'لا تقلق — إذا أتممت الدفع في Stripe فسيتم تفعيل اشتراكك تلقائياً خلال ثوانٍ.'}
+                  </p>
+                </div>
+                <div className="flex flex-col sm:flex-row gap-2.5 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setStripeReturnRetryTick((n) => n + 1)}
+                    className="flex-1 py-3 px-5 rounded-xl bg-[#D97757] hover:bg-[#C46546] text-[#F5F1E8] text-xs sm:text-sm font-display font-extrabold transition-colors cursor-pointer"
+                  >
+                    إعادة التحقق وتفعيل الباقة الآن
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      cleanStripeReturnParamsFromUrl();
+                      setPendingStripeReturn(null);
+                      setStripeReturnState('idle');
+                      if (hasActiveSession || auth.currentUser) {
+                        setInitialDashboardTab(DashboardTab.Home);
+                        setActiveView('dashboard');
+                      }
+                    }}
+                    className="py-3 px-4 rounded-xl bg-[#E8DED2] hover:bg-[#D8C7B2]/70 text-[#1F1F1C] text-xs font-display font-bold cursor-pointer"
+                  >
+                    الانتقال إلى مساحتي
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+
       {optOutFeedbackModal && (
         <div
           dir="rtl"
@@ -4370,6 +4688,8 @@ export function App() {
           onGoogleRound1Signup={handleOnboardingGoogleRound1Signup}
           onSelectPaidPlan={handleOnboardingSelectPaidPlan}
           onContinueFreeToMySpace={handleOnboardingContinueFreeToMySpace}
+          userId={userId || auth.currentUser?.uid || ''}
+          onSubscriptionActivated={applyLiveSubscriptionAndOpenMySpace}
         />
       ) : activeView === 'searching' ? (
         <SearchProgressScreen
@@ -4441,6 +4761,18 @@ export function App() {
           }
           onResyncLineageFromEngine={handleManualResyncLineage}
           isResyncingLineage={isResyncingLineage}
+          subscriptionActivationBanner={subscriptionWelcomeBanner}
+          onDismissSubscriptionActivationBanner={() =>
+            setSubscriptionWelcomeBanner(null)
+          }
+          onLiveSubscriptionSynced={(sub, msg) => {
+            setSubscriptionWelcomeBanner({
+              planTier: sub.planTier,
+              billingCycle: sub.billingCycle,
+              activationChannel: sub.activationChannel,
+              messageAr: msg,
+            });
+          }}
         />
       )}
 

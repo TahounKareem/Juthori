@@ -21,6 +21,11 @@ import {
   getPlanPriceUsd,
   getPlanRank,
 } from '../config/subscriptionPlans';
+import { LiveBillingSubscription } from '../services/billingService';
+import {
+  BillingUserContext,
+  InviteCodeRedeemPanel,
+} from './InviteCodeRedeemPanel';
 
 interface SubscriptionPricingSectionProps {
   mode?: 'landing' | 'dashboard';
@@ -29,6 +34,11 @@ interface SubscriptionPricingSectionProps {
   onSelectPlan: (planId: SubscriptionPlanId, cycle: BillingCycle) => void;
   showComparisonTable?: boolean;
   compact?: boolean;
+  userContext?: BillingUserContext | null;
+  onSubscriptionActivated?: (
+    subscription: LiveBillingSubscription,
+    messageAr?: string
+  ) => void;
 }
 
 export const SubscriptionPricingSection: React.FC<
@@ -40,6 +50,8 @@ export const SubscriptionPricingSection: React.FC<
   onSelectPlan,
   showComparisonTable = true,
   compact = false,
+  userContext = null,
+  onSubscriptionActivated,
 }) => {
   const [billingCycle, setBillingCycle] = useState<BillingCycle>(initialCycle);
 
@@ -283,8 +295,8 @@ export const SubscriptionPricingSection: React.FC<
                 </ul>
               </div>
 
-              {/* Action CTA */}
-              <div className="pt-6 mt-6 border-t border-[#D8C7B2]/60">
+              {/* Action CTA + Invite Code Option */}
+              <div className="pt-6 mt-6 border-t border-[#D8C7B2]/60 space-y-3">
                 {isCurrent ? (
                   <div className="w-full py-3 px-4 rounded-2xl bg-[#E8DED2] border border-[#D8C7B2] text-[#1F1F1C] text-xs sm:text-sm font-display font-bold flex items-center justify-center gap-2">
                     <Check className="w-4 h-4 text-[#D97757]" aria-hidden="true" />
@@ -295,40 +307,55 @@ export const SubscriptionPricingSection: React.FC<
                     مشمولة ضمن باقتك الحالية
                   </div>
                 ) : (
-                  <button
-                    type="button"
-                    onClick={() => onSelectPlan(plan.id, billingCycle)}
-                    className={`w-full min-h-[44px] py-3 px-5 rounded-2xl text-xs sm:text-sm font-display font-extrabold flex items-center justify-center gap-2 transition-colors cursor-pointer whitespace-nowrap ${
-                      isPremium
-                        ? 'bg-[#D97757] hover:bg-[#C46546] text-[#F5F1E8] shadow-xs'
-                        : isBasic
-                          ? 'bg-[#E8DED2] hover:bg-[#D97757] text-[#1F1F1C] hover:text-[#F5F1E8] border border-[#D8C7B2]'
-                          : 'bg-[#FAF7F2] hover:bg-[#E8DED2] text-[#1F1F1C] border border-[#D97757]/60'
-                    }`}
-                  >
-                    <span>
-                      {mode === 'dashboard'
-                        ? `الترقية إلى ${
-                            plan.id === 'basic'
-                              ? 'الباقة الأساسية'
-                              : plan.id === 'premium'
-                                ? 'المميزة'
-                                : plan.nameAr
-                          } (${formatPlanPriceUsd(price)}${
-                            billingCycle === 'annual' ? '/سنة' : '/شهر'
-                          })`
-                        : plan.id === 'free'
-                          ? plan.ctaLabelAr
-                          : `اختر ${
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => onSelectPlan(plan.id, billingCycle)}
+                      className={`w-full min-h-[44px] py-3 px-5 rounded-2xl text-xs sm:text-sm font-display font-extrabold flex items-center justify-center gap-2 transition-colors cursor-pointer whitespace-nowrap ${
+                        isPremium
+                          ? 'bg-[#D97757] hover:bg-[#C46546] text-[#F5F1E8] shadow-xs'
+                          : isBasic
+                            ? 'bg-[#E8DED2] hover:bg-[#D97757] text-[#1F1F1C] hover:text-[#F5F1E8] border border-[#D8C7B2]'
+                            : 'bg-[#FAF7F2] hover:bg-[#E8DED2] text-[#1F1F1C] border border-[#D97757]/60'
+                      }`}
+                    >
+                      <span>
+                        {mode === 'dashboard'
+                          ? `الترقية عبر Stripe إلى ${
                               plan.id === 'basic'
-                                ? 'الباقة الأساسية'
-                                : 'المميزة'
+                                ? 'الأساسية'
+                                : plan.id === 'premium'
+                                  ? 'المميزة'
+                                  : plan.nameAr
                             } (${formatPlanPriceUsd(price)}${
                               billingCycle === 'annual' ? '/سنة' : '/شهر'
-                            })`}
-                    </span>
-                    <ArrowLeft className="w-4 h-4 shrink-0" aria-hidden="true" />
-                  </button>
+                            })`
+                          : plan.id === 'free'
+                            ? plan.ctaLabelAr
+                            : `اختر ${
+                                plan.id === 'basic'
+                                  ? 'الباقة الأساسية'
+                                  : 'المميزة'
+                              } (${formatPlanPriceUsd(price)}${
+                                billingCycle === 'annual' ? '/سنة' : '/شهر'
+                              })`}
+                      </span>
+                      <ArrowLeft className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    </button>
+
+                    {(plan.id === 'basic' || plan.id === 'premium') && (
+                      <InviteCodeRedeemPanel
+                        planTier={plan.id}
+                        billingCycle={billingCycle}
+                        userContext={userContext}
+                        compact={true}
+                        onSubscriptionActivated={onSubscriptionActivated}
+                        onRequireAuth={(tier, cyc) =>
+                          onSelectPlan(tier, cyc === 'yearly' ? 'annual' : 'monthly')
+                        }
+                      />
+                    )}
+                  </>
                 )}
               </div>
             </article>
