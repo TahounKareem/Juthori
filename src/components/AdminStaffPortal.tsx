@@ -16,6 +16,7 @@ import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  Compass,
   CreditCard,
   Crown,
   Edit2,
@@ -23,21 +24,29 @@ import {
   FileSignature,
   FileText,
   Filter,
+  GitBranch,
   HeadphonesIcon,
+  Headset,
   Image as ImageIcon,
   KeyRound,
+  Library,
   Lock,
   LogOut,
   Mail,
   MessageSquare,
+  Microscope,
+  PenTool,
+  Pickaxe,
   Plus,
   RefreshCw,
   RotateCcw,
   Search,
   Send,
   ShieldCheck,
+  Sparkles,
   Ticket,
   Trash2,
+  Trees,
   UserPlus,
   Users,
   Video,
@@ -1593,7 +1602,7 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
 
   const ALL_WORKSPACE_WINDOWS: Array<{
     id: Exclude<AdminModuleTab, 'command_hub' | 'billing_subscriptions'>;
-    emoji: string;
+    icon: React.ComponentType<{ className?: string }>;
     title: string;
     description: string;
     liveCounterLabel: string;
@@ -1602,8 +1611,8 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
   }> = [
     {
       id: 'orders_support',
-      emoji: '🎧',
-      title: '🎧 إدارة الطلبات وخدمة العملاء',
+      icon: Headset,
+      title: 'إدارة الطلبات وخدمة العملاء',
       description:
         'مساحة موحدة لطلبات العملاء، اشتراكات Stripe وأكواد الدعوة الحية، مواثيق أمين السجل، وتذاكر الدعم الفني.',
       liveCounterLabel: 'الطلبات والاشتراكات',
@@ -1613,8 +1622,8 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
     },
     {
       id: 'research_studio',
-      emoji: '🔬',
-      title: '🔬 مرصد البحوث',
+      icon: Microscope,
+      title: 'مرصد البحوث',
       description:
         'منصة العمل الموحدة للباحثين ومدير البحوث: التذاكر البحثية، إسناد المهام، وتوثيق المصادر وربط شجرة آدم.',
       liveCounterLabel: 'التذاكر والمراسلات',
@@ -1625,14 +1634,14 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
           return Boolean(last && last.senderRole === 'customer');
         }).length;
         return pendingReplies > 0
-          ? `${researchTicketsCount} تذكرة · 🔔 ${pendingReplies} رد عميل`
+          ? `${researchTicketsCount} تذكرة · ${pendingReplies} رد عميل`
           : `${researchTicketsCount} تذكرة نشطة`;
       })(),
     },
     {
       id: 'central_library',
-      emoji: '🏛️',
-      title: '🏛️ مكتبة مصادر جذوري',
+      icon: Library,
+      title: 'مكتبة المصادر',
       description:
         'الكتالوج المركزي ثنائي الاتجاه مع آدم برايم وS3: إدارة المصادر والطبعات، رفع مجلدات PDF، ورادار الازدواجية.',
       liveCounterLabel: 'الكتالوج المركزي',
@@ -1640,8 +1649,8 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
     },
     {
       id: 'lake4_harvest_mine',
-      emoji: '⛏️',
-      title: '⛏️ منجم التفريغ الآلي',
+      icon: Pickaxe,
+      title: 'منجم التفريغ الآلي',
       description:
         'مصنع الحصاد الآلي لاستخراج الأسر من الكتب غير المفرغة، التجميع متعدد المصادر، والمراجعة البشرية السريعة.',
       liveCounterLabel: 'خط الحصاد الآلي',
@@ -1653,8 +1662,8 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
     },
     {
       id: 'adam_tree_management',
-      emoji: '🌳',
-      title: '🌳 شجرة آدم للأجداد',
+      icon: Trees,
+      title: 'شجرة آدم للأجداد',
       description:
         'تصفح وتحرير شجرة آدم للأجداد، قاعدة البيانات الأكثر شمولاً عن القبائل والعائلات في الوطن العربي.',
       liveCounterLabel: 'العُقد الموثقة',
@@ -1664,8 +1673,8 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
     },
     {
       id: 'direct_search_inspection',
-      emoji: '🧭',
-      title: '🧭 بوصلة الجذور',
+      icon: Compass,
+      title: 'بوصلة الجذور',
       description:
         'منظومة البحث والفحص وحسم المسارات النسبية، وتتبع المصادر التاريخية وأمهات الكتب لإثراء شجرة آدم.',
       liveCounterLabel: 'محرك الفحص الثلاثي',
@@ -1674,8 +1683,8 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
     },
     {
       id: 'maestro_sovereign_approval',
-      emoji: '👑',
-      title: '👑 التصديق السيادي لإثراء شجرة آدم',
+      icon: Crown,
+      title: 'التصديق السيادي لإثراء شجرة آدم',
       description:
         'غرفة التصديق السيادي الحصرية لمراجعة وتأكيد إضافات وتعديلات فريق البحوث على شجرة آدم بسجل تدقيق كامل.',
       liveCounterLabel: 'طابور التصديق',
@@ -1686,17 +1695,35 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
     },
     {
       id: 'knowledge_cms',
-      emoji: '✍️',
-      title: '✍️ إدارة تحرير المركز المعرفي',
+      icon: PenTool,
+      title: 'إدارة تحرير المركز المعرفي',
       description:
         'إدارة المقالات والمحتوى التاريخي والمعرفي، تحرير الدراسات الوثائقية، ونشر المرئيات المحكّمة.',
       liveCounterLabel: 'المواد المسجلة',
       liveCounterValue: `${knowledgeArticles.length} مادة معرفية`,
     },
     {
+      id: 'users_rbac',
+      icon: Users,
+      title: 'إدارة المستخدمين والصلاحيات',
+      description:
+        'إدارة حسابات الفريق والعملاء وتحديد الصلاحيات للأدوار الإدارية المعتمدة عبر Firebase RBAC.',
+      liveCounterLabel: 'أعضاء الفريق',
+      liveCounterValue: `${staffList.length} عضو فريق`,
+    },
+    {
+      id: 'kashafi_studio',
+      icon: Sparkles,
+      title: 'استوديو كشّافي والخدمات الموجهة',
+      description:
+        'مكتبة المقترحات الجاهزة (12 قالباً)، نشر الخدمات البحثية والمزايا الرقمية، والإسناد التلقائي للبحوث.',
+      liveCounterLabel: 'بعثات كشّافي',
+      liveCounterValue: `${kashafiOpenOrdersCount} طلب قيد التنفيذ`,
+    },
+    {
       id: 'executive_reports',
-      emoji: '📊',
-      title: '📊 التقارير والتحليلات العليا',
+      icon: BarChart3,
+      title: 'التقارير والتحليلات العليا',
       description:
         'تقارير الأداء الشامل والإحصائيات المالية والتشغيلية، مؤشرات الإيرادات، ومعدلات إنجاز الفرق.',
       liveCounterLabel: 'إجمالي الإيرادات',
@@ -1707,39 +1734,27 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
         maximumFractionDigits: 2,
       })}`,
     },
-    {
-      id: 'users_rbac',
-      emoji: '👥',
-      title: '👥 إدارة المستخدمين والصلاحيات',
-      description:
-        'إدارة حسابات الفريق والعملاء وتحديد الصلاحيات للأدوار الإدارية المعتمدة عبر Firebase RBAC.',
-      liveCounterLabel: 'أعضاء الفريق',
-      liveCounterValue: `${staffList.length} عضو فريق`,
-    },
-    {
-      id: 'kashafi_studio',
-      emoji: '✦',
-      title: '✦ استوديو كشّافي والخدمات الموجهة',
-      description:
-        'مكتبة المقترحات الجاهزة (12 قالباً)، نشر الخدمات البحثية والمزايا الرقمية، والإسناد التلقائي للبحوث.',
-      liveCounterLabel: 'بعثات كشّافي',
-      liveCounterValue: `${kashafiOpenOrdersCount} طلب قيد التنفيذ`,
-    },
   ];
 
   const HUB_WORKSPACE_GROUPS: Array<{
     id: string;
     title: string;
+    icon: React.ComponentType<{ className?: string }>;
+    layoutMode: 'two_col' | 'three_plus_two';
     windowIds: Array<Exclude<AdminModuleTab, 'command_hub' | 'billing_subscriptions'>>;
   }> = [
     {
       id: 'care_ops',
-      title: 'الحزمة الأولى: العناية بالمشتركين والعمليات اليومية',
+      title: 'العناية بالمشتركين والعمليات اليومية',
+      icon: Headset,
+      layoutMode: 'two_col',
       windowIds: ['orders_support', 'research_studio'],
     },
     {
       id: 'scientific_adam',
-      title: 'الحزمة الثانية: المنظومة العلمية وإثراء شجرة آدم',
+      title: 'المنظومة العلمية وإثراء شجرة آدم',
+      icon: GitBranch,
+      layoutMode: 'three_plus_two',
       windowIds: [
         'central_library',
         'lake4_harvest_mine',
@@ -1749,19 +1764,18 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
       ],
     },
     {
-      id: 'editorial',
-      title: 'الحزمة الثالثة: التحرير المعرفي',
-      windowIds: ['knowledge_cms'],
+      id: 'editorial_governance',
+      title: 'التحرير المعرفي والحوكمة الإدارية',
+      icon: ShieldCheck,
+      layoutMode: 'two_col',
+      windowIds: ['knowledge_cms', 'users_rbac'],
     },
     {
-      id: 'governance_analytics',
-      title: 'الحزمة الرابعة: الحوكمة الإدارية والتحليلات العليا',
-      windowIds: ['executive_reports', 'users_rbac'],
-    },
-    {
-      id: 'upcoming_services',
-      title: 'الحزمة الخامسة: الخدمات الموجهة للإطلاق قريباً',
-      windowIds: ['kashafi_studio'],
+      id: 'services_analytics',
+      title: 'الخدمات الموجهة والتحليلات العليا',
+      icon: BarChart3,
+      layoutMode: 'two_col',
+      windowIds: ['kashafi_studio', 'executive_reports'],
     },
   ];
 
@@ -2719,141 +2733,175 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
             }
           >
             {/* -----------------------------------------------------------------
-                أ) لوحات التحكم المخصصة لصلاحيتكم — شبكة حزم منظمة ومتراصة (Compact Grouped Grid)
+                أ) لوحات التحكم المخصصة لصلاحيتكم — تغليف معماري متناظر (Visual Symmetry & Bento Framing)
                ----------------------------------------------------------------- */}
             <div
               data-testid="command-hub-workspace-launchpad"
               className="space-y-5"
             >
               {/* Clean Hub Header Strip */}
-              <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[#D8C7B2]">
-                <div>
-                  <h2 className="text-base sm:text-lg font-extrabold font-display text-[#1F1F1C]">
-                    لوحات التحكم المخصصة لصلاحيتكم
-                  </h2>
-                  <p className="text-xs text-[#1F1F1C]/65 mt-0.5">
-                    وصول مباشر إلى مساحات العمل المصنّفة حسب الاختصاص التشغيلي والعلمي
-                  </p>
-                </div>
-                <span className="text-xs font-extrabold text-[#1F1F1C]/75 bg-[#FFFEFA] border border-[#D8C7B2] rounded-xl px-3 py-1.5 tabular-nums">
-                  {visibleWorkspaceWindows.length}{' '}
-                  {visibleWorkspaceWindows.length === 1 ? 'لوحة متاحة' : 'لوحات متاحة'}
-                </span>
+              <div className="pb-2">
+                <h2 className="text-base sm:text-lg font-extrabold font-display text-[#1F1F1C]">
+                  لوحات التحكم المخصصة لصلاحيتكم
+                </h2>
+                <p className="text-xs text-[#1F1F1C]/65 mt-0.5">
+                  وصول مباشر إلى مساحات العمل المصنّفة حسب الاختصاص التشغيلي والعلمي
+                </p>
               </div>
 
-              {/* Grouped Workspace Sections (RBAC-filtered) */}
-              <div className="space-y-5">
-                {visibleWorkspaceGroups.map((group) => (
-                  <section
-                    key={group.id}
-                    data-testid={`hub-group-${group.id}`}
-                    className="space-y-3"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2">
-                        <span
-                          aria-hidden="true"
-                          className="w-2 h-2 rounded-full bg-[#D97757] shrink-0"
-                        />
-                        <h3 className="text-xs sm:text-sm font-extrabold text-[#1F1F1C]">
-                          {group.title}
-                        </h3>
-                      </div>
-                      <span className="text-[11px] font-bold text-[#1F1F1C]/55 tabular-nums">
-                        {group.windows.length}{' '}
-                        {group.windows.length === 1 ? 'لوحة' : 'لوحات'}
-                      </span>
-                    </div>
+              {/* Framed Architectural Group Containers (RBAC-adaptive, Zero Empty Grid Slots) */}
+              {(() => {
+                const renderHubWindowCard = (
+                  win: (typeof ALL_WORKSPACE_WINDOWS)[number]
+                ) => {
+                  const IconComp = win.icon;
+                  const isKnowledgeSingleHero =
+                    win.id === 'knowledge_cms' &&
+                    visibleWorkspaceWindows.length === 1;
 
+                  return (
                     <div
-                      className={
-                        visibleWorkspaceWindows.length === 1
-                          ? 'grid grid-cols-1 max-w-xl mx-auto gap-3.5'
-                          : 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5'
-                      }
+                      key={win.id}
+                      data-testid={`launchpad-window-card-${win.id}`}
+                      onClick={() => setActiveTab(win.id)}
+                      className="group h-full bg-[#FFFEFA] border border-[#D8C7B2]/90 hover:border-[#D97757] rounded-2xl p-4 sm:p-5 transition-colors cursor-pointer flex flex-col justify-between gap-4"
                     >
-                      {group.windows.map((win) => {
-                        const isKnowledgeSingleHero =
-                          win.id === 'knowledge_cms' &&
-                          visibleWorkspaceWindows.length === 1;
+                      <div className="space-y-2.5">
+                        <div className="flex items-center gap-3">
+                          {win.customLogoUrl ? (
+                            <div className="w-10 h-10 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] p-1 flex items-center justify-center shrink-0 overflow-hidden">
+                              <img
+                                src={win.customLogoUrl}
+                                alt={win.title}
+                                className="w-full h-full object-cover rounded-lg"
+                              />
+                            </div>
+                          ) : (
+                            <div className="w-10 h-10 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] text-[#D97757] flex items-center justify-center shrink-0">
+                              <IconComp className="w-5 h-5" />
+                            </div>
+                          )}
 
-                        return (
-                          <div
-                            key={win.id}
-                            data-testid={`launchpad-window-card-${win.id}`}
-                            onClick={() => setActiveTab(win.id)}
-                            className="group bg-[#FFFEFA] border border-[#D8C7B2] hover:border-[#D97757] rounded-2xl p-4 transition-colors cursor-pointer flex flex-col justify-between gap-3.5"
+                          <h4 className="text-sm sm:text-[15px] font-extrabold font-display text-[#1F1F1C] group-hover:text-[#D97757] transition-colors leading-snug">
+                            {win.title}
+                          </h4>
+                        </div>
+
+                        <p className="text-xs text-[#1F1F1C]/70 leading-relaxed line-clamp-2 min-h-[2.45rem]">
+                          {win.description}
+                        </p>
+                      </div>
+
+                      <div className="mt-auto space-y-2.5 pt-3 border-t border-[#EAE0D2]">
+                        <div className="flex items-center justify-between gap-2 bg-[#F5F1E8]/85 px-3 py-1.5 rounded-xl border border-[#E5D8C6]">
+                          <span className="text-[11px] font-semibold text-[#1F1F1C]/65 truncate">
+                            {win.liveCounterLabel}
+                          </span>
+                          <span className="text-[11px] font-extrabold text-[#1F1F1C] tabular-nums whitespace-nowrap">
+                            {win.liveCounterValue}
+                          </span>
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          {isKnowledgeSingleHero && (
+                            <button
+                              type="button"
+                              data-testid="hero-quick-add-article-btn"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                openNewArticleModal();
+                              }}
+                              className="flex-1 py-2 px-3 rounded-xl bg-[#F5F1E8] hover:bg-[#E8DED2] text-[#D97757] border border-[#D97757]/60 text-xs font-extrabold transition-colors cursor-pointer whitespace-nowrap"
+                            >
+                              + إضافة مادة جديدة
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setActiveTab(win.id);
+                            }}
+                            className="flex-1 py-2 px-3.5 rounded-xl bg-[#D97757] hover:bg-[#C46546] text-[#F5F1E8] text-xs font-extrabold transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
                           >
-                            <div className="space-y-2.5">
-                              <div className="flex items-start gap-3">
-                                {win.customLogoUrl ? (
-                                  <div className="w-10 h-10 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] p-1 flex items-center justify-center shrink-0 overflow-hidden">
-                                    <img
-                                      src={win.customLogoUrl}
-                                      alt={win.title}
-                                      className="w-full h-full object-cover rounded-lg"
-                                    />
-                                  </div>
-                                ) : (
-                                  <div className="w-10 h-10 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] flex items-center justify-center text-lg shrink-0">
-                                    {win.emoji}
-                                  </div>
-                                )}
-
-                                <h4 className="text-sm sm:text-[15px] font-extrabold font-display text-[#1F1F1C] group-hover:text-[#D97757] transition-colors leading-snug pt-0.5">
-                                  {win.title}
-                                </h4>
-                              </div>
-
-                              <p className="text-xs text-[#1F1F1C]/70 leading-relaxed line-clamp-2">
-                                {win.description}
-                              </p>
-                            </div>
-
-                            <div className="space-y-2.5 pt-2.5 border-t border-[#EAE0D2]">
-                              <div className="flex items-center justify-between gap-2 bg-[#F5F1E8]/85 px-2.5 py-1.5 rounded-xl border border-[#E5D8C6]">
-                                <span className="text-[11px] font-semibold text-[#1F1F1C]/65 truncate">
-                                  {win.liveCounterLabel}
-                                </span>
-                                <span className="text-[11px] font-extrabold text-[#1F1F1C] tabular-nums whitespace-nowrap">
-                                  {win.liveCounterValue}
-                                </span>
-                              </div>
-
-                              <div className="flex items-center gap-2">
-                                {isKnowledgeSingleHero && (
-                                  <button
-                                    type="button"
-                                    data-testid="hero-quick-add-article-btn"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      openNewArticleModal();
-                                    }}
-                                    className="flex-1 py-2 px-3 rounded-xl bg-[#F5F1E8] hover:bg-[#E8DED2] text-[#D97757] border border-[#D97757]/60 text-xs font-extrabold transition-colors cursor-pointer whitespace-nowrap"
-                                  >
-                                    + إضافة مادة جديدة
-                                  </button>
-                                )}
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    setActiveTab(win.id);
-                                  }}
-                                  className="flex-1 py-2 px-3.5 rounded-xl bg-[#D97757] hover:bg-[#C46546] text-[#F5F1E8] text-xs font-extrabold transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
-                                >
-                                  <span>فتح اللوحة</span>
-                                  <ChevronLeft className="w-3.5 h-3.5" />
-                                </button>
-                              </div>
-                            </div>
-                          </div>
-                        );
-                      })}
+                            <span>فتح اللوحة</span>
+                            <ChevronLeft className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
                     </div>
-                  </section>
-                ))}
-              </div>
+                  );
+                };
+
+                const getAdaptiveColsClass = (count: number, maxCols: 2 | 3) => {
+                  if (count <= 1) return 'grid-cols-1';
+                  if (count === 2 || maxCols === 2) return 'grid-cols-1 md:grid-cols-2';
+                  return 'grid-cols-1 md:grid-cols-3';
+                };
+
+                return (
+                  <div className="space-y-5">
+                    {visibleWorkspaceGroups.map((group) => {
+                      const GroupIcon = group.icon;
+                      const isFiveCardScientificSplit =
+                        group.layoutMode === 'three_plus_two' &&
+                        group.windows.length === 5;
+                      const isFourCardScientificSplit =
+                        group.layoutMode === 'three_plus_two' &&
+                        group.windows.length === 4;
+
+                      return (
+                        <section
+                          key={group.id}
+                          data-testid={`hub-group-${group.id}`}
+                          className="rounded-[20px] bg-white/45 border border-[#C29B76]/25 px-5 py-5 sm:px-6"
+                        >
+                          {/* Architectural Section Header */}
+                          <div className="flex items-center gap-2.5 pb-3.5 mb-4 border-b border-[#C29B76]/20">
+                            <span className="w-8 h-8 rounded-xl bg-[#D97757]/12 border border-[#D97757]/25 text-[#D97757] flex items-center justify-center shrink-0">
+                              <GroupIcon className="w-4 h-4" />
+                            </span>
+                            <h3 className="text-sm sm:text-[15px] font-extrabold font-display text-[#1F1F1C]">
+                              {group.title}
+                            </h3>
+                          </div>
+
+                          {/* Symmetrical Bento Rows (Zero Empty Grid Slots across all RBAC roles) */}
+                          {isFiveCardScientificSplit ? (
+                            <div className="space-y-3.5">
+                              {/* Top Row: 3 equal cards (33.3% each) */}
+                              <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5 items-stretch">
+                                {group.windows
+                                  .slice(0, 3)
+                                  .map((win) => renderHubWindowCard(win))}
+                              </div>
+                              {/* Bottom Row: 2 equal cards (50% / 50% full width) */}
+                              <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 items-stretch">
+                                {group.windows
+                                  .slice(3, 5)
+                                  .map((win) => renderHubWindowCard(win))}
+                              </div>
+                            </div>
+                          ) : isFourCardScientificSplit ? (
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 items-stretch">
+                              {group.windows.map((win) => renderHubWindowCard(win))}
+                            </div>
+                          ) : (
+                            <div
+                              className={`grid gap-3.5 items-stretch ${getAdaptiveColsClass(
+                                group.windows.length,
+                                group.layoutMode === 'three_plus_two' ? 3 : 2
+                              )}`}
+                            >
+                              {group.windows.map((win) => renderHubWindowCard(win))}
+                            </div>
+                          )}
+                        </section>
+                      );
+                    })}
+                  </div>
+                );
+              })()}
             </div>
 
             {/* -----------------------------------------------------------------
