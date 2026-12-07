@@ -193,13 +193,40 @@ export interface NodeQuickActionPolicy<T extends PedigreePersonLike> {
   canAddSpouse: boolean;
   /** False for married-in wives so external family trees never branch inside the family column */
   canAddParentsAndSiblingsInMenu: boolean;
+  /** Strict Patrilineal Branching Rule: ONLY male nodes may branch sons/daughters underneath */
+  canBranchChildren: boolean;
+}
+
+const FEMALE_RELATION_LABEL_REGEX =
+  /^(?:بنت|ابنة|أخت|عمة|خالة|زوجة|والدة|أم)(?:\s|$)|(?:^|\s)(?:بنت|ابنة|أخت|عمة|خالة|زوجة|والدة)(?:\s|$)/u;
+
+/**
+ * Strict Arabic Genealogical Female Detector:
+ * Identifies any node whose gender is `female` OR whose kinship relation label denotes a female
+ * (بنت / ابنة / أخت / عمة / خالة / زوجة / والدة / أم), while safely excluding masculine labels like «أمين السجل».
+ */
+export function isPatrilinealFemaleNode(
+  person:
+    | {
+        gender?: 'male' | 'female';
+        relationToTargetLabel?: string;
+        isRecordKeeper?: boolean;
+      }
+    | null
+    | undefined
+): boolean {
+  if (!person) return false;
+  if (person.gender === 'female') return true;
+  if (person.isRecordKeeper) return false;
+  const label = (person.relationToTargetLabel || '').trim();
+  if (!label) return false;
+  return FEMALE_RELATION_LABEL_REGEX.test(label);
 }
 
 /**
  * Resolves exact quick-action (+) menu capabilities for any tree node:
- * 1. A female node who already has a registered husband NEVER shows "+ إضافة زوج".
- * 2. A married-in wife (no blood-line father in the family tree) has a focused menu
- *    strictly showing "+ إضافة ابن" and "+ إضافة ابنة" (bound to her husband + herself).
+ * 1. Under Strict Patrilineal Branching Rule, female nodes NEVER branch descendants downward.
+ * 2. A female node who already has a registered husband NEVER shows "+ إضافة زوج".
  */
 export function resolveNodeQuickActionPolicy<T extends PedigreePersonLike>(
   people: T[],
@@ -243,14 +270,17 @@ export function resolveNodeQuickActionPolicy<T extends PedigreePersonLike>(
     !hasFatherInTree &&
     (hasHusband || label.startsWith('زوجة') || label.startsWith('والدة'));
 
+  const isFemaleNode = isPatrilinealFemaleNode(person);
+
   return {
     hasFatherInTree,
     hasMotherInTree,
     hasHusband,
     linkedHusband,
     isMarriedInWife,
-    canAddSpouse: person.gender === 'male' ? true : !hasHusband,
-    canAddParentsAndSiblingsInMenu: !isMarriedInWife,
+    canAddSpouse: isFemaleNode ? false : true,
+    canAddParentsAndSiblingsInMenu: !isMarriedInWife && !isFemaleNode,
+    canBranchChildren: !isFemaleNode,
   };
 }
 
@@ -603,33 +633,41 @@ export function buildPedigreeTreeLayout<T extends PedigreePersonLike>(
     spouses.forEach((s) => visitedIds.add(s.id));
     const spouseIdSet = new Set(spouses.map((s) => s.id));
 
-    // Discover direct children of this person / couple unit
+    const isFemaleLeaf = isPatrilinealFemaleNode(node);
+
+    // Discover direct children strictly along the patrilineal male line (female nodes NEVER branch children downward)
     const directChildren: T[] = [];
-    for (const candidate of activePeople) {
-      if (candidate.id === node.id) continue;
-      if (visitedIds.has(candidate.id)) continue;
-      if (spouseIdSet.has(candidate.id)) continue;
+    if (!isFemaleLeaf) {
+      for (const candidate of activePeople) {
+        if (candidate.id === node.id) continue;
+        if (visitedIds.has(candidate.id)) continue;
+        if (spouseIdSet.has(candidate.id)) continue;
 
-      const fatherMatches =
-        candidate.fatherId === node.id ||
-        spouses.some((s) => candidate.fatherId === s.id);
-      const hasValidFatherInTree = Boolean(
-        candidate.fatherId && byId.has(candidate.fatherId)
-      );
-      const motherMatches =
-        !hasValidFatherInTree &&
-        (candidate.motherId === node.id ||
-          spouses.some((s) => candidate.motherId === s.id));
+        const fatherMatches =
+          candidate.fatherId === node.id ||
+          spouses.some(
+            (s) => !isPatrilinealFemaleNode(s) && candidate.fatherId === s.id
+          );
+        const candidateFather = candidate.fatherId
+          ? byId.get(candidate.fatherId)
+          : undefined;
+        const hasValidMaleFatherInTree = Boolean(
+          candidateFather && !isPatrilinealFemaleNode(candidateFather)
+        );
+        const motherViaWifeMatches =
+          !hasValidMaleFatherInTree &&
+          spouses.some((s) => candidate.motherId === s.id);
 
-      if (fatherMatches || motherMatches) {
-        directChildren.push(candidate);
+        if (fatherMatches || motherViaWifeMatches) {
+          directChildren.push(candidate);
+        }
       }
     }
 
     // Legacy safety: if a direct spine child of `node` has a legacy sibling whose `fatherId` was dropped
-    const directSpineChild = directChildren.find((c) =>
-      directSpineIds.has(c.id)
-    );
+    const directSpineChild = !isFemaleLeaf
+      ? directChildren.find((c) => directSpineIds.has(c.id))
+      : undefined;
     if (directSpineChild) {
       for (const candidate of activePeople) {
         if (visitedIds.has(candidate.id)) continue;
@@ -670,9 +708,11 @@ export function buildPedigreeTreeLayout<T extends PedigreePersonLike>(
     // Reserve all direct children IDs before recursing to guarantee sibling isolation
     directChildren.forEach((c) => visitedIds.add(c.id));
 
-    const childSubtrees = directChildren.map((child) =>
-      buildSubtree(child, directSpineIds.has(node.id))
-    );
+    const childSubtrees = isFemaleLeaf
+      ? []
+      : directChildren.map((child) =>
+          buildSubtree(child, directSpineIds.has(node.id))
+        );
 
     return {
       person: node,
@@ -682,19 +722,8 @@ export function buildPedigreeTreeLayout<T extends PedigreePersonLike>(
     };
   };
 
-  // Determine the primary root: if topMostDirectAncestor has an unvisited mother with multiple children, start at that mother
-  let rootPerson: T = topMostDirectAncestor;
-  if (
-    topMostDirectAncestor &&
-    !topMostDirectAncestor.fatherId &&
-    topMostDirectAncestor.motherId &&
-    !unpairedTopMother
-  ) {
-    const mom = byId.get(topMostDirectAncestor.motherId);
-    if (mom && !visitedIds.has(mom.id)) {
-      rootPerson = mom;
-    }
-  }
+  // Strict Patrilineal Root: never promote a female node above descendants as a branching root
+  const rootPerson: T = topMostDirectAncestor;
 
   // If Sub-tree Focus mode is active, isolate layout exclusively to that ancestor & descendants
   if (focusRootId && byId.has(focusRootId)) {

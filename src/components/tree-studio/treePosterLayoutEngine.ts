@@ -476,7 +476,29 @@ export function formatNodeYears(node: PosterTreeNode): string {
   return '';
 }
 
+/**
+ * Strict Patrilineal Poster Sanitizer:
+ * Guarantees female nodes NEVER branch downward or produce descendant edges in any of the 7 print templates.
+ */
+export function enforcePatrilinealPosterTree(
+  node: PosterTreeNode
+): PosterTreeNode {
+  if (node.gender === 'female') {
+    return {
+      ...node,
+      hasOffspring: false,
+      children: [],
+    };
+  }
+  const rawChildren = Array.isArray(node.children) ? node.children : [];
+  return {
+    ...node,
+    children: rawChildren.map((child) => enforcePatrilinealPosterTree(child)),
+  };
+}
+
 export function analyzePosterTree(root: PosterTreeNode): PosterTreeStats {
+  const safeRoot = enforcePatrilinealPosterTree(root);
   let totalNodes = 0;
   let leafCount = 0;
   let maxDepth = 0;
@@ -486,7 +508,8 @@ export function analyzePosterTree(root: PosterTreeNode): PosterTreeStats {
     totalNodes += 1;
     if (depth > maxDepth) maxDepth = depth;
     generationCounts[depth] = (generationCounts[depth] || 0) + 1;
-    const kids = Array.isArray(n.children) ? n.children : [];
+    const kids =
+      n.gender === 'female' ? [] : Array.isArray(n.children) ? n.children : [];
     if (kids.length === 0) {
       leafCount += 1;
     } else {
@@ -496,14 +519,16 @@ export function analyzePosterTree(root: PosterTreeNode): PosterTreeStats {
     }
   };
 
-  visit(root, 0);
+  visit(safeRoot, 0);
 
   return {
     totalNodes,
     leafCount: Math.max(1, leafCount),
     internalCount: Math.max(0, totalNodes - leafCount),
     maxDepth,
-    firstLevelCount: Array.isArray(root.children) ? root.children.length : 0,
+    firstLevelCount: Array.isArray(safeRoot.children)
+      ? safeRoot.children.length
+      : 0,
     generationCounts,
   };
 }
@@ -571,7 +596,12 @@ function buildWeightedTree(
   depth = 0,
   branchIndex = 0
 ): WeightedTreeNode {
-  const rawChildren = Array.isArray(node.children) ? node.children : [];
+  const rawChildren =
+    node.gender === 'female'
+      ? []
+      : Array.isArray(node.children)
+        ? node.children
+        : [];
   if (rawChildren.length === 0) {
     return {
       node,
@@ -2513,14 +2543,20 @@ export function computeHeritagePosterLayout(
   rootAncestorsChain: string[],
   options?: PosterLayoutOptions
 ): ComputedPosterLayout {
+  const safeRoot = enforcePatrilinealPosterTree(root);
   const mode = getTemplateLayoutMode(template);
   if (mode === 'axial_scroll') {
-    return computeOttomanScrollLayout(root, rootAncestorsChain, options);
+    return computeOttomanScrollLayout(safeRoot, rootAncestorsChain, options);
   }
   if (mode === 'modern_grid') {
-    return computeModernGridLayout(root, rootAncestorsChain, options);
+    return computeModernGridLayout(safeRoot, rootAncestorsChain, options);
   }
-  return computeCanopyPosterLayout(root, rootAncestorsChain, template, options);
+  return computeCanopyPosterLayout(
+    safeRoot,
+    rootAncestorsChain,
+    template,
+    options
+  );
 }
 
 export function wrapArabicTextToLines(

@@ -12,6 +12,7 @@ import {
   analyzePosterTree,
 } from './treePosterLayoutEngine';
 import type { FamilyNodeCustomOverlay } from '../../services/familyNodeOverlayService';
+import { isPatrilinealFemaleNode } from '../../utils/familyTreeLayout';
 
 export type PosterRootScope = 'tribal_roots' | 'family_only' | 'full_adam';
 
@@ -779,19 +780,19 @@ export function mapMyTreeToPosterTree(params: {
     activeFilterLabels.push(`احترام ${filters.collapsedBranchIds.size} فرع مطوي`);
   }
 
-  // Track real child counts in complete family tree
+  const allById = new Map<string, InteractiveTreePerson>();
+  people.forEach((p) => allById.set(p.id, p));
+
+  // Track real patrilineal child counts in complete family tree (female nodes NEVER branch downward)
   const realChildCount = new Map<string, number>();
   for (const p of people) {
     if (p.fatherId) {
-      realChildCount.set(p.fatherId, (realChildCount.get(p.fatherId) || 0) + 1);
-    }
-    if (p.motherId) {
-      realChildCount.set(p.motherId, (realChildCount.get(p.motherId) || 0) + 1);
+      const father = allById.get(p.fatherId);
+      if (!father || !isPatrilinealFemaleNode(father)) {
+        realChildCount.set(p.fatherId, (realChildCount.get(p.fatherId) || 0) + 1);
+      }
     }
   }
-
-  const allById = new Map<string, InteractiveTreePerson>();
-  people.forEach((p) => allById.set(p.id, p));
 
   const isMarriedInSpouseOnly = (p: InteractiveTreePerson): boolean => {
     if (p.fatherId && allById.has(p.fatherId)) return false;
@@ -832,13 +833,13 @@ export function mapMyTreeToPosterTree(params: {
   const childrenMap = new Map<string, InteractiveTreePerson[]>();
   const parentOf = new Map<string, string>();
 
+  // Strict Patrilineal Branching Rule: ONLY male fathers may be assigned as `parentId`
   for (const p of eligiblePeople) {
+    const candidateFather = p.fatherId ? eligibleById.get(p.fatherId) : undefined;
     const parentId =
-      p.fatherId && eligibleById.has(p.fatherId)
-        ? p.fatherId
-        : p.motherId && eligibleById.has(p.motherId)
-          ? p.motherId
-          : undefined;
+      candidateFather && !isPatrilinealFemaleNode(candidateFather)
+        ? candidateFather.id
+        : undefined;
     if (parentId && parentId !== p.id) {
       parentOf.set(p.id, parentId);
       const list = childrenMap.get(parentId) || [];
@@ -874,17 +875,20 @@ export function mapMyTreeToPosterTree(params: {
     depth: number
   ): PosterTreeNode => {
     visited.add(p.id);
+    const isFemale = isPatrilinealFemaleNode(p);
     const isCollapsed = filters.collapsedBranchIds.has(p.id);
-    const rawKids = isCollapsed ? [] : childrenMap.get(p.id) || [];
+    const rawKids = isFemale || isCollapsed ? [] : childrenMap.get(p.id) || [];
     const childNodes: PosterTreeNode[] = [];
 
-    for (const kid of rawKids) {
-      if (!visited.has(kid.id)) {
-        childNodes.push(buildPosterNode(kid, depth + 1));
+    if (!isFemale) {
+      for (const kid of rawKids) {
+        if (!visited.has(kid.id)) {
+          childNodes.push(buildPosterNode(kid, depth + 1));
+        }
       }
     }
 
-    const totalRealKids = realChildCount.get(p.id) || 0;
+    const totalRealKids = isFemale ? 0 : realChildCount.get(p.id) || 0;
     const birthYear = (p.birthDateValue || '').trim() || undefined;
     const deathYear = (p.deathDateValue || '').trim() || undefined;
     const badge = p.isRecordKeeper
@@ -906,12 +910,12 @@ export function mapMyTreeToPosterTree(params: {
       birthYear,
       deathYear,
       isDeceased: p.vitalStatus === 'deceased',
-      hasOffspring: totalRealKids > 0,
+      hasOffspring: isFemale ? false : totalRealKids > 0,
       biographyNote: (p.biography || p.birthPlace || '').trim() || undefined,
       generation: depth + 1,
       gender: p.gender,
       badge,
-      children: childNodes,
+      children: isFemale ? [] : childNodes,
     };
   };
 

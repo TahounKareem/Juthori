@@ -109,6 +109,115 @@ export interface SmartAddMotherContext {
   onChangeSelectedExistingMotherId: (id: string) => void;
 }
 
+export interface FemaleInLawMarriageRecord {
+  spouseName: string;
+  spouseFamily?: string;
+  childrenNames: string[];
+}
+
+export interface InLawMarriageSummary {
+  hasData: boolean;
+  records: FemaleInLawMarriageRecord[];
+  primarySpouseLabel: string;
+  primarySpouseShort: string;
+  totalChildrenCount: number;
+  cardMicroLabel: string;
+}
+
+export function cleanInLawMarriageRecords(
+  records?: FemaleInLawMarriageRecord[] | null
+): FemaleInLawMarriageRecord[] {
+  if (!Array.isArray(records)) return [];
+  const cleaned: FemaleInLawMarriageRecord[] = [];
+  for (const rec of records) {
+    if (!rec) continue;
+    const spouseName = (rec.spouseName || '').trim();
+    const spouseFamily = (rec.spouseFamily || '').trim();
+    const seen = new Set<string>();
+    const childrenNames: string[] = [];
+    if (Array.isArray(rec.childrenNames)) {
+      for (const raw of rec.childrenNames) {
+        const name = (raw || '').trim();
+        if (name && !seen.has(name)) {
+          seen.add(name);
+          childrenNames.push(name);
+        }
+      }
+    }
+    if (!spouseName && !spouseFamily && childrenNames.length === 0) continue;
+    const entry: FemaleInLawMarriageRecord = {
+      spouseName,
+      childrenNames,
+    };
+    if (spouseFamily) {
+      entry.spouseFamily = spouseFamily;
+    }
+    cleaned.push(entry);
+  }
+  return cleaned;
+}
+
+export function formatArabicChildrenCountShort(count: number): string {
+  if (count <= 0) return '';
+  if (count === 1) return 'ابن واحد';
+  if (count === 2) return 'ابنان';
+  if (count >= 3 && count <= 10) return `${count} أبناء`;
+  return `${count} ابناً`;
+}
+
+export function summarizeInLawMarriages(
+  records?: FemaleInLawMarriageRecord[] | null
+): InLawMarriageSummary {
+  const cleaned = cleanInLawMarriageRecords(records);
+  if (cleaned.length === 0) {
+    return {
+      hasData: false,
+      records: [],
+      primarySpouseLabel: '',
+      primarySpouseShort: '',
+      totalChildrenCount: 0,
+      cardMicroLabel: '',
+    };
+  }
+  const firstWithSpouse = cleaned.find(
+    (r) => r.spouseName || r.spouseFamily
+  );
+  const fullSpouse = firstWithSpouse
+    ? [firstWithSpouse.spouseName, firstWithSpouse.spouseFamily]
+        .filter(Boolean)
+        .join(' — ')
+    : '';
+  const words = fullSpouse.split(/\s+/).filter(Boolean);
+  const shortSpouse =
+    words.length > 3 ? `${words.slice(0, 3).join(' ')}` : fullSpouse;
+  const totalChildrenCount = cleaned.reduce(
+    (sum, r) => sum + r.childrenNames.length,
+    0
+  );
+
+  let cardMicroLabel = '';
+  if (shortSpouse && totalChildrenCount > 0) {
+    cardMicroLabel = `💍 قرينة: ${shortSpouse} · ${formatArabicChildrenCountShort(
+      totalChildrenCount
+    )}`;
+  } else if (shortSpouse) {
+    cardMicroLabel = `💍 قرينة: ${shortSpouse}`;
+  } else if (totalChildrenCount > 0) {
+    cardMicroLabel = `💍 ذرية المصاهرة: ${formatArabicChildrenCountShort(
+      totalChildrenCount
+    )}`;
+  }
+
+  return {
+    hasData: true,
+    records: cleaned,
+    primarySpouseLabel: fullSpouse,
+    primarySpouseShort: shortSpouse,
+    totalChildrenCount,
+    cardMicroLabel,
+  };
+}
+
 export interface TreePersonStudioModalProps {
   mode: 'add' | 'edit';
   bindingHeadline: string;
@@ -155,6 +264,8 @@ export interface TreePersonStudioModalProps {
   onChangeMaidenFamilyLine: (val: string) => void;
   formMarriageAllianceNote: string;
   onChangeMarriageAllianceNote: (val: string) => void;
+  formInLawMarriages?: FemaleInLawMarriageRecord[];
+  onChangeInLawMarriages?: (val: FemaleInLawMarriageRecord[]) => void;
   formVitalStatus: 'unspecified' | 'living' | 'deceased';
   onChangeVitalStatus: (val: 'unspecified' | 'living' | 'deceased') => void;
   formBirthPrecision: BirthPrecisionMode;
@@ -286,6 +397,8 @@ export const TreePersonStudioModal: React.FC<TreePersonStudioModalProps> = ({
   onChangeMaidenFamilyLine,
   formMarriageAllianceNote,
   onChangeMarriageAllianceNote,
+  formInLawMarriages = [],
+  onChangeInLawMarriages,
   formVitalStatus,
   onChangeVitalStatus,
   formBirthPrecision,
@@ -336,8 +449,82 @@ export const TreePersonStudioModal: React.FC<TreePersonStudioModalProps> = ({
   // Collapsed by default in quick-entry add mode; toggles smoothly when user wants extra details
   const [activeDetailPanel, setActiveDetailPanel] =
     useState<StudioDetailPanelId | null>(null);
+  const [inLawChildDrafts, setInLawChildDrafts] = useState<
+    Record<number, string>
+  >({});
 
   const isFemale = formGender === 'female';
+  const showFemaleInLawSection = Boolean(
+    isFemale && !isVerticalOnlyModal && onChangeInLawMarriages
+  );
+  const editableInLawRecords: FemaleInLawMarriageRecord[] =
+    formInLawMarriages.length > 0
+      ? formInLawMarriages
+      : [{ spouseName: '', childrenNames: [] }];
+
+  const updateInLawSpouseName = (recordIdx: number, value: string) => {
+    if (!onChangeInLawMarriages) return;
+    const next = editableInLawRecords.map((rec, idx) =>
+      idx === recordIdx ? { ...rec, spouseName: value } : rec
+    );
+    onChangeInLawMarriages(next);
+  };
+
+  const commitInLawChildDraft = (recordIdx: number, rawInput?: string) => {
+    if (!onChangeInLawMarriages) return;
+    const raw = (rawInput ?? inLawChildDrafts[recordIdx] ?? '').trim();
+    if (!raw) return;
+    const tokens = raw
+      .split(/[،,]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (tokens.length === 0) return;
+
+    const next = editableInLawRecords.map((rec, idx) => {
+      if (idx !== recordIdx) return rec;
+      const existing = new Set(rec.childrenNames);
+      const merged = [...rec.childrenNames];
+      for (const t of tokens) {
+        if (!existing.has(t)) {
+          existing.add(t);
+          merged.push(t);
+        }
+      }
+      return { ...rec, childrenNames: merged };
+    });
+    onChangeInLawMarriages(next);
+    setInLawChildDrafts((prev) => ({ ...prev, [recordIdx]: '' }));
+  };
+
+  const removeInLawChildChip = (recordIdx: number, childName: string) => {
+    if (!onChangeInLawMarriages) return;
+    const next = editableInLawRecords.map((rec, idx) =>
+      idx === recordIdx
+        ? {
+            ...rec,
+            childrenNames: rec.childrenNames.filter((c) => c !== childName),
+          }
+        : rec
+    );
+    onChangeInLawMarriages(next);
+  };
+
+  const addAnotherInLawRecord = () => {
+    if (!onChangeInLawMarriages) return;
+    onChangeInLawMarriages([
+      ...editableInLawRecords,
+      { spouseName: '', childrenNames: [] },
+    ]);
+  };
+
+  const removeInLawRecord = (recordIdx: number) => {
+    if (!onChangeInLawMarriages) return;
+    const next = editableInLawRecords.filter((_, idx) => idx !== recordIdx);
+    onChangeInLawMarriages(
+      next.length > 0 ? next : [{ spouseName: '', childrenNames: [] }]
+    );
+    setInLawChildDrafts({});
+  };
   const honorificChoices: ArabicHonorificTitle[] = isFemale
     ? FEMALE_HONORIFIC_TITLES
     : MALE_HONORIFIC_TITLES;
@@ -656,6 +843,183 @@ export const TreePersonStudioModal: React.FC<TreePersonStudioModalProps> = ({
                   />
                 </div>
               </div>
+
+              {/* =========================================================== */}
+              {/* DEDICATED FEMALE DESCRIPTIVE IN-LAW & OFFSPRING SECTION     */}
+              {/* (Strict Patrilineal Rule: Descriptive Only, Zero Tree Nodes)*/}
+              {/* =========================================================== */}
+              {showFemaleInLawSection && (
+                <div
+                  data-testid="studio-female-inlaw-marriage-section"
+                  className="rounded-2xl bg-[#FFFEFA] border border-[#D8C7B2]/60 p-3.5 sm:p-4 space-y-3 shadow-2xs"
+                >
+                  <div className="flex items-start justify-between gap-2 border-b border-[#D8C7B2]/30 pb-2.5">
+                    <div className="space-y-0.5">
+                      <h4 className="text-[12.5px] font-display font-extrabold text-[#1F1F1C] flex items-center gap-1.5">
+                        <span aria-hidden="true">💍</span>
+                        <span>المصاهرة والذرية (توثيق وصفي ملحق)</span>
+                      </h4>
+                      <p className="text-[11px] text-[#6E5C4F] leading-relaxed">
+                        تُوثَّق بيانات الزوج والذرية وصفياً داخل بطاقة الأنثى التزاماً بأصول التشجير العربي دون إنشاء فروع شجرية أسفلها.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="space-y-3">
+                    {editableInLawRecords.map((rec, recIdx) => {
+                      const draftVal = inLawChildDrafts[recIdx] || '';
+                      return (
+                        <div
+                          key={`inlaw-rec-${recIdx}`}
+                          className={`space-y-2.5 ${
+                            editableInLawRecords.length > 1
+                              ? 'rounded-xl bg-[#FAF6EE] border border-[#D8C7B2]/45 p-3'
+                              : ''
+                          }`}
+                        >
+                          {editableInLawRecords.length > 1 && (
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-[11px] font-display font-extrabold text-[#8D4925]">
+                                سجل المصاهرة {recIdx + 1}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => removeInLawRecord(recIdx)}
+                                className="text-[10.5px] font-display font-bold text-[#9E4A36] hover:text-[#7D3524] cursor-pointer"
+                              >
+                                إزالة السجل
+                              </button>
+                            </div>
+                          )}
+
+                          {/* 1. Spouse Name & Family / Tribe */}
+                          <div className="space-y-1">
+                            <label
+                              htmlFor={`studio-inlaw-spouse-${recIdx}`}
+                              className="block text-[11.5px] font-display font-bold text-[#1F1F1C]"
+                            >
+                              اسم الزوج وعائلته / قبيلته
+                            </label>
+                            <input
+                              id={`studio-inlaw-spouse-${recIdx}`}
+                              data-testid={`studio-inlaw-spouse-input-${recIdx}`}
+                              type="text"
+                              value={rec.spouseName}
+                              onChange={(e) =>
+                                updateInLawSpouseName(recIdx, e.target.value)
+                              }
+                              placeholder="مثال: محمد بن خالد التميمي"
+                              className="w-full rounded-xl bg-[#F5F1E8] border border-[#D8C7B2]/55 px-3 py-2 text-xs sm:text-[13px] font-semibold text-[#1F1F1C] placeholder:text-[#1F1F1C]/35 focus:outline-none focus:border-[#D97757]"
+                            />
+                          </div>
+
+                          {/* 2. Offspring Tag Chips Input */}
+                          <div className="space-y-1.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <label
+                                htmlFor={`studio-inlaw-child-input-${recIdx}`}
+                                className="block text-[11.5px] font-display font-bold text-[#1F1F1C]"
+                              >
+                                الأبناء والبنات (ذرية المصاهرة)
+                              </label>
+                              {rec.childrenNames.length > 0 && (
+                                <span className="text-[10.5px] font-display font-bold text-[#8D4925] tabular-nums">
+                                  {formatArabicChildrenCountShort(
+                                    rec.childrenNames.length
+                                  )}
+                                </span>
+                              )}
+                            </div>
+
+                            {rec.childrenNames.length > 0 && (
+                              <div
+                                data-testid={`studio-inlaw-children-chips-${recIdx}`}
+                                className="flex flex-wrap gap-1.5 pb-0.5"
+                              >
+                                {rec.childrenNames.map((childName) => (
+                                  <span
+                                    key={childName}
+                                    className="inline-flex items-center gap-1.5 pl-2 pr-2.5 py-1 rounded-lg bg-[#F5EFE2] border border-[#C59B43]/45 text-[#3B2A1A] text-[11.5px] font-display font-bold"
+                                  >
+                                    <span>{childName}</span>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        removeInLawChildChip(recIdx, childName)
+                                      }
+                                      aria-label={`حذف ${childName}`}
+                                      className="w-4 h-4 rounded-md bg-[#E8DCC7] hover:bg-[#D97757] text-[#6E5238] hover:text-white inline-flex items-center justify-center transition-colors cursor-pointer"
+                                    >
+                                      <X className="w-2.5 h-2.5" />
+                                    </button>
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+
+                            <div className="flex items-center gap-1.5">
+                              <input
+                                id={`studio-inlaw-child-input-${recIdx}`}
+                                data-testid={`studio-inlaw-child-input-${recIdx}`}
+                                type="text"
+                                value={draftVal}
+                                onChange={(e) => {
+                                  const nextVal = e.target.value;
+                                  if (/[،,]/.test(nextVal)) {
+                                    commitInLawChildDraft(recIdx, nextVal);
+                                  } else {
+                                    setInLawChildDrafts((prev) => ({
+                                      ...prev,
+                                      [recIdx]: nextVal,
+                                    }));
+                                  }
+                                }}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') {
+                                    e.preventDefault();
+                                    e.stopPropagation();
+                                    commitInLawChildDraft(recIdx);
+                                  }
+                                }}
+                                onBlur={() => {
+                                  if (draftVal.trim()) {
+                                    commitInLawChildDraft(recIdx);
+                                  }
+                                }}
+                                placeholder="اكتب اسم الابن أو الابنة واضغط Enter لإضافته كوسم..."
+                                className="flex-1 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2]/55 px-3 py-2 text-xs font-semibold text-[#1F1F1C] placeholder:text-[#1F1F1C]/35 focus:outline-none focus:border-[#D97757]"
+                              />
+                              <button
+                                type="button"
+                                data-testid={`studio-inlaw-child-add-btn-${recIdx}`}
+                                onClick={() => commitInLawChildDraft(recIdx)}
+                                disabled={!draftVal.trim()}
+                                title="إضافة اسم للذرية"
+                                aria-label="إضافة اسم للذرية"
+                                className="px-3 py-2 rounded-xl bg-[#D97757] hover:bg-[#C36546] disabled:opacity-45 text-[#FFFEFA] text-xs font-display font-extrabold inline-flex items-center justify-center gap-1 shrink-0 cursor-pointer transition-colors"
+                              >
+                                <Plus className="w-3.5 h-3.5" />
+                                <span>إضافة</span>
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  <div className="pt-1 flex items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={addAnotherInLawRecord}
+                      className="text-[11px] font-display font-bold text-[#8D4925] hover:text-[#D97757] inline-flex items-center gap-1 cursor-pointer transition-colors"
+                    >
+                      <Plus className="w-3 h-3" />
+                      <span>إضافة سجل مصاهرة آخر</span>
+                    </button>
+                  </div>
+                </div>
+              )}
 
               {/* =========================================================== */}
               {/* QUIET EXPANDABLE DETAIL PILLS (Zero Black, Collapsed First) */}
@@ -981,8 +1345,8 @@ export const TreePersonStudioModal: React.FC<TreePersonStudioModalProps> = ({
                       </div>
                     )}
 
-                    {/* Daughter Marriage Note */}
-                    {isDaughterRole && !isSpouseRole && (
+                    {/* Legacy Daughter Marriage Note (shown only if inLawMarriages prop isn't wired) */}
+                    {isDaughterRole && !isSpouseRole && !showFemaleInLawSection && (
                       <div
                         data-testid="studio-daughter-alliance-field"
                         className="pt-2.5 border-t border-[#D8C7B2]/20 space-y-1"

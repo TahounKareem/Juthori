@@ -10,10 +10,13 @@ import {
   Users,
   Sparkles,
   RefreshCw,
+  BookOpen,
   FileCheck2,
   SlidersHorizontal,
 } from 'lucide-react';
 import { JUTHORI_SERVICE_ICONS } from '../config/serviceIcons';
+import { KashafiDiscoveryPublisherPanel } from './KashafiDiscoveryPublisherPanel';
+import { KashafiResearcherInbox } from './KashafiResearcherInbox';
 import {
   CustomerOrderRecord,
   TeamMemberRecord,
@@ -38,16 +41,24 @@ import {
 import { DashboardTab } from '../types/juthori';
 
 interface KashafiAdminStudioProps {
+  activeAdminId?: string;
   activeAdminName: string;
+  activeAdminRole?: string;
   customerOrders: CustomerOrderRecord[];
   staffList: TeamMemberRecord[];
   onToast?: (msg: string) => void;
 }
 
-type StudioSubTab = 'blueprints' | 'publisher' | 'published_and_orders';
+type StudioSubTab =
+  | 'blueprints'
+  | 'publisher'
+  | 'discovery_cards'
+  | 'published_and_orders';
 
 export const KashafiAdminStudio: React.FC<KashafiAdminStudioProps> = ({
+  activeAdminId = 'admin_kashafi',
   activeAdminName,
+  activeAdminRole = 'مدير عام',
   customerOrders,
   staffList,
   onToast,
@@ -313,6 +324,20 @@ export const KashafiAdminStudio: React.FC<KashafiAdminStudioProps> = ({
         >
           <Plus className="w-3.5 h-3.5" />
           <span>محرر النشر والإسناد التلقائي</span>
+        </button>
+
+        <button
+          type="button"
+          data-testid="kashafi-studio-discovery-cards-tab"
+          onClick={() => setActiveSubTab('discovery_cards')}
+          className={`px-4 py-2 rounded-xl text-xs font-display font-bold inline-flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+            activeSubTab === 'discovery_cards'
+              ? 'bg-[#D97757] text-[#F5F1E8]'
+              : 'bg-[#F5F1E8] text-[#1F1F1C]/70 border border-[#D8C7B2] hover:bg-[#E8DED2]'
+          }`}
+        >
+          <BookOpen className="w-3.5 h-3.5" />
+          <span>نشر بطاقة اكتشاف تاريخية موثقة</span>
         </button>
 
         <button
@@ -851,6 +876,30 @@ export const KashafiAdminStudio: React.FC<KashafiAdminStudioProps> = ({
               </div>
             )}
           </div>
+        </div>
+      )}
+
+      {/* =====================================================================
+          SUB-TAB D: نشر بطاقة اكتشاف تاريخية موثقة إلى كشّافي المشترك
+         ===================================================================== */}
+      {activeSubTab === 'discovery_cards' && (
+        <div
+          data-testid="kashafi-studio-discovery-cards-panel"
+          className="space-y-6"
+        >
+          <KashafiDiscoveryPublisherPanel
+            activeStaffName={activeAdminName}
+            activeStaffRole={activeAdminRole}
+            onPublished={(msg) => {
+              onToast?.(msg);
+            }}
+          />
+
+          <KashafiResearcherInbox
+            researcherId={activeAdminId}
+            researcherName={activeAdminName}
+            onToast={(msg) => onToast?.(msg)}
+          />
         </div>
       )}
     </div>

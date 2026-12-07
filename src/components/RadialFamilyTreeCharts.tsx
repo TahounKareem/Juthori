@@ -377,7 +377,7 @@ export function RadialFamilyTreeCharts<T extends RadialChartPersonLike>({
                 <span>تعديل البطاقة</span>
               </button>
             )}
-            {onAddRelative && (
+            {onAddRelative && activePersonForBar.gender !== 'female' && (
               <button
                 type="button"
                 onClick={() => onAddRelative(activePersonForBar)}

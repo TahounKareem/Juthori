@@ -116,6 +116,7 @@ import {
   collectCascadeDeleteIds,
   collectTopSiblingGroupIds,
   countTreeNodeDescendants,
+  isPatrilinealFemaleNode,
   partitionChildrenByMotherUnion,
   partitionSpousesAroundHusband,
   resolveNodeQuickActionPolicy,
@@ -156,12 +157,19 @@ import {
   ArabicHonorificTitle,
   BirthPrecisionMode,
   FEMALE_HONORIFIC_TITLES,
+  FemaleInLawMarriageRecord,
   MALE_HONORIFIC_TITLES,
   NEW_MOTHER_SENTINEL,
   TreePersonStudioModal,
+  cleanInLawMarriageRecords,
+  summarizeInLawMarriages,
 } from './TreePersonStudioModal';
 
-export type { ArabicHonorificTitle, BirthPrecisionMode };
+export type {
+  ArabicHonorificTitle,
+  BirthPrecisionMode,
+  FemaleInLawMarriageRecord,
+};
 export { MALE_HONORIFIC_TITLES, FEMALE_HONORIFIC_TITLES };
 
 export const ARABIC_HONORIFIC_TITLES: ArabicHonorificTitle[] = [
@@ -220,8 +228,10 @@ export interface InteractiveTreePerson {
   spouseIds: string[];
   /** Optional noble maiden family / lineage note for a married-in wife */
   maidenFamilyLine?: string;
-  /** Optional marriage alliance / spouse family note for a daughter */
+  /** Optional marriage alliance / spouse family note for a daughter (legacy) */
   marriageAllianceNote?: string;
+  /** Descriptive in-law marriage & offspring records attached to a female node (Strict Patrilineal Rule: no tree branching) */
+  inLawMarriageInfo?: FemaleInLawMarriageRecord[];
   vitalStatus: 'unspecified' | 'living' | 'deceased';
   birthPrecision: BirthPrecisionMode;
   birthCalendar: 'hijri' | 'gregorian';
@@ -2464,6 +2474,9 @@ export const InteractiveFamilyTreeBuilder: React.FC<
     useState<string>('');
   const [formMaidenFamilyLine, setFormMaidenFamilyLine] = useState('');
   const [formMarriageAllianceNote, setFormMarriageAllianceNote] = useState('');
+  const [formInLawMarriages, setFormInLawMarriages] = useState<
+    FemaleInLawMarriageRecord[]
+  >([]);
   const [formVitalStatus, setFormVitalStatus] = useState<
     'unspecified' | 'living' | 'deceased'
   >('unspecified');
@@ -2566,32 +2579,29 @@ export const InteractiveFamilyTreeBuilder: React.FC<
       return;
     }
 
-    // 2. Smart Spousal & Wife Quick-Action Guard:
-    // - Never allow adding a second husband to any female who already has a husband.
-    // - Married-in wives (no blood-line father in tree) only accept son/daughter additions.
-    // - Adding a son/daughter from a wife's card automatically anchors fatherId = husband & motherId = wife.
+    // 2. Strict Patrilineal Branching & Spousal Guard:
+    // - Female nodes NEVER branch sons/daughters underneath them in the family tree.
+    //   (Offspring of married couples are always added through the male father or the couple's 💍 bridge where targetNode is male.)
+    // - Never allow adding a husband/branch from a female node; marriage details are recorded descriptively inside `inLawMarriageInfo`.
     const targetPolicy = resolveNodeQuickActionPolicy(people, targetNode);
+    if (isPatrilinealFemaleNode(targetNode)) {
+      if (
+        relationKind === 'son' ||
+        relationKind === 'daughter' ||
+        relationKind === 'spouse'
+      ) {
+        return;
+      }
+    }
     if (relationKind === 'spouse' && !targetPolicy.canAddSpouse) {
       return;
     }
-    if (
-      targetPolicy.isMarriedInWife &&
-      relationKind !== 'son' &&
-      relationKind !== 'daughter'
-    ) {
+    if (targetPolicy.isMarriedInWife) {
       return;
     }
 
-    let effectiveTargetNode = targetNode;
-    let effectivePreselectedMotherId = preselectedMotherId;
-    if (
-      (relationKind === 'son' || relationKind === 'daughter') &&
-      targetNode.gender === 'female' &&
-      targetPolicy.linkedHusband
-    ) {
-      effectiveTargetNode = targetPolicy.linkedHusband;
-      effectivePreselectedMotherId = targetNode.id;
-    }
+    const effectiveTargetNode = targetNode;
+    const effectivePreselectedMotherId = preselectedMotherId;
 
     // 3. Strict 3-Zone Genealogical Boundaries:
     // - Zone 2 (generationLevel > 7: ما قبل الجد الخامس حتى الجذر): ONLY upward vertical ancestor links allowed!
@@ -2695,6 +2705,7 @@ export const InteractiveFamilyTreeBuilder: React.FC<
 
     setFormMaidenFamilyLine('');
     setFormMarriageAllianceNote('');
+    setFormInLawMarriages([]);
     setFormVitalStatus('unspecified');
     setFormBirthPrecision('year_only');
     setFormBirthCalendar('hijri');
@@ -2760,6 +2771,7 @@ export const InteractiveFamilyTreeBuilder: React.FC<
     setFormMotherId('');
     setFormMaidenFamilyLine('');
     setFormMarriageAllianceNote('');
+    setFormInLawMarriages([]);
     setFormVitalStatus('unspecified');
     setFormBirthPrecision('year_only');
     setFormBirthCalendar('hijri');
@@ -2814,6 +2826,27 @@ export const InteractiveFamilyTreeBuilder: React.FC<
     setFormMotherId(person.motherId || '');
     setFormMaidenFamilyLine(person.maidenFamilyLine || '');
     setFormMarriageAllianceNote(person.marriageAllianceNote || '');
+    const hydratedInLaw = cleanInLawMarriageRecords(person.inLawMarriageInfo);
+    if (hydratedInLaw.length > 0) {
+      setFormInLawMarriages(
+        hydratedInLaw.map((rec) => ({
+          ...rec,
+          childrenNames: [...rec.childrenNames],
+        }))
+      );
+    } else if (
+      isPatrilinealFemaleNode(person) &&
+      person.marriageAllianceNote?.trim()
+    ) {
+      setFormInLawMarriages([
+        {
+          spouseName: person.marriageAllianceNote.trim(),
+          childrenNames: [],
+        },
+      ]);
+    } else {
+      setFormInLawMarriages([]);
+    }
     setFormVitalStatus(person.vitalStatus || 'unspecified');
     setFormBirthPrecision(person.birthPrecision || 'year_only');
     setFormBirthCalendar(person.birthCalendar || 'hijri');
@@ -3220,6 +3253,11 @@ export const InteractiveFamilyTreeBuilder: React.FC<
           p.generationLevel > FIFTH_GRANDFATHER_LEVEL &&
           !p.isBridgeAboveFamily;
 
+        const cleanedInLawOnEdit =
+          !isVerticalOnly && formGender === 'female'
+            ? cleanInLawMarriageRecords(formInLawMarriages)
+            : [];
+
         return {
           ...p,
           firstName: cleanFirst,
@@ -3241,9 +3279,17 @@ export const InteractiveFamilyTreeBuilder: React.FC<
               ? formMaidenFamilyLine.trim() || undefined
               : p.maidenFamilyLine,
           marriageAllianceNote:
-            modalMeta?.isDaughterRole && !modalMeta?.isSpouseRole
+            cleanedInLawOnEdit.length > 0
+              ? undefined
+              : modalMeta?.isDaughterRole && !modalMeta?.isSpouseRole
               ? formMarriageAllianceNote.trim() || undefined
               : p.marriageAllianceNote,
+          inLawMarriageInfo:
+            !isVerticalOnly && formGender === 'female'
+              ? cleanedInLawOnEdit.length > 0
+                ? cleanedInLawOnEdit
+                : undefined
+              : undefined,
           vitalStatus: formVitalStatus,
           birthPrecision: formBirthPrecision,
           birthCalendar: formBirthCalendar,
@@ -3315,6 +3361,16 @@ export const InteractiveFamilyTreeBuilder: React.FC<
       target.generationLevel > FIFTH_GRANDFATHER_LEVEL &&
       !target.isBridgeAboveFamily &&
       rel !== 'vertical_ancestor'
+    ) {
+      return;
+    }
+
+    // Strict Patrilineal Branching Guard on save: NEVER attach children underneath a female node
+    if (
+      !isAddingBridgeAboveFamily &&
+      target &&
+      isPatrilinealFemaleNode(target) &&
+      (rel === 'son' || rel === 'daughter')
     ) {
       return;
     }
@@ -3453,21 +3509,15 @@ export const InteractiveFamilyTreeBuilder: React.FC<
         assignedSiblingOfId = target.siblingOfId || target.id;
       }
     } else if (target && (rel === 'son' || rel === 'daughter')) {
+      // Strict Patrilineal Rule: descendants may ONLY branch under a male father node
+      if (isPatrilinealFemaleNode(target)) {
+        return;
+      }
       nextGenLevel = target.generationLevel - 1;
       relationLabel =
         rel === 'son' ? `ابن ${target.firstName}` : `ابنة ${target.firstName}`;
-      if (target.gender === 'male') {
-        assignedFatherId = target.id;
-        inlineMotherFatherId = target.id;
-      } else {
-        assignedMotherId = target.id;
-        const linkedHusband = resolveNodeQuickActionPolicy(
-          people,
-          target
-        ).linkedHusband;
-        assignedFatherId = linkedHusband?.id || target.spouseIds[0];
-        inlineMotherFatherId = assignedFatherId;
-      }
+      assignedFatherId = target.id;
+      inlineMotherFatherId = target.id;
     }
 
     // Atomic inline new-mother creation (linked as Father's wife + Child's mother in one step)
@@ -3546,8 +3596,18 @@ export const InteractiveFamilyTreeBuilder: React.FC<
         ? formMaidenFamilyLine.trim() || undefined
         : undefined,
       marriageAllianceNote:
-        modalMeta?.isDaughterRole && !modalMeta?.isSpouseRole
+        effectiveGender === 'female' &&
+        cleanInLawMarriageRecords(formInLawMarriages).length > 0
+          ? undefined
+          : modalMeta?.isDaughterRole && !modalMeta?.isSpouseRole
           ? formMarriageAllianceNote.trim() || undefined
+          : undefined,
+      inLawMarriageInfo:
+        effectiveGender === 'female'
+          ? (() => {
+              const cleaned = cleanInLawMarriageRecords(formInLawMarriages);
+              return cleaned.length > 0 ? cleaned : undefined;
+            })()
           : undefined,
       vitalStatus: formVitalStatus,
       birthPrecision: formBirthPrecision,
@@ -3733,6 +3793,7 @@ export const InteractiveFamilyTreeBuilder: React.FC<
       setFormPrestigeBadge('none');
       setFormMaidenFamilyLine('');
       setFormMarriageAllianceNote('');
+      setFormInLawMarriages([]);
       setFormVitalStatus('unspecified');
       setFormBirthDate('');
       setFormBirthPlace('');
@@ -4638,11 +4699,14 @@ export const InteractiveFamilyTreeBuilder: React.FC<
         ? 'رحمها الله'
         : 'رحمه الله'
       : '';
-    const allianceSubLine = (
-      person.maidenFamilyLine ||
-      person.marriageAllianceNote ||
-      ''
-    ).trim();
+    const isFemaleNode = isPatrilinealFemaleNode(person);
+    const inLawSummary = isFemaleNode
+      ? summarizeInLawMarriages(person.inLawMarriageInfo)
+      : null;
+
+    const allianceSubLine = inLawSummary?.hasData
+      ? inLawSummary.cardMicroLabel
+      : (person.maidenFamilyLine || person.marriageAllianceNote || '').trim();
 
     const personalSecondaryItems: Array<{
       text: string;
@@ -4924,11 +4988,105 @@ export const InteractiveFamilyTreeBuilder: React.FC<
         </button>
       ) : null;
 
-    // Always-Visible Sleek Circular Quick-Add (+) Control (Permanently visible before hover/click)
+    // Quiet Hover / Selected Summary Tooltip for Female In-Law Marriage & Offspring
+    // (Keeps card geometry 100% uniform while revealing Spouse + Offspring cleanly on hover or click)
+    const renderInLawHoverTooltip = () =>
+      isFemaleNode && inLawSummary?.hasData ? (
+        <div
+          data-testid={`female-inlaw-tooltip-${person.id}`}
+          onClick={(e) => e.stopPropagation()}
+          className={`absolute bottom-full mb-2.5 left-1/2 -translate-x-1/2 z-50 w-[252px] sm:w-[268px] rounded-2xl border p-3 text-right transition-all duration-150 ${
+            isDark
+              ? 'bg-[#26211B] border-[#D4AF37]/50 text-[#F5EFE2] shadow-[0_14px_34px_-10px_rgba(0,0,0,0.6)]'
+              : 'bg-[#FFFEFA] border-[#D4AF37]/55 text-[#1F1F1C] shadow-[0_14px_34px_-10px_rgba(68,46,24,0.22)]'
+          } ${
+            isCardSelected
+              ? 'opacity-100 translate-y-0 pointer-events-auto'
+              : 'opacity-0 translate-y-1 pointer-events-none group-hover:opacity-100 group-hover:translate-y-0'
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2 pb-1.5 mb-2 border-b border-[#D4AF37]/25">
+            <span
+              className={`text-[11px] font-display font-extrabold flex items-center gap-1 ${
+                isDark ? 'text-[#ECCB7A]' : 'text-[#8D4925]'
+              }`}
+            >
+              <span aria-hidden="true">💍</span>
+              <span>المصاهرة والذرية</span>
+            </span>
+            {canEditThisCard && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  openEditPersonModal(person);
+                }}
+                className={`text-[10px] font-display font-bold px-2 py-0.5 rounded-md border transition-colors cursor-pointer ${
+                  isDark
+                    ? 'bg-[#332B21] hover:bg-[#3F3528] border-[#D4AF37]/35 text-[#F4D58D]'
+                    : 'bg-[#F5EFE2] hover:bg-[#EADDC6] border-[#D4AF37]/40 text-[#8D4925]'
+                }`}
+              >
+                تعديل
+              </button>
+            )}
+          </div>
+
+          <div className="space-y-2">
+            {inLawSummary.records.map((rec, recIdx) => {
+              const spouseLine = [rec.spouseName, rec.spouseFamily]
+                .filter(Boolean)
+                .join(' — ');
+              return (
+                <div
+                  key={`inlaw-tip-${recIdx}`}
+                  className={
+                    recIdx > 0
+                      ? 'pt-2 border-t border-[#D4AF37]/20 space-y-1'
+                      : 'space-y-1'
+                  }
+                >
+                  {spouseLine && (
+                    <div className="text-[11.5px] leading-snug">
+                      <span
+                        className={`font-display font-bold ${
+                          isDark ? 'text-[#D8C5A0]' : 'text-[#6E5C4F]'
+                        }`}
+                      >
+                        الزوج (المصاهرة):{' '}
+                      </span>
+                      <span className="font-display font-extrabold">
+                        {spouseLine}
+                      </span>
+                    </div>
+                  )}
+                  {rec.childrenNames.length > 0 && (
+                    <div className="text-[11.5px] leading-relaxed">
+                      <span
+                        className={`font-display font-bold ${
+                          isDark ? 'text-[#D8C5A0]' : 'text-[#6E5C4F]'
+                        }`}
+                      >
+                        الأبناء والبنات:{' '}
+                      </span>
+                      <span className="font-semibold">
+                        {rec.childrenNames.join('، ')}
+                      </span>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      ) : null;
+
+    // Always-Visible Sleek Circular Quick-Add (+) Control
+    // STRICT PATRILINEAL RULE: Permanently hidden on ALL female nodes (no downward tree branching under females)
     const renderPlusNodeButton = (
       wrapperClass = 'absolute -bottom-[12px] left-1/2 -translate-x-1/2 z-30'
     ) =>
-      canAddInCurrentMode && !isVerticalOnlyLink ? (
+      canAddInCurrentMode && !isVerticalOnlyLink && !isFemaleNode ? (
         <div className={`${wrapperClass} opacity-100 pointer-events-auto`}>
           <button
             type="button"
@@ -5013,10 +5171,15 @@ export const InteractiveFamilyTreeBuilder: React.FC<
         data-proposed-node={isProposedNewNode ? 'true' : undefined}
         className={`relative group overflow-visible transition-all flex flex-col items-center ${
           needsCrownTopClearance ? 'pt-3' : ''
-        } ${!isVerticalOnlyLink ? 'pb-1.5' : ''} ${
-          isRadialOpen ? 'z-40' : isProposedNewNode ? 'z-20' : 'z-10'
+        } ${!isVerticalOnlyLink && !isFemaleNode ? 'pb-1.5' : ''} ${
+          isRadialOpen || isCardSelected
+            ? 'z-40'
+            : isProposedNewNode
+            ? 'z-20'
+            : 'z-10 hover:z-40'
         }`}
       >
+        {renderInLawHoverTooltip()}
         {isProposedNewNode && (
           <div
             data-testid={`proposed-node-badge-${person.id}`}
@@ -5486,98 +5649,17 @@ export const InteractiveFamilyTreeBuilder: React.FC<
         )}
 
         {/* ================================================================== */}
-        {/* RADIAL NODE QUICK-SELECTOR OVERLAY (من الجد الخامس نزولاً فقط)        */}
+        {/* RADIAL NODE QUICK-SELECTOR OVERLAY (من الجد الخامس نزولاً للذكور)    */}
+        {/* STRICT PATRILINEAL RULE: Never rendered for female nodes           */}
         {/* ================================================================== */}
         {canAddInCurrentMode &&
           isRadialOpen &&
           !isVerticalOnlyLink &&
+          !isFemaleNode &&
           (() => {
             const quickPolicy = resolveNodeQuickActionPolicy(people, person);
-
-            // Focused Spouse Menu: Married-in wives (no blood-line father in tree)
-            // strictly expose Son & Daughter bound to Husband + Wife in a frosted ivory popover.
-            if (quickPolicy.isMarriedInWife) {
-              const childAnchorNode = quickPolicy.linkedHusband || person;
-              return (
-                <div
-                  data-testid="wife-focused-quick-menu"
-                  className="mt-3.5 rounded-2xl bg-[#FDFBF7]/95 backdrop-blur-xl text-[#2C241E] p-3.5 shadow-[0_20px_50px_-14px_rgba(88,63,36,0.26)] border border-[#D4AF37]/38 space-y-2.5 relative z-50 w-[264px] sm:w-[278px] mx-auto animate-[treePopoverIn_180ms_cubic-bezier(0.16,1,0.3,1)_both]"
-                >
-                  <div className="flex items-center justify-between gap-2 border-b border-[#D4AF37]/20 pb-2">
-                    <div className="min-w-0">
-                      <span className="text-[12px] font-display font-extrabold text-[#8D4925] block truncate">
-                        أبناء السيدة «{person.firstName}»
-                      </span>
-                      {quickPolicy.linkedHusband && (
-                        <span className="text-[10px] text-[#6E5C4F] block truncate">
-                          مقترنة بـ {quickPolicy.linkedHusband.firstName}
-                        </span>
-                      )}
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setRadialTargetNodeId(null)}
-                      aria-label="إغلاق قائمة الإضافة"
-                      className="w-6 h-6 rounded-lg bg-[#F5EFE4] hover:bg-[#ECE2D1] text-[#6E5C4F] hover:text-[#2C241E] inline-flex items-center justify-center cursor-pointer transition-colors shrink-0"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-2">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        openAddRelativeModal(childAnchorNode, 'son', person.id)
-                      }
-                      className="py-2.5 px-2.5 rounded-xl bg-[#FBF5E4] hover:bg-[#C59B27]/15 text-[#7A541C] border border-[#D4AF37]/42 hover:border-[#C59B27]/65 text-xs font-display font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-all hover:-translate-y-0.5 shadow-2xs"
-                    >
-                      <ArrowDown className="w-3.5 h-3.5 text-[#B6892C] shrink-0" />
-                      <span>ابن</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        openAddRelativeModal(
-                          childAnchorNode,
-                          'daughter',
-                          person.id
-                        )
-                      }
-                      className="py-2.5 px-2.5 rounded-xl bg-[#FBF5E4] hover:bg-[#C59B27]/15 text-[#7A541C] border border-[#D4AF37]/42 hover:border-[#C59B27]/65 text-xs font-display font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-all hover:-translate-y-0.5 shadow-2xs"
-                    >
-                      <ArrowDown className="w-3.5 h-3.5 text-[#B6892C] shrink-0" />
-                      <span>ابنة</span>
-                    </button>
-                  </div>
-
-                  {canEditThisCard && (
-                    <div className="pt-2 border-t border-[#D4AF37]/18 flex items-center justify-between gap-2 text-[10.5px] text-[#6E5C4F]">
-                      <span className="leading-snug truncate">
-                        لتوثيق عائلتها ونسب المصاهرة
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => openEditPersonModal(person)}
-                        className="px-2.5 py-1 rounded-lg bg-[#F5EFE4] hover:bg-[#EFE2CE] text-[#8D4925] border border-[#D4AF37]/30 font-display font-bold inline-flex items-center gap-1 shrink-0 cursor-pointer transition-colors"
-                      >
-                        <Edit2 className="w-3 h-3" />
-                        <span>تعديل</span>
-                      </button>
-                    </div>
-                  )}
-                </div>
-              );
-            }
-
-            const childAnchorNode =
-              person.gender === 'female' && quickPolicy.linkedHusband
-                ? quickPolicy.linkedHusband
-                : person;
-            const childPreselectedMotherId =
-              person.gender === 'female' && quickPolicy.linkedHusband
-                ? person.id
-                : undefined;
+            const childAnchorNode = person;
+            const childPreselectedMotherId = undefined;
 
             const showFatherBtn = canAddFullParentsAndSiblings && !hasFather;
             const showMotherBtn = canAddFullParentsAndSiblings && !hasMother;
@@ -5902,7 +5984,8 @@ export const InteractiveFamilyTreeBuilder: React.FC<
   const renderPedigreeSubtree = (
     treeNode: PedigreeTreeNode<InteractiveTreePerson>
   ): React.ReactNode => {
-    const { person, spouses, children } = treeNode;
+    const { person, spouses, children: rawChildren } = treeNode;
+    const children = isPatrilinealFemaleNode(person) ? [] : rawChildren;
     const isVerticalOnlyZone =
       person.generationLevel > FIFTH_GRANDFATHER_LEVEL;
     const descendantCount =
@@ -6452,7 +6535,8 @@ export const InteractiveFamilyTreeBuilder: React.FC<
   const renderSidewaysPedigreeSubtree = (
     treeNode: PedigreeTreeNode<InteractiveTreePerson>
   ): React.ReactNode => {
-    const { person, spouses, children } = treeNode;
+    const { person, spouses, children: rawChildren } = treeNode;
+    const children = isPatrilinealFemaleNode(person) ? [] : rawChildren;
     const isVerticalOnlyZone =
       person.generationLevel > FIFTH_GRANDFATHER_LEVEL;
     const descendantCount =
@@ -7193,6 +7277,7 @@ export const InteractiveFamilyTreeBuilder: React.FC<
                 isPublicMirror
                   ? undefined
                   : (p) => {
+                      if (isPatrilinealFemaleNode(p)) return;
                       openAddRelativeModal(p, 'son');
                     }
               }
@@ -8086,6 +8171,8 @@ export const InteractiveFamilyTreeBuilder: React.FC<
             onChangeMaidenFamilyLine={setFormMaidenFamilyLine}
             formMarriageAllianceNote={formMarriageAllianceNote}
             onChangeMarriageAllianceNote={setFormMarriageAllianceNote}
+            formInLawMarriages={formInLawMarriages}
+            onChangeInLawMarriages={setFormInLawMarriages}
             formVitalStatus={formVitalStatus}
             onChangeVitalStatus={setFormVitalStatus}
             formBirthPrecision={formBirthPrecision}

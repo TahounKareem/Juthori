@@ -206,7 +206,7 @@ function buildLensEvidenceFromLake4(
     source_lake: 'منجم Data Lake 4 (التفريغ الآلي)',
     data_lake_badge: ev.edition
       ? `${ev.edition} · Lake 4`
-      : 'منجم الحصاد الآلي · Data Lake 4',
+      : 'منجم التفريغ الآلي · Data Lake 4',
     raw_text: ev.verbatim_excerpt || undefined,
   };
 }
@@ -594,7 +594,7 @@ export const DataLake4MineWorkspace: React.FC<DataLake4MineWorkspaceProps> = ({
           <div className="space-y-1.5 min-w-0">
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#1F1F1C]/65">
               <span className="font-display font-bold text-[#2E5239]">
-                منجم Data Lake 4 الآلي · مسار P4
+                منجم التفريغ الآلي · Data Lake 4
               </span>
               <span aria-hidden="true">·</span>
               <span>تقشير محلي بتكلفة 0$ (PyMuPDF + Tesseract OCR)</span>

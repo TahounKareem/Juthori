@@ -102,6 +102,7 @@ import { DataLake4MineWorkspace } from './DataLake4MineWorkspace';
 import { MaestroSovereignApprovalView } from './MaestroSovereignApprovalView';
 import { KashafiAdminStudio } from './KashafiAdminStudio';
 import { AdminSubscriptionsLedgerTab } from './AdminSubscriptionsLedgerTab';
+import { LiveBackendEndpointInspectorModal } from './LiveBackendEndpointInspectorModal';
 import {
   AdminBillingLedgerRow,
   AdminBillingLedgerSummary,
@@ -560,6 +561,7 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
   );
   const [researchTicketsCount, setResearchTicketsCount] = useState(0);
   const [kashafiOpenOrdersCount, setKashafiOpenOrdersCount] = useState(0);
+  const [isServerInspectorOpen, setIsServerInspectorOpen] = useState(false);
   const [researchTicketsList, setResearchTicketsList] = useState<
     ResearchTicketData[]
   >([]);
@@ -4869,7 +4871,9 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
         {activeTab === 'kashafi_studio' &&
           allowedTabs.includes('kashafi_studio') && (
             <KashafiAdminStudio
+              activeAdminId={loggedInMember?.id || 'admin_kashafi'}
               activeAdminName={loggedInMember?.name || 'الإدارة العامة'}
+              activeAdminRole={loggedInMember?.role || 'مدير عام'}
               customerOrders={orders}
               staffList={staffList}
               onToast={triggerToast}
@@ -4884,7 +4888,35 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
         {activeTab === 'executive_reports' &&
           allowedTabs.includes('executive_reports') && (
             <div className="space-y-6">
+              {(loggedInMember?.role === 'المايسترو' ||
+                loggedInMember?.role === 'مدير عام') && (
+                <div className="flex flex-wrap items-center justify-between gap-3 bg-[#FAF7F2] rounded-2xl border border-[#D8C7B2] px-4 py-3">
+                  <div>
+                    <h2 className="text-sm sm:text-base font-display font-extrabold text-[#1F1F1C]">
+                      التقارير والتحليلات العليا
+                    </h2>
+                    <p className="text-[11px] text-[#1F1F1C]/65">
+                      مؤشرات الإيرادات والاشتراكات وإنتاجية الباحثين وصحة المنظومة
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    data-testid="executive-server-inspector-btn"
+                    onClick={() => setIsServerInspectorOpen(true)}
+                    className="px-3 py-1.5 rounded-xl bg-[#F5F1E8] hover:bg-[#E8DED2] border border-[#D8C7B2] text-xs font-display font-bold text-[#1F1F1C]/85 hover:text-[#D97757] inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <span aria-hidden="true">🔌</span>
+                    <span>فحص اتصال السيرفر</span>
+                  </button>
+                </div>
+              )}
+
               <AdminSubscriptionsLedgerTab compactHeader />
+
+              <LiveBackendEndpointInspectorModal
+                isOpen={isServerInspectorOpen}
+                onClose={() => setIsServerInspectorOpen(false)}
+              />
 
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                 <div className="bg-[#F5F1E8] rounded-2xl border border-[#D8C7B2] p-5 shadow-sm">
