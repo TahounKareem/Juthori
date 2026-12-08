@@ -569,6 +569,9 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
   >(null);
   const [isSavingEntry, setIsSavingEntry] = useState<boolean>(false);
   const [saveEntryError, setSaveEntryError] = useState<string | null>(null);
+  const [isExportingExcel, setIsExportingExcel] = useState<boolean>(false);
+  const paymentDateManuallyEditedRef = useRef<boolean>(false);
+  const originalEntryDateRef = useRef<string>('');
 
   // Inline `+` Lookup Quick-Add inside Modal
   const [addingLookupField, setAddingLookupField] =
@@ -1253,6 +1256,8 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
       documented: hasDoc ? 'Yes' : res.draft.documented || 'No',
     });
 
+    paymentDateManuallyEditedRef.current = false;
+    originalEntryDateRef.current = '';
     setSettlementMode(inferredMode);
     setDraftVendorHint(vendorHint || null);
     setDraftExtractedPreview(res.extracted_preview || intakeEmailText.trim());
@@ -1273,6 +1278,8 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
 
   const openManualAddModal = () => {
     const blank = createBlankAccountingEntry();
+    paymentDateManuallyEditedRef.current = false;
+    originalEntryDateRef.current = '';
     setEditingDraft(blank);
     setSettlementMode('paid');
     setDraftVendorHint(null);
@@ -1291,11 +1298,20 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
   const openEditRowModal = (entry: AccountingEntryRecord) => {
     const inferredMode = inferSettlementMode(entry);
     const normalizedInvoiceDate = normalizeDateIso(entry.date_of_invoice || '');
-    const normalizedPaymentDate = normalizeDateIso(entry.payment_date || '');
     const normalizedRefundDate =
       inferredMode === 'refunded'
         ? normalizeDateIso(entry.refund_date || entry.payment_date || '')
         : '';
+    const normalizedPaymentDate =
+      inferredMode === 'refunded'
+        ? normalizedRefundDate
+        : inferredMode === 'unpaid'
+        ? ''
+        : normalizeDateIso(entry.payment_date || '');
+    paymentDateManuallyEditedRef.current = false;
+    originalEntryDateRef.current =
+      normalizeDateIso(entry.entry_date || '') ||
+      normalizeDateIso(entry.created_at || '');
     const cloned: AccountingEntryRecord = {
       ...entry,
       date_of_invoice: normalizedInvoiceDate,
@@ -2447,6 +2463,8 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
     const cleanPaymentDate =
       settlementMode === 'refunded'
         ? cleanRefundDate
+        : settlementMode === 'unpaid'
+        ? ''
         : normalizeDateIso(editingDraft.payment_date || '');
     const cleanEntryDate =
       cleanInvoiceDate ||
@@ -2486,15 +2504,17 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
     const committedEntry: AccountingEntryRecord = res.entry
       ? {
           ...res.entry,
-          date_of_invoice: res.entry.date_of_invoice || cleanInvoiceDate,
-          entry_date: res.entry.entry_date || cleanEntryDate,
+          date_of_invoice: cleanInvoiceDate || res.entry.date_of_invoice,
+          entry_date: cleanEntryDate || res.entry.entry_date,
           payment_date:
             settlementMode === 'refunded'
-              ? res.entry.payment_date || cleanRefundDate
-              : res.entry.payment_date || cleanPaymentDate,
+              ? cleanRefundDate || res.entry.payment_date
+              : settlementMode === 'unpaid'
+              ? ''
+              : cleanPaymentDate || res.entry.payment_date,
           refund_date:
             settlementMode === 'refunded'
-              ? res.entry.refund_date || cleanRefundDate
+              ? cleanRefundDate || res.entry.refund_date
               : '',
         }
       : payloadEntry;
@@ -2621,16 +2641,51 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
     }
   };
 
-  const handleExportExcel = () => {
-    const url = buildAccountingExportXlsxUrl(activeFilters);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `juthori-accounting-${new Date()
-      .toISOString()
-      .slice(0, 10)}.xlsx`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+  const handleExportExcel = async () => {
+    if (isExportingExcel) return;
+    setIsExportingExcel(true);
+
+    const now = new Date();
+    const dd = String(now.getDate()).padStart(2, '0');
+    const mm = String(now.getMonth() + 1).padStart(2, '0');
+    const yy = String(now.getFullYear()).slice(-2);
+    const exportFileName = `GeneaLab_Management_Account_${dd}_${mm}_${yy}.xlsx`;
+
+    const baseUrl = buildAccountingExportXlsxUrl(activeFilters);
+    const sep = baseUrl.includes('?') ? '&' : '?';
+    const exportUrl = `${baseUrl}${sep}t=${Date.now()}`;
+
+    try {
+      const resp = await fetch(exportUrl, {
+        method: 'GET',
+        cache: 'no-store',
+      });
+      if (!resp.ok) {
+        showToast(
+          'error',
+          `تعذر تصدير ملف الإكسل من الخادم (HTTP ${resp.status}).`
+        );
+        return;
+      }
+      const blob = await resp.blob();
+      const objectUrl = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = objectUrl;
+      a.download = exportFileName;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(objectUrl), 1500);
+    } catch {
+      const a = document.createElement('a');
+      a.href = exportUrl;
+      a.download = exportFileName;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+    } finally {
+      setIsExportingExcel(false);
+    }
   };
 
   // Strict RBAC guard
@@ -3436,16 +3491,22 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
             )}
           </div>
 
-          {/* 4. Icon-Only Excel Export Button (Juthori Heritage Palette) */}
+          {/* 4. Prominent Heritage Emerald Excel Export Button */}
           <button
             type="button"
             data-testid="accounting-export-xlsx-btn"
             onClick={handleExportExcel}
-            title="تحميل Excel (.xlsx) حسب الفلاتر الحالية"
-            aria-label="تحميل Excel (.xlsx) حسب الفلاتر الحالية"
-            className="w-10 h-10 rounded-xl bg-[#FAF6EE] hover:bg-[#F3ECE1] border border-[#E5D9C8] hover:border-[#C26D4A] text-[#3E2B1C] hover:text-[#C26D4A] flex items-center justify-center cursor-pointer transition shrink-0"
+            disabled={isExportingExcel}
+            title="تصدير السجل المحاسبي المحدّث بصيغة Excel"
+            aria-label="تصدير السجل المحاسبي المحدّث بصيغة Excel"
+            className="h-10 px-4 rounded-xl inline-flex items-center gap-2 bg-[#2D6A4F] hover:bg-[#23533D] active:scale-[0.99] text-[#FAF6EE] border border-[#23533D]/20 text-xs sm:text-[13px] font-semibold shadow-sm hover:shadow transition-all shrink-0 cursor-pointer disabled:opacity-65 disabled:cursor-wait"
           >
-            <FileSpreadsheet className="w-4 h-4" />
+            {isExportingExcel ? (
+              <Loader2 className="w-4 h-4 text-[#E6F2EC] animate-spin" />
+            ) : (
+              <FileSpreadsheet className="w-4 h-4 text-[#E6F2EC]" />
+            )}
+            <span>تصدير Excel</span>
           </button>
         </div>
       </div>
@@ -5312,14 +5373,33 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                           value={editingDraft.date_of_invoice}
                           onChange={(e) => {
                             const val = e.target.value;
-                            setEditingDraft((p) => ({
-                              ...p,
-                              date_of_invoice: val,
-                              payment_date:
-                                settlementMode === 'paid' && !p.payment_date
+                            setEditingDraft((p) => {
+                              const prevInvoice = normalizeDateIso(
+                                p.date_of_invoice || ''
+                              );
+                              const prevPayment = normalizeDateIso(
+                                p.payment_date || ''
+                              );
+                              const origEntryDate =
+                                originalEntryDateRef.current ||
+                                normalizeDateIso(
+                                  p.entry_date || p.created_at || ''
+                                );
+                              const shouldSyncPayment =
+                                settlementMode === 'paid' &&
+                                !paymentDateManuallyEditedRef.current &&
+                                (!prevPayment ||
+                                  prevPayment === prevInvoice ||
+                                  (Boolean(origEntryDate) &&
+                                    prevPayment === origEntryDate));
+                              return {
+                                ...p,
+                                date_of_invoice: val,
+                                payment_date: shouldSyncPayment
                                   ? val
                                   : p.payment_date,
-                            }));
+                              };
+                            });
                           }}
                           className="w-full min-h-[44px] sm:min-h-[38px] px-3 py-2 rounded-xl bg-[#FAF7F2] border border-[#D8C7B2] focus:bg-[#FFFFFF] focus:border-[#D97757] focus:outline-none text-xs font-mono text-[#1F1F1C]"
                         />
@@ -5336,6 +5416,7 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                             value={editingDraft.payment_date}
                             onChange={(e) => {
                               const val = e.target.value;
+                              paymentDateManuallyEditedRef.current = true;
                               setEditingDraft((p) => ({
                                 ...p,
                                 payment_date: val,

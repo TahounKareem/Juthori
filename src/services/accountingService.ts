@@ -2569,6 +2569,8 @@ export async function upsertAccountingEntry(
     const cleanPaymentDate =
       resolvedSettlementMode === 'REFUNDED'
         ? cleanRefundDate
+        : resolvedSettlementMode === 'UNPAID'
+        ? ''
         : normalizeDateIso(entry.payment_date || '');
     const cleanEntryDate =
       cleanInvoiceDate ||
@@ -2654,15 +2656,17 @@ export async function upsertAccountingEntry(
     });
     const savedEntry: AccountingEntryRecord = {
       ...normalizedSaved,
-      date_of_invoice: normalizedSaved.date_of_invoice || cleanInvoiceDate,
-      entry_date: normalizedSaved.entry_date || cleanEntryDate,
+      date_of_invoice: cleanInvoiceDate || normalizedSaved.date_of_invoice,
+      entry_date: cleanEntryDate || normalizedSaved.entry_date,
       payment_date:
         resolvedSettlementMode === 'REFUNDED'
-          ? normalizedSaved.payment_date || cleanRefundDate
-          : normalizedSaved.payment_date || cleanPaymentDate,
+          ? cleanRefundDate || normalizedSaved.payment_date
+          : resolvedSettlementMode === 'UNPAID'
+          ? ''
+          : cleanPaymentDate || normalizedSaved.payment_date,
       refund_date:
         resolvedSettlementMode === 'REFUNDED'
-          ? normalizedSaved.refund_date || cleanRefundDate
+          ? cleanRefundDate || normalizedSaved.refund_date
           : '',
     };
 
