@@ -9749,21 +9749,21 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                 <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-full bg-[#F5F1E8] p-1.5 shadow-sm border-2 border-[#D97757] shrink-0 flex items-center justify-center overflow-hidden">
                   <img
                     src="/assets/aistudio/Logo_Boslet_Alansab_8349b12d.jpg"
-                    alt="بوصلة الجذور"
+                    alt="محاكي بحث الجذور"
                     className="w-full h-full object-cover rounded-full"
                   />
                 </div>
                 <div>
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="px-2.5 py-0.5 rounded-full bg-[#F5F1E8] border border-[#D97757]/60 text-[#D97757] text-[10px] font-extrabold tracking-wider">
-                      بوصلة الجذور
+                      محاكي بحث الجذور
                     </span>
                   </div>
                   <h2 className="text-lg sm:text-xl font-extrabold font-display mt-1 text-[#1F1F1C]">
-                    بوصلة الجذور — منظومة البحث والفحص وحسم المسارات النسبية
+                    محاكي بحث الجذور
                   </h2>
                   <p className="text-xs text-[#1F1F1C]/70 mt-0.5 font-medium">
-                    تتبع استقصائي للمصادر التاريخية وأمهات الكتب، ومنطق الدمج وحسم التوافق لإثراء مع شجرة آدم للأجداد
+                    محاكاة حية لتجربة بحث العميل عن الجذور، وفحص المسارات النسبية وتتبع المصادر في شجرة آدم.
                   </p>
                 </div>
               </div>

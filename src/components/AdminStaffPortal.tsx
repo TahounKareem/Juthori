@@ -1874,9 +1874,9 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
     {
       id: 'direct_search_inspection',
       icon: Compass,
-      title: 'بوصلة الجذور',
+      title: 'محاكي بحث الجذور',
       description:
-        'منظومة البحث والفحص وحسم المسارات النسبية، وتتبع المصادر التاريخية وأمهات الكتب لإثراء شجرة آدم.',
+        'محاكاة حية لتجربة بحث العميل عن الجذور، وفحص المسارات النسبية وتتبع المصادر في شجرة آدم.',
       liveCounterLabel: 'محرك الفحص الثلاثي',
       liveCounterValue: 'جاهز < 150ms',
       customLogoUrl: '/assets/aistudio/Logo_Boslet_Alansab_8349b12d.jpg',
@@ -3109,48 +3109,7 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
 
                 return (
                   <div className="space-y-7">
-                    {/* LEVEL 1: Sovereign Governance Container (4 Cards 2×2, No Text Header Bar) */}
-                    {sovereignWindows.length > 0 && (
-                      <section
-                        data-testid="hub-group-sovereign_governance"
-                        aria-label="حوكمة المنصة والقيادة السيادية"
-                        className="border border-[#D9C8B4] border-r-4 border-r-[#4A6358] bg-[#F5EFE6]/80 rounded-3xl p-5 sm:p-6 relative overflow-hidden shadow-[0_8px_24px_-10px_rgba(62,43,28,0.08)]"
-                      >
-                        {/* Whisper-Quiet Sovereign Background Watermark */}
-                        <Crown
-                          aria-hidden="true"
-                          className="w-52 h-52 absolute -bottom-10 -left-10 text-[#3E2B1C] opacity-[0.035] pointer-events-none select-none"
-                        />
-
-                        {/* Silent Minimalist Crown Emblem in Top-Right Corner (No Text Header) */}
-                        <div className="relative z-10 flex items-center justify-start mb-4">
-                          <span
-                            aria-hidden="true"
-                            className="w-8 h-8 rounded-xl bg-white/85 border border-[#D9C8B4] text-[#4A6358] flex items-center justify-center shadow-2xs"
-                          >
-                            <Crown className="w-4 h-4" />
-                          </span>
-                        </div>
-
-                        <div
-                          className={`relative z-10 grid gap-5 items-stretch ${
-                            sovereignWindows.length === 1
-                              ? 'grid-cols-1'
-                              : 'grid-cols-1 md:grid-cols-2'
-                          }`}
-                        >
-                          {sovereignWindows.map((win) =>
-                            renderContainerInnerCard(
-                              win,
-                              'hover:border-[#4A6358]/70',
-                              'bg-[#F4F6F4] border-[#D6DFDA] text-[#4A6358]'
-                            )
-                          )}
-                        </div>
-                      </section>
-                    )}
-
-                    {/* LEVEL 2: Standalone Operational & Financial Cards (Direct on Page, No Outer Box/Header) */}
+                    {/* LEVEL 1: Standalone Operational & Financial Cards (Direct on Page, No Outer Box/Header) */}
                     {standaloneOperationalCards.length > 0 && (
                       <div
                         data-testid="hub-standalone-operational-grid"
@@ -3245,7 +3204,7 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
                       </div>
                     )}
 
-                    {/* LEVEL 3: «جذوري برايم» Heritage Olive Container (3 Cards) */}
+                    {/* LEVEL 2: «جذوري برايم ألترا» Heritage Olive Container (3 Cards) */}
                     {juthoriPrimeWindows.length > 0 && (
                       <section
                         data-testid="hub-group-juthori_prime"
@@ -3257,13 +3216,13 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
                           className="w-52 h-52 absolute -bottom-10 -left-10 text-[#4A6B5D] opacity-[0.04] pointer-events-none select-none"
                         />
 
-                        {/* Clean «جذوري برايم» Header */}
+                        {/* Clean «جذوري برايم ألترا» Header */}
                         <div className="relative z-10 flex items-center gap-2.5 mb-5">
                           <span className="w-9 h-9 rounded-xl bg-white/90 border border-[#D8CBB8] text-[#4A6B5D] flex items-center justify-center shadow-2xs shrink-0">
                             <GitBranch className="w-4 h-4" />
                           </span>
                           <h3 className="text-sm sm:text-base font-extrabold font-display text-[#3E2B1C]">
-                            جذوري برايم
+                            جذوري برايم ألترا
                           </h3>
                         </div>
 
@@ -3281,6 +3240,47 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
                               win,
                               'hover:border-[#4A6B5D]/70',
                               'bg-[#F2F6F4] border-[#D5E1DB] text-[#4A6B5D]'
+                            )
+                          )}
+                        </div>
+                      </section>
+                    )}
+
+                    {/* LEVEL 3: Sovereign Governance Container (4 Cards 2×2, No Text Header Bar) */}
+                    {sovereignWindows.length > 0 && (
+                      <section
+                        data-testid="hub-group-sovereign_governance"
+                        aria-label="حوكمة المنصة والقيادة السيادية"
+                        className="border border-[#D9C8B4] border-r-4 border-r-[#4A6358] bg-[#F5EFE6]/80 rounded-3xl p-5 sm:p-6 relative overflow-hidden shadow-[0_8px_24px_-10px_rgba(62,43,28,0.08)]"
+                      >
+                        {/* Whisper-Quiet Sovereign Background Watermark */}
+                        <Crown
+                          aria-hidden="true"
+                          className="w-52 h-52 absolute -bottom-10 -left-10 text-[#3E2B1C] opacity-[0.035] pointer-events-none select-none"
+                        />
+
+                        {/* Silent Minimalist Crown Emblem in Top-Right Corner (No Text Header) */}
+                        <div className="relative z-10 flex items-center justify-start mb-4">
+                          <span
+                            aria-hidden="true"
+                            className="w-8 h-8 rounded-xl bg-white/85 border border-[#D9C8B4] text-[#4A6358] flex items-center justify-center shadow-2xs"
+                          >
+                            <Crown className="w-4 h-4" />
+                          </span>
+                        </div>
+
+                        <div
+                          className={`relative z-10 grid gap-5 items-stretch ${
+                            sovereignWindows.length === 1
+                              ? 'grid-cols-1'
+                              : 'grid-cols-1 md:grid-cols-2'
+                          }`}
+                        >
+                          {sovereignWindows.map((win) =>
+                            renderContainerInnerCard(
+                              win,
+                              'hover:border-[#4A6358]/70',
+                              'bg-[#F4F6F4] border-[#D6DFDA] text-[#4A6358]'
                             )
                           )}
                         </div>
