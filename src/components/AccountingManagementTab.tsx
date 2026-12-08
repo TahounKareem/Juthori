@@ -89,7 +89,7 @@ interface AccountingManagementTabProps {
 
 type AccountingMainSection = 'expenses' | 'revenues';
 type TableViewMode = 'smart' | 'excel_17';
-type SettlementMode = 'paid' | 'unpaid' | 'partial';
+type SettlementMode = 'paid' | 'unpaid' | 'partial' | 'refunded';
 type ScanTargetContext =
   | 'intake'
   | 'quick_settle'
@@ -117,8 +117,17 @@ interface InlineEditCellState {
 }
 
 function inferSettlementMode(
-  entry: Pick<AccountingEntryRecord, 'paid' | 'unpaid'>
+  entry: Pick<
+    AccountingEntryRecord,
+    'paid' | 'unpaid' | 'settlement_mode' | 'refunded_amount'
+  >
 ): SettlementMode {
+  if (
+    entry.settlement_mode === 'REFUNDED' ||
+    Number(entry.refunded_amount || 0) > 0
+  ) {
+    return 'refunded';
+  }
   const paid = Number(entry.paid || 0);
   const unpaid = Number(entry.unpaid || 0);
   if (paid > 0 && unpaid > 0) return 'partial';
@@ -231,7 +240,7 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
   const [filterCostCenter, setFilterCostCenter] = useState<string>('');
   const [filterEntryType, setFilterEntryType] = useState<string>('');
   const [filterPaymentStatus, setFilterPaymentStatus] = useState<
-    '' | 'paid' | 'unpaid'
+    '' | 'paid' | 'unpaid' | 'refunded'
   >('');
   const [filterDateFrom, setFilterDateFrom] = useState<string>('');
   const [filterDateTo, setFilterDateTo] = useState<string>('');
@@ -246,12 +255,11 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
   // View Mode
   const [viewMode, setViewMode] = useState<TableViewMode>('smart');
 
-  // Smart Intake Station State (Multi-File + Doc Role + Already-Paid Toggle)
+  // Smart Intake Station State (Multi-File + Doc Role)
   const [isIntakeOpen, setIsIntakeOpen] = useState<boolean>(true);
   const [isDragOver, setIsDragOver] = useState<boolean>(false);
   const [intakeFiles, setIntakeFiles] = useState<IntakeQueuedFile[]>([]);
   const [intakeEmailText, setIntakeEmailText] = useState<string>('');
-  const [intakeAlreadyPaid, setIntakeAlreadyPaid] = useState<boolean>(false);
   const [isParsingIntake, setIsParsingIntake] = useState<boolean>(false);
   const [intakeError, setIntakeError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -729,13 +737,32 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
     setIntakeFiles((prev) => prev.filter((f) => f.localId !== localId));
   };
 
-  // Smart Settlement Switch Handler (Paid / Unpaid / Partial + Smart Date Sync)
+  // Smart Settlement Switch Handler (Paid / Unpaid / Partial / Refunded + Smart Date Sync)
   const handleSettlementModeChange = useCallback((nextMode: SettlementMode) => {
     setSettlementMode(nextMode);
     setEditingDraft((prev) => {
-      const total = Number(
+      const priorPaidUnpaid = Number(
         (Number(prev.paid || 0) + Number(prev.unpaid || 0)).toFixed(2)
       );
+      const existingRefunded = Number(prev.refunded_amount || 0);
+      const totalWithRefund = Number(
+        (priorPaidUnpaid + existingRefunded).toFixed(2)
+      );
+
+      if (nextMode === 'refunded') {
+        const nextRefunded =
+          existingRefunded > 0 ? existingRefunded : priorPaidUnpaid;
+        const nextNetPaid = existingRefunded > 0 ? Number(prev.paid || 0) : 0;
+        const todayIso = new Date().toISOString().slice(0, 10);
+        return {
+          ...prev,
+          settlement_mode: 'REFUNDED',
+          refunded_amount: nextRefunded,
+          paid: nextNetPaid,
+          unpaid: 0,
+          refund_date: prev.refund_date || todayIso,
+        };
+      }
 
       if (nextMode === 'paid') {
         const syncedPaymentDate =
@@ -744,8 +771,11 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
           prev.date_of_invoice || prev.payment_date || '';
         return {
           ...prev,
-          paid: total,
+          settlement_mode: 'PAID',
+          paid: totalWithRefund,
           unpaid: 0,
+          refunded_amount: 0,
+          refund_date: '',
           payment_date: syncedPaymentDate,
           date_of_invoice: syncedInvoiceDate,
         };
@@ -754,14 +784,23 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
       if (nextMode === 'unpaid') {
         return {
           ...prev,
+          settlement_mode: 'UNPAID',
           paid: 0,
-          unpaid: total,
+          unpaid: totalWithRefund,
+          refunded_amount: 0,
+          refund_date: '',
           payment_date: '',
         };
       }
 
       // Partial: unlock both Paid & Unpaid without discarding values
-      return { ...prev };
+      return {
+        ...prev,
+        settlement_mode: 'PARTIAL',
+        paid: existingRefunded > 0 && priorPaidUnpaid === 0 ? totalWithRefund : prev.paid,
+        refunded_amount: 0,
+        refund_date: '',
+      };
     });
   }, []);
 
@@ -784,7 +823,6 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
         doc_role: f.doc_role,
       })),
       email_text: intakeEmailText.trim(),
-      is_already_paid: intakeAlreadyPaid,
       lookups,
     });
 
@@ -873,8 +911,8 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
         (f) => f.doc_role === 'RECEIPT' || f.doc_role === 'BANK_SLIP'
       );
 
-    // Apply "Already Paid" quick toggle OR automatic settlement when a Receipt/Bank Slip accompanies the Invoice
-    if (intakeAlreadyPaid || hasPaymentProofAttachment) {
+    // Automatic settlement when a Receipt/Bank Slip accompanies the Invoice
+    if (hasPaymentProofAttachment) {
       const total = Number((paidVal + unpaidVal).toFixed(2));
       if (total > 0) {
         paidVal = total;
@@ -887,6 +925,8 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
     const inferredMode = inferSettlementMode({
       paid: paidVal,
       unpaid: unpaidVal,
+      settlement_mode: res.draft.settlement_mode,
+      refunded_amount: res.draft.refunded_amount,
     });
 
     // Smart Date Sync when Paid
@@ -984,6 +1024,41 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
     setIsEditModalOpen(true);
   };
 
+  // 1-Click Refund Action on Paid Rows: opens MODAL 1 directly in Refunded mode
+  const openRefundRowModal = (entry: AccountingEntryRecord) => {
+    const priorTotal = Number(
+      (Number(entry.paid || 0) + Number(entry.unpaid || 0)).toFixed(2)
+    );
+    const existingRefund = Number(entry.refunded_amount || 0);
+    const todayIso = new Date().toISOString().slice(0, 10);
+    const cloned: AccountingEntryRecord = {
+      ...entry,
+      attachments: Array.isArray(entry.attachments) ? [...entry.attachments] : [],
+      settlement_mode: 'REFUNDED',
+      refunded_amount: existingRefund > 0 ? existingRefund : priorTotal,
+      paid: existingRefund > 0 ? Number(entry.paid || 0) : 0,
+      unpaid: 0,
+      refund_date: entry.refund_date || todayIso,
+    };
+    setEditingDraft(cloned);
+    setSettlementMode('refunded');
+    setDraftVendorHint(cloned.detected_vendor_hint || null);
+    setDraftExtractedPreview(cloned.email_text || '');
+    setDraftExtractionSource(null);
+    setModalPreviewTab(
+      cloned.attachments.length > 0
+        ? { kind: 'attachment', index: 0 }
+        : { kind: 'email' }
+    );
+    setComplementaryError(null);
+    setDraftWarnings([]);
+    setDraftReconciliation(null);
+    setSettlingMatchEntryId(null);
+    setSaveEntryError(null);
+    setAddingLookupField(null);
+    setIsEditModalOpen(true);
+  };
+
   // 1-Click Reconciliation: Attach proof to existing open Unpaid row & settle in-place
   const handleSettleMatchedOpenEntry = async (
     match: AccountingReconciliationMatch
@@ -1028,7 +1103,6 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
     setDraftReconciliation(null);
     setIntakeFiles([]);
     setIntakeEmailText('');
-    setIntakeAlreadyPaid(false);
     if (fileInputRef.current) fileInputRef.current.value = '';
 
     showToast(
@@ -2021,9 +2095,27 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
         ? 'Yes'
         : 'No';
 
+    const resolvedSettlementMode =
+      settlementMode === 'refunded'
+        ? 'REFUNDED'
+        : settlementMode === 'unpaid'
+        ? 'UNPAID'
+        : settlementMode === 'partial'
+        ? 'PARTIAL'
+        : 'PAID';
+
     const res = await upsertAccountingEntry(
       {
         ...editingDraft,
+        settlement_mode: resolvedSettlementMode,
+        unpaid:
+          settlementMode === 'refunded' ? 0 : Number(editingDraft.unpaid || 0),
+        refunded_amount:
+          settlementMode === 'refunded'
+            ? Number(editingDraft.refunded_amount || 0)
+            : 0,
+        refund_date:
+          settlementMode === 'refunded' ? editingDraft.refund_date || '' : '',
         documented: autoDocumented,
       },
       {
@@ -2045,7 +2137,6 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
     if (!editingDraft.id) {
       setIntakeFiles([]);
       setIntakeEmailText('');
-      setIntakeAlreadyPaid(false);
       if (fileInputRef.current) fileInputRef.current.value = '';
     }
     showToast(
@@ -2636,27 +2727,7 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
               </div>
             )}
 
-            <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center justify-between gap-3 pt-1">
-              {/* Quick "Already Paid" Toggle Pill */}
-              <label
-                data-testid="accounting-already-paid-toggle"
-                className={`min-h-[44px] inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border text-xs font-bold cursor-pointer transition select-none ${
-                  intakeAlreadyPaid
-                    ? 'bg-[#EEF6F1] border-[#2D6A4F]/50 text-[#166534]'
-                    : 'bg-[#FAF7F2] border-[#D8C7B2] text-[#1F1F1C]/80 hover:bg-[#EFE7DA]'
-                }`}
-              >
-                <input
-                  type="checkbox"
-                  checked={intakeAlreadyPaid}
-                  onChange={(e) => setIntakeAlreadyPaid(e.target.checked)}
-                  className="w-4 h-4 accent-[#2D6A4F] rounded cursor-pointer shrink-0"
-                />
-                <span>
-                  ✅ تم سداد هذه الفاتورة فعلياً (تطابق تاريخ السداد مع الفاتورة تلقائياً إن لم يتوفر إيصال مستقل)
-                </span>
-              </label>
-
+            <div className="flex items-center justify-end pt-1">
               <button
                 type="button"
                 data-testid="accounting-smart-parse-btn"
@@ -2736,13 +2807,16 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
             aria-label="حالة السداد"
             value={filterPaymentStatus}
             onChange={(e) =>
-              setFilterPaymentStatus(e.target.value as '' | 'paid' | 'unpaid')
+              setFilterPaymentStatus(
+                e.target.value as '' | 'paid' | 'unpaid' | 'refunded'
+              )
             }
             className="px-2.5 py-2 rounded-xl bg-[#FAF7F2] border border-[#D8C7B2] focus:border-[#D97757] focus:outline-none text-xs font-bold text-[#1F1F1C] cursor-pointer"
           >
             <option value="">حالة السداد: الكل</option>
             <option value="paid">مدفوع (Paid)</option>
             <option value="unpaid">غير مدفوع (Unpaid)</option>
+            <option value="refunded">مسترد (Refunded)</option>
           </select>
 
           {/* Extra Filters Popover */}
@@ -3162,39 +3236,69 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                       )}
                     </td>
 
-                    {/* 4. Paid / Unpaid & Currency + Quick Settle Trigger */}
+                    {/* 4. Paid / Unpaid / Refunded & Currency + Quick Settle Trigger */}
                     <td className="py-3 px-4 align-top whitespace-nowrap tabular-nums font-mono">
-                      {entry.paid > 0 && (
-                        <div className="text-xs font-extrabold text-[#166534]">
-                          {formatAccountingMoney(entry.paid, entry.currency)}{' '}
-                          <span className="text-[10px] font-sans font-bold text-[#166534]/75">
-                            مدفوع
-                          </span>
-                        </div>
-                      )}
-                      {entry.unpaid > 0 && (
-                        <div className="mt-0.5 space-y-1.5">
-                          <div className="text-xs font-extrabold text-[#B45309]">
-                            {formatAccountingMoney(entry.unpaid, entry.currency)}{' '}
-                            <span className="text-[10px] font-sans font-bold text-[#B45309]/80">
-                              مستحق
+                      {entry.settlement_mode === 'REFUNDED' ||
+                      Number(entry.refunded_amount || 0) > 0 ? (
+                        <div className="space-y-1">
+                          <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-indigo-50 border border-indigo-200 text-indigo-800 text-[11px] font-extrabold font-sans">
+                            <span aria-hidden="true">↩️</span>
+                            <span>
+                              مسترد (
+                              <span dir="ltr" className="font-mono">
+                                {formatAccountingMoney(
+                                  Number(entry.refunded_amount || 0),
+                                  entry.currency
+                                )}
+                              </span>
+                              )
                             </span>
                           </div>
-                          <button
-                            type="button"
-                            data-testid="accounting-quick-settle-btn"
-                            onClick={() => openQuickSettleModal(entry)}
-                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#EEF6F1] hover:bg-[#DCF0E4] border border-[#2D6A4F]/40 text-[#166534] font-sans text-[10.5px] font-extrabold cursor-pointer transition whitespace-nowrap"
-                          >
-                            <Check className="w-3 h-3" />
-                            <span>تسجيل السداد</span>
-                          </button>
+                          <div className="text-[10.5px] font-sans font-semibold text-slate-500">
+                            صافي المصروف:{' '}
+                            <span dir="ltr" className="font-mono font-bold text-slate-700">
+                              {formatAccountingMoney(
+                                Number(entry.paid || 0),
+                                entry.currency
+                              )}
+                            </span>
+                          </div>
                         </div>
-                      )}
-                      {entry.paid === 0 && entry.unpaid === 0 && (
-                        <div className="text-xs text-[#1F1F1C]/45">
-                          0 {entry.currency}
-                        </div>
+                      ) : (
+                        <>
+                          {entry.paid > 0 && (
+                            <div className="text-xs font-extrabold text-[#166534]">
+                              {formatAccountingMoney(entry.paid, entry.currency)}{' '}
+                              <span className="text-[10px] font-sans font-bold text-[#166534]/75">
+                                مدفوع
+                              </span>
+                            </div>
+                          )}
+                          {entry.unpaid > 0 && (
+                            <div className="mt-0.5 space-y-1.5">
+                              <div className="text-xs font-extrabold text-[#B45309]">
+                                {formatAccountingMoney(entry.unpaid, entry.currency)}{' '}
+                                <span className="text-[10px] font-sans font-bold text-[#B45309]/80">
+                                  مستحق
+                                </span>
+                              </div>
+                              <button
+                                type="button"
+                                data-testid="accounting-quick-settle-btn"
+                                onClick={() => openQuickSettleModal(entry)}
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#EEF6F1] hover:bg-[#DCF0E4] border border-[#2D6A4F]/40 text-[#166534] font-sans text-[10.5px] font-extrabold cursor-pointer transition whitespace-nowrap"
+                              >
+                                <Check className="w-3 h-3" />
+                                <span>تسجيل السداد</span>
+                              </button>
+                            </div>
+                          )}
+                          {entry.paid === 0 && entry.unpaid === 0 && (
+                            <div className="text-xs text-[#1F1F1C]/45">
+                              0 {entry.currency}
+                            </div>
+                          )}
+                        </>
                       )}
                     </td>
 
@@ -3255,6 +3359,19 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                     {/* 6. Actions */}
                     <td className="py-3 px-4 align-top whitespace-nowrap text-center">
                       <div className="inline-flex items-center gap-1.5">
+                        {entry.paid > 0 &&
+                          entry.unpaid === 0 &&
+                          entry.settlement_mode !== 'REFUNDED' && (
+                            <button
+                              type="button"
+                              data-testid="accounting-quick-refund-btn"
+                              onClick={() => openRefundRowModal(entry)}
+                              title="تسجيل استرداد Refund"
+                              className="px-2 py-1 rounded-lg bg-indigo-50/80 hover:bg-indigo-100 border border-indigo-200 text-indigo-700 text-xs font-bold cursor-pointer transition leading-none"
+                            >
+                              ↩️
+                            </button>
+                          )}
                         <button
                           type="button"
                           onClick={() => openEditRowModal(entry)}
@@ -3510,6 +3627,18 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                             {entry.attachments.length}
                           </span>
                         </button>
+                        {entry.paid > 0 &&
+                          entry.unpaid === 0 &&
+                          entry.settlement_mode !== 'REFUNDED' && (
+                            <button
+                              type="button"
+                              title="تسجيل استرداد Refund"
+                              onClick={() => openRefundRowModal(entry)}
+                              className="px-1.5 py-1 rounded-lg bg-indigo-50/80 hover:bg-indigo-100 border border-indigo-200 text-indigo-700 text-xs font-bold cursor-pointer leading-none"
+                            >
+                              ↩️
+                            </button>
+                          )}
                         <button
                           type="button"
                           title="تعديل الصف"
@@ -4370,7 +4499,7 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                         1. المالية وحالة السداد والتواريخ
                       </h4>
 
-                      {/* Compact 3-Way Settlement Segmented Switch */}
+                      {/* Compact 4-Way Settlement Segmented Switch */}
                       <div
                         data-testid="smart-settlement-switch"
                         role="radiogroup"
@@ -4421,6 +4550,21 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                           <span aria-hidden="true">⚖️</span>
                           <span>سداد جزئي Partial</span>
                         </button>
+
+                        <button
+                          type="button"
+                          role="radio"
+                          aria-checked={settlementMode === 'refunded'}
+                          onClick={() => handleSettlementModeChange('refunded')}
+                          className={`min-h-[34px] px-2.5 py-1 rounded-lg text-[11px] font-extrabold transition cursor-pointer inline-flex items-center gap-1 whitespace-nowrap ${
+                            settlementMode === 'refunded'
+                              ? 'bg-indigo-600 text-white shadow-2xs'
+                              : 'bg-transparent text-slate-600 hover:bg-indigo-50 hover:text-indigo-700'
+                          }`}
+                        >
+                          <span aria-hidden="true">↩️</span>
+                          <span>مسترد Refunded</span>
+                        </button>
                       </div>
                     </div>
 
@@ -4434,6 +4578,52 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                           : 'grid-cols-2 md:grid-cols-5'
                       }`}
                     >
+                      {settlementMode === 'refunded' && (
+                        <>
+                          <div className="space-y-1.5">
+                            <label className="block text-[11px] font-bold text-indigo-700">
+                              المبلغ المسترد (Refunded Amount)
+                            </label>
+                            <input
+                              type="number"
+                              step="0.01"
+                              min="0"
+                              value={editingDraft.refunded_amount ?? 0}
+                              onChange={(e) =>
+                                setEditingDraft((p) => ({
+                                  ...p,
+                                  settlement_mode: 'REFUNDED',
+                                  refunded_amount: Number(e.target.value || 0),
+                                  unpaid: 0,
+                                }))
+                              }
+                              className="w-full min-h-[44px] sm:min-h-[38px] px-3 py-2 rounded-xl border text-xs font-mono font-bold tabular-nums focus:outline-none bg-indigo-50/70 border-indigo-300 focus:bg-[#FFFFFF] focus:border-indigo-500 text-indigo-800"
+                            />
+                          </div>
+
+                          <div className="space-y-1.5">
+                            <label className="block text-[11px] font-bold text-slate-700">
+                              صافي المدفوع بعد الاسترداد (Paid)
+                            </label>
+                            <input
+                              type="number"
+                              step="0.01"
+                              min="0"
+                              value={editingDraft.paid}
+                              onChange={(e) =>
+                                setEditingDraft((p) => ({
+                                  ...p,
+                                  settlement_mode: 'REFUNDED',
+                                  paid: Number(e.target.value || 0),
+                                  unpaid: 0,
+                                }))
+                              }
+                              className="w-full min-h-[44px] sm:min-h-[38px] px-3 py-2 rounded-xl border text-xs font-mono font-bold tabular-nums focus:outline-none bg-slate-50 border-slate-300 focus:bg-[#FFFFFF] focus:border-indigo-500 text-slate-800"
+                            />
+                          </div>
+                        </>
+                      )}
+
                       {(settlementMode === 'paid' ||
                         settlementMode === 'partial') && (
                         <div className="space-y-1.5">
@@ -4489,6 +4679,25 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                           editingDraft.currency
                         )}
                       </div>
+
+                      {settlementMode === 'refunded' && (
+                        <div className="space-y-1.5">
+                          <label className="block text-[11px] font-bold text-indigo-700">
+                            تاريخ الاسترداد (Refund Date)
+                          </label>
+                          <input
+                            type="date"
+                            value={editingDraft.refund_date || ''}
+                            onChange={(e) =>
+                              setEditingDraft((p) => ({
+                                ...p,
+                                refund_date: e.target.value,
+                              }))
+                            }
+                            className="w-full min-h-[44px] sm:min-h-[38px] px-3 py-2 rounded-xl bg-indigo-50/40 border border-indigo-200 focus:bg-[#FFFFFF] focus:border-indigo-500 focus:outline-none text-xs font-mono text-[#1F1F1C]"
+                          />
+                        </div>
+                      )}
 
                       <div className="space-y-1.5">
                         <label className="block text-[11px] font-bold text-[#1F1F1C]/80">

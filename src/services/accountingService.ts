@@ -91,7 +91,7 @@ export const DEFAULT_ACCOUNTING_LOOKUPS: AccountingLookups = {
   ],
   receiver_vendor: [
     'KALDI',
-    'Backup',
+    'Backup Co.',
     'Seeds Foundation',
     'IGNA',
     'RCR',
@@ -214,6 +214,12 @@ export interface AccountingAttachmentItem {
   local_data_url?: string | null;
 }
 
+export type AccountingSettlementMode =
+  | 'PAID'
+  | 'UNPAID'
+  | 'PARTIAL'
+  | 'REFUNDED';
+
 export interface AccountingEntryRecord {
   id: string;
   entry_id?: string;
@@ -228,6 +234,9 @@ export interface AccountingEntryRecord {
   receiver_vendor: string;
   paid: number;
   unpaid: number;
+  settlement_mode?: AccountingSettlementMode;
+  refunded_amount?: number;
+  refund_date?: string;
   date_of_invoice: string;
   currency: string;
   requested_by: string;
@@ -367,7 +376,7 @@ export interface AccountingFilterParams {
   sub_category?: string;
   receiver_vendor?: string;
   currency?: string;
-  payment_status?: '' | 'paid' | 'unpaid';
+  payment_status?: '' | 'paid' | 'unpaid' | 'refunded';
   documented?: '' | 'Yes' | 'No';
   date_from?: string;
   date_to?: string;
@@ -495,6 +504,9 @@ export function createBlankAccountingEntry(): AccountingEntryRecord {
     receiver_vendor: '',
     paid: 0,
     unpaid: 0,
+    settlement_mode: 'PAID',
+    refunded_amount: 0,
+    refund_date: '',
     date_of_invoice: '',
     currency: 'EUR',
     requested_by: '',
@@ -659,6 +671,47 @@ export function normalizeAccountingEntry(
       ? String(rawObj.detected_vendor_hint).trim()
       : null;
 
+  const paidNum = parseNumericAmount(rawObj.paid ?? rawObj['Paid']);
+  const unpaidNum = parseNumericAmount(rawObj.unpaid ?? rawObj['Unpaid']);
+  const notesStr = String(rawObj.notes ?? rawObj['Notes'] ?? '').trim();
+
+  // Extract refund metadata from explicit fields or server-injected [Refunded: X CUR on YYYY-MM-DD] tag
+  let refundedAmount = parseNumericAmount(
+    rawObj.refunded_amount ?? rawObj['Refunded Amount']
+  );
+  let refundDate = normalizeDateIso(
+    rawObj.refund_date ?? rawObj['Refund Date'] ?? ''
+  );
+  const refundTagMatch = notesStr.match(
+    /\[Refunded:\s*([\d,.]+)\s*[A-Z]{0,5}(?:\s+on\s+(\d{4}-\d{2}-\d{2}))?\]/i
+  );
+  if (refundedAmount === 0 && refundTagMatch?.[1]) {
+    refundedAmount = parseNumericAmount(refundTagMatch[1]);
+  }
+  if (!refundDate && refundTagMatch?.[2]) {
+    refundDate = normalizeDateIso(refundTagMatch[2]);
+  }
+
+  const rawSettlement = String(
+    rawObj.settlement_mode ?? rawObj.payment_status ?? ''
+  )
+    .trim()
+    .toUpperCase();
+  let settlementMode: AccountingSettlementMode;
+  if (
+    rawSettlement === 'REFUNDED' ||
+    refundedAmount > 0 ||
+    Boolean(refundTagMatch)
+  ) {
+    settlementMode = 'REFUNDED';
+  } else if (rawSettlement === 'PARTIAL' || (paidNum > 0 && unpaidNum > 0)) {
+    settlementMode = 'PARTIAL';
+  } else if (rawSettlement === 'UNPAID' || (unpaidNum > 0 && paidNum === 0)) {
+    settlementMode = 'UNPAID';
+  } else {
+    settlementMode = 'PAID';
+  }
+
   return {
     id,
     entry_id: id || undefined,
@@ -692,8 +745,11 @@ export function normalizeAccountingEntry(
         rawObj.vendor ??
         ''
     ).trim(),
-    paid: parseNumericAmount(rawObj.paid ?? rawObj['Paid']),
-    unpaid: parseNumericAmount(rawObj.unpaid ?? rawObj['Unpaid']),
+    paid: paidNum,
+    unpaid: unpaidNum,
+    settlement_mode: settlementMode,
+    refunded_amount: refundedAmount,
+    refund_date: refundDate,
     date_of_invoice: normalizeDateIso(
       rawObj.date_of_invoice ?? rawObj['Date of invoice'] ?? ''
     ),
@@ -708,7 +764,7 @@ export function normalizeAccountingEntry(
     approved_by: String(
       rawObj.approved_by ?? rawObj['Approved By'] ?? ''
     ).trim(),
-    notes: String(rawObj.notes ?? rawObj['Notes'] ?? '').trim(),
+    notes: notesStr,
     documented: normalizeDocumentedFlag(
       rawObj.documented ?? rawObj['Documented'],
       hasDoc
@@ -1928,6 +1984,16 @@ export async function upsertAccountingEntry(
     }));
     const primaryAtt = cleanAttachments[0] || null;
 
+    const resolvedSettlementMode: AccountingSettlementMode =
+      entry.settlement_mode === 'REFUNDED' || Number(entry.refunded_amount || 0) > 0
+        ? 'REFUNDED'
+        : entry.settlement_mode ||
+          (Number(entry.paid || 0) > 0 && Number(entry.unpaid || 0) > 0
+            ? 'PARTIAL'
+            : Number(entry.unpaid || 0) > 0 && Number(entry.paid || 0) === 0
+            ? 'UNPAID'
+            : 'PAID');
+
     const bodyPayload: Record<string, unknown> = {
       id: entry.id || undefined,
       entry_id: entry.id || entry.entry_id || undefined,
@@ -1941,7 +2007,15 @@ export async function upsertAccountingEntry(
       invoice_no: entry.invoice_no || '',
       receiver_vendor: entry.receiver_vendor || '',
       paid: Number(entry.paid || 0),
-      unpaid: Number(entry.unpaid || 0),
+      unpaid:
+        resolvedSettlementMode === 'REFUNDED' ? 0 : Number(entry.unpaid || 0),
+      settlement_mode: resolvedSettlementMode,
+      refunded_amount:
+        resolvedSettlementMode === 'REFUNDED'
+          ? Number(entry.refunded_amount || 0)
+          : 0,
+      refund_date:
+        resolvedSettlementMode === 'REFUNDED' ? entry.refund_date || '' : '',
       date_of_invoice: entry.date_of_invoice || '',
       currency: (entry.currency || 'EUR').toUpperCase(),
       requested_by: entry.requested_by || '',
