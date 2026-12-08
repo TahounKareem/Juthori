@@ -3,12 +3,14 @@
  *
  * Transforms smartphone/tablet camera captures into crisp, OCR-ready document scans
  * right inside the browser (<150ms):
- *  - 'document' (Scan Contrast): adaptive local illumination whitening + crisp ink contrast
- *  - 'original' (Color Original): preserves stamps, colors, and signatures as-is
- *  - Rotation in 90° steps + smart resize (max 1850px) + JPEG 0.86 compression for sub-second upload
+ *  - 'balanced' (Shadow-Safe Balanced — DEFAULT): gentle shadow lift + natural color & ink clarity
+ *    without darkening shaded areas or crushing low-light text
+ *  - 'original' (Color Original): preserves photo exactly as captured
+ *  - 'document' (B&W High Contrast): optional adaptive black-and-white scan mode
+ *  - Rotation in 90° steps + smart resize (max 1850px) + JPEG 0.88 compression for fast upload
  */
 
-export type ScanEnhanceMode = 'document' | 'original';
+export type ScanEnhanceMode = 'balanced' | 'original' | 'document';
 
 export interface EnhancedScanResult {
   filename: string;
@@ -24,7 +26,7 @@ export interface EnhanceScanOptions {
   mode: ScanEnhanceMode;
   rotationDeg: number; // 0, 90, 180, 270
   maxDimension?: number; // default 1850
-  jpegQuality?: number; // default 0.86
+  jpegQuality?: number; // default 0.88
   filenameBase?: string;
 }
 
@@ -45,11 +47,11 @@ function estimateBase64Bytes(base64: string): number {
 }
 
 /**
- * Applies fast adaptive paper-background whitening & ink contrast boost on ImageData.
- * Uses a low-resolution illumination map so uneven room shadows and yellow lighting
- * disappear while preserving smooth antialiasing for maximum OCR accuracy.
+ * Shadow-Safe Balanced Color/Clarity Enhancement (DEFAULT):
+ * Gently lifts shadowed regions of photographed paper invoices while preserving natural
+ * colors, stamps, and subtle ink contrast — NEVER blackens or crushes shaded text.
  */
-function applyDocumentScanContrast(
+function applyShadowSafeBalancedEnhance(
   canvas: HTMLCanvasElement,
   ctx: CanvasRenderingContext2D
 ): void {
@@ -57,9 +59,9 @@ function applyDocumentScanContrast(
   const height = canvas.height;
   if (width <= 0 || height <= 0) return;
 
-  // Step 1: Estimate local paper background illumination using a downsampled blur map
-  const mapW = Math.max(24, Math.min(96, Math.round(width / 22)));
-  const mapH = Math.max(24, Math.min(96, Math.round(height / 22)));
+  // Low-res illumination estimate to gently even out soft paper shadows
+  const mapW = Math.max(16, Math.min(64, Math.round(width / 32)));
+  const mapH = Math.max(16, Math.min(64, Math.round(height / 32)));
 
   const smallCanvas = document.createElement('canvas');
   smallCanvas.width = mapW;
@@ -71,7 +73,6 @@ function applyDocumentScanContrast(
   smallCtx.imageSmoothingQuality = 'medium';
   smallCtx.drawImage(canvas, 0, 0, mapW, mapH);
 
-  // Upscale illumination map back to full resolution smoothly
   const bgCanvas = document.createElement('canvas');
   bgCanvas.width = width;
   bgCanvas.height = height;
@@ -86,10 +87,98 @@ function applyDocumentScanContrast(
   const data = srcImageData.data;
   const bgData = bgImageData.data;
 
-  // Step 2: Normalize reflectance against local background + stretch ink/paper contrast
-  // Keeping subtle soft edges (no harsh 1-bit jitter) produces optimal OCR precision.
-  const blackPoint = 68;
-  const whitePoint = 224;
+  // Precomputed gentle shadow-lift + mild clarity gamma LUT (preserves dark text legibility)
+  const clamp255 = (v: number): number =>
+    v < 0 ? 0 : v > 255 ? 255 : Math.round(v);
+
+  for (let i = 0; i < data.length; i += 4) {
+    const r = data[i];
+    const g = data[i + 1];
+    const b = data[i + 2];
+
+    const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+    const bgLum =
+      0.299 * bgData[i] + 0.587 * bgData[i + 1] + 0.114 * bgData[i + 2];
+
+    // Gentle shadow recovery only when local paper illumination is dim (< 215), capped at 1.26x
+    let gain = 1.0;
+    if (bgLum > 30 && bgLum < 215) {
+      const targetBg = Math.min(228, bgLum + (228 - bgLum) * 0.42);
+      gain = Math.min(1.26, Math.max(1.0, targetBg / bgLum));
+    }
+
+    // Apply proportional RGB gain so stamps, colored headers, and logos remain natural
+    let nr = r * gain;
+    let ng = g * gain;
+    let nb = b * gain;
+
+    // Gentle micro-contrast around mid-high paper tone (makes ink crisper without crushing shadows)
+    const nl = lum * gain;
+    if (nl < 150) {
+      // Slightly deepen actual ink strokes relative to lifted local background
+      const inkWeight = Math.max(0, Math.min(1, (150 - nl) / 150));
+      const deepen = 1 - inkWeight * 0.08;
+      nr *= deepen;
+      ng *= deepen;
+      nb *= deepen;
+    } else if (nl > 195) {
+      // Softly brighten off-white paper toward clean white without clipping fine gray lines
+      const paperBoost = ((nl - 195) / 60) * 10;
+      nr += paperBoost;
+      ng += paperBoost;
+      nb += paperBoost;
+    }
+
+    data[i] = clamp255(nr);
+    data[i + 1] = clamp255(ng);
+    data[i + 2] = clamp255(nb);
+    data[i + 3] = 255;
+  }
+
+  ctx.putImageData(srcImageData, 0, 0);
+}
+
+/**
+ * Optional High-Contrast B&W Document Scan mode (for well-lit receipts/invoices).
+ * Tuned with a conservative black point so shadowed regions remain legible.
+ */
+function applyDocumentScanContrast(
+  canvas: HTMLCanvasElement,
+  ctx: CanvasRenderingContext2D
+): void {
+  const width = canvas.width;
+  const height = canvas.height;
+  if (width <= 0 || height <= 0) return;
+
+  const mapW = Math.max(24, Math.min(96, Math.round(width / 22)));
+  const mapH = Math.max(24, Math.min(96, Math.round(height / 22)));
+
+  const smallCanvas = document.createElement('canvas');
+  smallCanvas.width = mapW;
+  smallCanvas.height = mapH;
+  const smallCtx = smallCanvas.getContext('2d');
+  if (!smallCtx) return;
+
+  smallCtx.imageSmoothingEnabled = true;
+  smallCtx.imageSmoothingQuality = 'medium';
+  smallCtx.drawImage(canvas, 0, 0, mapW, mapH);
+
+  const bgCanvas = document.createElement('canvas');
+  bgCanvas.width = width;
+  bgCanvas.height = height;
+  const bgCtx = bgCanvas.getContext('2d');
+  if (!bgCtx) return;
+  bgCtx.imageSmoothingEnabled = true;
+  bgCtx.imageSmoothingQuality = 'high';
+  bgCtx.drawImage(smallCanvas, 0, 0, width, height);
+
+  const srcImageData = ctx.getImageData(0, 0, width, height);
+  const bgImageData = bgCtx.getImageData(0, 0, width, height);
+  const data = srcImageData.data;
+  const bgData = bgImageData.data;
+
+  const blackPoint = 48;
+  const whitePoint = 226;
   const range = whitePoint - blackPoint;
 
   for (let i = 0; i < data.length; i += 4) {
@@ -99,30 +188,26 @@ function applyDocumentScanContrast(
 
     const lum = 0.299 * r + 0.587 * g + 0.114 * b;
     const bgLum = Math.max(
-      75,
+      55,
       0.299 * bgData[i] + 0.587 * bgData[i + 1] + 0.114 * bgData[i + 2]
     );
 
-    // Divide out local shadow / warm lighting cast
-    const normalized = Math.min(255, (lum / bgLum) * 244);
+    const normalized = Math.min(255, (lum / bgLum) * 246);
 
-    // Crisp document contrast curve
     let out: number;
     if (normalized >= whitePoint) {
       out = 255;
     } else if (normalized <= blackPoint) {
-      out = Math.max(0, Math.round((normalized / blackPoint) * 24));
+      out = Math.max(0, Math.round((normalized / blackPoint) * 28));
     } else {
       const t = (normalized - blackPoint) / range;
-      // Gentle S-curve (pushes light paper noise to pure white & deepens ink)
       const shaped = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
-      out = Math.round(24 + shaped * 231);
+      out = Math.round(28 + shaped * 227);
     }
 
     data[i] = out;
     data[i + 1] = out;
     data[i + 2] = out;
-    // Keep alpha = 255
     data[i + 3] = 255;
   }
 
@@ -131,14 +216,14 @@ function applyDocumentScanContrast(
 
 /**
  * Enhances, rotates, scales (<= 1850px), and JPEG-compresses a captured image
- * from a File, Blob, or data/object URL.
+ * from a File, Blob, or data/object URL. Always produces a valid `.jpg` filename.
  */
 export async function enhanceCapturedDocumentImage(
   source: File | Blob | string,
   options: EnhanceScanOptions
 ): Promise<EnhancedScanResult> {
   const maxDim = options.maxDimension ?? 1850;
-  const quality = options.jpegQuality ?? 0.86;
+  const quality = options.jpegQuality ?? 0.88;
   const normalizedRot = ((options.rotationDeg % 360) + 360) % 360;
 
   let objectUrlToRevoke: string | null = null;
@@ -173,7 +258,6 @@ export async function enhanceCapturedDocumentImage(
       throw new Error('تعذر تهيئة معالج الصور في المتصفح');
     }
 
-    // Crisp white canvas backdrop (prevents black edges on transparent images)
     ctx.fillStyle = '#FFFFFF';
     ctx.fillRect(0, 0, outW, outH);
 
@@ -187,7 +271,9 @@ export async function enhanceCapturedDocumentImage(
     ctx.drawImage(img, -drawW / 2, -drawH / 2, drawW, drawH);
     ctx.restore();
 
-    if (options.mode === 'document') {
+    if (options.mode === 'balanced') {
+      applyShadowSafeBalancedEnhance(canvas, ctx);
+    } else if (options.mode === 'document') {
       applyDocumentScanContrast(canvas, ctx);
     }
 
@@ -196,18 +282,22 @@ export async function enhanceCapturedDocumentImage(
     const base64 = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl;
     const size = estimateBase64Bytes(base64);
 
-    const safeBase = (options.filenameBase || 'scanned-doc')
+    const rawBase = (options.filenameBase || '').trim();
+    const cleanedBase = rawBase
       .replace(/\.[^/.]+$/, '')
-      .replace(/[^a-zA-Z0-9\u0600-\u06FF_-]+/g, '-')
-      .replace(/^-+|-+$/g, '')
-      .slice(0, 48);
+      .replace(/[^a-zA-Z0-9\u0600-\u06FF_-]+/g, '_')
+      .replace(/^_+|_+$/g, '')
+      .slice(0, 42);
 
-    const suffix = options.mode === 'document' ? 'scan' : 'photo';
-    const stamp = new Date()
-      .toISOString()
-      .replace(/[-:T]/g, '')
-      .slice(0, 14);
-    const filename = `${safeBase || 'document'}-${suffix}-${stamp}.jpg`;
+    const isGenericName =
+      !cleanedBase ||
+      cleanedBase.toLowerCase() === 'document' ||
+      cleanedBase.toLowerCase() === 'image' ||
+      cleanedBase.toLowerCase() === 'blob';
+
+    const filename = isGenericName
+      ? `camera_scan_${Date.now()}.jpg`
+      : `${cleanedBase}_${Date.now()}.jpg`;
 
     return {
       filename,

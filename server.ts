@@ -4,7 +4,7 @@ import http from 'http';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { createServer as createViteServer } from 'vite';
-import { GoogleGenAI } from '@google/genai';
+import { GoogleGenAI, Type } from '@google/genai';
 import {
   HELP_CENTER_SECTIONS,
   resolveLocalSmartGuideAnswer,
@@ -260,7 +260,7 @@ async function startServer() {
   const httpServer = http.createServer(app);
   const PORT = resolveServerPort();
 
-  app.use(express.json({ limit: '5mb' }));
+  app.use(express.json({ limit: '25mb' }));
   app.use((req, res, next) => {
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
@@ -2093,6 +2093,337 @@ ${knowledgeContext}`;
       source: 'knowledge_base_core',
       ...localMatch,
     });
+  });
+
+  // 8. Accounting Multimodal Vision OCR (Gemini 2.5 Flash) for photographed invoices & multi-column receipts
+  app.post('/api/accounting/vision-parse', async (req, res) => {
+    const apiKey = String(process.env.GEMINI_API_KEY || '').trim();
+    if (!apiKey) {
+      res.status(200).json({
+        ok: false,
+        skipped: true,
+        reason: 'NO_GEMINI_API_KEY',
+      });
+      return;
+    }
+
+    const rawFiles = Array.isArray(req.body?.files) ? req.body.files : [];
+    const emailText = String(req.body?.email_text || '').trim();
+    const isAlreadyPaid = Boolean(req.body?.is_already_paid);
+    const rawLookups =
+      req.body?.lookups && typeof req.body.lookups === 'object'
+        ? req.body.lookups
+        : {};
+
+    const entryTypes: string[] = Array.isArray(rawLookups.entry_type)
+      ? rawLookups.entry_type.map((v: unknown) => String(v || '').trim()).filter(Boolean)
+      : [];
+    const mainCategories: string[] = Array.isArray(rawLookups.main_category)
+      ? rawLookups.main_category.map((v: unknown) => String(v || '').trim()).filter(Boolean)
+      : [];
+    const subCategories: string[] = Array.isArray(rawLookups.sub_category)
+      ? rawLookups.sub_category.map((v: unknown) => String(v || '').trim()).filter(Boolean)
+      : [];
+    const receiverVendors: string[] = Array.isArray(rawLookups.receiver_vendor)
+      ? rawLookups.receiver_vendor.map((v: unknown) => String(v || '').trim()).filter(Boolean)
+      : [];
+    const currencies: string[] = Array.isArray(rawLookups.currency)
+      ? rawLookups.currency.map((v: unknown) => String(v || '').trim().toUpperCase()).filter(Boolean)
+      : ['EUR', 'USD', 'GBP', 'SAR', 'AED', 'EGP'];
+
+    const supportedMimes = new Set([
+      'image/jpeg',
+      'image/jpg',
+      'image/png',
+      'image/webp',
+      'application/pdf',
+    ]);
+
+    const fileParts: Array<{ inlineData: { data: string; mimeType: string } }> = [];
+    for (const item of rawFiles.slice(0, 4)) {
+      if (!item || typeof item !== 'object') continue;
+      let rawB64 = String(item.file_base64 || item.base64 || '').trim();
+      let mime = String(item.mime_type || 'image/jpeg').trim().toLowerCase();
+      if (rawB64.startsWith('data:')) {
+        const commaIdx = rawB64.indexOf(',');
+        const mMatch = rawB64.match(/^data:([^;]+);base64,/i);
+        if (mMatch?.[1]) mime = mMatch[1].toLowerCase();
+        rawB64 = commaIdx >= 0 ? rawB64.slice(commaIdx + 1) : rawB64;
+      }
+      if (mime === 'image/jpg') mime = 'image/jpeg';
+      if (!rawB64 || !supportedMimes.has(mime)) continue;
+      fileParts.push({
+        inlineData: {
+          data: rawB64.replace(/\s+/g, ''),
+          mimeType: mime,
+        },
+      });
+    }
+
+    if (fileParts.length === 0 && !emailText) {
+      res.status(400).json({
+        ok: false,
+        error: 'لا توجد ملفات صور/PDF أو نص بريد إلكتروني للاستخراج البصري.',
+      });
+      return;
+    }
+
+    const promptText = `You are a senior corporate financial accountant extracting structured invoice/receipt data from photographed paper documents, multi-column European hotel/travel invoices, PDFs, or confirmation emails.
+
+Extract fields accurately and return ONLY valid JSON matching the schema.
+
+CRITICAL EXTRACTION RULES:
+1. EUROPEAN & INTERNATIONAL NUMBERS:
+   - Parse European decimal commas accurately: e.g. "€762,10" or "762,10 EUR" -> 762.10 with currency "EUR"; "1.250,50 €" -> 1250.50.
+   - Currency must be a 3-letter ISO code (prefer one of: ${currencies.join(', ')}). Detect € -> EUR, $ -> USD, £ -> GBP, ر.س/SAR -> SAR, د.إ/AED -> AED, EGP -> EGP.
+
+2. PAID vs UNPAID SETTLEMENT LOGIC:
+   - If the document shows ANY proof of full payment such as "BALANCE 0,00", "BALANCE €0,00", "Balance Due: 0.00", "Card payment", "VISA", "Mastercard", "AMEX", "Amount Paid", "PAID", "Receipt", "Total Paid" equaling the invoice total, OR if the user pre-flagged is_already_paid=${isAlreadyPaid ? 'true' : 'false'}:
+     * Set settlement_mode = "PAID"
+     * Set paid = total invoice amount (number)
+     * Set unpaid = 0
+   - If the document shows an open unpaid balance due (no payment proof and balance > 0):
+     * Set settlement_mode = "UNPAID"
+     * Set paid = 0
+     * Set unpaid = total amount due (number)
+   - If partial payment is explicitly shown:
+     * Set settlement_mode = "PARTIAL", paid = paid amount, unpaid = remaining balance.
+
+3. DATES (STRICT ISO YYYY-MM-DD):
+   - Pay very careful attention to European DD/MM/YYYY or DD.MM.YYYY date formats! Example: "19/07/2026" -> "2026-07-19", "16/07/2026" -> "2026-07-16".
+   - date_of_invoice: the invoice issue/document date in YYYY-MM-DD (or "" if absent).
+   - payment_date: the payment/card transaction date in YYYY-MM-DD. If settlement_mode is "PAID" and no separate payment date appears, set payment_date equal to date_of_invoice. If "UNPAID", set payment_date = "".
+
+4. IDENTIFIERS & DESCRIPTION:
+   - invoice_no: exact invoice/folio/document number (e.g. "37371" from "INVOICE 37371").
+   - transaction_id: payment reference / card auth / bank transfer / Stripe TX ID if present, otherwise "".
+   - description: concise professional English accounting summary in format "[Issuer/Hotel/Vendor Brand] — [Main Service/Stay Package & Dates]", e.g. "Le Châtelain Hotel — Stay Package & Room Charges (16/07/2026 - 19/07/2026)".
+
+5. APPROVED LOOKUP LISTS (ONLY CHOOSE EXACT VALUES FROM THESE LISTS OR RETURN ""):
+   - entry_type options: ${JSON.stringify(entryTypes)}
+   - main_category options: ${JSON.stringify(mainCategories)}
+   - sub_category options: ${JSON.stringify(subCategories)}
+   - receiver_vendor options: ${JSON.stringify(receiverVendors)}
+   Guidance: For hotels/lodging choose entry_type="Operating Expenses" and main_category="Accommodation" (if present in lists). For flights/trains/taxis choose entry_type="Operating Expenses" and main_category="Travel". For meals/restaurants choose entry_type="Operating Expenses" and main_category="Hospitality". Only pick values that exist verbatim in the lists above; otherwise return "".
+
+6. STRICT ZERO-GUESSING & BILL-TO EXCLUSION RULE:
+   - NEVER extract our own company, client, guest, or Bill-To recipient (e.g., "Spectrum Labs", "GeneaLab", "Kareem Tahoun", "Hassan Al Amri", "Juthori") as vendor/issuer!
+   - detected_vendor_hint: put the actual issuing merchant/hotel/supplier name from the document letterhead/logo/footer (e.g., "Le Châtelain Hotel").
+   - receiver_vendor: ONLY set this if the actual issuing vendor matches one of the entries in receiver_vendor options above (case-insensitive). Otherwise leave receiver_vendor as "".
+   - ALWAYS return cost_center = "", requested_by = "", approved_by = "". Never guess them.
+
+${emailText ? `Additional confirmation email / notes text provided by user:\n"""\n${emailText.slice(0, 6000)}\n"""` : ''}`;
+
+    try {
+      const ai = new GoogleGenAI({
+        apiKey,
+        httpOptions: {
+          headers: {
+            'User-Agent': 'aistudio-build',
+          },
+        },
+      });
+
+      const response = await ai.models.generateContent({
+        model: 'gemini-2.5-flash',
+        contents: [
+          {
+            role: 'user',
+            parts: [...fileParts, { text: promptText }],
+          },
+        ],
+        config: {
+          temperature: 0.1,
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              settlement_mode: { type: Type.STRING },
+              paid: { type: Type.NUMBER },
+              unpaid: { type: Type.NUMBER },
+              currency: { type: Type.STRING },
+              date_of_invoice: { type: Type.STRING },
+              payment_date: { type: Type.STRING },
+              invoice_no: { type: Type.STRING },
+              transaction_id: { type: Type.STRING },
+              description: { type: Type.STRING },
+              entry_type: { type: Type.STRING },
+              main_category: { type: Type.STRING },
+              sub_category: { type: Type.STRING },
+              receiver_vendor: { type: Type.STRING },
+              detected_vendor_hint: { type: Type.STRING },
+              cost_center: { type: Type.STRING },
+              requested_by: { type: Type.STRING },
+              approved_by: { type: Type.STRING },
+              extracted_text_summary: { type: Type.STRING },
+            },
+            required: [
+              'settlement_mode',
+              'paid',
+              'unpaid',
+              'currency',
+              'date_of_invoice',
+              'payment_date',
+              'invoice_no',
+              'transaction_id',
+              'description',
+              'detected_vendor_hint',
+            ],
+          },
+        },
+      });
+
+      const rawText = String(response.text || '').trim();
+      if (!rawText) {
+        res.status(200).json({ ok: false, error: 'استجابة فارغة من محرك الرؤية البصرية.' });
+        return;
+      }
+
+      const parsedJson = JSON.parse(rawText) as Record<string, unknown>;
+
+      const matchLookupExact = (val: unknown, list: string[]): string => {
+        const s = String(val || '').trim();
+        if (!s || list.length === 0) return '';
+        const found = list.find((item) => item.toLowerCase() === s.toLowerCase());
+        return found || '';
+      };
+
+      const forbiddenBillToNames = [
+        'spectrum labs',
+        'genealab',
+        'kareem tahoun',
+        'hassan al amri',
+        'hassan alamri',
+        'juthori',
+      ];
+      const isForbiddenBillTo = (val: string): boolean => {
+        const lower = val.trim().toLowerCase();
+        if (!lower) return false;
+        return forbiddenBillToNames.some((bad) => lower.includes(bad));
+      };
+
+      const normalizeIsoDate = (val: unknown): string => {
+        const s = String(val || '').trim();
+        if (!s) return '';
+        if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+        // Handle European DD/MM/YYYY or DD.MM.YYYY or DD-MM-YYYY
+        const dmy = s.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})$/);
+        if (dmy) {
+          const dd = dmy[1].padStart(2, '0');
+          const mm = dmy[2].padStart(2, '0');
+          const yyyy = dmy[3];
+          return `${yyyy}-${mm}-${dd}`;
+        }
+        return '';
+      };
+
+      const toCleanNum = (v: unknown): number => {
+        if (typeof v === 'number' && Number.isFinite(v)) {
+          return Number(Math.max(0, v).toFixed(2));
+        }
+        const s = String(v || '').trim();
+        if (!s) return 0;
+        // Handle European "762,10" or "1.250,50"
+        let normalized = s.replace(/[^\d.,-]/g, '');
+        if (/,\d{1,2}$/.test(normalized) && !/\.\d{1,2}$/.test(normalized)) {
+          normalized = normalized.replace(/\./g, '').replace(',', '.');
+        } else {
+          normalized = normalized.replace(/,/g, '');
+        }
+        const n = Number(normalized);
+        return Number.isFinite(n) ? Number(Math.max(0, n).toFixed(2)) : 0;
+      };
+
+      let paid = toCleanNum(parsedJson.paid);
+      let unpaid = toCleanNum(parsedJson.unpaid);
+      const settlementRaw = String(parsedJson.settlement_mode || '').trim().toUpperCase();
+      if (isAlreadyPaid || settlementRaw === 'PAID') {
+        const total = Number((paid + unpaid).toFixed(2));
+        if (total > 0) {
+          paid = total;
+          unpaid = 0;
+        }
+      }
+
+      let dateOfInvoice = normalizeIsoDate(parsedJson.date_of_invoice);
+      let paymentDate = normalizeIsoDate(parsedJson.payment_date);
+      if (paid > 0 && unpaid === 0) {
+        if (!paymentDate && dateOfInvoice) paymentDate = dateOfInvoice;
+        if (!dateOfInvoice && paymentDate) dateOfInvoice = paymentDate;
+      } else if (paid === 0 && unpaid > 0) {
+        paymentDate = '';
+      }
+
+      let detectedVendorHint = String(parsedJson.detected_vendor_hint || '').trim();
+      if (isForbiddenBillTo(detectedVendorHint)) {
+        detectedVendorHint = '';
+      }
+
+      let resolvedReceiverVendor = matchLookupExact(
+        parsedJson.receiver_vendor,
+        receiverVendors
+      );
+      if (
+        !resolvedReceiverVendor &&
+        detectedVendorHint &&
+        receiverVendors.length > 0
+      ) {
+        resolvedReceiverVendor = matchLookupExact(
+          detectedVendorHint,
+          receiverVendors
+        );
+      }
+      if (isForbiddenBillTo(resolvedReceiverVendor)) {
+        resolvedReceiverVendor = '';
+      }
+
+      const rawCurrency = String(parsedJson.currency || 'EUR')
+        .trim()
+        .toUpperCase()
+        .replace(/[^A-Z]/g, '')
+        .slice(0, 3);
+      const currency = rawCurrency || 'EUR';
+
+      res.status(200).json({
+        ok: true,
+        source: 'gemini_vision_2_5_flash',
+        draft: {
+          settlement_mode:
+            paid > 0 && unpaid === 0
+              ? 'PAID'
+              : paid > 0 && unpaid > 0
+              ? 'PARTIAL'
+              : 'UNPAID',
+          paid,
+          unpaid,
+          currency,
+          date_of_invoice: dateOfInvoice,
+          payment_date: paymentDate,
+          invoice_no: String(parsedJson.invoice_no || '').trim(),
+          transaction_id: String(parsedJson.transaction_id || '').trim(),
+          description: String(parsedJson.description || '').trim(),
+          entry_type: matchLookupExact(parsedJson.entry_type, entryTypes),
+          main_category: matchLookupExact(parsedJson.main_category, mainCategories),
+          sub_category: matchLookupExact(parsedJson.sub_category, subCategories),
+          receiver_vendor: resolvedReceiverVendor,
+          detected_vendor_hint: detectedVendorHint,
+          cost_center: '',
+          requested_by: '',
+          approved_by: '',
+        },
+        extracted_text_summary: String(
+          parsedJson.extracted_text_summary || ''
+        ).trim(),
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      console.error('[Accounting Vision Parse Error]:', msg);
+      res.status(200).json({
+        ok: false,
+        error: 'تعذر إتمام القراءة البصرية الذكية للمستند حالياً.',
+        detail: msg,
+      });
+    }
   });
 
   if (process.env.NODE_ENV !== 'production') {

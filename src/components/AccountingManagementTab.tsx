@@ -44,6 +44,7 @@ import {
   AccountingAttachmentItem,
   AccountingDocRole,
   AccountingEntryRecord,
+  AccountingExtractionSource,
   AccountingFilterParams,
   AccountingLookupField,
   AccountingLookups,
@@ -63,6 +64,7 @@ import {
   computeAccountingSummary,
   createBlankAccountingEntry,
   deleteAccountingEntry,
+  extractAccountingFromAttachment,
   fetchAccountingEntries,
   fetchAccountingLookups,
   fetchAccountingRevenues,
@@ -341,6 +343,10 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
   } | null>(null);
   const [qrScanModalTarget, setQrScanModalTarget] =
     useState<ScanTargetContext | null>(null);
+  const [isExtractingModalAtt, setIsExtractingModalAtt] =
+    useState<boolean>(false);
+  const [draftExtractionSource, setDraftExtractionSource] =
+    useState<AccountingExtractionSource | null>(null);
 
   const showToast = useCallback((type: 'success' | 'error', message: string) => {
     setToastBanner({ type, message });
@@ -783,6 +789,7 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
       })),
       email_text: intakeEmailText.trim(),
       is_already_paid: intakeAlreadyPaid,
+      lookups,
     });
 
     setIsParsingIntake(false);
@@ -915,6 +922,7 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
     setSettlementMode(inferredMode);
     setDraftVendorHint(vendorHint || null);
     setDraftExtractedPreview(res.extracted_preview || intakeEmailText.trim());
+    setDraftExtractionSource(res.extraction_source || 'local_free');
     setModalPreviewTab(
       serverAttachments.length > 0
         ? { kind: 'attachment', index: 0 }
@@ -935,6 +943,7 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
     setSettlementMode('paid');
     setDraftVendorHint(null);
     setDraftExtractedPreview('');
+    setDraftExtractionSource(null);
     setModalPreviewTab({ kind: 'attachment', index: 0 });
     setComplementaryError(null);
     setDraftWarnings([]);
@@ -954,6 +963,7 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
     setSettlementMode(inferSettlementMode(cloned));
     setDraftVendorHint(cloned.detected_vendor_hint || null);
     setDraftExtractedPreview(cloned.email_text || '');
+    setDraftExtractionSource(null);
     setModalPreviewTab(
       cloned.attachments.length > 0
         ? { kind: 'attachment', index: 0 }
@@ -1205,6 +1215,11 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
     };
 
     if (target === 'edit_modal') {
+      const wasCoreEmpty =
+        Number(editingDraft.paid || 0) === 0 &&
+        Number(editingDraft.unpaid || 0) === 0 &&
+        !String(editingDraft.invoice_no || '').trim();
+
       setEditingDraft((prev) => {
         const nextList = [...(prev.attachments || []), newAtt];
         const nextIdx = nextList.length - 1;
@@ -1220,10 +1235,25 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
           documented: 'Yes',
         };
       });
-      showToast(
-        'success',
-        `تم إرفاق المستند المكمل (${getAccountingDocRoleMeta(newAtt.doc_role).shortAr}) للقيد.`
-      );
+
+      if (wasCoreEmpty) {
+        void runModalVisionExtractionOnFiles(
+          [
+            {
+              filename: validated.item.filename,
+              mime_type: validated.item.mime_type,
+              file_base64: validated.item.base64,
+              doc_role: chosenRole,
+            },
+          ],
+          false
+        );
+      } else {
+        showToast(
+          'success',
+          `تم إرفاق المستند المكمل (${getAccountingDocRoleMeta(newAtt.doc_role).shortAr}) للقيد.`
+        );
+      }
     } else if (previewEntryModal) {
       const nextList = [...(previewEntryModal.attachments || []), newAtt];
       const updatedEntry: AccountingEntryRecord = {
@@ -1322,6 +1352,11 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
     if (uploadedItems.length === 0) return;
 
     if (target === 'edit_modal') {
+      const wasCoreEmpty =
+        Number(editingDraft.paid || 0) === 0 &&
+        Number(editingDraft.unpaid || 0) === 0 &&
+        !String(editingDraft.invoice_no || '').trim();
+
       setEditingDraft((prev) => {
         const nextList = [...(prev.attachments || []), ...uploadedItems];
         setModalPreviewTab({
@@ -1339,10 +1374,23 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
           documented: 'Yes',
         };
       });
-      showToast(
-        'success',
-        `تم إرفاق ${uploadedItems.length} مستند ممسوح للقيد بنجاح.`
-      );
+
+      if (wasCoreEmpty) {
+        void runModalVisionExtractionOnFiles(
+          items.map((it) => ({
+            filename: it.filename,
+            mime_type: it.mime_type,
+            file_base64: it.base64,
+            doc_role: it.doc_role || 'AUTO',
+          })),
+          false
+        );
+      } else {
+        showToast(
+          'success',
+          `تم إرفاق ${uploadedItems.length} مستند ممسوح للقيد بنجاح.`
+        );
+      }
     } else if (previewEntryModal) {
       const nextList = [
         ...(previewEntryModal.attachments || []),
@@ -1401,12 +1449,212 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
     return 'AUTO';
   };
 
+  // Merge Gemini Vision extracted data into MODAL 1 without violating Zero-Guessing
+  const applyVisionDraftToEditingModal = (
+    extracted: Partial<AccountingEntryRecord>,
+    detectedHint: string | null,
+    extractedTextSummary: string | undefined,
+    overwriteExisting: boolean
+  ) => {
+    const rawVendor = String(extracted.receiver_vendor || '').trim();
+    let vendorHint = String(
+      detectedHint || extracted.detected_vendor_hint || ''
+    ).trim();
+    const vendorExistsInLookup = lookups.receiver_vendor.some(
+      (v) => v.toLowerCase() === rawVendor.toLowerCase()
+    );
+    let resolvedVendor = rawVendor;
+    if (rawVendor && !vendorExistsInLookup) {
+      if (!vendorHint) vendorHint = rawVendor;
+      resolvedVendor = '';
+    } else if (rawVendor.toLowerCase() === 'other' && vendorHint) {
+      resolvedVendor = '';
+    }
+
+    const vPaid = Number(extracted.paid || 0);
+    const vUnpaid = Number(extracted.unpaid || 0);
+    const hasVisionMoney = vPaid + vUnpaid > 0;
+
+    setEditingDraft((prev) => {
+      const prevHasMoney = Number(prev.paid || 0) + Number(prev.unpaid || 0) > 0;
+      const nextPaid =
+        hasVisionMoney && (overwriteExisting || !prevHasMoney)
+          ? vPaid
+          : prev.paid;
+      const nextUnpaid =
+        hasVisionMoney && (overwriteExisting || !prevHasMoney)
+          ? vUnpaid
+          : prev.unpaid;
+
+      const nextCurrency =
+        extracted.currency && (overwriteExisting || !prevHasMoney)
+          ? extracted.currency
+          : prev.currency || 'EUR';
+
+      let nextInvoiceDate =
+        extracted.date_of_invoice && (overwriteExisting || !prev.date_of_invoice)
+          ? extracted.date_of_invoice
+          : prev.date_of_invoice;
+      let nextPaymentDate =
+        extracted.payment_date && (overwriteExisting || !prev.payment_date)
+          ? extracted.payment_date
+          : prev.payment_date;
+
+      const inferredMode = inferSettlementMode({
+        paid: nextPaid,
+        unpaid: nextUnpaid,
+      });
+      if (inferredMode === 'paid') {
+        if (!nextPaymentDate && nextInvoiceDate) nextPaymentDate = nextInvoiceDate;
+        if (!nextInvoiceDate && nextPaymentDate) nextInvoiceDate = nextPaymentDate;
+      } else if (inferredMode === 'unpaid' && (overwriteExisting || !prevHasMoney)) {
+        nextPaymentDate = '';
+      }
+
+      setSettlementMode(inferredMode);
+
+      return {
+        ...prev,
+        paid: nextPaid,
+        unpaid: nextUnpaid,
+        currency: nextCurrency,
+        date_of_invoice: nextInvoiceDate,
+        payment_date: nextPaymentDate,
+        invoice_no:
+          extracted.invoice_no && (overwriteExisting || !prev.invoice_no)
+            ? extracted.invoice_no
+            : prev.invoice_no,
+        transaction_id:
+          extracted.transaction_id && (overwriteExisting || !prev.transaction_id)
+            ? extracted.transaction_id
+            : prev.transaction_id,
+        description:
+          extracted.description && (overwriteExisting || !prev.description)
+            ? extracted.description
+            : prev.description,
+        entry_type:
+          extracted.entry_type && (overwriteExisting || !prev.entry_type)
+            ? extracted.entry_type
+            : prev.entry_type,
+        main_category:
+          extracted.main_category && (overwriteExisting || !prev.main_category)
+            ? extracted.main_category
+            : prev.main_category,
+        sub_category:
+          extracted.sub_category && (overwriteExisting || !prev.sub_category)
+            ? extracted.sub_category
+            : prev.sub_category,
+        receiver_vendor:
+          resolvedVendor && (overwriteExisting || !prev.receiver_vendor)
+            ? resolvedVendor
+            : prev.receiver_vendor,
+        detected_vendor_hint: vendorHint || prev.detected_vendor_hint || null,
+        // Never overwrite or guess Cost Center / Requested By / Approved By
+        cost_center: prev.cost_center,
+        requested_by: prev.requested_by,
+        approved_by: prev.approved_by,
+      };
+    });
+
+    if (vendorHint) {
+      setDraftVendorHint(vendorHint);
+    }
+    if (extractedTextSummary && !draftExtractedPreview) {
+      setDraftExtractedPreview(extractedTextSummary);
+    }
+  };
+
+  const runModalVisionExtractionOnFiles = async (
+    files: Array<{
+      filename: string;
+      mime_type: string;
+      file_base64: string;
+      doc_role: AccountingDocRole;
+    }>,
+    overwriteExisting: boolean
+  ) => {
+    setIsExtractingModalAtt(true);
+    setComplementaryError(null);
+    // Strict Local Free OCR First — Gemini Fallback Only on Failure
+    const res = await parseAccountingIntake({
+      files,
+      email_text: editingDraft.email_text || '',
+      lookups,
+    });
+    setIsExtractingModalAtt(false);
+
+    if (!res.ok || !res.draft) {
+      if (overwriteExisting) {
+        setComplementaryError(
+          res.error || 'تعذر استخراج البيانات من هذا المرفق تلقائياً.'
+        );
+      } else {
+        showToast(
+          'success',
+          'تم إرفاق المستند للقيد بنجاح (يمكنك تعبئة الحقول أو الضغط على إعادة قراءة ذكية عميقة).'
+        );
+      }
+      return;
+    }
+
+    const usedSource: AccountingExtractionSource =
+      res.extraction_source || 'local_free';
+    setDraftExtractionSource(usedSource);
+    if (res.reconciliation) {
+      setDraftReconciliation(res.reconciliation);
+    }
+
+    applyVisionDraftToEditingModal(
+      res.draft,
+      res.detected_vendor_hint || null,
+      res.extracted_preview,
+      overwriteExisting
+    );
+    showToast(
+      'success',
+      usedSource === 'gemini_fallback'
+        ? '✨ تم إرفاق المستند واستخراج بياناته عبر المحرك البصري الاحتياطي (Fallback)!'
+        : '⚡ تم إرفاق المستند واستخراج بياناته تلقائياً بالمحرك المحلي المجاني ($0)!'
+    );
+  };
+
+  const handleExtractActiveAttachmentInModal = async (
+    att: AccountingAttachmentItem
+  ) => {
+    setIsExtractingModalAtt(true);
+    setComplementaryError(null);
+    const res = await extractAccountingFromAttachment(att, {
+      lookups,
+      email_text: editingDraft.email_text || '',
+    });
+    setIsExtractingModalAtt(false);
+
+    if (!res.ok || !res.draft) {
+      setComplementaryError(
+        res.error || 'تعذر إتمام القراءة الذكية العميقة لهذا المرفق.'
+      );
+      return;
+    }
+
+    setDraftExtractionSource('gemini_fallback');
+    applyVisionDraftToEditingModal(
+      res.draft,
+      res.detected_vendor_hint || null,
+      res.extracted_text_summary,
+      true
+    );
+    showToast(
+      'success',
+      `✨ تمت إعادة القراءة الذكية العميقة للمرفق (${att.filename}) وتحديث الحقول بنجاح!`
+    );
+  };
+
   const handleNativeCameraFileSelected = (file: File | null) => {
     if (!file) return;
     const target = cameraTargetRef.current;
     setPendingScanCapture({
       file,
-      filename: file.name || `camera-scan-${Date.now()}.jpg`,
+      filename: file.name || `camera_scan_${Date.now()}.jpg`,
       target,
       initialRole: getInitialDocRoleForTarget(target),
     });
@@ -3765,31 +4013,84 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
             className="w-full max-w-6xl max-h-[94dvh] bg-[#FAF7F2] rounded-2xl border border-[#D8C7B2] shadow-2xl flex flex-col overflow-hidden text-right my-auto"
           >
             {/* Modal Header */}
-            <div className="px-4 sm:px-5 py-3.5 sm:py-4 bg-[#FFFFFF] border-b border-[#D8C7B2] flex items-center justify-between gap-3 shrink-0">
+            <div className="px-4 sm:px-5 py-3.5 sm:py-4 bg-[#FFFFFF] border-b border-[#D8C7B2] flex flex-wrap items-center justify-between gap-2.5 shrink-0">
               <div className="flex items-center gap-2.5 min-w-0">
                 <span className="w-9 h-9 rounded-xl bg-[#335C67]/12 border border-[#335C67]/25 text-[#335C67] flex items-center justify-center shrink-0">
                   <Receipt className="w-4 h-4" />
                 </span>
                 <div className="min-w-0">
-                  <h3 className="text-sm sm:text-base font-extrabold font-display text-[#1F1F1C] truncate">
-                    {editingDraft.id
-                      ? 'تعديل القيد المحاسبي (17 حقلاً)'
-                      : 'مراجعة واعتماد القيد المحاسبي قبل الحفظ'}
-                  </h3>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="text-sm sm:text-base font-extrabold font-display text-[#1F1F1C] truncate">
+                      {editingDraft.id
+                        ? 'تعديل القيد المحاسبي (17 حقلاً)'
+                        : 'مراجعة واعتماد القيد المحاسبي قبل الحفظ'}
+                    </h3>
+                    {draftExtractionSource === 'local_free' && (
+                      <span
+                        data-testid="extraction-source-badge-local"
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#EEF6F4] border border-[#2D6A4F]/30 text-[#1B4332] text-[10.5px] font-extrabold whitespace-nowrap"
+                      >
+                        ⚡ تم الاستخراج بالمحرك المحلي المجاني ($0)
+                      </span>
+                    )}
+                    {draftExtractionSource === 'gemini_fallback' && (
+                      <span
+                        data-testid="extraction-source-badge-fallback"
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#FEF6E8] border border-[#D97757]/40 text-[#8A4212] text-[10.5px] font-extrabold whitespace-nowrap"
+                      >
+                        ✨ تم الاستخراج بالمحرك البصري الاحتياطي (Fallback)
+                      </span>
+                    )}
+                  </div>
                   <p className="text-[11px] text-[#1F1F1C]/60 truncate">
                     مطابق لهيكل جدول Google Sheets الرسمي · بدون تخمين تلقائي للحقول الإدارية مع دعم تعدد المرفقات وحسم السداد
                   </p>
                 </div>
               </div>
-              <button
-                type="button"
-                disabled={isSavingEntry}
-                onClick={() => setIsEditModalOpen(false)}
-                className="min-h-[44px] min-w-[44px] sm:min-h-[36px] sm:min-w-[36px] flex items-center justify-center rounded-xl hover:bg-[#EFE7DA] text-[#1F1F1C]/70 cursor-pointer shrink-0"
-                aria-label="إغلاق"
-              >
-                <X className="w-4 h-4" />
-              </button>
+
+              <div className="flex items-center gap-2 shrink-0">
+                {editingDraft.attachments.length > 0 && (() => {
+                  const headerTargetAtt =
+                    modalPreviewTab.kind === 'attachment'
+                      ? editingDraft.attachments[modalPreviewTab.index] ||
+                        editingDraft.attachments[0]
+                      : editingDraft.attachments[0];
+                  if (!headerTargetAtt) return null;
+                  return (
+                    <button
+                      type="button"
+                      data-testid="modal-header-deep-vision-btn"
+                      disabled={isExtractingModalAtt}
+                      onClick={() =>
+                        void handleExtractActiveAttachmentInModal(headerTargetAtt)
+                      }
+                      title="استدعاء القراءة البصرية العميقة (Gemini Vision) يدوياً للفواتير المعقدة أو المكتوبة بخط اليد"
+                      className="min-h-[34px] inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-[#FAF7F2] hover:bg-[#EFE7DA] border border-[#335C67]/35 text-[#335C67] text-[11px] font-extrabold cursor-pointer transition whitespace-nowrap disabled:opacity-55"
+                    >
+                      {isExtractingModalAtt ? (
+                        <>
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          <span>جاري القراءة العميقة...</span>
+                        </>
+                      ) : (
+                        <>
+                          <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                          <span>✨ إعادة قراءة ذكية عميقة</span>
+                        </>
+                      )}
+                    </button>
+                  );
+                })()}
+                <button
+                  type="button"
+                  disabled={isSavingEntry}
+                  onClick={() => setIsEditModalOpen(false)}
+                  className="min-h-[44px] min-w-[44px] sm:min-h-[36px] sm:min-w-[36px] flex items-center justify-center rounded-xl hover:bg-[#EFE7DA] text-[#1F1F1C]/70 cursor-pointer shrink-0"
+                  aria-label="إغلاق"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
             </div>
 
             {/* Modal Body */}
@@ -4539,23 +4840,49 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                               />
                             )}
                           </div>
-                          <div className="flex items-center justify-between gap-2 text-[11px]">
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
                             <span
                               dir="ltr"
-                              className="font-mono text-[#1F1F1C]/65 truncate"
+                              className="font-mono text-[#1F1F1C]/65 truncate max-w-[160px]"
                             >
                               {activeAtt.filename}
                             </span>
-                            <a
-                              href={buildAccountingAttachmentUrl(
-                                activeAtt.attachment_id
-                              )}
-                              download={activeAtt.filename}
-                              className="inline-flex items-center gap-1 text-[#2D6A4F] hover:underline font-bold shrink-0"
-                            >
-                              <Download className="w-3 h-3" />
-                              <span>تحميل</span>
-                            </a>
+                            <div className="flex items-center gap-2 shrink-0">
+                              <button
+                                type="button"
+                                data-testid="modal-extract-active-attachment-btn"
+                                disabled={isExtractingModalAtt}
+                                onClick={() =>
+                                  void handleExtractActiveAttachmentInModal(
+                                    activeAtt
+                                  )
+                                }
+                                title="قراءة هذا المرفق بالرؤية الذكية وتعبئة حقول القيد تلقائياً"
+                                className="min-h-[34px] inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#335C67] hover:bg-[#274851] text-white text-[11px] font-extrabold cursor-pointer transition whitespace-nowrap disabled:opacity-55"
+                              >
+                                {isExtractingModalAtt ? (
+                                  <>
+                                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                    <span>جاري الاستخراج...</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Sparkles className="w-3.5 h-3.5" />
+                                    <span>✨ استخراج البيانات من هذا المرفق</span>
+                                  </>
+                                )}
+                              </button>
+                              <a
+                                href={buildAccountingAttachmentUrl(
+                                  activeAtt.attachment_id
+                                )}
+                                download={activeAtt.filename}
+                                className="inline-flex items-center gap-1 text-[#2D6A4F] hover:underline font-bold shrink-0"
+                              >
+                                <Download className="w-3 h-3" />
+                                <span>تحميل</span>
+                              </a>
+                            </div>
                           </div>
                         </div>
                       );

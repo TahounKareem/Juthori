@@ -73,7 +73,7 @@ export const DocumentScanEnhancerModal: React.FC<
   onConfirmScan,
   onConfirmAndCaptureAnother,
 }) => {
-  const [mode, setMode] = useState<ScanEnhanceMode>('document');
+  const [mode, setMode] = useState<ScanEnhanceMode>('balanced');
   const [rotationDeg, setRotationDeg] = useState<number>(0);
   const [docRole, setDocRole] = useState<AccountingDocRole>(initialDocRole);
   const [autoRunParse, setAutoRunParse] = useState<boolean>(true);
@@ -86,7 +86,7 @@ export const DocumentScanEnhancerModal: React.FC<
   }, [initialDocRole]);
 
   useEffect(() => {
-    setMode('document');
+    setMode('balanced');
     setRotationDeg(0);
     setProcessError(null);
   }, [sourceFile]);
@@ -99,13 +99,13 @@ export const DocumentScanEnhancerModal: React.FC<
 
     const filenameBase =
       sourceFilename ||
-      (sourceFile instanceof File ? sourceFile.name : 'scanned-document');
+      (sourceFile instanceof File ? sourceFile.name : `camera_scan_${Date.now()}.jpg`);
 
     void enhanceCapturedDocumentImage(sourceFile, {
       mode,
       rotationDeg,
       maxDimension: 1850,
-      jpegQuality: 0.86,
+      jpegQuality: 0.88,
       filenameBase,
     })
       .then((res) => {
@@ -216,43 +216,60 @@ export const DocumentScanEnhancerModal: React.FC<
             </div>
           )}
 
-          {/* 3 Quick Touch Enhancement Buttons */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+          {/* Shadow-Safe Quick Touch Enhancement Buttons */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
             <button
               type="button"
-              data-testid="scan-mode-document-btn"
-              onClick={() => setMode('document')}
-              className={`min-h-[44px] px-3 py-2.5 rounded-xl border text-xs font-extrabold transition cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap ${
-                mode === 'document'
+              data-testid="scan-mode-balanced-btn"
+              onClick={() => setMode('balanced')}
+              title="تحسين متوازن يحافظ على وضوح النصوص والألوان في مناطق الظل"
+              className={`min-h-[44px] px-2.5 py-2 rounded-xl border text-[11px] font-extrabold transition cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap ${
+                mode === 'balanced'
                   ? 'bg-[#335C67] text-[#FAF7F2] border-[#335C67] shadow-xs'
                   : 'bg-[#FFFFFF] text-[#1F1F1C] border-[#D8C7B2] hover:bg-[#EFE7DA]'
               }`}
             >
-              <FileText className="w-4 h-4 shrink-0" />
-              <span>📄 وضع المستند (Scan Contrast)</span>
+              <Sparkles className="w-3.5 h-3.5 shrink-0" />
+              <span>✨ واضحة متوازنة</span>
             </button>
 
             <button
               type="button"
               data-testid="scan-mode-original-btn"
               onClick={() => setMode('original')}
-              className={`min-h-[44px] px-3 py-2.5 rounded-xl border text-xs font-extrabold transition cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap ${
+              title="الصورة الأصلية بدون أي فلتر"
+              className={`min-h-[44px] px-2.5 py-2 rounded-xl border text-[11px] font-extrabold transition cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap ${
                 mode === 'original'
                   ? 'bg-[#D97757] text-[#FAF7F2] border-[#D97757] shadow-xs'
                   : 'bg-[#FFFFFF] text-[#1F1F1C] border-[#D8C7B2] hover:bg-[#EFE7DA]'
               }`}
             >
-              <Palette className="w-4 h-4 shrink-0" />
-              <span>🎨 الصورة الملونة الأصلية</span>
+              <Palette className="w-3.5 h-3.5 shrink-0" />
+              <span>🎨 الصورة الأصلية</span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="scan-mode-document-btn"
+              onClick={() => setMode('document')}
+              title="تباين أبيض وأسود للفواتير ذات الإضاءة الجيدة"
+              className={`min-h-[44px] px-2.5 py-2 rounded-xl border text-[11px] font-extrabold transition cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap ${
+                mode === 'document'
+                  ? 'bg-[#1F1F1C] text-[#FAF7F2] border-[#1F1F1C] shadow-xs'
+                  : 'bg-[#FFFFFF] text-[#1F1F1C] border-[#D8C7B2] hover:bg-[#EFE7DA]'
+              }`}
+            >
+              <FileText className="w-3.5 h-3.5 shrink-0" />
+              <span>📄 أبيض وأسود</span>
             </button>
 
             <button
               type="button"
               data-testid="scan-rotate-90-btn"
               onClick={() => setRotationDeg((prev) => (prev + 90) % 360)}
-              className="min-h-[44px] px-3 py-2.5 rounded-xl border border-[#D8C7B2] bg-[#FFFFFF] hover:bg-[#EFE7DA] text-[#1F1F1C] text-xs font-extrabold transition cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap"
+              className="min-h-[44px] px-2.5 py-2 rounded-xl border border-[#D8C7B2] bg-[#FFFFFF] hover:bg-[#EFE7DA] text-[#1F1F1C] text-[11px] font-extrabold transition cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap"
             >
-              <RotateCw className="w-4 h-4 text-[#335C67] shrink-0" />
+              <RotateCw className="w-3.5 h-3.5 text-[#335C67] shrink-0" />
               <span>🔄 تدوير 90°</span>
             </button>
           </div>
@@ -573,7 +590,7 @@ export const MobileQrScanModal: React.FC<MobileQrScanModalProps> = ({
         stopWebcamStream();
         setIsWebcamMode(false);
         onClose();
-        onLocalWebcamCaptured?.(blob, `camera-capture-${Date.now()}.jpg`);
+        onLocalWebcamCaptured?.(blob, `camera_scan_${Date.now()}.jpg`);
       },
       'image/jpeg',
       0.92

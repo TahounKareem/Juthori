@@ -387,6 +387,7 @@ export interface AccountingParseIntakePayload {
   file_base64?: string;
   email_text?: string;
   is_already_paid?: boolean;
+  lookups?: AccountingLookups;
 }
 
 export interface AccountingReconciliationMatch {
@@ -423,10 +424,13 @@ export interface AccountingReconciliationData {
   exact_duplicates: AccountingReconciliationDuplicate[];
 }
 
+export type AccountingExtractionSource = 'local_free' | 'gemini_fallback';
+
 export interface AccountingParseIntakeResult {
   ok: boolean;
   draft: Partial<AccountingEntryRecord>;
   extracted_preview: string;
+  extraction_source?: AccountingExtractionSource;
   attachment_id?: string | null;
   attachment_filename?: string | null;
   attachment_mime_type?: string | null;
@@ -539,6 +543,29 @@ function normalizeDocumentedFlag(
   return hasAttachmentOrEmail ? 'Yes' : 'No';
 }
 
+export function ensureValidAccountingFilename(
+  rawName: unknown,
+  mimeType: string,
+  fallbackPrefix = 'camera_scan'
+): string {
+  const cleanMime = String(mimeType || 'image/jpeg').trim().toLowerCase();
+  const ext = cleanMime.includes('pdf')
+    ? 'pdf'
+    : cleanMime.includes('png')
+    ? 'png'
+    : cleanMime.includes('webp')
+    ? 'webp'
+    : 'jpg';
+  const candidate = String(rawName || '').trim();
+  if (!candidate || candidate.toLowerCase() === 'document') {
+    return `${fallbackPrefix}_${Date.now()}.${ext}`;
+  }
+  if (!/\.[a-z0-9]{2,5}$/i.test(candidate)) {
+    return `${candidate}.${ext}`;
+  }
+  return candidate;
+}
+
 function normalizeAttachmentsList(
   rawList: unknown,
   legacyId?: string | null,
@@ -555,14 +582,17 @@ function normalizeAttachmentsList(
       const attId = String(obj.attachment_id ?? obj.id ?? '').trim();
       if (!attId || seen.has(attId)) continue;
       seen.add(attId);
+      const mimeType =
+        String(obj.mime_type ?? obj.content_type ?? 'image/jpeg').trim() ||
+        'image/jpeg';
       out.push({
         attachment_id: attId,
-        filename:
-          String(obj.filename ?? obj.original_filename ?? 'document').trim() ||
-          'document',
-        mime_type:
-          String(obj.mime_type ?? obj.content_type ?? 'application/pdf').trim() ||
-          'application/pdf',
+        filename: ensureValidAccountingFilename(
+          obj.filename ?? obj.original_filename,
+          mimeType,
+          'camera_scan'
+        ),
+        mime_type: mimeType,
         doc_role: normalizeDocRole(obj.doc_role ?? obj.role ?? obj.type ?? 'INVOICE'),
         uploaded_at: obj.uploaded_at ? String(obj.uploaded_at) : null,
         local_data_url: obj.local_data_url ? String(obj.local_data_url) : null,
@@ -572,10 +602,11 @@ function normalizeAttachmentsList(
 
   if (legacyId && !seen.has(legacyId)) {
     seen.add(legacyId);
+    const lMime = legacyMime || 'application/pdf';
     out.unshift({
       attachment_id: legacyId,
-      filename: legacyFilename || 'document.pdf',
-      mime_type: legacyMime || 'application/pdf',
+      filename: ensureValidAccountingFilename(legacyFilename, lMime, 'invoice'),
+      mime_type: lMime,
       doc_role: 'INVOICE',
       uploaded_at: null,
       local_data_url: null,
@@ -1039,48 +1070,415 @@ export async function fetchAccountingEntries(
   }
 }
 
+const FORBIDDEN_BILL_TO_VENDORS = [
+  'spectrum labs',
+  'genealab',
+  'kareem tahoun',
+  'hassan al amri',
+  'hassan alamri',
+  'juthori',
+];
+
+function isForbiddenBillToVendorName(val?: string | null): boolean {
+  const lower = String(val || '').trim().toLowerCase();
+  if (!lower) return false;
+  return FORBIDDEN_BILL_TO_VENDORS.some((bad) => lower.includes(bad));
+}
+
+export interface GeminiVisionParseResult {
+  ok: boolean;
+  skipped?: boolean;
+  draft?: Partial<AccountingEntryRecord>;
+  detected_vendor_hint?: string | null;
+  extracted_text_summary?: string;
+  error?: string;
+}
+
+/**
+ * Calls server-side Gemini 2.5 Flash Multimodal Vision OCR (/api/accounting/vision-parse)
+ * to accurately read photographed paper invoices, multi-column European hotel bills, and PDFs.
+ */
+export async function extractAccountingViaGeminiVision(payload: {
+  files: AccountingParseIntakeFileItem[];
+  email_text?: string;
+  is_already_paid?: boolean;
+  lookups?: AccountingLookups;
+}): Promise<GeminiVisionParseResult> {
+  try {
+    const resp = await fetchJuthoriWithTimeout('/api/accounting/vision-parse', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify({
+        files: payload.files.map((f) => ({
+          filename: ensureValidAccountingFilename(f.filename, f.mime_type),
+          mime_type: f.mime_type || 'image/jpeg',
+          file_base64: f.file_base64,
+          doc_role: f.doc_role,
+        })),
+        email_text: payload.email_text || '',
+        is_already_paid: Boolean(payload.is_already_paid),
+        lookups: payload.lookups || DEFAULT_ACCOUNTING_LOOKUPS,
+      }),
+      timeoutMs: 45000,
+    });
+
+    const parsed = await safeParseJsonResponse<Record<string, unknown>>(resp);
+    if (!parsed.ok || !parsed.data || parsed.data.ok !== true) {
+      return {
+        ok: false,
+        skipped: Boolean(parsed.data?.skipped),
+        error:
+          (parsed.data?.error as string) ||
+          parsed.error ||
+          'تعذر الاستخراج البصري للمستند.',
+      };
+    }
+
+    const rawDraft =
+      (parsed.data.draft as Record<string, unknown> | undefined) || {};
+    const normalized = normalizeAccountingEntry({
+      ...rawDraft,
+      cost_center: '',
+      requested_by: '',
+      approved_by: '',
+    });
+
+    const cleanHint = isForbiddenBillToVendorName(normalized.detected_vendor_hint)
+      ? null
+      : normalized.detected_vendor_hint || null;
+    const cleanVendor = isForbiddenBillToVendorName(normalized.receiver_vendor)
+      ? ''
+      : normalized.receiver_vendor;
+
+    return {
+      ok: true,
+      draft: {
+        ...normalized,
+        receiver_vendor: cleanVendor,
+        detected_vendor_hint: cleanHint,
+        cost_center: '',
+        requested_by: '',
+        approved_by: '',
+      },
+      detected_vendor_hint: cleanHint,
+      extracted_text_summary: String(
+        parsed.data.extracted_text_summary || ''
+      ).trim(),
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error:
+        err instanceof Error
+          ? err.message
+          : 'تعذر الاتصال بمحرك الرؤية البصرية الذكية.',
+    };
+  }
+}
+
+/**
+ * Extracts accounting fields from an already-attached document in MODAL 1
+ * (uses local_data_url when present, or fetches the attachment bytes from server).
+ */
+export async function extractAccountingFromAttachment(
+  att: AccountingAttachmentItem,
+  options?: {
+    lookups?: AccountingLookups;
+    email_text?: string;
+    is_already_paid?: boolean;
+  }
+): Promise<GeminiVisionParseResult> {
+  let mimeType = String(att.mime_type || 'image/jpeg').trim() || 'image/jpeg';
+  let base64 = '';
+
+  if (att.local_data_url && att.local_data_url.startsWith('data:')) {
+    const commaIdx = att.local_data_url.indexOf(',');
+    const mMatch = att.local_data_url.match(/^data:([^;]+);base64,/i);
+    if (mMatch?.[1]) mimeType = mMatch[1];
+    base64 =
+      commaIdx >= 0
+        ? att.local_data_url.slice(commaIdx + 1)
+        : att.local_data_url;
+  } else if (att.attachment_id) {
+    try {
+      const resp = await fetch(buildAccountingAttachmentUrl(att.attachment_id));
+      if (!resp.ok) {
+        return {
+          ok: false,
+          error: 'تعذر تحميل المرفق من الخادم لإعادة قراءته.',
+        };
+      }
+      const blob = await resp.blob();
+      if (blob.type) mimeType = blob.type;
+      base64 = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          const dataUrl = String(reader.result || '');
+          const idx = dataUrl.indexOf(',');
+          resolve(idx >= 0 ? dataUrl.slice(idx + 1) : dataUrl);
+        };
+        reader.onerror = () => reject(new Error('تعذر قراءة بيانات المرفق'));
+        reader.readAsDataURL(blob);
+      });
+    } catch (err) {
+      return {
+        ok: false,
+        error:
+          err instanceof Error
+            ? err.message
+            : 'تعذر قراءة ملف المرفق للاستخراج البصري.',
+      };
+    }
+  }
+
+  if (!base64) {
+    return { ok: false, error: 'لا توجد بيانات مرئية صالحة في هذا المرفق.' };
+  }
+
+  const filename = ensureValidAccountingFilename(att.filename, mimeType);
+  return extractAccountingViaGeminiVision({
+    files: [
+      {
+        filename,
+        mime_type: mimeType,
+        file_base64: base64,
+        doc_role: att.doc_role || 'AUTO',
+      },
+    ],
+    email_text: options?.email_text || '',
+    is_already_paid: options?.is_already_paid,
+    lookups: options?.lookups,
+  });
+}
+
+function mergeServerAndVisionDraft(
+  serverDraft: AccountingEntryRecord,
+  visionDraft: Partial<AccountingEntryRecord> | undefined,
+  isAlreadyPaid: boolean
+): AccountingEntryRecord {
+  if (!visionDraft) {
+    return {
+      ...serverDraft,
+      cost_center: '',
+      requested_by: '',
+      approved_by: '',
+      receiver_vendor: isForbiddenBillToVendorName(serverDraft.receiver_vendor)
+        ? ''
+        : serverDraft.receiver_vendor,
+      detected_vendor_hint: isForbiddenBillToVendorName(
+        serverDraft.detected_vendor_hint
+      )
+        ? null
+        : serverDraft.detected_vendor_hint,
+    };
+  }
+
+  const visionPaid = Number(visionDraft.paid || 0);
+  const visionUnpaid = Number(visionDraft.unpaid || 0);
+  const visionTotal = visionPaid + visionUnpaid;
+  const serverTotal =
+    Number(serverDraft.paid || 0) + Number(serverDraft.unpaid || 0);
+
+  let paid = serverDraft.paid;
+  let unpaid = serverDraft.unpaid;
+  let currency = serverDraft.currency || 'EUR';
+
+  if (visionTotal > 0) {
+    paid = visionPaid;
+    unpaid = visionUnpaid;
+    if (visionDraft.currency) currency = visionDraft.currency;
+  } else if (serverTotal === 0 && visionDraft.currency) {
+    currency = visionDraft.currency;
+  }
+
+  if (isAlreadyPaid) {
+    const total = Number((paid + unpaid).toFixed(2));
+    paid = total;
+    unpaid = 0;
+  }
+
+  const dateOfInvoice =
+    visionDraft.date_of_invoice || serverDraft.date_of_invoice || '';
+  let paymentDate =
+    visionDraft.payment_date || serverDraft.payment_date || '';
+  if (paid > 0 && unpaid === 0 && !paymentDate && dateOfInvoice) {
+    paymentDate = dateOfInvoice;
+  } else if (paid === 0 && unpaid > 0) {
+    paymentDate = '';
+  }
+
+  const invoiceNo = visionDraft.invoice_no || serverDraft.invoice_no || '';
+  const transactionId =
+    visionDraft.transaction_id || serverDraft.transaction_id || '';
+  const description =
+    visionDraft.description && visionDraft.description.trim().length >= 4
+      ? visionDraft.description.trim()
+      : serverDraft.description || '';
+
+  const entryType = visionDraft.entry_type || serverDraft.entry_type || '';
+  const mainCategory =
+    visionDraft.main_category || serverDraft.main_category || '';
+  const subCategory =
+    visionDraft.sub_category || serverDraft.sub_category || '';
+
+  const rawHint =
+    visionDraft.detected_vendor_hint || serverDraft.detected_vendor_hint || '';
+  const detectedVendorHint = isForbiddenBillToVendorName(rawHint)
+    ? null
+    : rawHint.trim() || null;
+
+  const rawVendor =
+    visionDraft.receiver_vendor || serverDraft.receiver_vendor || '';
+  const receiverVendor = isForbiddenBillToVendorName(rawVendor)
+    ? ''
+    : rawVendor.trim();
+
+  return {
+    ...serverDraft,
+    paid,
+    unpaid,
+    currency,
+    date_of_invoice: dateOfInvoice,
+    payment_date: paymentDate,
+    invoice_no: invoiceNo,
+    transaction_id: transactionId,
+    description,
+    entry_type: entryType,
+    main_category: mainCategory,
+    sub_category: subCategory,
+    receiver_vendor: receiverVendor,
+    detected_vendor_hint: detectedVendorHint,
+    // Strict Zero-Guessing on administrative ownership fields
+    cost_center: '',
+    requested_by: '',
+    approved_by: '',
+  };
+}
+
 export async function parseAccountingIntake(
   payload: AccountingParseIntakePayload
 ): Promise<AccountingParseIntakeResult> {
   try {
-    const normalizedFiles: AccountingParseIntakeFileItem[] =
+    const rawFiles: AccountingParseIntakeFileItem[] =
       Array.isArray(payload.files) && payload.files.length > 0
         ? payload.files
         : payload.file_base64
         ? [
             {
-              filename: payload.filename || 'invoice.pdf',
-              mime_type: payload.mime_type || 'application/pdf',
+              filename: payload.filename || '',
+              mime_type: payload.mime_type || 'image/jpeg',
               file_base64: payload.file_base64,
               doc_role: 'AUTO',
             },
           ]
         : [];
 
-    const firstFile = normalizedFiles[0];
-
-    const resp = await fetchJuthoriWithTimeout(
-      JUTHORI_ACCOUNTING_PARSE_INTAKE_URL,
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'application/json',
-        },
-        body: JSON.stringify({
-          files: normalizedFiles,
-          filename: firstFile?.filename || payload.filename || '',
-          mime_type: firstFile?.mime_type || payload.mime_type || '',
-          file_base64: firstFile?.file_base64 || payload.file_base64 || '',
-          email_text: payload.email_text || '',
-          is_already_paid: Boolean(payload.is_already_paid),
-        }),
-        timeoutMs: 60000,
+    // Always guarantee clean filenames with extensions and valid MIME types
+    const normalizedFiles: AccountingParseIntakeFileItem[] = rawFiles.map(
+      (f) => {
+        const cleanMime = String(f.mime_type || 'image/jpeg').trim() || 'image/jpeg';
+        return {
+          ...f,
+          mime_type: cleanMime,
+          filename: ensureValidAccountingFilename(
+            f.filename,
+            cleanMime,
+            cleanMime.includes('pdf') ? 'invoice' : 'camera_scan'
+          ),
+        };
       }
     );
 
-    const parsed = await safeParseJsonResponse<Record<string, unknown>>(resp);
+    const firstFile = normalizedFiles[0];
+    const hasVisualFiles = normalizedFiles.some((f) => {
+      const m = f.mime_type.toLowerCase();
+      return (
+        m.startsWith('image/') ||
+        m === 'application/pdf' ||
+        /\.(jpe?g|png|webp|pdf)$/i.test(f.filename)
+      );
+    });
+
+    // STEP 1 (STRICT COST GOVERNANCE): Call ONLY the free local German server OCR first ($0 API cost).
+    // Never run Gemini in parallel!
+    let parsed: {
+      ok: boolean;
+      status: number;
+      data: Record<string, unknown> | null;
+      error?: string;
+    };
+    try {
+      const resp = await fetchJuthoriWithTimeout(
+        JUTHORI_ACCOUNTING_PARSE_INTAKE_URL,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+          },
+          body: JSON.stringify({
+            files: normalizedFiles,
+            filename: firstFile?.filename || payload.filename || '',
+            mime_type: firstFile?.mime_type || payload.mime_type || '',
+            file_base64: firstFile?.file_base64 || payload.file_base64 || '',
+            email_text: payload.email_text || '',
+            is_already_paid: Boolean(payload.is_already_paid),
+          }),
+          timeoutMs: 60000,
+        }
+      );
+      parsed = await safeParseJsonResponse<Record<string, unknown>>(resp);
+    } catch (serverErr) {
+      parsed = {
+        ok: false,
+        status: 0,
+        data: null,
+        error:
+          serverErr instanceof Error
+            ? serverErr.message
+            : 'تعذر الاتصال بخادم المحاسبة',
+      };
+    }
+
+    // If local server completely failed/unreachable and we have visual attachments, try Gemini Vision Fallback
     if (!parsed.ok || !parsed.data) {
+      if (hasVisualFiles) {
+        const visionFallback = await extractAccountingViaGeminiVision({
+          files: normalizedFiles,
+          email_text: payload.email_text || '',
+          is_already_paid: Boolean(payload.is_already_paid),
+          lookups: payload.lookups,
+        });
+        if (visionFallback.ok && visionFallback.draft) {
+          const salvaged = mergeServerAndVisionDraft(
+            createBlankAccountingEntry(),
+            visionFallback.draft,
+            Boolean(payload.is_already_paid)
+          );
+          return {
+            ok: true,
+            draft: {
+              ...salvaged,
+              documented:
+                normalizedFiles.length > 0 || payload.email_text?.trim()
+                  ? 'Yes'
+                  : 'No',
+            },
+            extracted_preview:
+              visionFallback.extracted_text_summary || payload.email_text || '',
+            extraction_source: 'gemini_fallback',
+            detected_vendor_hint:
+              visionFallback.detected_vendor_hint || salvaged.detected_vendor_hint,
+            warnings: [
+              'تم الاستخراج عبر المحرك البصري الاحتياطي (Fallback)؛ يرجى التحقق من حفظ المرفق عند الحفظ.',
+            ],
+          };
+        }
+      }
+
       return {
         ok: false,
         draft: {},
@@ -1114,7 +1512,7 @@ export async function parseAccountingIntake(
       (parsed.data.detected_vendor_hint as string | undefined) ||
       null;
 
-    const normalizedDraft = normalizeAccountingEntry({
+    const serverNormalizedDraft = normalizeAccountingEntry({
       ...rawDraft,
       attachments: rawAttachments,
       attachment_id: attachmentId ?? rawDraft.attachment_id,
@@ -1145,10 +1543,44 @@ export async function parseAccountingIntake(
           : 'No'),
     });
 
+    // STEP 2 (STRICT FALLBACK GATE):
+    // If local free OCR extracted an amount (paid > 0 || unpaid > 0) OR invoice_no / transaction_id,
+    // accept the free local server result immediately and DO NOT call Gemini API ($0 Cost).
+    const localExtractedAmount =
+      Number(serverNormalizedDraft.paid || 0) > 0 ||
+      Number(serverNormalizedDraft.unpaid || 0) > 0;
+    const localExtractedRef =
+      Boolean(String(serverNormalizedDraft.invoice_no || '').trim()) ||
+      Boolean(String(serverNormalizedDraft.transaction_id || '').trim());
+    const localSucceeded = localExtractedAmount || localExtractedRef;
+
+    let visionRes: GeminiVisionParseResult | null = null;
+    let extractionSource: AccountingExtractionSource = 'local_free';
+
+    if (!localSucceeded && hasVisualFiles) {
+      // ONLY invoke Gemini Vision Fallback when local OCR completely failed to extract amount & invoice/TX ref
+      visionRes = await extractAccountingViaGeminiVision({
+        files: normalizedFiles,
+        email_text: payload.email_text || '',
+        is_already_paid: Boolean(payload.is_already_paid),
+        lookups: payload.lookups,
+      });
+      if (visionRes.ok && visionRes.draft) {
+        extractionSource = 'gemini_fallback';
+      }
+    }
+
+    const mergedDraft = mergeServerAndVisionDraft(
+      serverNormalizedDraft,
+      visionRes?.ok ? visionRes.draft : undefined,
+      Boolean(payload.is_already_paid)
+    );
+
     const extractedPreview = String(
       parsed.data.extracted_preview ??
         parsed.data.preview_text ??
         parsed.data.raw_text ??
+        visionRes?.extracted_text_summary ??
         payload.email_text ??
         ''
     );
@@ -1238,17 +1670,22 @@ export async function parseAccountingIntake(
       exact_duplicates: exactDuplicates,
     };
 
+    const finalVendorHint =
+      mergedDraft.detected_vendor_hint ||
+      (detectedVendorHint && !isForbiddenBillToVendorName(detectedVendorHint)
+        ? String(detectedVendorHint).trim()
+        : null);
+
     return {
       ok: true,
-      draft: normalizedDraft,
+      draft: mergedDraft,
       extracted_preview: extractedPreview,
-      attachment_id: normalizedDraft.attachment_id,
-      attachment_filename: normalizedDraft.attachment_filename,
-      attachment_mime_type: normalizedDraft.attachment_mime_type,
-      attachments: normalizedDraft.attachments,
-      detected_vendor_hint: detectedVendorHint
-        ? String(detectedVendorHint).trim()
-        : null,
+      extraction_source: extractionSource,
+      attachment_id: mergedDraft.attachment_id,
+      attachment_filename: mergedDraft.attachment_filename,
+      attachment_mime_type: mergedDraft.attachment_mime_type,
+      attachments: mergedDraft.attachments,
+      detected_vendor_hint: finalVendorHint,
       reconciliation,
       confidence:
         typeof parsed.data.confidence === 'number'
@@ -1392,6 +1829,13 @@ export async function uploadAccountingAttachment(payload: {
   error?: string;
 }> {
   try {
+    const safeMime = String(payload.mime_type || 'image/jpeg').trim() || 'image/jpeg';
+    const safeFilename = ensureValidAccountingFilename(
+      payload.filename,
+      safeMime,
+      safeMime.includes('pdf') ? 'invoice' : 'camera_scan'
+    );
+
     const resp = await fetchJuthoriWithTimeout(
       JUTHORI_ACCOUNTING_UPLOAD_ATTACHMENT_URL,
       {
@@ -1401,8 +1845,8 @@ export async function uploadAccountingAttachment(payload: {
           Accept: 'application/json',
         },
         body: JSON.stringify({
-          filename: payload.filename,
-          mime_type: payload.mime_type,
+          filename: safeFilename,
+          mime_type: safeMime,
           file_base64: payload.file_base64,
           doc_role: payload.doc_role === 'AUTO' ? 'INVOICE' : payload.doc_role,
           entry_id: payload.entry_id || undefined,
@@ -2059,16 +2503,14 @@ function normalizeMobileScanFileItem(
   if (!rawBase64) return null;
 
   const cleanMime = mime || 'image/jpeg';
-  const ext = cleanMime.includes('pdf')
-    ? 'pdf'
-    : cleanMime.includes('png')
-    ? 'png'
-    : cleanMime.includes('webp')
-    ? 'webp'
-    : 'jpg';
-  const filename =
-    String(obj.filename ?? obj.original_filename ?? obj.name ?? '').trim() ||
-    `mobile-scan-${Date.now()}-${idx + 1}.${ext}`;
+  const rawName = String(
+    obj.filename ?? obj.original_filename ?? obj.name ?? ''
+  ).trim();
+  const filename = ensureValidAccountingFilename(
+    rawName,
+    cleanMime,
+    `camera_scan_${idx + 1}`
+  );
 
   const dataUrl =
     rawDataUrl && rawDataUrl.startsWith('data:')
