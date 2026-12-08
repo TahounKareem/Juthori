@@ -23,11 +23,14 @@ import {
   Mail,
   Paperclip,
   Plus,
+  QrCode,
   Receipt,
   RefreshCw,
   RotateCcw,
+  ScanLine,
   Search,
   SlidersHorizontal,
+  Smartphone,
   Sparkles,
   Table2,
   Ticket,
@@ -2856,38 +2859,21 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
 
         {isIntakeOpen && (
           <div className="p-3.5 sm:p-5 space-y-4">
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-              {/* Drag & Drop Multi-File Zone + Camera Scan & Desktop QR Handoff */}
-              <div className="space-y-2.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <label className="text-xs font-bold text-[#1F1F1C] flex items-center gap-1.5">
-                    <Upload className="w-3.5 h-3.5 text-[#D97757]" />
-                    <span>
-                      رفع أو مسح مرفقات القيد (فاتورة + إيصال سداد أو تحويل بنكي)
-                    </span>
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-stretch">
+              {/* Unified Premium Upload & Mobile Scan Hub */}
+              <div className="flex flex-col space-y-1.5">
+                <div className="flex items-center justify-between gap-2 min-h-[20px]">
+                  <label className="text-xs font-bold text-[#3E2B1C] flex items-center gap-1.5">
+                    <Upload className="w-3.5 h-3.5 text-[#C26D4A]" />
+                    <span>إرفاق أو مسح المستندات (فاتورة / إيصال)</span>
                   </label>
                   {intakeFiles.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => fileInputRef.current?.click()}
-                      className="min-h-[36px] inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#EFE7DA] hover:bg-[#E4D8C5] border border-[#D8C7B2] text-[11px] font-extrabold text-[#1F1F1C] cursor-pointer transition whitespace-nowrap shrink-0"
-                    >
-                      <Plus className="w-3 h-3 text-[#D97757]" />
-                      <span>إضافة ملف ({intakeFiles.length})</span>
-                    </button>
+                    <span className="text-[11px] font-semibold text-[#8C7A68] tabular-nums">
+                      {intakeFiles.length}{' '}
+                      {intakeFiles.length === 1 ? 'مرفق جاهز' : 'مرفقات جاهزة'}
+                    </span>
                   )}
                 </div>
-
-                {/* Unified Smart Camera Button (Juthori Warm Espresso) */}
-                <button
-                  type="button"
-                  data-testid="intake-camera-scan-btn"
-                  onClick={() => handleSmartCameraScan('intake')}
-                  className="w-full min-h-[44px] px-4 py-2 rounded-xl bg-[#3E2B1C] hover:bg-[#2D1F14] text-[#FAF6EE] text-xs font-extrabold cursor-pointer transition inline-flex items-center justify-center gap-2 whitespace-nowrap shadow-2xs"
-                >
-                  <Camera className="w-4 h-4 shrink-0" />
-                  <span>مسح بالكاميرا</span>
-                </button>
 
                 <input
                   ref={fileInputRef}
@@ -2902,6 +2888,14 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
 
                 {intakeFiles.length === 0 ? (
                   <div
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        fileInputRef.current?.click();
+                      }
+                    }}
                     onDragOver={(e) => {
                       e.preventDefault();
                       setIsDragOver(true);
@@ -2913,21 +2907,54 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                       void handleSelectIntakeFiles(e.dataTransfer.files);
                     }}
                     onClick={() => fileInputRef.current?.click()}
-                    className={`min-h-[112px] rounded-xl border-2 border-dashed p-4 flex flex-col items-center justify-center gap-2 text-center cursor-pointer transition ${
+                    className={`min-h-[185px] h-full flex-1 rounded-2xl border-2 border-dashed p-5 flex flex-col items-center justify-center text-center cursor-pointer transition-all duration-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C26D4A]/50 ${
                       isDragOver
-                        ? 'border-[#D97757] bg-[#FDF5F1]'
-                        : 'border-[#D8C7B2] bg-[#FAF7F2] hover:border-[#D97757]/70 hover:bg-[#F5F1E8]'
+                        ? 'bg-[#FAF1E6] border-[#C26D4A] scale-[1.005] shadow-sm'
+                        : 'bg-gradient-to-b from-[#FCF9F4] to-[#F6EFE4] border-[#D8C7B2] hover:border-[#C26D4A]'
                     }`}
                   >
-                    <div className="w-9 h-9 rounded-xl bg-[#FFFFFF] border border-[#D8C7B2] text-[#D97757] flex items-center justify-center">
-                      <Upload className="w-4 h-4" />
+                    {/* Top Level: Drag & Drop / Device Picker */}
+                    <div className="w-11 h-11 rounded-2xl bg-white shadow-sm border border-[#E8DDD0] text-[#C26D4A] flex items-center justify-center mx-auto mb-2.5">
+                      <Upload className="w-5 h-5" />
                     </div>
-                    <div className="text-xs font-bold text-[#1F1F1C]">
-                      اسحب وأفلت ملفاً أو أكثر هنا (PDF / صورة) أو انقر للاختيار من الجهاز
+                    <div className="text-[13px] font-bold text-[#3E2B1C] leading-snug">
+                      اسحب وأفلت الفواتير أو الإيصالات هنا
                     </div>
-                    <div className="text-[11px] text-[#1F1F1C]/55">
-                      يدعم تعدد الملفات حتى 15 ميجابايت مع تحسين تلقائي لوضوح المستندات الممسوحة
+                    <div className="text-xs text-[#8C7A68] mt-1">
+                      PDF أو صور متعددة · أو انقر للاختيار من الجهاز
                     </div>
+
+                    {/* Subtle Divider */}
+                    <div className="flex items-center gap-3 w-44 mx-auto my-3 text-[11px] text-[#A69583]">
+                      <span className="h-px bg-[#E5D9C8] flex-1" />
+                      <span>أو</span>
+                      <span className="h-px bg-[#E5D9C8] flex-1" />
+                    </div>
+
+                    {/* Bottom Level: Premium Mobile Scanner Button */}
+                    <button
+                      type="button"
+                      data-testid="intake-camera-scan-btn"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleSmartCameraScan('intake');
+                      }}
+                      className="inline-flex items-center justify-center gap-2.5 px-5 py-2.5 rounded-xl bg-[#3E2B1C] hover:bg-[#C26D4A] text-[#FAF6EE] text-xs sm:text-[13px] font-semibold shadow-sm hover:shadow-md transition-all duration-200 cursor-pointer whitespace-nowrap group"
+                    >
+                      <span className="relative inline-flex items-center justify-center w-5 h-5 text-[#E9A888] group-hover:text-white transition-colors shrink-0">
+                        <span
+                          aria-hidden="true"
+                          className="absolute -top-0.5 -right-0.5 w-1.5 h-1.5 border-t-[1.5px] border-r-[1.5px] border-current rounded-tr-[2px] opacity-80"
+                        />
+                        <span
+                          aria-hidden="true"
+                          className="absolute -bottom-0.5 -left-0.5 w-1.5 h-1.5 border-b-[1.5px] border-l-[1.5px] border-current rounded-bl-[2px] opacity-80"
+                        />
+                        <Smartphone className="w-3.5 h-3.5" />
+                      </span>
+                      <span>سكان بكاميرا الموبايل</span>
+                      <QrCode className="w-3.5 h-3.5 text-[#E9A888] group-hover:text-white transition-colors shrink-0" />
+                    </button>
                   </div>
                 ) : (
                   <div
@@ -2941,80 +2968,107 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                       setIsDragOver(false);
                       void handleSelectIntakeFiles(e.dataTransfer.files);
                     }}
-                    className={`min-h-[112px] rounded-xl border p-2.5 space-y-2 transition ${
+                    className={`min-h-[185px] h-full flex-1 rounded-2xl border-2 border-dashed p-3.5 flex flex-col justify-between gap-3 transition-all duration-300 ${
                       isDragOver
-                        ? 'border-[#D97757] bg-[#FDF5F1]'
-                        : 'border-[#2D6A4F]/35 bg-[#F4FAF6]'
+                        ? 'bg-[#FAF1E6] border-[#C26D4A] scale-[1.005] shadow-sm'
+                        : 'bg-gradient-to-b from-[#FCF9F4] to-[#F6EFE4] border-[#D8C7B2]'
                     }`}
                   >
-                    {intakeFiles.map((qf) => (
-                      <div
-                        key={qf.localId}
-                        className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-[#FFFFFF] rounded-lg border border-[#D8C7B2]/80 px-2.5 py-2"
-                      >
-                        <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                          {isImageMimeOrName(qf.mime_type, qf.filename) ? (
-                            <img
-                              src={qf.dataUrl}
-                              alt={qf.filename}
-                              className="w-10 h-10 rounded-md object-cover border border-[#D8C7B2] shrink-0"
-                            />
-                          ) : (
-                            <div className="w-10 h-10 rounded-md bg-[#FAF7F2] border border-[#D8C7B2] text-[#D97757] flex items-center justify-center shrink-0">
-                              <FileText className="w-4 h-4" />
-                            </div>
-                          )}
-                          <div className="min-w-0 flex-1">
-                            <div
-                              className="text-xs font-extrabold text-[#1F1F1C] truncate"
-                              dir="ltr"
-                              title={qf.filename}
-                            >
-                              {qf.filename}
-                            </div>
-                            <div className="text-[10.5px] text-[#2D6A4F] font-semibold tabular-nums">
-                              {formatFileSizeKb(qf.size)}
+                    <div className="space-y-2 max-h-[210px] overflow-y-auto pl-0.5">
+                      {intakeFiles.map((qf) => (
+                        <div
+                          key={qf.localId}
+                          className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-white rounded-xl border border-[#E5D9C8] px-2.5 py-2 shadow-2xs"
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                            {isImageMimeOrName(qf.mime_type, qf.filename) ? (
+                              <img
+                                src={qf.dataUrl}
+                                alt={qf.filename}
+                                className="w-9 h-9 rounded-lg object-cover border border-[#E5D9C8] shrink-0"
+                              />
+                            ) : (
+                              <div className="w-9 h-9 rounded-lg bg-[#FAF6EE] border border-[#E5D9C8] text-[#C26D4A] flex items-center justify-center shrink-0">
+                                <FileText className="w-4 h-4" />
+                              </div>
+                            )}
+                            <div className="min-w-0 flex-1">
+                              <div
+                                className="text-xs font-bold text-[#3E2B1C] truncate"
+                                dir="ltr"
+                                title={qf.filename}
+                              >
+                                {qf.filename}
+                              </div>
+                              <div className="text-[11px] text-[#8C7A68] tabular-nums">
+                                {formatFileSizeKb(qf.size)}
+                              </div>
                             </div>
                           </div>
-                        </div>
 
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          <select
-                            aria-label={`نوع المستند لـ ${qf.filename}`}
-                            value={qf.doc_role}
-                            onChange={(e) =>
-                              handleUpdateIntakeFileRole(
-                                qf.localId,
-                                e.target.value as AccountingDocRole
-                              )
-                            }
-                            className="flex-1 sm:flex-initial min-h-[40px] sm:min-h-[34px] px-2 py-1 rounded-lg bg-[#FAF7F2] border border-[#D8C7B2] focus:border-[#335C67] focus:outline-none text-[11px] font-bold text-[#1F1F1C] cursor-pointer sm:max-w-[195px]"
-                          >
-                            {ACCOUNTING_DOC_ROLE_OPTIONS.map((opt) => (
-                              <option key={opt.value} value={opt.value}>
-                                {opt.icon} {opt.labelAr}
-                              </option>
-                            ))}
-                          </select>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <select
+                              aria-label={`نوع المستند لـ ${qf.filename}`}
+                              value={qf.doc_role}
+                              onChange={(e) =>
+                                handleUpdateIntakeFileRole(
+                                  qf.localId,
+                                  e.target.value as AccountingDocRole
+                                )
+                              }
+                              className="flex-1 sm:flex-initial min-h-[38px] sm:min-h-[32px] px-2 py-1 rounded-lg bg-[#FAF6EE] border border-[#E5D9C8] focus:border-[#C26D4A] focus:outline-none text-[11px] font-semibold text-[#3E2B1C] cursor-pointer sm:max-w-[185px]"
+                            >
+                              {ACCOUNTING_DOC_ROLE_OPTIONS.map((opt) => (
+                                <option key={opt.value} value={opt.value}>
+                                  {opt.icon} {opt.labelAr}
+                                </option>
+                              ))}
+                            </select>
 
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveIntakeFile(qf.localId)}
-                            className="min-h-[40px] min-w-[40px] sm:min-h-[34px] sm:min-w-[34px] flex items-center justify-center rounded-lg hover:bg-[#FDF2EE] text-[#1F1F1C]/60 hover:text-[#D97757] cursor-pointer shrink-0"
-                            title="إزالة الملف"
-                          >
-                            <X className="w-4 h-4" />
-                          </button>
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveIntakeFile(qf.localId)}
+                              className="min-h-[38px] min-w-[38px] sm:min-h-[32px] sm:min-w-[32px] flex items-center justify-center rounded-lg hover:bg-[#FDF2EE] text-[#8C7A68] hover:text-[#C26D4A] cursor-pointer transition shrink-0"
+                              title="إزالة الملف"
+                            >
+                              <X className="w-4 h-4" />
+                            </button>
+                          </div>
                         </div>
-                      </div>
-                    ))}
+                      ))}
+                    </div>
+
+                    {/* Compact Quick-Action Footer for Additional Files or Mobile Scan */}
+                    <div className="pt-2.5 border-t border-[#E5D9C8]/80 flex flex-wrap items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => fileInputRef.current?.click()}
+                        className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white hover:bg-[#FAF6EE] border border-[#D8C7B2] hover:border-[#C26D4A] text-[11.5px] font-semibold text-[#3E2B1C] cursor-pointer transition whitespace-nowrap"
+                      >
+                        <Plus className="w-3.5 h-3.5 text-[#C26D4A]" />
+                        <span>إضافة ملف آخر</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        data-testid="intake-camera-scan-btn"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleSmartCameraScan('intake');
+                        }}
+                        className="min-h-[36px] inline-flex items-center gap-2 px-3.5 py-1.5 rounded-xl bg-[#3E2B1C] hover:bg-[#C26D4A] text-[#FAF6EE] text-[11.5px] font-semibold shadow-2xs transition-all duration-200 cursor-pointer whitespace-nowrap group"
+                      >
+                        <ScanLine className="w-3.5 h-3.5 text-[#E9A888] group-hover:text-white transition-colors shrink-0" />
+                        <span>سكان بكاميرا الموبايل</span>
+                      </button>
+                    </div>
                   </div>
                 )}
               </div>
 
               {/* Paste Confirmation Email Textarea */}
-              <div className="space-y-1.5 flex flex-col">
-                <label className="text-xs font-bold text-[#3E2B1C] flex items-center justify-between">
+              <div className="flex flex-col space-y-1.5">
+                <label className="text-xs font-bold text-[#3E2B1C] flex items-center justify-between min-h-[20px]">
                   <span className="flex items-center gap-1.5">
                     <Mail className="w-3.5 h-3.5 text-[#C26D4A]" />
                     <span>لصق نص إيميل تأكيد الدفع / الاشتراك (اختياري)</span>
@@ -3033,9 +3087,9 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                 <textarea
                   value={intakeEmailText}
                   onChange={(e) => setIntakeEmailText(e.target.value)}
-                  rows={5}
+                  rows={6}
                   placeholder="الصق هنا نص إيميل الفاتورة أو إيصال Stripe / AWS / Hostinger / Google Workspace ليتم استخراج المبلغ، العملة، التاريخ، ورقم الفاتورة آلياً..."
-                  className="w-full flex-1 min-h-[146px] px-3.5 py-2.5 rounded-xl bg-[#FAF6EE] border border-[#E5D9C8] focus:bg-[#FFFFFF] focus:border-[#C26D4A] focus:outline-none text-xs text-[#3E2B1C] leading-relaxed resize-y"
+                  className="w-full flex-1 min-h-[185px] h-full px-3.5 py-3 rounded-2xl bg-[#FAF6EE] border border-[#E5D9C8] focus:bg-[#FFFFFF] focus:border-[#C26D4A] focus:outline-none text-xs text-[#3E2B1C] leading-relaxed resize-y transition-colors"
                 />
               </div>
             </div>
