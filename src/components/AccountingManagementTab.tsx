@@ -1000,21 +1000,40 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
         intakeEmailText.trim()
     );
 
-    // Strict Zero-Guessing Rule on Administrative & Vendor Fields
+    // Auto-sync explicit vendor returned by the German server into local lookups.receiver_vendor
+    // (the backend now auto-registers newly detected explicit vendors like Seedance / Numero eSIM)
     const rawVendor = String(res.draft.receiver_vendor || '').trim();
     let vendorHint = String(
       res.detected_vendor_hint || res.draft.detected_vendor_hint || ''
     ).trim();
 
-    const vendorExistsInLookup = lookups.receiver_vendor.some(
-      (v) => v.toLowerCase() === rawVendor.toLowerCase()
-    );
+    const matchedLookupVendor = rawVendor
+      ? lookups.receiver_vendor.find(
+          (v) => v.toLowerCase() === rawVendor.toLowerCase()
+        )
+      : undefined;
 
-    let resolvedVendor = rawVendor;
-    if (rawVendor && !vendorExistsInLookup) {
-      // Unlisted vendor: keep dropdown on "- اختر -" and offer non-binding suggestion chip
-      if (!vendorHint) vendorHint = rawVendor;
-      resolvedVendor = '';
+    let resolvedVendor = '';
+    if (rawVendor && rawVendor.toLowerCase() !== 'other') {
+      resolvedVendor = matchedLookupVendor || rawVendor;
+      if (!matchedLookupVendor) {
+        setLookups((prev) => {
+          if (
+            prev.receiver_vendor.some(
+              (v) => v.toLowerCase() === rawVendor.toLowerCase()
+            )
+          ) {
+            return prev;
+          }
+          return {
+            ...prev,
+            receiver_vendor: [...prev.receiver_vendor, rawVendor],
+          };
+        });
+      }
+      if (vendorHint.toLowerCase() === resolvedVendor.toLowerCase()) {
+        vendorHint = '';
+      }
     } else if (rawVendor.toLowerCase() === 'other' && vendorHint) {
       // Never force "Other" when a specific vendor hint was detected
       resolvedVendor = '';
@@ -1690,13 +1709,32 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
     let vendorHint = String(
       detectedHint || extracted.detected_vendor_hint || ''
     ).trim();
-    const vendorExistsInLookup = lookups.receiver_vendor.some(
-      (v) => v.toLowerCase() === rawVendor.toLowerCase()
-    );
-    let resolvedVendor = rawVendor;
-    if (rawVendor && !vendorExistsInLookup) {
-      if (!vendorHint) vendorHint = rawVendor;
-      resolvedVendor = '';
+    const matchedLookupVendor = rawVendor
+      ? lookups.receiver_vendor.find(
+          (v) => v.toLowerCase() === rawVendor.toLowerCase()
+        )
+      : undefined;
+    let resolvedVendor = '';
+    if (rawVendor && rawVendor.toLowerCase() !== 'other') {
+      resolvedVendor = matchedLookupVendor || rawVendor;
+      if (!matchedLookupVendor) {
+        setLookups((prev) => {
+          if (
+            prev.receiver_vendor.some(
+              (v) => v.toLowerCase() === rawVendor.toLowerCase()
+            )
+          ) {
+            return prev;
+          }
+          return {
+            ...prev,
+            receiver_vendor: [...prev.receiver_vendor, rawVendor],
+          };
+        });
+      }
+      if (vendorHint.toLowerCase() === resolvedVendor.toLowerCase()) {
+        vendorHint = '';
+      }
     } else if (rawVendor.toLowerCase() === 'other' && vendorHint) {
       resolvedVendor = '';
     }
@@ -1919,24 +1957,39 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
   };
 
   const handleExtractActiveAttachmentInModal = async (
-    att: AccountingAttachmentItem
+    att: AccountingAttachmentItem,
+    mode: 'reparse' | 'deep' = 'deep'
   ) => {
     setIsExtractingModalAtt(true);
     setComplementaryError(null);
+    const allSavedAttachmentIds = (editingDraft.attachments || [])
+      .map((a) => String(a.attachment_id || '').trim())
+      .filter(Boolean);
     const res = await extractAccountingFromAttachment(att, {
       lookups,
       email_text: editingDraft.email_text || '',
+      allAttachmentIds: allSavedAttachmentIds,
+      mode,
     });
     setIsExtractingModalAtt(false);
 
     if (!res.ok || !res.draft) {
       setComplementaryError(
-        res.error || 'تعذر إتمام القراءة الذكية العميقة لهذا المرفق.'
+        res.error ||
+          (mode === 'reparse'
+            ? 'تعذر استخراج البيانات من هذا المرفق.'
+            : 'تعذر إتمام القراءة الذكية العميقة لهذا المرفق.')
       );
       return;
     }
 
-    setDraftExtractionSource('gemini_fallback');
+    setDraftExtractionSource(
+      res.extraction_source ||
+        (res.used_deep_vision ? 'gemini_fallback' : 'local_free')
+    );
+    if (res.reconciliation) {
+      setDraftReconciliation(res.reconciliation);
+    }
     applyVisionDraftToEditingModal(
       res.draft,
       res.detected_vendor_hint || null,
@@ -1950,7 +2003,11 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
       'success',
       isReceiptAtt
         ? `✅ تم استخراج بيانات الإيصال (${att.filename}) ودمج رقم العملية وتاريخ السداد وتحويل القيد إلى «مسدد» مع الحفاظ على رقم الفاتورة!`
-        : `✨ تمت إعادة القراءة الذكية العميقة للمرفق (${att.filename}) وتحديث الحقول بنجاح!`
+        : mode === 'reparse'
+        ? `✅ تم استخراج بيانات المرفق (${att.filename}) وتحديث الحقول بنجاح!`
+        : res.used_deep_vision
+        ? `✨ تمت إعادة القراءة الذكية العميقة للمرفق (${att.filename}) وتحديث الحقول بنجاح!`
+        : `✅ تمت إعادة قراءة المستند (${att.filename}) وتحديث الحقول بنجاح!`
     );
   };
 
@@ -4584,7 +4641,10 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                       data-testid="modal-header-deep-vision-btn"
                       disabled={isExtractingModalAtt}
                       onClick={() =>
-                        void handleExtractActiveAttachmentInModal(headerTargetAtt)
+                        void handleExtractActiveAttachmentInModal(
+                          headerTargetAtt,
+                          'deep'
+                        )
                       }
                       title="استدعاء القراءة البصرية العميقة (Gemini Vision) يدوياً للفواتير المعقدة أو المكتوبة بخط اليد"
                       className="min-h-[34px] inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-[#FAF7F2] hover:bg-[#EFE7DA] border border-[#335C67]/35 text-[#335C67] text-[11px] font-extrabold cursor-pointer transition whitespace-nowrap disabled:opacity-55"
@@ -5438,7 +5498,8 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                                 disabled={isExtractingModalAtt}
                                 onClick={() =>
                                   void handleExtractActiveAttachmentInModal(
-                                    activeAtt
+                                    activeAtt,
+                                    'reparse'
                                   )
                                 }
                                 title="قراءة هذا المرفق بالرؤية الذكية وتعبئة حقول القيد تلقائياً"

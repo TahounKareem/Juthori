@@ -1,3 +1,4 @@
+import { GoogleGenAI, Type } from '@google/genai';
 import {
   JUTHORI_ACCOUNTING_ATTACHMENT_BASE_URL,
   JUTHORI_ACCOUNTING_ENTRIES_UPSERT_URL,
@@ -8,6 +9,7 @@ import {
   JUTHORI_ACCOUNTING_MOBILE_SCAN_BASE_URL,
   JUTHORI_ACCOUNTING_MOBILE_SCAN_CREATE_URL,
   JUTHORI_ACCOUNTING_PARSE_INTAKE_URL,
+  JUTHORI_ACCOUNTING_REPARSE_ENTRY_URL,
   JUTHORI_ACCOUNTING_REVENUES_EXPORT_XLSX_URL,
   JUTHORI_ACCOUNTING_REVENUES_URL,
   JUTHORI_ACCOUNTING_SETTLE_WITH_PROOF_URL,
@@ -1198,12 +1200,186 @@ export interface GeminiVisionParseResult {
   draft?: Partial<AccountingEntryRecord>;
   detected_vendor_hint?: string | null;
   extracted_text_summary?: string;
+  extraction_source?: AccountingExtractionSource;
+  reconciliation?: AccountingReconciliationData | null;
+  used_deep_vision?: boolean;
   error?: string;
 }
 
+function getBrowserGeminiApiKey(): string {
+  try {
+    const procEnv =
+      typeof process !== 'undefined' && process && process.env
+        ? process.env
+        : undefined;
+    const fromProcess = String(procEnv?.GEMINI_API_KEY || '').trim();
+    if (fromProcess) return fromProcess;
+  } catch {
+    // ignore in strict browser environments
+  }
+  try {
+    const metaEnv = (
+      import.meta as unknown as { env?: Record<string, string | undefined> }
+    )?.env;
+    const fromVite = String(
+      metaEnv?.VITE_GEMINI_API_KEY || metaEnv?.GEMINI_API_KEY || ''
+    ).trim();
+    if (fromVite) return fromVite;
+  } catch {
+    // ignore
+  }
+  return '';
+}
+
+function arrayBufferToBase64(buffer: ArrayBuffer): string {
+  const bytes = new Uint8Array(buffer);
+  const chunkSize = 0x8000;
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const slice = bytes.subarray(i, Math.min(i + chunkSize, bytes.length));
+    binary += String.fromCharCode(...slice);
+  }
+  return btoa(binary);
+}
+
 /**
- * Calls server-side Gemini 2.5 Flash Multimodal Vision OCR (/api/accounting/vision-parse)
- * to accurately read photographed paper invoices, multi-column European hotel bills, and PDFs.
+ * Calls the official German backend endpoint directly (`POST /api/v1/juthori/accounting/reparse-entry`)
+ * to re-extract structured accounting fields from already-saved attachments + email text.
+ * Never touches relative `/api/...` routes.
+ */
+export async function reparseAccountingEntry(payload: {
+  attachment_ids: string[];
+  email_text?: string;
+}): Promise<AccountingParseIntakeResult> {
+  const cleanIds = Array.from(
+    new Set(
+      (payload.attachment_ids || [])
+        .map((id) => String(id || '').trim())
+        .filter(Boolean)
+    )
+  );
+  const cleanEmailText = String(payload.email_text || '').trim();
+
+  if (cleanIds.length === 0 && !cleanEmailText) {
+    return {
+      ok: false,
+      draft: {},
+      extracted_preview: '',
+      error: 'لا توجد مرفقات محفوظة أو نص بريد لإعادة استخراج البيانات.',
+    };
+  }
+
+  try {
+    const resp = await fetchJuthoriWithTimeout(
+      JUTHORI_ACCOUNTING_REPARSE_ENTRY_URL,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify({
+          attachment_ids: cleanIds,
+          email_text: cleanEmailText,
+        }),
+        timeoutMs: 60000,
+      }
+    );
+
+    const parsed = await safeParseJsonResponse<Record<string, unknown>>(resp);
+    if (!parsed.ok || !parsed.data || parsed.data.ok === false) {
+      return {
+        ok: false,
+        draft: {},
+        extracted_preview: '',
+        error:
+          (parsed.data?.detail as string) ||
+          (parsed.data?.error as string) ||
+          parsed.error ||
+          'تعذر إعادة قراءة المرفقات من خادم المحاسبة.',
+      };
+    }
+
+    const rawDraft =
+      (parsed.data.draft as Record<string, unknown> | undefined) ||
+      (parsed.data.entry as Record<string, unknown> | undefined) ||
+      parsed.data;
+
+    const rawAttachments = Array.isArray(parsed.data.attachments)
+      ? parsed.data.attachments
+      : Array.isArray(rawDraft.attachments)
+      ? rawDraft.attachments
+      : [];
+
+    const normalizedDraft = normalizeAccountingEntry({
+      ...rawDraft,
+      attachments: rawAttachments,
+    });
+
+    const rawVendor = String(normalizedDraft.receiver_vendor || '').trim();
+    const cleanVendor = isForbiddenBillToVendorName(rawVendor) ? '' : rawVendor;
+    const rawHint = String(
+      parsed.data.detected_vendor_hint ??
+        normalizedDraft.detected_vendor_hint ??
+        ''
+    ).trim();
+    const cleanHint = isForbiddenBillToVendorName(rawHint)
+      ? null
+      : rawHint || null;
+
+    const finalDraft: AccountingEntryRecord = {
+      ...normalizedDraft,
+      receiver_vendor: cleanVendor,
+      detected_vendor_hint: cleanHint,
+      cost_center:
+        (normalizedDraft.cost_center || '').trim() ||
+        DEFAULT_ACCOUNTING_COST_CENTER,
+      requested_by:
+        (normalizedDraft.requested_by || '').trim() ||
+        DEFAULT_ACCOUNTING_REQUESTED_BY,
+      approved_by:
+        (normalizedDraft.approved_by || '').trim() ||
+        DEFAULT_ACCOUNTING_APPROVED_BY,
+    };
+
+    return {
+      ok: true,
+      draft: finalDraft,
+      attachment_id:
+        (parsed.data.attachment_id as string | null) ||
+        finalDraft.attachment_id ||
+        cleanIds[0] ||
+        null,
+      attachment_filename:
+        (parsed.data.attachment_filename as string | null) ||
+        finalDraft.attachment_filename ||
+        null,
+      attachments: finalDraft.attachments,
+      detected_vendor_hint: cleanHint,
+      extracted_preview: String(
+        parsed.data.extracted_preview ||
+          parsed.data.extracted_text_summary ||
+          ''
+      ).trim(),
+      extraction_source: 'local_free',
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      draft: {},
+      extracted_preview: '',
+      error:
+        err instanceof Error
+          ? err.message
+          : 'تعذر الاتصال بخادم المحاسبة لإعادة قراءة المرفق.',
+    };
+  }
+}
+
+/**
+ * Calls Gemini 2.5 Flash directly via `@google/genai` in the browser ONLY when a Gemini API key
+ * is configured in the runtime environment. Never calls any relative `/api/...` route (so external
+ * static hosting like Hostinger never returns HTML 404).
  */
 export async function extractAccountingViaGeminiVision(payload: {
   files: AccountingParseIntakeFileItem[];
@@ -1211,41 +1387,167 @@ export async function extractAccountingViaGeminiVision(payload: {
   is_already_paid?: boolean;
   lookups?: AccountingLookups;
 }): Promise<GeminiVisionParseResult> {
-  try {
-    const resp = await fetchJuthoriWithTimeout('/api/accounting/vision-parse', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
+  const apiKey = getBrowserGeminiApiKey();
+  if (!apiKey) {
+    return {
+      ok: false,
+      skipped: true,
+    };
+  }
+
+  const supportedMimes = new Set([
+    'image/jpeg',
+    'image/jpg',
+    'image/png',
+    'image/webp',
+    'application/pdf',
+  ]);
+
+  const fileParts: Array<{ inlineData: { data: string; mimeType: string } }> =
+    [];
+  for (const item of (payload.files || []).slice(0, 4)) {
+    let rawB64 = String(item.file_base64 || '').trim();
+    let mime = String(item.mime_type || 'image/jpeg').trim().toLowerCase();
+    if (rawB64.startsWith('data:')) {
+      const commaIdx = rawB64.indexOf(',');
+      const mMatch = rawB64.match(/^data:([^;]+);base64,/i);
+      if (mMatch?.[1]) mime = mMatch[1].toLowerCase();
+      rawB64 = commaIdx >= 0 ? rawB64.slice(commaIdx + 1) : rawB64;
+    }
+    if (mime === 'image/jpg') mime = 'image/jpeg';
+    if (!rawB64 || !supportedMimes.has(mime)) continue;
+    fileParts.push({
+      inlineData: {
+        data: rawB64.replace(/\s+/g, ''),
+        mimeType: mime,
       },
-      body: JSON.stringify({
-        files: payload.files.map((f) => ({
-          filename: ensureValidAccountingFilename(f.filename, f.mime_type),
-          mime_type: f.mime_type || 'image/jpeg',
-          file_base64: f.file_base64,
-          doc_role: f.doc_role,
-        })),
-        email_text: payload.email_text || '',
-        is_already_paid: Boolean(payload.is_already_paid),
-        lookups: payload.lookups || DEFAULT_ACCOUNTING_LOOKUPS,
-      }),
-      timeoutMs: 45000,
+    });
+  }
+
+  const emailText = String(payload.email_text || '').trim();
+  if (fileParts.length === 0 && !emailText) {
+    return {
+      ok: false,
+      error: 'لا توجد ملفات صور/PDF أو نص بريد إلكتروني للاستخراج البصري.',
+    };
+  }
+
+  const activeLookups = payload.lookups || DEFAULT_ACCOUNTING_LOOKUPS;
+  const entryTypes = (activeLookups.entry_type || []).filter(Boolean);
+  const mainCategories = (activeLookups.main_category || []).filter(Boolean);
+  const subCategories = (activeLookups.sub_category || []).filter(Boolean);
+  const receiverVendors = (activeLookups.receiver_vendor || []).filter(Boolean);
+  const currencies =
+    (activeLookups.currency || []).filter(Boolean).length > 0
+      ? activeLookups.currency
+      : ['EUR', 'USD', 'GBP', 'SAR', 'AED', 'EGP'];
+
+  const promptText = `You are a senior corporate financial accountant extracting structured invoice/receipt data from photographed paper documents, multi-column European hotel/travel invoices, PDFs, or confirmation emails.
+
+Extract fields accurately and return ONLY valid JSON matching the schema.
+
+CRITICAL EXTRACTION RULES:
+1. EUROPEAN & INTERNATIONAL NUMBERS:
+   - Parse European decimal commas accurately: e.g. "€762,10" or "762,10 EUR" -> 762.10 with currency "EUR"; "1.250,50 €" -> 1250.50.
+   - Currency must be a 3-letter ISO code (prefer one of: ${currencies.join(', ')}). Detect € -> EUR, $ -> USD, £ -> GBP, ر.س/SAR -> SAR, د.إ/AED -> AED, EGP -> EGP.
+
+2. PAID vs UNPAID SETTLEMENT LOGIC:
+   - If the document shows ANY proof of full payment such as "BALANCE 0,00", "BALANCE €0,00", "Balance Due: 0.00", "Card payment", "VISA", "Mastercard", "AMEX", "Amount Paid", "PAID", "Receipt", "Total Paid" equaling the invoice total, OR if is_already_paid=${payload.is_already_paid ? 'true' : 'false'}:
+     * Set settlement_mode = "PAID", paid = total invoice amount, unpaid = 0.
+   - If the document shows an open unpaid balance due (no payment proof and balance > 0):
+     * Set settlement_mode = "UNPAID", paid = 0, unpaid = total amount due.
+   - If partial payment is explicitly shown:
+     * Set settlement_mode = "PARTIAL", paid = paid amount, unpaid = remaining balance.
+
+3. DATES (STRICT ISO YYYY-MM-DD):
+   - Parse European DD/MM/YYYY or DD.MM.YYYY accurately (e.g. "19/07/2026" -> "2026-07-19").
+   - date_of_invoice: invoice issue/document date in YYYY-MM-DD (or "" if absent).
+   - payment_date: payment/card transaction date in YYYY-MM-DD. If PAID and no separate payment date appears, match date_of_invoice. If UNPAID, set "".
+
+4. IDENTIFIERS & DESCRIPTION:
+   - invoice_no: exact invoice/folio/document number.
+   - transaction_id: payment reference / card auth / bank transfer / Stripe TX ID if present, else "".
+   - description: concise professional English accounting summary "[Issuer/Vendor Brand] — [Main Service/Plan & Period]".
+
+5. APPROVED LOOKUP LISTS (PREFER EXACT VALUES FROM THESE LISTS):
+   - entry_type options: ${JSON.stringify(entryTypes)}
+   - main_category options: ${JSON.stringify(mainCategories)}
+   - sub_category options: ${JSON.stringify(subCategories)}
+   - receiver_vendor options: ${JSON.stringify(receiverVendors)}
+
+6. STRICT ZERO-GUESSING & BILL-TO EXCLUSION RULE:
+   - NEVER extract our own company, client, guest, or Bill-To recipient (e.g., "Spectrum Labs", "GeneaLab", "Kareem Tahoun", "Hassan Al Amri", "Juthori") as vendor/issuer!
+   - detected_vendor_hint: actual issuing merchant/hotel/supplier name from letterhead/logo/footer.
+   - receiver_vendor: set to the matched entry in receiver_vendor options (case-insensitive) OR the clean explicit vendor brand name if clearly visible on the invoice header.
+   - ALWAYS return cost_center = "", requested_by = "", approved_by = "". Never guess them.
+
+${emailText ? `Additional confirmation email / notes text provided by user:\n"""\n${emailText.slice(0, 6000)}\n"""` : ''}`;
+
+  try {
+    const ai = new GoogleGenAI({ apiKey });
+    const response = await ai.models.generateContent({
+      model: 'gemini-2.5-flash',
+      contents: [
+        {
+          role: 'user',
+          parts: [...fileParts, { text: promptText }],
+        },
+      ],
+      config: {
+        temperature: 0.1,
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            settlement_mode: { type: Type.STRING },
+            paid: { type: Type.NUMBER },
+            unpaid: { type: Type.NUMBER },
+            currency: { type: Type.STRING },
+            date_of_invoice: { type: Type.STRING },
+            payment_date: { type: Type.STRING },
+            invoice_no: { type: Type.STRING },
+            transaction_id: { type: Type.STRING },
+            description: { type: Type.STRING },
+            entry_type: { type: Type.STRING },
+            main_category: { type: Type.STRING },
+            sub_category: { type: Type.STRING },
+            receiver_vendor: { type: Type.STRING },
+            detected_vendor_hint: { type: Type.STRING },
+            cost_center: { type: Type.STRING },
+            requested_by: { type: Type.STRING },
+            approved_by: { type: Type.STRING },
+            extracted_text_summary: { type: Type.STRING },
+          },
+          required: [
+            'settlement_mode',
+            'paid',
+            'unpaid',
+            'currency',
+            'date_of_invoice',
+            'payment_date',
+            'invoice_no',
+            'transaction_id',
+            'description',
+            'detected_vendor_hint',
+          ],
+        },
+      },
     });
 
-    const parsed = await safeParseJsonResponse<Record<string, unknown>>(resp);
-    if (!parsed.ok || !parsed.data || parsed.data.ok !== true) {
+    const rawText = String(response.text || '').trim();
+    if (!rawText) {
       return {
         ok: false,
-        skipped: Boolean(parsed.data?.skipped),
-        error:
-          (parsed.data?.error as string) ||
-          parsed.error ||
-          'تعذر الاستخراج البصري للمستند.',
+        error: 'استجابة فارغة من محرك الرؤية البصرية.',
       };
     }
 
-    const rawDraft =
-      (parsed.data.draft as Record<string, unknown> | undefined) || {};
+    const cleanedJson = rawText
+      .replace(/^```(?:json)?\s*/i, '')
+      .replace(/\s*```$/i, '')
+      .trim();
+    const rawDraft = JSON.parse(cleanedJson) as Record<string, unknown>;
+
     const normalized = normalizeAccountingEntry({
       ...rawDraft,
       cost_center: '',
@@ -1272,8 +1574,10 @@ export async function extractAccountingViaGeminiVision(payload: {
       },
       detected_vendor_hint: cleanHint,
       extracted_text_summary: String(
-        parsed.data.extracted_text_summary || ''
+        rawDraft.extracted_text_summary || ''
       ).trim(),
+      extraction_source: 'gemini_fallback',
+      used_deep_vision: true,
     };
   } catch (err) {
     return {
@@ -1287,8 +1591,14 @@ export async function extractAccountingViaGeminiVision(payload: {
 }
 
 /**
- * Extracts accounting fields from an already-attached document in MODAL 1
- * (uses local_data_url when present, or fetches the attachment bytes from server).
+ * Re-extracts accounting fields for an attachment in MODAL 1:
+ * - Always calls the official German backend first (`reparse-entry` for saved attachments or
+ *   `parse-intake` for unsaved local files). Zero relative `/api/...` calls!
+ * - In `deep` mode, if a browser Gemini API key is configured, additionally fetches the attachment
+ *   bytes from the German server (or uses `local_data_url`), converts ArrayBuffer -> base64, and
+ *   runs Gemini 2.5 Flash directly via `@google/genai` to refine/audit the fields.
+ * - If no Gemini API key exists (e.g., on Hostinger), seamlessly returns the German server result
+ *   without throwing any 404 or error!
  */
 export async function extractAccountingFromAttachment(
   att: AccountingAttachmentItem,
@@ -1296,69 +1606,194 @@ export async function extractAccountingFromAttachment(
     lookups?: AccountingLookups;
     email_text?: string;
     is_already_paid?: boolean;
+    allAttachmentIds?: string[];
+    mode?: 'reparse' | 'deep';
   }
 ): Promise<GeminiVisionParseResult> {
-  let mimeType = String(att.mime_type || 'image/jpeg').trim() || 'image/jpeg';
-  let base64 = '';
+  const mode = options?.mode || 'deep';
+  const emailText = String(options?.email_text || '').trim();
 
+  // Collect all saved attachment IDs (guaranteeing active attachment ID is included if saved)
+  const savedIds = Array.from(
+    new Set(
+      [
+        ...(options?.allAttachmentIds || []),
+        att.attachment_id ? String(att.attachment_id).trim() : '',
+      ]
+        .map((id) => String(id || '').trim())
+        .filter(Boolean)
+    )
+  );
+
+  // Extract local base64 if present in memory (unsaved / newly attached file)
+  let localMime = String(att.mime_type || 'image/jpeg').trim() || 'image/jpeg';
+  let localBase64 = '';
   if (att.local_data_url && att.local_data_url.startsWith('data:')) {
     const commaIdx = att.local_data_url.indexOf(',');
     const mMatch = att.local_data_url.match(/^data:([^;]+);base64,/i);
-    if (mMatch?.[1]) mimeType = mMatch[1];
-    base64 =
+    if (mMatch?.[1]) localMime = mMatch[1];
+    localBase64 =
       commaIdx >= 0
         ? att.local_data_url.slice(commaIdx + 1)
         : att.local_data_url;
-  } else if (att.attachment_id) {
-    try {
-      const resp = await fetch(buildAccountingAttachmentUrl(att.attachment_id));
-      if (!resp.ok) {
-        return {
-          ok: false,
-          error: 'تعذر تحميل المرفق من الخادم لإعادة قراءته.',
-        };
-      }
-      const blob = await resp.blob();
-      if (blob.type) mimeType = blob.type;
-      base64 = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => {
-          const dataUrl = String(reader.result || '');
-          const idx = dataUrl.indexOf(',');
-          resolve(idx >= 0 ? dataUrl.slice(idx + 1) : dataUrl);
-        };
-        reader.onerror = () => reject(new Error('تعذر قراءة بيانات المرفق'));
-        reader.readAsDataURL(blob);
-      });
-    } catch (err) {
+  }
+
+  // STEP 1: Call the German server directly (`reparse-entry` for saved IDs, or `parse-intake` for local-only files)
+  let serverResult: AccountingParseIntakeResult | null = null;
+  if (savedIds.length > 0) {
+    serverResult = await reparseAccountingEntry({
+      attachment_ids: savedIds,
+      email_text: emailText,
+    });
+  } else if (localBase64 || emailText) {
+    serverResult = await parseAccountingIntake({
+      files: localBase64
+        ? [
+            {
+              filename: ensureValidAccountingFilename(att.filename, localMime),
+              mime_type: localMime,
+              file_base64: localBase64,
+              doc_role: att.doc_role || 'AUTO',
+            },
+          ]
+        : [],
+      email_text: emailText,
+      is_already_paid: options?.is_already_paid,
+      lookups: options?.lookups,
+    });
+  }
+
+  // If mode is 'reparse' (button: ✨ استخراج البيانات من هذا المرفق), return the German server result directly
+  if (mode === 'reparse') {
+    if (serverResult?.ok && serverResult.draft) {
       return {
-        ok: false,
-        error:
-          err instanceof Error
-            ? err.message
-            : 'تعذر قراءة ملف المرفق للاستخراج البصري.',
+        ok: true,
+        draft: serverResult.draft,
+        detected_vendor_hint: serverResult.detected_vendor_hint || null,
+        extracted_text_summary: serverResult.extracted_preview || '',
+        extraction_source: serverResult.extraction_source || 'local_free',
+        reconciliation: serverResult.reconciliation || null,
+        used_deep_vision: false,
+      };
+    }
+    return {
+      ok: false,
+      error:
+        serverResult?.error ||
+        'تعذر استخراج البيانات من هذا المرفق عبر خادم المحاسبة.',
+    };
+  }
+
+  // STEP 2 (Deep Mode): Check if a browser Gemini API key is configured.
+  // If NOT configured (e.g., on Hostinger static deployment), smoothly rely on the German server result!
+  const apiKey = getBrowserGeminiApiKey();
+  if (!apiKey) {
+    if (serverResult?.ok && serverResult.draft) {
+      return {
+        ok: true,
+        draft: serverResult.draft,
+        detected_vendor_hint: serverResult.detected_vendor_hint || null,
+        extracted_text_summary: serverResult.extracted_preview || '',
+        extraction_source: serverResult.extraction_source || 'local_free',
+        reconciliation: serverResult.reconciliation || null,
+        used_deep_vision: false,
+      };
+    }
+    return {
+      ok: false,
+      error:
+        serverResult?.error ||
+        'تعذر إعادة قراءة هذا المرفق من خادم المحاسبة.',
+    };
+  }
+
+  // Gemini key is available: obtain attachment bytes (local memory or direct German server attachment URL)
+  let visionMime = localMime;
+  let visionBase64 = localBase64;
+  if (!visionBase64 && att.attachment_id) {
+    try {
+      const resp = await fetchJuthoriWithTimeout(
+        buildAccountingAttachmentUrl(att.attachment_id),
+        { method: 'GET', timeoutMs: 30000 }
+      );
+      if (resp.ok) {
+        const contentType = resp.headers.get('content-type');
+        if (contentType && !contentType.includes('text/html')) {
+          visionMime = contentType.split(';')[0].trim() || visionMime;
+        }
+        const buffer = await resp.arrayBuffer();
+        if (buffer.byteLength > 0) {
+          visionBase64 = arrayBufferToBase64(buffer);
+        }
+      }
+    } catch {
+      // Fall back smoothly to serverResult below if attachment fetch fails
+    }
+  }
+
+  if (visionBase64) {
+    const filename = ensureValidAccountingFilename(att.filename, visionMime);
+    const visionRes = await extractAccountingViaGeminiVision({
+      files: [
+        {
+          filename,
+          mime_type: visionMime,
+          file_base64: visionBase64,
+          doc_role: att.doc_role || 'AUTO',
+        },
+      ],
+      email_text: emailText,
+      is_already_paid: options?.is_already_paid,
+      lookups: options?.lookups,
+    });
+
+    if (visionRes.ok && visionRes.draft) {
+      const mergedDraft =
+        serverResult?.ok && serverResult.draft
+          ? mergeServerAndVisionDraft(
+              normalizeAccountingEntry(
+                serverResult.draft as Record<string, unknown>
+              ),
+              visionRes.draft,
+              Boolean(options?.is_already_paid)
+            )
+          : visionRes.draft;
+      return {
+        ok: true,
+        draft: mergedDraft,
+        detected_vendor_hint:
+          visionRes.detected_vendor_hint ||
+          serverResult?.detected_vendor_hint ||
+          null,
+        extracted_text_summary:
+          visionRes.extracted_text_summary ||
+          serverResult?.extracted_preview ||
+          '',
+        extraction_source: 'gemini_fallback',
+        reconciliation: serverResult?.reconciliation || null,
+        used_deep_vision: true,
       };
     }
   }
 
-  if (!base64) {
-    return { ok: false, error: 'لا توجد بيانات مرئية صالحة في هذا المرفق.' };
+  // Graceful fallback to German server result if Gemini vision didn't return a draft
+  if (serverResult?.ok && serverResult.draft) {
+    return {
+      ok: true,
+      draft: serverResult.draft,
+      detected_vendor_hint: serverResult.detected_vendor_hint || null,
+      extracted_text_summary: serverResult.extracted_preview || '',
+      extraction_source: serverResult.extraction_source || 'local_free',
+      reconciliation: serverResult.reconciliation || null,
+      used_deep_vision: false,
+    };
   }
 
-  const filename = ensureValidAccountingFilename(att.filename, mimeType);
-  return extractAccountingViaGeminiVision({
-    files: [
-      {
-        filename,
-        mime_type: mimeType,
-        file_base64: base64,
-        doc_role: att.doc_role || 'AUTO',
-      },
-    ],
-    email_text: options?.email_text || '',
-    is_already_paid: options?.is_already_paid,
-    lookups: options?.lookups,
-  });
+  return {
+    ok: false,
+    error:
+      serverResult?.error || 'تعذر إتمام القراءة الذكية العميقة لهذا المرفق.',
+  };
 }
 
 function mergeServerAndVisionDraft(
