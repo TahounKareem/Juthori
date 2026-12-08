@@ -373,6 +373,7 @@ export interface MobileQrScanModalProps {
   onClose: () => void;
   onFilesReceived: (files: MobileScanReceivedFile[]) => void;
   onLocalWebcamCaptured?: (blob: Blob, filename: string) => void;
+  onSelectLocalFile?: () => void;
 }
 
 export const MobileQrScanModal: React.FC<MobileQrScanModalProps> = ({
@@ -385,6 +386,7 @@ export const MobileQrScanModal: React.FC<MobileQrScanModalProps> = ({
   onClose,
   onFilesReceived,
   onLocalWebcamCaptured,
+  onSelectLocalFile,
 }) => {
   const [token, setToken] = useState<string | null>(null);
   const [captureUrl, setCaptureUrl] = useState<string>('');
@@ -755,17 +757,34 @@ export const MobileQrScanModal: React.FC<MobileQrScanModalProps> = ({
                 </div>
               )}
 
-              {/* Footer: Optional Webcam Switch + Close */}
+              {/* Footer: Quiet Local Camera / Image Fallback + Close */}
               <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#D8C7B2]">
-                {onLocalWebcamCaptured ? (
-                  <button
-                    type="button"
-                    onClick={() => setIsWebcamMode(true)}
-                    className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#335C67] hover:underline cursor-pointer"
-                  >
-                    <Camera className="w-3.5 h-3.5" />
-                    <span>أو استخدم كاميرا هذا الجهاز مباشرة</span>
-                  </button>
+                {onLocalWebcamCaptured || onSelectLocalFile ? (
+                  <div className="flex flex-wrap items-center gap-3">
+                    {onLocalWebcamCaptured && (
+                      <button
+                        type="button"
+                        onClick={() => setIsWebcamMode(true)}
+                        className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#335C67] hover:underline cursor-pointer"
+                      >
+                        <Camera className="w-3.5 h-3.5" />
+                        <span>أو رفع/التقاط صورة من كاميرا هذا الجهاز</span>
+                      </button>
+                    )}
+                    {onSelectLocalFile && !onLocalWebcamCaptured && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onClose();
+                          onSelectLocalFile();
+                        }}
+                        className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#335C67] hover:underline cursor-pointer"
+                      >
+                        <Camera className="w-3.5 h-3.5" />
+                        <span>أو رفع/التقاط صورة من كاميرا هذا الجهاز</span>
+                      </button>
+                    )}
+                  </div>
                 ) : (
                   <span />
                 )}
@@ -784,9 +803,21 @@ export const MobileQrScanModal: React.FC<MobileQrScanModalProps> = ({
             <div className="space-y-3">
               <div className="relative rounded-xl overflow-hidden bg-[#1F1F1C] border border-[#D8C7B2] aspect-[4/3] flex items-center justify-center">
                 {webcamError ? (
-                  <div className="p-5 text-center space-y-2 text-[#FAF7F2]">
+                  <div className="p-5 text-center space-y-3 text-[#FAF7F2]">
                     <AlertTriangle className="w-7 h-7 text-[#D97757] mx-auto" />
                     <p className="text-xs leading-relaxed">{webcamError}</p>
+                    {onSelectLocalFile && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onClose();
+                          onSelectLocalFile();
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#FAF7F2] hover:bg-[#EFE7DA] text-[#1F1F1C] text-xs font-extrabold cursor-pointer transition"
+                      >
+                        <span>اختيار صورة من هذا الجهاز</span>
+                      </button>
+                    )}
                   </div>
                 ) : (
                   <>

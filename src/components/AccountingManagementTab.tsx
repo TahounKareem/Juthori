@@ -3,7 +3,6 @@ import {
   AlertTriangle,
   ArrowDownLeft,
   ArrowUpRight,
-  Building2,
   Calendar,
   Camera,
   Check,
@@ -23,13 +22,11 @@ import {
   Mail,
   Paperclip,
   Plus,
-  QrCode,
   Receipt,
   RefreshCw,
   RotateCcw,
   Search,
   SlidersHorizontal,
-  Smartphone,
   Sparkles,
   Table2,
   Ticket,
@@ -272,8 +269,7 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
     kind: 'attachment',
     index: 0,
   });
-  const [complementaryDocRole, setComplementaryDocRole] =
-    useState<AccountingDocRole>('RECEIPT');
+  const [editingAttRoleId, setEditingAttRoleId] = useState<string | null>(null);
   const [isUploadingComplementary, setIsUploadingComplementary] =
     useState<boolean>(false);
   const [complementaryError, setComplementaryError] = useState<string | null>(
@@ -1150,6 +1146,11 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
     await loadEntries();
   };
 
+  const inferEditModalDefaultRole = (): AccountingDocRole =>
+    editingDraft.attachments.some((a) => a.doc_role === 'INVOICE')
+      ? 'RECEIPT'
+      : 'INVOICE';
+
   // Upload Complementary Attachment inside Edit Modal OR Standalone Preview Modal
   const handleUploadComplementaryFile = async (
     file: File | null,
@@ -1157,7 +1158,9 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
   ) => {
     if (!file) return;
     const chosenRole =
-      target === 'edit_modal' ? complementaryDocRole : standaloneUploadRole;
+      target === 'edit_modal'
+        ? inferEditModalDefaultRole()
+        : standaloneUploadRole;
     const validated = await validateAndReadQueuedFile(file, chosenRole);
 
     if (!validated.ok) {
@@ -1315,7 +1318,9 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
         ? editingDraft.id || undefined
         : previewEntryModal?.id || undefined;
     const fallbackRole =
-      target === 'edit_modal' ? complementaryDocRole : standaloneUploadRole;
+      target === 'edit_modal'
+        ? inferEditModalDefaultRole()
+        : standaloneUploadRole;
 
     const uploadedItems: AccountingAttachmentItem[] = [];
     for (const item of items) {
@@ -1431,6 +1436,19 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
     }
   };
 
+  // Detect touch mobile/tablet vs desktop for unified smart camera button
+  const isTouchMobileOrTabletDevice = (): boolean => {
+    if (typeof window === 'undefined') return false;
+    const coarsePointer =
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(pointer: coarse)').matches;
+    const ua = navigator.userAgent || '';
+    const mobileUa = /Android|iPhone|iPad|iPod|Mobile|Tablet/i.test(ua);
+    const touchCompact =
+      (navigator.maxTouchPoints || 0) > 0 && window.innerWidth <= 1024;
+    return coarsePointer || mobileUa || touchCompact;
+  };
+
   // Trigger Native Rear Camera (`capture="environment"`) for any accounting target
   const triggerNativeCameraScan = (target: ScanTargetContext) => {
     cameraTargetRef.current = target;
@@ -1440,11 +1458,20 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
     }
   };
 
+  // Unified Smart Camera Button: native rear camera on mobile/tablet, QR handoff on desktop
+  const handleSmartCameraScan = (target: ScanTargetContext) => {
+    if (isTouchMobileOrTabletDevice()) {
+      triggerNativeCameraScan(target);
+    } else {
+      setQrScanModalTarget(target);
+    }
+  };
+
   const getInitialDocRoleForTarget = (
     target: ScanTargetContext
   ): AccountingDocRole => {
     if (target === 'quick_settle') return quickSettleDocRole;
-    if (target === 'edit_modal') return complementaryDocRole;
+    if (target === 'edit_modal') return inferEditModalDefaultRole();
     if (target === 'standalone_modal') return standaloneUploadRole;
     return 'AUTO';
   };
@@ -1809,6 +1836,9 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
   };
 
   const handleRemoveDraftAttachment = (attachmentId: string) => {
+    if (editingAttRoleId === attachmentId) {
+      setEditingAttRoleId(null);
+    }
     setEditingDraft((prev) => {
       const nextList = (prev.attachments || []).filter(
         (a) => a.attachment_id !== attachmentId
@@ -1828,6 +1858,21 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
           nextList.length > 0 || prev.email_text ? 'Yes' : prev.documented,
       };
     });
+  };
+
+  const handleUpdateDraftAttachmentRole = (
+    attachmentId: string,
+    nextRole: AccountingDocRole
+  ) => {
+    setEditingDraft((prev) => ({
+      ...prev,
+      attachments: (prev.attachments || []).map((att) =>
+        att.attachment_id === attachmentId
+          ? { ...att, doc_role: nextRole }
+          : att
+      ),
+    }));
+    setEditingAttRoleId(null);
   };
 
   const handleAcceptVendorHint = async () => {
@@ -2006,33 +2051,21 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
 
     return (
       <div className="space-y-1.5">
-        <label className="flex items-center justify-between text-[11px] font-bold text-[#1F1F1C]/80">
-          <span>{label}</span>
-          <button
-            type="button"
-            onClick={() => {
-              if (isAddingThis) {
-                setAddingLookupField(null);
-                setNewLookupInput('');
-              } else {
-                setAddingLookupField(field);
-                setNewLookupInput('');
-              }
-            }}
-            title={`إضافة خيار جديد إلى ${label}`}
-            className="inline-flex items-center gap-0.5 px-2 py-1 rounded-md bg-[#EFE7DA] hover:bg-[#D8C7B2]/60 border border-[#D8C7B2] text-[10px] font-extrabold text-[#1F1F1C] cursor-pointer transition"
-          >
-            <Plus className="w-3 h-3 text-[#D97757]" />
-            <span>جديد</span>
-          </button>
+        <label className="block text-[11px] font-bold text-[#1F1F1C]/80">
+          {label}
         </label>
 
         {!isAddingThis ? (
           <select
             value={value}
-            onChange={(e) =>
-              setEditingDraft((prev) => ({ ...prev, [field]: e.target.value }))
-            }
+            onChange={(e) => {
+              if (e.target.value === '__ADD_NEW__') {
+                setAddingLookupField(field);
+                setNewLookupInput('');
+                return;
+              }
+              setEditingDraft((prev) => ({ ...prev, [field]: e.target.value }));
+            }}
             className="w-full min-h-[44px] sm:min-h-[38px] px-3 py-2 rounded-xl bg-[#FFFFFF] border border-[#D8C7B2] focus:border-[#D97757] focus:outline-none text-xs font-semibold text-[#1F1F1C]"
           >
             <option value="">— اختر —</option>
@@ -2041,6 +2074,7 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                 {opt}
               </option>
             ))}
+            <option value="__ADD_NEW__">➕ إضافة خيار جديد...</option>
           </select>
         ) : (
           <div className="flex items-center gap-1.5">
@@ -2059,13 +2093,14 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                 }
               }}
               placeholder="اكتب القيمة الجديدة..."
-              className="flex-1 min-h-[44px] sm:min-h-[38px] px-2.5 py-2 rounded-xl bg-[#FFFFFF] border border-[#D97757] focus:outline-none text-xs text-[#1F1F1C]"
+              className="flex-1 min-w-0 min-h-[44px] sm:min-h-[38px] px-2.5 py-2 rounded-xl bg-[#FFFFFF] border border-[#D97757] focus:outline-none text-xs text-[#1F1F1C]"
             />
             <button
               type="button"
               disabled={isSavingLookup || !newLookupInput.trim()}
               onClick={() => void handleAddNewLookupValue(field)}
-              className="px-2.5 py-2 rounded-xl bg-[#2D6A4F] hover:bg-[#23543E] text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+              title="حفظ واختيار"
+              className="min-h-[44px] sm:min-h-[38px] px-2.5 py-2 rounded-xl bg-[#2D6A4F] hover:bg-[#23543E] text-white text-xs font-bold cursor-pointer disabled:opacity-50 shrink-0"
             >
               {isSavingLookup ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -2079,7 +2114,8 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                 setAddingLookupField(null);
                 setNewLookupInput('');
               }}
-              className="px-2 py-2 rounded-xl bg-[#EFE7DA] hover:bg-[#D8C7B2]/60 text-[#1F1F1C] text-xs cursor-pointer"
+              title="إلغاء"
+              className="min-h-[44px] sm:min-h-[38px] px-2 py-2 rounded-xl bg-[#EFE7DA] hover:bg-[#D8C7B2]/60 text-[#1F1F1C] text-xs cursor-pointer shrink-0"
             >
               <X className="w-3.5 h-3.5" />
             </button>
@@ -2174,165 +2210,74 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
       </div>
 
       {/* =====================================================================
-          1.5 NET FINANCIAL POSITION STRIP & MAIN 2-TAB SWITCHER
+          1.5 CLEAN MAIN 2-TAB SWITCHER (TOP KPI BAR REMOVED FOR ZERO CLUTTER)
          ===================================================================== */}
-      <div className="bg-[#FBF8F3] rounded-2xl border border-[#D8C7B2] p-4 space-y-3.5">
-        {/* Compact Net Financial Position Bar */}
-        <div
-          data-testid="accounting-net-position-bar"
-          className="grid grid-cols-1 md:grid-cols-3 gap-3"
+      <div
+        role="tablist"
+        aria-label="أقسام إدارة المحاسبة"
+        className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 bg-[#FBF8F3] rounded-2xl border border-[#D8C7B2] p-2.5"
+      >
+        <button
+          type="button"
+          role="tab"
+          data-testid="accounting-tab-expenses"
+          aria-selected={activeSection === 'expenses'}
+          onClick={() => setActiveSection('expenses')}
+          className={`px-4 py-3 rounded-xl border text-xs sm:text-sm font-extrabold transition flex items-center justify-between gap-2 cursor-pointer ${
+            activeSection === 'expenses'
+              ? 'bg-[#335C67] text-[#FAF7F2] border-[#335C67] shadow-xs'
+              : 'bg-[#FFFFFF] text-[#1F1F1C]/80 border-[#D8C7B2] hover:bg-[#EFE7DA]/70'
+          }`}
         >
-          <div className="bg-[#FFFFFF] rounded-xl border border-[#C7DFCE] px-4 py-3 flex items-center justify-between gap-3">
-            <div className="min-w-0">
-              <div className="text-[11px] font-bold text-[#2D6A4F] flex items-center gap-1.5">
-                <ArrowDownLeft className="w-3.5 h-3.5 shrink-0" />
-                <span>إيرادات Stripe المحصّلة فعلياً</span>
-              </div>
-              <div
-                dir="ltr"
-                className="text-lg font-extrabold font-mono text-[#166534] tabular-nums text-right mt-0.5"
-              >
-                $
-                {globalRevenueSummary.net_stripe_revenue_usd.toLocaleString(
-                  'en-US',
-                  { minimumFractionDigits: 2, maximumFractionDigits: 2 }
-                )}{' '}
-                <span className="text-[11px] font-bold text-[#166534]/70">
-                  USD
-                </span>
-              </div>
-            </div>
-            <span className="text-[11px] font-bold text-[#1F1F1C]/60 tabular-nums whitespace-nowrap">
-              {globalRevenueSummary.stripe_paid_count} اشتراك مدفوع
+          <span className="flex items-center gap-2 truncate">
+            <span aria-hidden="true">📤</span>
+            <span className="truncate">
+              سجل المصروفات والفواتير (Management Expenses)
             </span>
-          </div>
-
-          <div className="bg-[#FFFFFF] rounded-xl border border-[#E5DEC9] px-4 py-3 flex items-center justify-between gap-3">
-            <div className="min-w-0">
-              <div className="text-[11px] font-bold text-[#8A2C12] flex items-center gap-1.5">
-                <ArrowUpRight className="w-3.5 h-3.5 shrink-0 text-[#D97757]" />
-                <span>المصروفات التشغيلية المدفوعة</span>
-              </div>
-              <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 mt-0.5 font-mono tabular-nums">
-                {summary.currency_list.filter((c) => c.paid > 0).length > 0 ? (
-                  summary.currency_list
-                    .filter((c) => c.paid > 0)
-                    .map((c) => (
-                      <span
-                        key={c.currency}
-                        className="text-base font-extrabold text-[#1F1F1C]"
-                      >
-                        {formatAccountingMoney(c.paid, c.currency)}
-                      </span>
-                    ))
-                ) : (
-                  <span className="text-base font-extrabold text-[#1F1F1C]/45">
-                    0.00
-                  </span>
-                )}
-              </div>
-            </div>
-            <span className="text-[11px] font-bold text-[#1F1F1C]/60 tabular-nums whitespace-nowrap">
-              {summary.total_count} قيد
-            </span>
-          </div>
-
-          <div className="bg-[#FFFFFF] rounded-xl border border-[#335C67]/30 px-4 py-3 flex items-center justify-between gap-3">
-            <div className="min-w-0">
-              <div className="text-[11px] font-bold text-[#335C67] flex items-center gap-1.5">
-                <Wallet className="w-3.5 h-3.5 shrink-0" />
-                <span>صافي المركز النقدي (بالدولار USD)</span>
-              </div>
-              <div
-                dir="ltr"
-                className={`text-lg font-extrabold font-mono tabular-nums text-right mt-0.5 ${
-                  netUsdPosition >= 0 ? 'text-[#166534]' : 'text-[#B45309]'
-                }`}
-              >
-                {netUsdPosition >= 0 ? '+' : '-'}$
-                {Math.abs(netUsdPosition).toLocaleString('en-US', {
-                  minimumFractionDigits: 2,
-                  maximumFractionDigits: 2,
-                })}{' '}
-                <span className="text-[11px] font-bold text-[#1F1F1C]/55">
-                  USD
-                </span>
-              </div>
-            </div>
-            <span className="text-[10.5px] font-semibold text-[#1F1F1C]/55 text-left">
-              إيرادات Stripe − مصروفات USD
-            </span>
-          </div>
-        </div>
-
-        {/* Main 2-Tab Switcher */}
-        <div
-          role="tablist"
-          aria-label="أقسام إدارة المحاسبة"
-          className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1"
-        >
-          <button
-            type="button"
-            role="tab"
-            data-testid="accounting-tab-expenses"
-            aria-selected={activeSection === 'expenses'}
-            onClick={() => setActiveSection('expenses')}
-            className={`px-4 py-3 rounded-xl border text-xs sm:text-sm font-extrabold transition flex items-center justify-between gap-2 cursor-pointer ${
+          </span>
+          <span
+            className={`px-2 py-0.5 rounded-lg text-[11px] font-mono tabular-nums shrink-0 ${
               activeSection === 'expenses'
-                ? 'bg-[#335C67] text-[#FAF7F2] border-[#335C67] shadow-xs'
-                : 'bg-[#FFFFFF] text-[#1F1F1C]/80 border-[#D8C7B2] hover:bg-[#EFE7DA]/70'
+                ? 'bg-white/20 text-white'
+                : 'bg-[#FAF7F2] border border-[#D8C7B2] text-[#1F1F1C]'
             }`}
           >
-            <span className="flex items-center gap-2 truncate">
-              <span aria-hidden="true">📤</span>
-              <span className="truncate">
-                سجل المصروفات والفواتير (Management Expenses)
-              </span>
-            </span>
-            <span
-              className={`px-2 py-0.5 rounded-lg text-[11px] font-mono tabular-nums shrink-0 ${
-                activeSection === 'expenses'
-                  ? 'bg-white/20 text-white'
-                  : 'bg-[#FAF7F2] border border-[#D8C7B2] text-[#1F1F1C]'
-              }`}
-            >
-              {summary.total_count}
-            </span>
-          </button>
+            {summary.total_count}
+          </span>
+        </button>
 
-          <button
-            type="button"
-            role="tab"
-            data-testid="accounting-tab-revenues"
-            aria-selected={activeSection === 'revenues'}
-            onClick={() => setActiveSection('revenues')}
-            className={`px-4 py-3 rounded-xl border text-xs sm:text-sm font-extrabold transition flex items-center justify-between gap-2 cursor-pointer ${
+        <button
+          type="button"
+          role="tab"
+          data-testid="accounting-tab-revenues"
+          aria-selected={activeSection === 'revenues'}
+          onClick={() => setActiveSection('revenues')}
+          className={`px-4 py-3 rounded-xl border text-xs sm:text-sm font-extrabold transition flex items-center justify-between gap-2 cursor-pointer ${
+            activeSection === 'revenues'
+              ? 'bg-[#2D6A4F] text-[#FAF7F2] border-[#2D6A4F] shadow-xs'
+              : 'bg-[#FFFFFF] text-[#1F1F1C]/80 border-[#D8C7B2] hover:bg-[#EFE7DA]/70'
+          }`}
+        >
+          <span className="flex items-center gap-2 truncate">
+            <span aria-hidden="true">📥</span>
+            <span className="truncate">
+              إيرادات الاشتراكات الحية (Stripe Revenues)
+            </span>
+          </span>
+          <span
+            className={`px-2 py-0.5 rounded-lg text-[11px] font-mono tabular-nums shrink-0 ${
               activeSection === 'revenues'
-                ? 'bg-[#2D6A4F] text-[#FAF7F2] border-[#2D6A4F] shadow-xs'
-                : 'bg-[#FFFFFF] text-[#1F1F1C]/80 border-[#D8C7B2] hover:bg-[#EFE7DA]/70'
+                ? 'bg-white/20 text-white'
+                : 'bg-[#EEF6F1] border border-[#C7DFCE] text-[#166534]'
             }`}
           >
-            <span className="flex items-center gap-2 truncate">
-              <span aria-hidden="true">📥</span>
-              <span className="truncate">
-                إيرادات الاشتراكات الحية (Stripe Revenues)
-              </span>
-            </span>
-            <span
-              className={`px-2 py-0.5 rounded-lg text-[11px] font-mono tabular-nums shrink-0 ${
-                activeSection === 'revenues'
-                  ? 'bg-white/20 text-white'
-                  : 'bg-[#EEF6F1] border border-[#C7DFCE] text-[#166534]'
-              }`}
-            >
-              $
-              {globalRevenueSummary.net_stripe_revenue_usd.toLocaleString(
-                'en-US',
-                { minimumFractionDigits: 0, maximumFractionDigits: 2 }
-              )}
-            </span>
-          </button>
-        </div>
+            $
+            {globalRevenueSummary.net_stripe_revenue_usd.toLocaleString(
+              'en-US',
+              { minimumFractionDigits: 0, maximumFractionDigits: 2 }
+            )}
+          </span>
+        </button>
       </div>
 
       {/* =====================================================================
@@ -2395,28 +2340,16 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                   )}
                 </div>
 
-                {/* Instant Camera Scan & Desktop Mobile QR Action Strip */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    data-testid="intake-camera-scan-btn"
-                    onClick={() => triggerNativeCameraScan('intake')}
-                    className="min-h-[44px] px-3.5 py-2 rounded-xl bg-[#335C67] hover:bg-[#274851] text-[#FAF7F2] text-xs font-extrabold cursor-pointer transition inline-flex items-center justify-center gap-2 whitespace-nowrap shadow-2xs"
-                  >
-                    <Camera className="w-4 h-4 shrink-0" />
-                    <span>📷 تصوير / مسح بالكاميرا</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    data-testid="intake-qr-scan-btn"
-                    onClick={() => setQrScanModalTarget('intake')}
-                    className="min-h-[44px] px-3.5 py-2 rounded-xl bg-[#FAF7F2] hover:bg-[#EFE7DA] border border-[#335C67]/40 text-[#335C67] text-xs font-extrabold cursor-pointer transition inline-flex items-center justify-center gap-2 whitespace-nowrap"
-                  >
-                    <QrCode className="w-4 h-4 shrink-0" />
-                    <span>📱 مسح بكاميرا الموبايل</span>
-                  </button>
-                </div>
+                {/* Unified Smart Camera Button (Mobile/Tablet: rear camera, Desktop: QR handoff) */}
+                <button
+                  type="button"
+                  data-testid="intake-camera-scan-btn"
+                  onClick={() => handleSmartCameraScan('intake')}
+                  className="w-full min-h-[44px] px-4 py-2 rounded-xl bg-[#335C67] hover:bg-[#274851] text-[#FAF7F2] text-xs font-extrabold cursor-pointer transition inline-flex items-center justify-center gap-2 whitespace-nowrap shadow-2xs"
+                >
+                  <Camera className="w-4 h-4 shrink-0" />
+                  <span>📷 مسح بالكاميرا</span>
+                </button>
 
                 <input
                   ref={fileInputRef}
@@ -2625,133 +2558,7 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
       </section>
 
       {/* =====================================================================
-          3. LIVE 4 KPI SUMMARY CARDS (Dynamic with Active Filters)
-         ===================================================================== */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-        {/* Card 1: Total Paid by Currency */}
-        <div className="bg-[#FFFFFF] rounded-2xl border border-[#D8C7B2] p-4 flex flex-col justify-between gap-2">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-bold text-[#1F1F1C]/70">
-              إجمالي المدفوع (Paid)
-            </span>
-            <span className="w-2.5 h-2.5 rounded-full bg-[#16A34A]" />
-          </div>
-          <div className="space-y-1">
-            {summary.currency_list.filter((c) => c.paid > 0).length > 0 ? (
-              summary.currency_list
-                .filter((c) => c.paid > 0)
-                .map((c) => (
-                  <div
-                    key={c.currency}
-                    className="flex items-baseline justify-between gap-2 tabular-nums"
-                  >
-                    <span className="text-lg font-extrabold text-[#166534] font-mono">
-                      {formatAccountingMoney(c.paid)}
-                    </span>
-                    <span className="text-[11px] font-bold text-[#1F1F1C]/60 font-mono">
-                      {c.currency}
-                    </span>
-                  </div>
-                ))
-            ) : (
-              <div className="text-lg font-extrabold text-[#1F1F1C]/40 tabular-nums font-mono">
-                0.00
-              </div>
-            )}
-          </div>
-          <div className="text-[11px] text-[#1F1F1C]/55 tabular-nums pt-1 border-t border-[#EFE7DA]">
-            {summary.paid_count} قيد مدفوع ضمن العرض الحالي
-          </div>
-        </div>
-
-        {/* Card 2: Total Unpaid by Currency */}
-        <div className="bg-[#FFFFFF] rounded-2xl border border-[#D8C7B2] p-4 flex flex-col justify-between gap-2">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-bold text-[#1F1F1C]/70">
-              إجمالي المستحق غير المدفوع (Unpaid)
-            </span>
-            <span className="w-2.5 h-2.5 rounded-full bg-[#D97706]" />
-          </div>
-          <div className="space-y-1">
-            {summary.currency_list.filter((c) => c.unpaid > 0).length > 0 ? (
-              summary.currency_list
-                .filter((c) => c.unpaid > 0)
-                .map((c) => (
-                  <div
-                    key={c.currency}
-                    className="flex items-baseline justify-between gap-2 tabular-nums"
-                  >
-                    <span className="text-lg font-extrabold text-[#B45309] font-mono">
-                      {formatAccountingMoney(c.unpaid)}
-                    </span>
-                    <span className="text-[11px] font-bold text-[#1F1F1C]/60 font-mono">
-                      {c.currency}
-                    </span>
-                  </div>
-                ))
-            ) : (
-              <div className="text-lg font-extrabold text-[#2D6A4F] tabular-nums font-mono">
-                0.00
-              </div>
-            )}
-          </div>
-          <div className="text-[11px] text-[#1F1F1C]/55 tabular-nums pt-1 border-t border-[#EFE7DA]">
-            {summary.unpaid_count > 0
-              ? `${summary.unpaid_count} قيد مستحق بانتظار السداد`
-              : 'لا توجد مستحقات غير مدفوعة حالياً'}
-          </div>
-        </div>
-
-        {/* Card 3: Matching Entries Count */}
-        <div className="bg-[#FFFFFF] rounded-2xl border border-[#D8C7B2] p-4 flex flex-col justify-between gap-2">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-bold text-[#1F1F1C]/70">
-              عدد القيود المطابقة للفلاتر
-            </span>
-            <Building2 className="w-4 h-4 text-[#335C67]" />
-          </div>
-          <div className="text-2xl font-extrabold text-[#1F1F1C] tabular-nums font-mono">
-            {summary.total_count.toLocaleString('en-US')}
-          </div>
-          <div className="text-[11px] text-[#1F1F1C]/55 pt-1 border-t border-[#EFE7DA]">
-            {totalActiveFiltersCount > 0
-              ? `${totalActiveFiltersCount} فلتر نشط مطبق على السجل`
-              : 'يعرض كامل السجل المحاسبي المعتمد'}
-          </div>
-        </div>
-
-        {/* Card 4: Documentation Percentage */}
-        <div className="bg-[#FFFFFF] rounded-2xl border border-[#D8C7B2] p-4 flex flex-col justify-between gap-2">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-bold text-[#1F1F1C]/70">
-              نسبة التوثيق بالمرفقات (Documented)
-            </span>
-            <Paperclip className="w-4 h-4 text-[#2D6A4F]" />
-          </div>
-          <div className="space-y-2">
-            <div className="flex items-baseline justify-between gap-2">
-              <span className="text-2xl font-extrabold text-[#1F1F1C] tabular-nums font-mono">
-                {summary.documented_percent}%
-              </span>
-              <span className="text-[11px] font-bold text-[#2D6A4F] tabular-nums">
-                {summary.documented_count} / {summary.total_count} موثّق
-              </span>
-            </div>
-            <div className="w-full h-1.5 rounded-full bg-[#EFE7DA] overflow-hidden">
-              <div
-                className="h-full rounded-full bg-[#2D6A4F] transition-all duration-300"
-                style={{ width: `${Math.min(100, summary.documented_percent)}%` }}
-              />
-            </div>
-          </div>
-          <div className="text-[11px] text-[#1F1F1C]/55 pt-1 border-t border-[#EFE7DA]">
-            القيود الموثقة بفاتورة PDF أو إيميل تأكيد
-          </div>
-        </div>
-      </div>
-
-      {/* =====================================================================
-          4. CALM SINGLE-ROW PRIMARY FILTER BAR + POPOVER + EXCEL EXPORT
+          3. CALM SINGLE-ROW PRIMARY FILTER BAR + POPOVER + EXCEL EXPORT
          ===================================================================== */}
       <div className="bg-[#FFFFFF] rounded-2xl border border-[#D8C7B2] p-3.5 space-y-3">
         <div className="flex flex-wrap xl:flex-nowrap items-center gap-2">
@@ -3557,6 +3364,196 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
           </div>
         )}
       </div>
+
+      {/* =====================================================================
+          4. MERGED 5 SYMMETRICAL KPI CARDS BELOW THE MAIN TABLE (ZERO DUPLICATION)
+         ===================================================================== */}
+      <section
+        data-testid="accounting-bottom-kpi-summary"
+        className="space-y-2.5 pt-1"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+          <h3 className="text-xs font-extrabold font-display text-[#1F1F1C]">
+            ملخص المؤشرات المالية والتوثيق
+          </h3>
+          <span className="text-[11px] text-[#1F1F1C]/55 tabular-nums">
+            {totalActiveFiltersCount > 0
+              ? `مؤشرات المصروفات محدثة وفق ${totalActiveFiltersCount} فلتر نشط`
+              : 'مؤشرات السجل المحاسبي الكامل ومقارنة الإيرادات'}
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+          {/* Card 1: Total Paid (Expenses) */}
+          <div className="bg-[#FFFFFF] rounded-2xl border border-[#D8C7B2] p-4 flex flex-col justify-between gap-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-bold text-[#1F1F1C]/75">
+                إجمالي المدفوع (Paid)
+              </span>
+              <ArrowUpRight className="w-3.5 h-3.5 text-[#166534] shrink-0" />
+            </div>
+            <div className="space-y-1">
+              {summary.currency_list.filter((c) => c.paid > 0).length > 0 ? (
+                summary.currency_list
+                  .filter((c) => c.paid > 0)
+                  .map((c) => (
+                    <div
+                      key={c.currency}
+                      className="flex items-baseline justify-between gap-1.5 tabular-nums"
+                    >
+                      <span
+                        dir="ltr"
+                        className="text-base font-extrabold text-[#166534] font-mono"
+                      >
+                        {formatAccountingMoney(c.paid)}
+                      </span>
+                      <span className="text-[10.5px] font-bold text-[#1F1F1C]/55 font-mono">
+                        {c.currency}
+                      </span>
+                    </div>
+                  ))
+              ) : (
+                <div className="text-base font-extrabold text-[#1F1F1C]/40 tabular-nums font-mono">
+                  0.00
+                </div>
+              )}
+            </div>
+            <div className="text-[10.5px] text-[#1F1F1C]/55 tabular-nums pt-1.5 border-t border-[#EFE7DA]">
+              {summary.paid_count} قيد مدفوع
+            </div>
+          </div>
+
+          {/* Card 2: Total Unpaid (Open Dues) */}
+          <div className="bg-[#FFFFFF] rounded-2xl border border-[#D8C7B2] p-4 flex flex-col justify-between gap-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-bold text-[#1F1F1C]/75">
+                المستحق غير المدفوع (Unpaid)
+              </span>
+              <Receipt className="w-3.5 h-3.5 text-[#B45309] shrink-0" />
+            </div>
+            <div className="space-y-1">
+              {summary.currency_list.filter((c) => c.unpaid > 0).length > 0 ? (
+                summary.currency_list
+                  .filter((c) => c.unpaid > 0)
+                  .map((c) => (
+                    <div
+                      key={c.currency}
+                      className="flex items-baseline justify-between gap-1.5 tabular-nums"
+                    >
+                      <span
+                        dir="ltr"
+                        className="text-base font-extrabold text-[#B45309] font-mono"
+                      >
+                        {formatAccountingMoney(c.unpaid)}
+                      </span>
+                      <span className="text-[10.5px] font-bold text-[#1F1F1C]/55 font-mono">
+                        {c.currency}
+                      </span>
+                    </div>
+                  ))
+              ) : (
+                <div className="text-base font-extrabold text-[#2D6A4F] tabular-nums font-mono">
+                  0.00
+                </div>
+              )}
+            </div>
+            <div className="text-[10.5px] text-[#1F1F1C]/55 tabular-nums pt-1.5 border-t border-[#EFE7DA]">
+              {summary.unpaid_count > 0
+                ? `${summary.unpaid_count} قيد مستحق`
+                : 'لا توجد مستحقات مفتوحة'}
+            </div>
+          </div>
+
+          {/* Card 3: Live Collected Stripe Revenues */}
+          <div className="bg-[#FFFFFF] rounded-2xl border border-[#C7DFCE] p-4 flex flex-col justify-between gap-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-bold text-[#2D6A4F]">
+                إيرادات Stripe المحصّلة فعلياً
+              </span>
+              <ArrowDownLeft className="w-3.5 h-3.5 text-[#2D6A4F] shrink-0" />
+            </div>
+            <div
+              dir="ltr"
+              className="text-base font-extrabold font-mono text-[#166534] tabular-nums text-right"
+            >
+              $
+              {globalRevenueSummary.net_stripe_revenue_usd.toLocaleString(
+                'en-US',
+                { minimumFractionDigits: 2, maximumFractionDigits: 2 }
+              )}{' '}
+              <span className="text-[10.5px] font-bold text-[#166534]/65">
+                USD
+              </span>
+            </div>
+            <div className="text-[10.5px] text-[#1F1F1C]/55 tabular-nums pt-1.5 border-t border-[#EFE7DA]">
+              {globalRevenueSummary.stripe_paid_count} اشتراك مدفوع
+            </div>
+          </div>
+
+          {/* Card 4: Net Cash Position (USD) */}
+          <div className="bg-[#FFFFFF] rounded-2xl border border-[#335C67]/30 p-4 flex flex-col justify-between gap-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-bold text-[#335C67]">
+                صافي المركز النقدي (USD)
+              </span>
+              <Wallet className="w-3.5 h-3.5 text-[#335C67] shrink-0" />
+            </div>
+            <div
+              dir="ltr"
+              className={`text-base font-extrabold font-mono tabular-nums text-right ${
+                netUsdPosition >= 0 ? 'text-[#166534]' : 'text-[#B45309]'
+              }`}
+            >
+              {netUsdPosition >= 0 ? '+' : '-'}$
+              {Math.abs(netUsdPosition).toLocaleString('en-US', {
+                minimumFractionDigits: 2,
+                maximumFractionDigits: 2,
+              })}{' '}
+              <span className="text-[10.5px] font-bold text-[#1F1F1C]/55">
+                USD
+              </span>
+            </div>
+            <div className="text-[10.5px] text-[#1F1F1C]/55 pt-1.5 border-t border-[#EFE7DA]">
+              إيرادات Stripe − مصروفات USD
+            </div>
+          </div>
+
+          {/* Card 5: Merged Entries Count + Documentation Ratio */}
+          <div className="bg-[#FFFFFF] rounded-2xl border border-[#D8C7B2] p-4 flex flex-col justify-between gap-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-bold text-[#1F1F1C]/75">
+                القيود ونسبة التوثيق (Documented)
+              </span>
+              <Paperclip className="w-3.5 h-3.5 text-[#2D6A4F] shrink-0" />
+            </div>
+            <div className="space-y-1.5">
+              <div className="flex items-baseline justify-between gap-2 tabular-nums">
+                <span className="text-base font-extrabold text-[#1F1F1C] font-mono">
+                  {summary.total_count.toLocaleString('en-US')}{' '}
+                  <span className="text-[11px] font-bold text-[#1F1F1C]/60 font-sans">
+                    قيد
+                  </span>
+                </span>
+                <span className="text-xs font-extrabold text-[#2D6A4F] font-mono">
+                  {summary.documented_percent}%
+                </span>
+              </div>
+              <div className="w-full h-1.5 rounded-full bg-[#EFE7DA] overflow-hidden">
+                <div
+                  className="h-full rounded-full bg-[#2D6A4F] transition-all duration-300"
+                  style={{
+                    width: `${Math.min(100, summary.documented_percent)}%`,
+                  }}
+                />
+              </div>
+            </div>
+            <div className="text-[10.5px] text-[#1F1F1C]/55 tabular-nums pt-1.5 border-t border-[#EFE7DA]">
+              {summary.documented_count} / {summary.total_count} موثّق —{' '}
+              {summary.documented_percent}%
+            </div>
+          </div>
+        </div>
+      </section>
         </>
       )}
 
@@ -4193,151 +4190,138 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
               )}
 
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5 items-start">
-                {/* Form 4 Sections (8 cols — stacks cleanly BELOW document preview on mobile/tablet) */}
+                {/* Form 3 Balanced Bundles (8 cols — stacks cleanly BELOW document preview on mobile/tablet) */}
                 <div className="order-2 lg:order-1 lg:col-span-8 space-y-4">
-                  {/* Section 1: Smart Settlement Switch + Amounts & Dates */}
+                  {/* Bundle 1: Financials, Adaptive Settlement & Dates */}
                   <div className="bg-[#FFFFFF] rounded-xl border border-[#D8C7B2] p-3.5 sm:p-4 space-y-3.5">
-                    <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#EFE7DA]">
+                    <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-[#EFE7DA]">
                       <h4 className="text-xs font-extrabold text-[#335C67]">
-                        1. حسم السداد والمبالغ والتواريخ (Settlement, Amounts & Dates)
+                        1. المالية وحالة السداد والتواريخ
                       </h4>
-                      <span className="text-[10.5px] font-semibold text-[#1F1F1C]/55">
-                        يمنع الازدواجية بين المدفوع والمستحق ويُزامن التواريخ ذكياً
-                      </span>
-                    </div>
 
-                    {/* Smart Settlement 3-Way Switch */}
-                    <div
-                      data-testid="smart-settlement-switch"
-                      role="radiogroup"
-                      aria-label="حالة السداد"
-                      className="grid grid-cols-1 sm:grid-cols-3 gap-2 p-1.5 rounded-xl bg-[#FAF7F2] border border-[#D8C7B2]"
-                    >
-                      <button
-                        type="button"
-                        role="radio"
-                        aria-checked={settlementMode === 'paid'}
-                        onClick={() => handleSettlementModeChange('paid')}
-                        className={`min-h-[44px] sm:min-h-[38px] px-3 py-2 rounded-lg text-xs font-extrabold transition cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap ${
-                          settlementMode === 'paid'
-                            ? 'bg-[#2D6A4F] text-white shadow-2xs'
-                            : 'bg-transparent text-[#1F1F1C]/75 hover:bg-[#EFE7DA]'
-                        }`}
+                      {/* Compact 3-Way Settlement Segmented Switch */}
+                      <div
+                        data-testid="smart-settlement-switch"
+                        role="radiogroup"
+                        aria-label="حالة السداد"
+                        className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl bg-[#FAF7F2] border border-[#D8C7B2]"
                       >
-                        <span aria-hidden="true">✅</span>
-                        <span>مسدد بالكامل (Paid)</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        role="radio"
-                        aria-checked={settlementMode === 'unpaid'}
-                        onClick={() => handleSettlementModeChange('unpaid')}
-                        className={`min-h-[44px] sm:min-h-[38px] px-3 py-2 rounded-lg text-xs font-extrabold transition cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap ${
-                          settlementMode === 'unpaid'
-                            ? 'bg-[#B45309] text-white shadow-2xs'
-                            : 'bg-transparent text-[#1F1F1C]/75 hover:bg-[#EFE7DA]'
-                        }`}
-                      >
-                        <span aria-hidden="true">⏳</span>
-                        <span>مستحق لم يُسدد (Unpaid)</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        role="radio"
-                        aria-checked={settlementMode === 'partial'}
-                        onClick={() => handleSettlementModeChange('partial')}
-                        className={`min-h-[44px] sm:min-h-[38px] px-3 py-2 rounded-lg text-xs font-extrabold transition cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap ${
-                          settlementMode === 'partial'
-                            ? 'bg-[#335C67] text-white shadow-2xs'
-                            : 'bg-transparent text-[#1F1F1C]/75 hover:bg-[#EFE7DA]'
-                        }`}
-                      >
-                        <span aria-hidden="true">⚖️</span>
-                        <span>سداد جزئي (Partial)</span>
-                      </button>
-                    </div>
-
-                    {/* Paid / Unpaid / Currency */}
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                      <div className="space-y-1.5">
-                        <label className="flex items-center justify-between text-[11px] font-bold text-[#166534]">
-                          <span>Paid (المدفوع)</span>
-                          {settlementMode === 'unpaid' && (
-                            <span className="inline-flex items-center gap-0.5 text-[10px] text-[#1F1F1C]/50">
-                              <Lock className="w-2.5 h-2.5" />
-                              <span>مقفل (0.00)</span>
-                            </span>
-                          )}
-                        </label>
-                        <input
-                          type="number"
-                          step="0.01"
-                          min="0"
-                          disabled={settlementMode === 'unpaid'}
-                          value={editingDraft.paid}
-                          onChange={(e) =>
-                            setEditingDraft((p) => ({
-                              ...p,
-                              paid: Number(e.target.value || 0),
-                              unpaid: settlementMode === 'paid' ? 0 : p.unpaid,
-                            }))
-                          }
-                          className={`w-full min-h-[44px] sm:min-h-[38px] px-3 py-2 rounded-xl border text-xs font-mono font-bold tabular-nums focus:outline-none ${
-                            settlementMode === 'unpaid'
-                              ? 'bg-[#EFE7DA]/55 border-[#D8C7B2] text-[#1F1F1C]/40 cursor-not-allowed'
-                              : 'bg-[#F4FAF6] border-[#2D6A4F]/40 focus:bg-[#FFFFFF] focus:border-[#2D6A4F] text-[#166534]'
-                          }`}
-                        />
-                      </div>
-
-                      <div className="space-y-1.5">
-                        <label className="flex items-center justify-between text-[11px] font-bold text-[#B45309]">
-                          <span>Unpaid (المستحق)</span>
-                          {settlementMode === 'paid' && (
-                            <span className="inline-flex items-center gap-0.5 text-[10px] text-[#1F1F1C]/50">
-                              <Lock className="w-2.5 h-2.5" />
-                              <span>مقفل (0.00)</span>
-                            </span>
-                          )}
-                        </label>
-                        <input
-                          type="number"
-                          step="0.01"
-                          min="0"
-                          disabled={settlementMode === 'paid'}
-                          value={editingDraft.unpaid}
-                          onChange={(e) =>
-                            setEditingDraft((p) => ({
-                              ...p,
-                              unpaid: Number(e.target.value || 0),
-                              paid: settlementMode === 'unpaid' ? 0 : p.paid,
-                            }))
-                          }
-                          className={`w-full min-h-[44px] sm:min-h-[38px] px-3 py-2 rounded-xl border text-xs font-mono font-bold tabular-nums focus:outline-none ${
+                        <button
+                          type="button"
+                          role="radio"
+                          aria-checked={settlementMode === 'paid'}
+                          onClick={() => handleSettlementModeChange('paid')}
+                          className={`min-h-[34px] px-2.5 py-1 rounded-lg text-[11px] font-extrabold transition cursor-pointer inline-flex items-center gap-1 whitespace-nowrap ${
                             settlementMode === 'paid'
-                              ? 'bg-[#EFE7DA]/55 border-[#D8C7B2] text-[#1F1F1C]/40 cursor-not-allowed'
-                              : 'bg-[#FEF9EC] border-[#D97706]/40 focus:bg-[#FFFFFF] focus:border-[#D97706] text-[#B45309]'
+                              ? 'bg-[#2D6A4F] text-white shadow-2xs'
+                              : 'bg-transparent text-[#1F1F1C]/75 hover:bg-[#EFE7DA]'
                           }`}
-                        />
+                        >
+                          <span aria-hidden="true">✅</span>
+                          <span>مسدد Paid</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          role="radio"
+                          aria-checked={settlementMode === 'unpaid'}
+                          onClick={() => handleSettlementModeChange('unpaid')}
+                          className={`min-h-[34px] px-2.5 py-1 rounded-lg text-[11px] font-extrabold transition cursor-pointer inline-flex items-center gap-1 whitespace-nowrap ${
+                            settlementMode === 'unpaid'
+                              ? 'bg-[#B45309] text-white shadow-2xs'
+                              : 'bg-transparent text-[#1F1F1C]/75 hover:bg-[#EFE7DA]'
+                          }`}
+                        >
+                          <span aria-hidden="true">⏳</span>
+                          <span>مستحق Unpaid</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          role="radio"
+                          aria-checked={settlementMode === 'partial'}
+                          onClick={() => handleSettlementModeChange('partial')}
+                          className={`min-h-[34px] px-2.5 py-1 rounded-lg text-[11px] font-extrabold transition cursor-pointer inline-flex items-center gap-1 whitespace-nowrap ${
+                            settlementMode === 'partial'
+                              ? 'bg-[#335C67] text-white shadow-2xs'
+                              : 'bg-transparent text-[#1F1F1C]/75 hover:bg-[#EFE7DA]'
+                          }`}
+                        >
+                          <span aria-hidden="true">⚖️</span>
+                          <span>سداد جزئي Partial</span>
+                        </button>
                       </div>
+                    </div>
+
+                    {/* Row 1 (Adaptive — zero dead locked fields) */}
+                    <div
+                      className={`grid gap-3 ${
+                        settlementMode === 'paid'
+                          ? 'grid-cols-2 md:grid-cols-4'
+                          : settlementMode === 'unpaid'
+                          ? 'grid-cols-1 sm:grid-cols-3'
+                          : 'grid-cols-2 md:grid-cols-5'
+                      }`}
+                    >
+                      {(settlementMode === 'paid' ||
+                        settlementMode === 'partial') && (
+                        <div className="space-y-1.5">
+                          <label className="block text-[11px] font-bold text-[#166534]">
+                            المبلغ المدفوع (Paid)
+                          </label>
+                          <input
+                            type="number"
+                            step="0.01"
+                            min="0"
+                            value={editingDraft.paid}
+                            onChange={(e) =>
+                              setEditingDraft((p) => ({
+                                ...p,
+                                paid: Number(e.target.value || 0),
+                                unpaid:
+                                  settlementMode === 'paid' ? 0 : p.unpaid,
+                              }))
+                            }
+                            className="w-full min-h-[44px] sm:min-h-[38px] px-3 py-2 rounded-xl border text-xs font-mono font-bold tabular-nums focus:outline-none bg-[#F4FAF6] border-[#2D6A4F]/40 focus:bg-[#FFFFFF] focus:border-[#2D6A4F] text-[#166534]"
+                          />
+                        </div>
+                      )}
+
+                      {(settlementMode === 'unpaid' ||
+                        settlementMode === 'partial') && (
+                        <div className="space-y-1.5">
+                          <label className="block text-[11px] font-bold text-[#B45309]">
+                            المبلغ المستحق (Unpaid)
+                          </label>
+                          <input
+                            type="number"
+                            step="0.01"
+                            min="0"
+                            value={editingDraft.unpaid}
+                            onChange={(e) =>
+                              setEditingDraft((p) => ({
+                                ...p,
+                                unpaid: Number(e.target.value || 0),
+                                paid: settlementMode === 'unpaid' ? 0 : p.paid,
+                              }))
+                            }
+                            className="w-full min-h-[44px] sm:min-h-[38px] px-3 py-2 rounded-xl border text-xs font-mono font-bold tabular-nums focus:outline-none bg-[#FEF9EC] border-[#D97706]/40 focus:bg-[#FFFFFF] focus:border-[#D97706] text-[#B45309]"
+                          />
+                        </div>
+                      )}
 
                       <div>
                         {renderLookupSelectWithAdd(
-                          'Currency',
+                          'العملة (Currency)',
                           'currency',
                           lookups.currency,
                           editingDraft.currency
                         )}
                       </div>
-                    </div>
 
-                    {/* Dates & References */}
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-1">
-                      <div className="space-y-1">
+                      <div className="space-y-1.5">
                         <label className="block text-[11px] font-bold text-[#1F1F1C]/80">
-                          Date of invoice
+                          تاريخ الفاتورة (Date of invoice)
                         </label>
                         <input
                           type="date"
@@ -4357,41 +4341,38 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                         />
                       </div>
 
-                      <div className="space-y-1">
-                        <label className="flex items-center justify-between text-[11px] font-bold text-[#1F1F1C]/80">
-                          <span>Payment date</span>
-                          {settlementMode === 'unpaid' && (
-                            <span className="text-[10px] text-[#B45309] font-semibold">
-                              عند السداد
-                            </span>
-                          )}
-                        </label>
-                        <input
-                          type="date"
-                          disabled={settlementMode === 'unpaid'}
-                          value={editingDraft.payment_date}
-                          onChange={(e) => {
-                            const val = e.target.value;
-                            setEditingDraft((p) => ({
-                              ...p,
-                              payment_date: val,
-                              date_of_invoice:
-                                settlementMode === 'paid' && !p.date_of_invoice
-                                  ? val
-                                  : p.date_of_invoice,
-                            }));
-                          }}
-                          className={`w-full min-h-[44px] sm:min-h-[38px] px-3 py-2 rounded-xl border text-xs font-mono focus:outline-none ${
-                            settlementMode === 'unpaid'
-                              ? 'bg-[#EFE7DA]/55 border-[#D8C7B2] text-[#1F1F1C]/40 cursor-not-allowed'
-                              : 'bg-[#FAF7F2] border-[#D8C7B2] focus:bg-[#FFFFFF] focus:border-[#D97757] text-[#1F1F1C]'
-                          }`}
-                        />
-                      </div>
+                      {(settlementMode === 'paid' ||
+                        settlementMode === 'partial') && (
+                        <div className="space-y-1.5">
+                          <label className="block text-[11px] font-bold text-[#1F1F1C]/80">
+                            تاريخ السداد (Payment date)
+                          </label>
+                          <input
+                            type="date"
+                            value={editingDraft.payment_date}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setEditingDraft((p) => ({
+                                ...p,
+                                payment_date: val,
+                                date_of_invoice:
+                                  settlementMode === 'paid' &&
+                                  !p.date_of_invoice
+                                    ? val
+                                    : p.date_of_invoice,
+                              }));
+                            }}
+                            className="w-full min-h-[44px] sm:min-h-[38px] px-3 py-2 rounded-xl bg-[#FAF7F2] border border-[#D8C7B2] focus:bg-[#FFFFFF] focus:border-[#D97757] focus:outline-none text-xs font-mono text-[#1F1F1C]"
+                          />
+                        </div>
+                      )}
+                    </div>
 
-                      <div className="space-y-1">
+                    {/* Row 2: Invoice No. & Transaction ID (50% / 50%) */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-0.5">
+                      <div className="space-y-1.5">
                         <label className="block text-[11px] font-bold text-[#1F1F1C]/80">
-                          Invoice No.
+                          رقم الفاتورة (Invoice No.)
                         </label>
                         <input
                           type="text"
@@ -4407,9 +4388,9 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                         />
                       </div>
 
-                      <div className="space-y-1">
+                      <div className="space-y-1.5">
                         <label className="block text-[11px] font-bold text-[#1F1F1C]/80">
-                          Transaction ID
+                          رقم العملية (Transaction ID)
                         </label>
                         <input
                           type="text"
@@ -4427,48 +4408,66 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                     </div>
                   </div>
 
-                  {/* Section 2: Cost Center & Categorization (Strict Zero-Guessing) */}
-                  <div className="bg-[#FFFFFF] rounded-xl border border-[#D8C7B2] p-4 space-y-3">
+                  {/* Bundle 2: Vendor, Description & Accounting Classification */}
+                  <div className="bg-[#FFFFFF] rounded-xl border border-[#D8C7B2] p-3.5 sm:p-4 space-y-3.5">
                     <h4 className="text-xs font-extrabold text-[#335C67] pb-2 border-b border-[#EFE7DA]">
-                      2. مركز التكلفة والتصنيف المحاسبي (Cost Center & Categories)
+                      2. المورد والبيان والتوجيه المحاسبي
                     </h4>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      {renderLookupSelectWithAdd(
-                        'Cost center',
-                        'cost_center',
-                        lookups.cost_center,
-                        editingDraft.cost_center
-                      )}
-                      {renderLookupSelectWithAdd(
-                        'Type',
-                        'entry_type',
-                        lookups.entry_type,
-                        editingDraft.entry_type
-                      )}
-                      {renderLookupSelectWithAdd(
-                        'Main Category',
-                        'main_category',
-                        lookups.main_category,
-                        editingDraft.main_category
-                      )}
-                      {renderLookupSelectWithAdd(
-                        'Sub Category',
-                        'sub_category',
-                        lookups.sub_category,
-                        editingDraft.sub_category
-                      )}
-                    </div>
-                  </div>
 
-                  {/* Section 3: Description & Vendor (with Smart Non-Binding Vendor Hint) */}
-                  <div className="bg-[#FFFFFF] rounded-xl border border-[#D8C7B2] p-4 space-y-3">
-                    <h4 className="text-xs font-extrabold text-[#335C67] pb-2 border-b border-[#EFE7DA]">
-                      3. البيان والمورد (Description & Receiver / Vendor)
-                    </h4>
-                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-start">
-                      <div className="sm:col-span-7 space-y-1.5">
+                    {/* Row 1: Vendor (4 cols) + Description (8 cols) */}
+                    <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-start">
+                      <div className="md:col-span-4 space-y-2">
+                        {renderLookupSelectWithAdd(
+                          'المورد (Receiver / Vendor)',
+                          'receiver_vendor',
+                          lookups.receiver_vendor,
+                          editingDraft.receiver_vendor
+                        )}
+
+                        {/* Smart Non-Binding Vendor Suggestion Chip */}
+                        {draftVendorHint &&
+                          editingDraft.receiver_vendor.toLowerCase() !==
+                            draftVendorHint.toLowerCase() && (
+                            <div
+                              data-testid="accounting-vendor-hint-chip"
+                              className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-2 rounded-xl bg-[#FEF9EC] border border-[#D97706]/40 text-[11px] text-[#92400E]"
+                            >
+                              <span className="font-bold">
+                                💡 مرصود:{' '}
+                                <strong className="font-extrabold text-[#1F1F1C]">
+                                  {draftVendorHint}
+                                </strong>
+                              </span>
+                              <div className="flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  disabled={isAddingVendorHint}
+                                  onClick={() => void handleAcceptVendorHint()}
+                                  className="min-h-[32px] inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#2D6A4F] hover:bg-[#23543E] text-white text-[10.5px] font-extrabold cursor-pointer transition disabled:opacity-50 whitespace-nowrap"
+                                >
+                                  {isAddingVendorHint ? (
+                                    <Loader2 className="w-3 h-3 animate-spin" />
+                                  ) : (
+                                    <Plus className="w-3 h-3" />
+                                  )}
+                                  <span>إضافة واختيار</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setDraftVendorHint(null)}
+                                  title="تجاهل الاقتراح"
+                                  className="p-1 rounded-lg hover:bg-black/5 text-[#92400E]/70 cursor-pointer"
+                                >
+                                  <X className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                      </div>
+
+                      <div className="md:col-span-8 space-y-1.5">
                         <label className="block text-[11px] font-bold text-[#1F1F1C]/80">
-                          Decription
+                          البيان المحاسبي (Description)
                         </label>
                         <input
                           type="text"
@@ -4483,67 +4482,46 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                           className="w-full min-h-[44px] sm:min-h-[38px] px-3 py-2 rounded-xl bg-[#FAF7F2] border border-[#D8C7B2] focus:bg-[#FFFFFF] focus:border-[#D97757] focus:outline-none text-xs text-[#1F1F1C]"
                         />
                       </div>
+                    </div>
 
-                      <div className="sm:col-span-5 space-y-2">
-                        {renderLookupSelectWithAdd(
-                          'Receiver / Vendor',
-                          'receiver_vendor',
-                          lookups.receiver_vendor,
-                          editingDraft.receiver_vendor
-                        )}
-
-                        {/* Smart Non-Binding Vendor Suggestion Chip */}
-                        {draftVendorHint &&
-                          editingDraft.receiver_vendor.toLowerCase() !==
-                            draftVendorHint.toLowerCase() && (
-                            <div
-                              data-testid="accounting-vendor-hint-chip"
-                              className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#FEF9EC] border border-[#D97706]/40 text-[11px] text-[#92400E]"
-                            >
-                              <span className="font-bold">
-                                💡 المورد المرصود في المستند:{' '}
-                                <strong className="font-extrabold text-[#1F1F1C]">
-                                  {draftVendorHint}
-                                </strong>
-                              </span>
-                              <div className="flex items-center gap-1">
-                                <button
-                                  type="button"
-                                  disabled={isAddingVendorHint}
-                                  onClick={() => void handleAcceptVendorHint()}
-                                  className="min-h-[36px] inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#2D6A4F] hover:bg-[#23543E] text-white text-[10.5px] font-extrabold cursor-pointer transition disabled:opacity-50"
-                                >
-                                  {isAddingVendorHint ? (
-                                    <Loader2 className="w-3 h-3 animate-spin" />
-                                  ) : (
-                                    <Plus className="w-3 h-3" />
-                                  )}
-                                  <span>إضافته للقائمة واختياره</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setDraftVendorHint(null)}
-                                  title="تجاهل الاقتراح"
-                                  className="p-1.5 rounded-lg hover:bg-black/5 text-[#92400E]/70 cursor-pointer"
-                                >
-                                  <X className="w-3.5 h-3.5" />
-                                </button>
-                              </div>
-                            </div>
-                          )}
-                      </div>
+                    {/* Row 2: Cost Center / Type / Main Category / Sub Category (4 clean columns) */}
+                    <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                      {renderLookupSelectWithAdd(
+                        'مركز التكلفة (Cost center)',
+                        'cost_center',
+                        lookups.cost_center,
+                        editingDraft.cost_center
+                      )}
+                      {renderLookupSelectWithAdd(
+                        'النوع (Type)',
+                        'entry_type',
+                        lookups.entry_type,
+                        editingDraft.entry_type
+                      )}
+                      {renderLookupSelectWithAdd(
+                        'التصنيف الرئيسي (Main Category)',
+                        'main_category',
+                        lookups.main_category,
+                        editingDraft.main_category
+                      )}
+                      {renderLookupSelectWithAdd(
+                        'التصنيف الفرعي (Sub Category)',
+                        'sub_category',
+                        lookups.sub_category,
+                        editingDraft.sub_category
+                      )}
                     </div>
                   </div>
 
-                  {/* Section 4: Governance, Notes & Documentation (Zero Auto-Fill) */}
+                  {/* Bundle 3: Approvals, Documentation & Notes (Zero Auto-Fill) */}
                   <div className="bg-[#FFFFFF] rounded-xl border border-[#D8C7B2] p-3.5 sm:p-4 space-y-3">
                     <h4 className="text-xs font-extrabold text-[#335C67] pb-2 border-b border-[#EFE7DA]">
-                      4. الاعتماد والملاحظات والتوثيق (Approvals & Documentation)
+                      3. الاعتماد والتوثيق والملاحظات
                     </h4>
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                      <div className="space-y-1">
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                      <div className="space-y-1.5">
                         <label className="block text-[11px] font-bold text-[#1F1F1C]/80">
-                          Requested By
+                          طالب الصرف (Requested By)
                         </label>
                         <input
                           type="text"
@@ -4559,9 +4537,9 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                         />
                       </div>
 
-                      <div className="space-y-1">
+                      <div className="space-y-1.5">
                         <label className="block text-[11px] font-bold text-[#1F1F1C]/80">
-                          Approved By
+                          المعتمد (Approved By)
                         </label>
                         <input
                           type="text"
@@ -4577,9 +4555,9 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                         />
                       </div>
 
-                      <div className="space-y-1">
+                      <div className="space-y-1.5">
                         <label className="block text-[11px] font-bold text-[#1F1F1C]/80">
-                          Documented
+                          حالة التوثيق (Documented)
                         </label>
                         <select
                           value={editingDraft.documented}
@@ -4597,9 +4575,9 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                       </div>
                     </div>
 
-                    <div className="space-y-1">
+                    <div className="space-y-1.5">
                       <label className="block text-[11px] font-bold text-[#1F1F1C]/80">
-                        Notes
+                        ملاحظات إضافية (Notes)
                       </label>
                       <textarea
                         rows={2}
@@ -4636,7 +4614,7 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                     })()}
                   </div>
 
-                  {/* Segmented File Pills Strip */}
+                  {/* Segmented File Pills Strip (click role badge on any pill to change doc_role after upload) */}
                   <div
                     data-testid="modal-attachment-pills"
                     className="flex flex-wrap items-center gap-1.5"
@@ -4646,6 +4624,8 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                       const isActive =
                         modalPreviewTab.kind === 'attachment' &&
                         modalPreviewTab.index === idx;
+                      const isEditingRole =
+                        editingAttRoleId === att.attachment_id;
                       return (
                         <div
                           key={`${att.attachment_id}-${idx}`}
@@ -4655,6 +4635,53 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                               : 'bg-[#FAF7F2] text-[#1F1F1C] border-[#D8C7B2] hover:bg-[#EFE7DA]'
                           }`}
                         >
+                          {isEditingRole ? (
+                            <select
+                              autoFocus
+                              aria-label="تغيير نوع المرفق"
+                              value={
+                                att.doc_role && att.doc_role !== 'AUTO'
+                                  ? att.doc_role
+                                  : 'INVOICE'
+                              }
+                              onBlur={() => setEditingAttRoleId(null)}
+                              onChange={(e) =>
+                                handleUpdateDraftAttachmentRole(
+                                  att.attachment_id,
+                                  e.target.value as AccountingDocRole
+                                )
+                              }
+                              className="mx-1 my-0.5 px-1.5 py-0.5 rounded bg-[#FFFFFF] text-[#1F1F1C] border border-[#D97757] text-[10.5px] font-bold focus:outline-none"
+                            >
+                              {ACCOUNTING_DOC_ROLE_OPTIONS.filter(
+                                (o) => o.value !== 'AUTO'
+                              ).map((opt) => (
+                                <option key={opt.value} value={opt.value}>
+                                  {opt.icon} {opt.shortAr}
+                                </option>
+                              ))}
+                            </select>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setEditingAttRoleId(att.attachment_id);
+                              }}
+                              title="اضغط لتغيير تصنيف المستند"
+                              className={`inline-flex items-center gap-1 pr-2 pl-1 py-1.5 cursor-pointer shrink-0 transition ${
+                                isActive
+                                  ? 'text-white/95 hover:text-white'
+                                  : 'text-[#335C67] hover:text-[#1F1F1C]'
+                              }`}
+                            >
+                              <span aria-hidden="true">{meta.icon}</span>
+                              <span className="underline decoration-dotted underline-offset-2">
+                                {meta.shortAr}
+                              </span>
+                            </button>
+                          )}
+
                           <button
                             type="button"
                             onClick={() =>
@@ -4663,15 +4690,17 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                                 index: idx,
                               })
                             }
-                            className="inline-flex items-center gap-1 px-2 py-1.5 cursor-pointer truncate max-w-[180px]"
-                            title={`${meta.labelAr}: ${att.filename}`}
+                            className="inline-flex items-center px-1 py-1.5 cursor-pointer truncate max-w-[130px]"
+                            title={`معاينة ${att.filename}`}
                           >
-                            <span aria-hidden="true">{meta.icon}</span>
-                            <span className="shrink-0">{meta.shortAr}:</span>
-                            <span dir="ltr" className="truncate font-mono text-[10.5px]">
+                            <span
+                              dir="ltr"
+                              className="truncate font-mono text-[10.5px]"
+                            >
                               {att.filename}
                             </span>
                           </button>
+
                           <button
                             type="button"
                             onClick={() =>
@@ -4706,41 +4735,22 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                     )}
                   </div>
 
-                  {/* Attach Complementary Document Mini-Bar (Upload + Camera Scan + Mobile QR) */}
-                  <div className="p-2.5 rounded-xl bg-[#FAF7F2] border border-[#E5DEC9] space-y-2">
-                    <div className="flex items-center gap-1.5">
-                      <select
-                        aria-label="نوع المستند المكمل"
-                        value={complementaryDocRole}
-                        onChange={(e) =>
-                          setComplementaryDocRole(
-                            e.target.value as AccountingDocRole
-                          )
-                        }
-                        className="flex-1 min-w-0 min-h-[40px] sm:min-h-[36px] px-2 py-1.5 rounded-lg bg-[#FFFFFF] border border-[#D8C7B2] text-[11px] font-bold text-[#1F1F1C] focus:outline-none"
-                      >
-                        {ACCOUNTING_DOC_ROLE_OPTIONS.filter(
-                          (o) => o.value !== 'AUTO'
-                        ).map((opt) => (
-                          <option key={opt.value} value={opt.value}>
-                            {opt.icon} {opt.shortAr}
-                          </option>
-                        ))}
-                      </select>
+                  {/* Simplified 2-Button Attachment Action Strip (NO pre-upload dropdown) */}
+                  <div className="space-y-1.5">
+                    <input
+                      ref={complementaryFileInputRef}
+                      type="file"
+                      accept="application/pdf,image/png,image/jpeg,image/webp"
+                      onChange={(e) =>
+                        void handleUploadComplementaryFile(
+                          e.target.files?.[0] || null,
+                          'edit_modal'
+                        )
+                      }
+                      className="hidden"
+                    />
 
-                      <input
-                        ref={complementaryFileInputRef}
-                        type="file"
-                        accept="application/pdf,image/png,image/jpeg,image/webp"
-                        onChange={(e) =>
-                          void handleUploadComplementaryFile(
-                            e.target.files?.[0] || null,
-                            'edit_modal'
-                          )
-                        }
-                        className="hidden"
-                      />
-
+                    <div className="grid grid-cols-2 gap-2">
                       <button
                         type="button"
                         data-testid="modal-upload-complementary-btn"
@@ -4748,7 +4758,7 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                         onClick={() =>
                           complementaryFileInputRef.current?.click()
                         }
-                        className="min-h-[40px] sm:min-h-[36px] inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#2D6A4F] hover:bg-[#23543E] text-white text-[11px] font-extrabold cursor-pointer transition whitespace-nowrap shrink-0 disabled:opacity-50"
+                        className="min-h-[40px] sm:min-h-[36px] inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-[#2D6A4F] hover:bg-[#23543E] text-white text-[11px] font-extrabold cursor-pointer transition whitespace-nowrap disabled:opacity-50"
                       >
                         {isUploadingComplementary ? (
                           <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -4757,28 +4767,16 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                         )}
                         <span>إرفاق ملف</span>
                       </button>
-                    </div>
 
-                    <div className="grid grid-cols-2 gap-1.5">
                       <button
                         type="button"
                         data-testid="edit-modal-camera-scan-btn"
                         disabled={isUploadingComplementary}
-                        onClick={() => triggerNativeCameraScan('edit_modal')}
-                        className="min-h-[40px] sm:min-h-[34px] inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg bg-[#335C67] hover:bg-[#274851] text-white text-[11px] font-extrabold cursor-pointer transition whitespace-nowrap disabled:opacity-50"
+                        onClick={() => handleSmartCameraScan('edit_modal')}
+                        className="min-h-[40px] sm:min-h-[36px] inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-[#335C67] hover:bg-[#274851] text-white text-[11px] font-extrabold cursor-pointer transition whitespace-nowrap disabled:opacity-50"
                       >
                         <Camera className="w-3.5 h-3.5 shrink-0" />
                         <span>📷 مسح بالكاميرا</span>
-                      </button>
-                      <button
-                        type="button"
-                        data-testid="edit-modal-qr-scan-btn"
-                        disabled={isUploadingComplementary}
-                        onClick={() => setQrScanModalTarget('edit_modal')}
-                        className="min-h-[40px] sm:min-h-[34px] inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg bg-[#FFFFFF] hover:bg-[#EFE7DA] border border-[#335C67]/40 text-[#335C67] text-[11px] font-extrabold cursor-pointer transition whitespace-nowrap disabled:opacity-50"
-                      >
-                        <Smartphone className="w-3.5 h-3.5 shrink-0" />
-                        <span>📱 مسح بالموبايل</span>
                       </button>
                     </div>
 
@@ -5142,21 +5140,11 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                   type="button"
                   data-testid="standalone-modal-camera-scan-btn"
                   disabled={isUploadingStandaloneAtt}
-                  onClick={() => triggerNativeCameraScan('standalone_modal')}
+                  onClick={() => handleSmartCameraScan('standalone_modal')}
                   className="min-h-[38px] inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#335C67] hover:bg-[#274851] text-white text-[11px] font-extrabold cursor-pointer transition whitespace-nowrap disabled:opacity-50"
                 >
                   <Camera className="w-3.5 h-3.5" />
                   <span>📷 مسح بالكاميرا</span>
-                </button>
-                <button
-                  type="button"
-                  data-testid="standalone-modal-qr-scan-btn"
-                  disabled={isUploadingStandaloneAtt}
-                  onClick={() => setQrScanModalTarget('standalone_modal')}
-                  className="min-h-[38px] inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#FFFFFF] hover:bg-[#EFE7DA] border border-[#335C67]/40 text-[#335C67] text-[11px] font-extrabold cursor-pointer transition whitespace-nowrap disabled:opacity-50"
-                >
-                  <QrCode className="w-3.5 h-3.5" />
-                  <span>📱 مسح بالموبايل</span>
                 </button>
               </div>
             </div>
@@ -5333,26 +5321,15 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
 
               {!quickSettleReceiptFile ? (
                 <div className="space-y-2">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    <button
-                      type="button"
-                      data-testid="quick-settle-camera-scan-btn"
-                      onClick={() => triggerNativeCameraScan('quick_settle')}
-                      className="min-h-[44px] px-3 py-2 rounded-xl bg-[#335C67] hover:bg-[#274851] text-white text-xs font-extrabold cursor-pointer flex items-center justify-center gap-1.5 transition whitespace-nowrap"
-                    >
-                      <Camera className="w-4 h-4 shrink-0" />
-                      <span>📷 تصوير / مسح بالكاميرا</span>
-                    </button>
-                    <button
-                      type="button"
-                      data-testid="quick-settle-qr-scan-btn"
-                      onClick={() => setQrScanModalTarget('quick_settle')}
-                      className="min-h-[44px] px-3 py-2 rounded-xl bg-[#FAF7F2] hover:bg-[#EFE7DA] border border-[#335C67]/40 text-[#335C67] text-xs font-extrabold cursor-pointer flex items-center justify-center gap-1.5 transition whitespace-nowrap"
-                    >
-                      <QrCode className="w-4 h-4 shrink-0" />
-                      <span>📱 مسح بكاميرا الموبايل</span>
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    data-testid="quick-settle-camera-scan-btn"
+                    onClick={() => handleSmartCameraScan('quick_settle')}
+                    className="w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-[#335C67] hover:bg-[#274851] text-white text-xs font-extrabold cursor-pointer flex items-center justify-center gap-2 transition whitespace-nowrap"
+                  >
+                    <Camera className="w-4 h-4 shrink-0" />
+                    <span>📷 مسح بالكاميرا</span>
+                  </button>
 
                   <button
                     type="button"
@@ -5653,6 +5630,10 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
             target,
             initialRole: getInitialDocRoleForTarget(target),
           });
+        }}
+        onSelectLocalFile={() => {
+          const target = qrScanModalTarget || 'intake';
+          triggerNativeCameraScan(target);
         }}
       />
     </div>
