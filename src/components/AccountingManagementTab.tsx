@@ -17,6 +17,7 @@ import {
   FileSpreadsheet,
   FileText,
   Filter,
+  FolderOpen,
   LayoutList,
   Loader2,
   Lock,
@@ -27,10 +28,8 @@ import {
   Receipt,
   RefreshCw,
   RotateCcw,
-  ScanLine,
   Search,
   SlidersHorizontal,
-  Smartphone,
   Sparkles,
   Table2,
   Ticket,
@@ -2913,7 +2912,7 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                         : 'bg-gradient-to-b from-[#FCF9F4] to-[#F6EFE4] border-[#D8C7B2] hover:border-[#C26D4A]'
                     }`}
                   >
-                    {/* Top Level: Drag & Drop / Device Picker */}
+                    {/* Quiet Upload Icon & Heading */}
                     <div className="w-11 h-11 rounded-2xl bg-white shadow-sm border border-[#E8DDD0] text-[#C26D4A] flex items-center justify-center mx-auto mb-2.5">
                       <Upload className="w-5 h-5" />
                     </div>
@@ -2921,40 +2920,36 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                       اسحب وأفلت الفواتير أو الإيصالات هنا
                     </div>
                     <div className="text-xs text-[#8C7A68] mt-1">
-                      PDF أو صور متعددة · أو انقر للاختيار من الجهاز
+                      PDF أو صور متعددة
                     </div>
 
-                    {/* Subtle Divider */}
-                    <div className="flex items-center gap-3 w-44 mx-auto my-3 text-[11px] text-[#A69583]">
-                      <span className="h-px bg-[#E5D9C8] flex-1" />
-                      <span>أو</span>
-                      <span className="h-px bg-[#E5D9C8] flex-1" />
-                    </div>
+                    {/* Equal-Weight Calm Dual Actions */}
+                    <div className="flex flex-wrap items-center justify-center gap-2.5 mt-4">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          fileInputRef.current?.click();
+                        }}
+                        className="inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-xl bg-white/90 hover:bg-white text-[#5C4736] hover:text-[#3E2B1C] border border-[#E2D5C3] hover:border-[#C26D4A] text-xs font-medium shadow-[0_1px_2px_rgba(62,43,28,0.04)] transition-all cursor-pointer whitespace-nowrap"
+                      >
+                        <FolderOpen className="w-3.5 h-3.5 text-[#C26D4A] shrink-0" />
+                        <span>اختيار من الجهاز</span>
+                      </button>
 
-                    {/* Bottom Level: Premium Mobile Scanner Button */}
-                    <button
-                      type="button"
-                      data-testid="intake-camera-scan-btn"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleSmartCameraScan('intake');
-                      }}
-                      className="inline-flex items-center justify-center gap-2.5 px-5 py-2.5 rounded-xl bg-[#3E2B1C] hover:bg-[#C26D4A] text-[#FAF6EE] text-xs sm:text-[13px] font-semibold shadow-sm hover:shadow-md transition-all duration-200 cursor-pointer whitespace-nowrap group"
-                    >
-                      <span className="relative inline-flex items-center justify-center w-5 h-5 text-[#E9A888] group-hover:text-white transition-colors shrink-0">
-                        <span
-                          aria-hidden="true"
-                          className="absolute -top-0.5 -right-0.5 w-1.5 h-1.5 border-t-[1.5px] border-r-[1.5px] border-current rounded-tr-[2px] opacity-80"
-                        />
-                        <span
-                          aria-hidden="true"
-                          className="absolute -bottom-0.5 -left-0.5 w-1.5 h-1.5 border-b-[1.5px] border-l-[1.5px] border-current rounded-bl-[2px] opacity-80"
-                        />
-                        <Smartphone className="w-3.5 h-3.5" />
-                      </span>
-                      <span>سكان بكاميرا الموبايل</span>
-                      <QrCode className="w-3.5 h-3.5 text-[#E9A888] group-hover:text-white transition-colors shrink-0" />
-                    </button>
+                      <button
+                        type="button"
+                        data-testid="intake-camera-scan-btn"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleSmartCameraScan('intake');
+                        }}
+                        className="inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-xl bg-white/90 hover:bg-white text-[#5C4736] hover:text-[#3E2B1C] border border-[#E2D5C3] hover:border-[#C26D4A] text-xs font-medium shadow-[0_1px_2px_rgba(62,43,28,0.04)] transition-all cursor-pointer whitespace-nowrap"
+                      >
+                        <QrCode className="w-3.5 h-3.5 text-[#C26D4A] shrink-0" />
+                        <span>سكان بكاميرا الموبايل</span>
+                      </button>
+                    </div>
                   </div>
                 ) : (
                   <div
@@ -3038,14 +3033,14 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                       ))}
                     </div>
 
-                    {/* Compact Quick-Action Footer for Additional Files or Mobile Scan */}
-                    <div className="pt-2.5 border-t border-[#E5D9C8]/80 flex flex-wrap items-center justify-between gap-2">
+                    {/* Compact Quick-Action Footer Aligned Right (Away from Primary Convert CTA) */}
+                    <div className="flex flex-wrap items-center justify-start gap-2 mt-3 pt-2.5 border-t border-[#E5D9C8]/80">
                       <button
                         type="button"
                         onClick={() => fileInputRef.current?.click()}
-                        className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white hover:bg-[#FAF6EE] border border-[#D8C7B2] hover:border-[#C26D4A] text-[11.5px] font-semibold text-[#3E2B1C] cursor-pointer transition whitespace-nowrap"
+                        className="min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white hover:bg-[#FAF5EE] text-[#5C4736] hover:text-[#3E2B1C] border border-[#E2D5C3] hover:border-[#C26D4A] text-xs font-medium transition-all cursor-pointer whitespace-nowrap"
                       >
-                        <Plus className="w-3.5 h-3.5 text-[#C26D4A]" />
+                        <Plus className="w-3.5 h-3.5 text-[#C26D4A] shrink-0" />
                         <span>إضافة ملف آخر</span>
                       </button>
 
@@ -3056,9 +3051,9 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                           e.stopPropagation();
                           handleSmartCameraScan('intake');
                         }}
-                        className="min-h-[36px] inline-flex items-center gap-2 px-3.5 py-1.5 rounded-xl bg-[#3E2B1C] hover:bg-[#C26D4A] text-[#FAF6EE] text-[11.5px] font-semibold shadow-2xs transition-all duration-200 cursor-pointer whitespace-nowrap group"
+                        className="min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white hover:bg-[#FAF5EE] text-[#5C4736] hover:text-[#3E2B1C] border border-[#E2D5C3] hover:border-[#C26D4A] text-xs font-medium transition-all cursor-pointer whitespace-nowrap"
                       >
-                        <ScanLine className="w-3.5 h-3.5 text-[#E9A888] group-hover:text-white transition-colors shrink-0" />
+                        <QrCode className="w-3.5 h-3.5 text-[#C26D4A] shrink-0" />
                         <span>سكان بكاميرا الموبايل</span>
                       </button>
                     </div>
