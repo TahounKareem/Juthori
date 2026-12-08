@@ -38,6 +38,7 @@ import {
   PenTool,
   Pickaxe,
   Plus,
+  Receipt,
   RefreshCw,
   RotateCcw,
   Search,
@@ -113,7 +114,13 @@ import { DataLake4MineWorkspace } from './DataLake4MineWorkspace';
 import { MaestroSovereignApprovalView } from './MaestroSovereignApprovalView';
 import { KashafiAdminStudio } from './KashafiAdminStudio';
 import { AdminSubscriptionsLedgerTab } from './AdminSubscriptionsLedgerTab';
+import { AccountingManagementTab } from './AccountingManagementTab';
 import { LiveBackendEndpointInspectorModal } from './LiveBackendEndpointInspectorModal';
+import {
+  ACCOUNTING_SYNC_EVENT,
+  fetchAccountingEntries,
+  isAccountingAuthorizedRole,
+} from '../services/accountingService';
 import {
   AdminBillingLedgerRow,
   AdminBillingLedgerSummary,
@@ -163,6 +170,7 @@ export type AdminModuleTab =
   | 'knowledge_cms'
   | 'kashafi_studio'
   | 'billing_subscriptions'
+  | 'accounting_management'
   | 'executive_reports';
 
 interface AdminStaffPortalProps {
@@ -365,6 +373,7 @@ const ALL_TEAM_ROLES: TeamRoleType[] = [
   'أمين المكتبة',
   'مدير البحوث',
   'باحث مختص',
+  'مدير المحاسبة',
   'مدير إدارة الطلبات وخدمة العملاء',
   'مدير تحرير المركز المعرفي',
 ];
@@ -375,6 +384,7 @@ const TEAM_ROLE_SELECT_LABELS: Record<TeamRoleType, string> = {
   'أمين المكتبة': '📚 أمين المكتبة (إدارة مكتبة المصادر والطبعات)',
   'مدير البحوث': '🧭 مدير البحوث والأنساب',
   'باحث مختص': '🔎 باحث مختص',
+  'مدير المحاسبة': '💼 مدير المحاسبة (إدارة المحاسبة والمصروفات)',
   'مدير إدارة الطلبات وخدمة العملاء': '💬 مدير إدارة الطلبات وخدمة العملاء',
   'مدير تحرير المركز المعرفي': '✍️ مدير تحرير المركز المعرفي',
 };
@@ -382,6 +392,9 @@ const TEAM_ROLE_SELECT_LABELS: Record<TeamRoleType, string> = {
 function normalizeTeamRoleAlias(role?: string | null): TeamRoleType {
   if (role === 'librarian' || role === 'أمين المكتبة') {
     return 'أمين المكتبة';
+  }
+  if (role === 'accounting_manager' || role === 'مدير المحاسبة') {
+    return 'مدير المحاسبة';
   }
   if (ALL_TEAM_ROLES.includes(role as TeamRoleType)) {
     return role as TeamRoleType;
@@ -402,6 +415,7 @@ function getAllowedTabsForRole(role: TeamRoleType | string): AdminModuleTab[] {
         'adam_tree_management',
         'direct_search_inspection',
         'maestro_sovereign_approval',
+        'accounting_management',
         'knowledge_cms',
         'executive_reports',
         'users_rbac',
@@ -418,6 +432,8 @@ function getAllowedTabsForRole(role: TeamRoleType | string): AdminModuleTab[] {
       ];
     case 'باحث مختص':
       return ['command_hub', 'research_studio', 'lake4_harvest_mine'];
+    case 'مدير المحاسبة':
+      return ['command_hub', 'accounting_management'];
     case 'مدير إدارة الطلبات وخدمة العملاء':
       return ['command_hub', 'orders_support'];
     case 'مدير تحرير المركز المعرفي':
@@ -531,6 +547,9 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
     if (loggedInMember?.role === 'أمين المكتبة') {
       return 'central_library';
     }
+    if (loggedInMember?.role === 'مدير المحاسبة') {
+      return 'accounting_management';
+    }
     return 'command_hub';
   });
 
@@ -541,6 +560,8 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
         setActiveTab(
           effectiveActiveRole === 'أمين المكتبة'
             ? 'central_library'
+            : effectiveActiveRole === 'مدير المحاسبة'
+            ? 'accounting_management'
             : 'command_hub'
         );
       }
@@ -680,6 +701,36 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
       window.removeEventListener(LAKE4_HARVEST_SYNC_EVENT, onSync);
     };
   }, [loggedInMember]);
+
+  const [accountingEntriesCount, setAccountingEntriesCount] = useState<
+    number | null
+  >(null);
+
+  useEffect(() => {
+    if (!loggedInMember || !isAccountingAuthorizedRole(effectiveActiveRole)) {
+      return;
+    }
+    let cancelled = false;
+    const syncAccountingCount = async () => {
+      try {
+        const res = await fetchAccountingEntries();
+        if (!cancelled && res.ok) {
+          setAccountingEntriesCount(res.summary.total_count);
+        }
+      } catch {
+        // Non-fatal background counter sync
+      }
+    };
+    void syncAccountingCount();
+    const onAccountingSync = () => {
+      void syncAccountingCount();
+    };
+    window.addEventListener(ACCOUNTING_SYNC_EVENT, onAccountingSync);
+    return () => {
+      cancelled = true;
+      window.removeEventListener(ACCOUNTING_SYNC_EVENT, onAccountingSync);
+    };
+  }, [loggedInMember, effectiveActiveRole]);
 
   // Load real data from Firebase when authenticated (non-blocking bootstrap)
   const refreshAllFirebaseData = async () => {
@@ -1244,6 +1295,8 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
       setActiveTab(
         normalizedRole === 'أمين المكتبة'
           ? 'central_library'
+          : normalizedRole === 'مدير المحاسبة'
+          ? 'accounting_management'
           : normalizedRole === 'مدير البحوث' || normalizedRole === 'باحث مختص'
           ? 'research_studio'
           : 'command_hub'
@@ -1743,6 +1796,8 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
       ? 'المايسترو / المدير العام'
       : effectiveHubRole === 'أمين المكتبة'
       ? '📚 أمين المكتبة'
+      : effectiveHubRole === 'مدير المحاسبة'
+      ? '💼 مدير المحاسبة'
       : effectiveHubRole;
 
   const ALL_WORKSPACE_WINDOWS: Array<{
@@ -1866,18 +1921,25 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
       liveCounterValue: `${kashafiOpenOrdersCount} طلب قيد التنفيذ`,
     },
     {
+      id: 'accounting_management',
+      icon: Receipt,
+      title: 'إدارة المحاسبة',
+      description:
+        'الإدخال الذكي للفواتير وإيميلات الاشتراكات، السجل المالي الموحد (17 عموداً)، القوائم المنسدلة الديناميكية، وتصدير Excel.',
+      liveCounterLabel: 'القيود المحاسبية',
+      liveCounterValue:
+        accountingEntriesCount !== null
+          ? `${accountingEntriesCount.toLocaleString('ar-EG')} قيد مسجل`
+          : 'السجل المالي الحي',
+    },
+    {
       id: 'executive_reports',
       icon: BarChart3,
       title: 'التقارير والتحليلات العليا',
       description:
-        'تقارير الأداء الشامل والإحصائيات المالية والتشغيلية، مؤشرات الإيرادات، ومعدلات إنجاز الفرق.',
-      liveCounterLabel: 'إجمالي الإيرادات',
-      liveCounterValue: `$${(
-        liveBillingSummary?.totalStripeRevenueUsd ?? metrics.totalRevenue
-      ).toLocaleString('en-US', {
-        minimumFractionDigits: 0,
-        maximumFractionDigits: 2,
-      })}`,
+        'تقارير الأداء التشغيلي والعلمي الشامل، مؤشرات نمو شجرة آدم، ومعدلات إنجاز الفرق البحثية.',
+      liveCounterLabel: 'مؤشرات الأداء والعُقد الموثقة',
+      liveCounterValue: `474,949+ عقدة · ${researchTicketsCount} تذكرة`,
     },
   ];
 
@@ -1885,7 +1947,7 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
     id: string;
     title: string;
     icon: React.ComponentType<{ className?: string }>;
-    layoutMode: 'two_col' | 'three_col' | 'single_col';
+    layoutMode: 'two_col' | 'three_col' | 'single_col' | 'two_plus_three';
     placement: 'full' | 'split_pair';
     spineBorderClass: string;
     iconBoxClass: string;
@@ -1899,7 +1961,7 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
       id: 'sovereign_governance',
       title: 'القيادة السيادية والحوكمة العليا',
       icon: Crown,
-      layoutMode: 'two_col',
+      layoutMode: 'two_plus_three',
       placement: 'full',
       spineBorderClass: 'border-r-[#335C67]',
       iconBoxClass: 'bg-[#335C67]/12 border-[#335C67]/30 text-[#335C67]',
@@ -1909,6 +1971,7 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
         'maestro_sovereign_approval',
         'direct_search_inspection',
         'users_rbac',
+        'accounting_management',
         'executive_reports',
       ],
     },
@@ -2187,6 +2250,42 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
           badgeText: 'عدسة التحقيق 👁️',
           badgeColor: 'bg-[#F5F1E8] text-[#D97757] border-[#D97757]/60',
           onClick: () => setActiveTab('central_library'),
+        },
+      ];
+    }
+
+    if (effectiveHubRole === 'مدير المحاسبة') {
+      return [
+        {
+          title: 'القيود المحاسبية المسجلة',
+          value:
+            accountingEntriesCount !== null
+              ? `${accountingEntriesCount.toLocaleString('ar-EG')} قيد`
+              : 'مزامنة حية',
+          subLabel: 'السجل المالي الموحد (17 عموداً) المرتبط بالسيرفر الألماني',
+          progressPercent: 100,
+          badgeText: 'السجل الموحد 💼',
+          badgeColor: 'bg-[#F5F1E8] text-[#335C67] border-[#335C67]/40',
+          onClick: () => setActiveTab('accounting_management'),
+          actionTooltip: 'فتح لوحة إدارة المحاسبة',
+        },
+        {
+          title: 'محطة الإدخال الذكي للفواتير',
+          value: 'PDF & إيميلات',
+          subLabel: 'استخراج آلي للحقول ومراجعة قبل الحفظ في السجل',
+          progressPercent: 96,
+          badgeText: 'استخراج ذكي ✨',
+          badgeColor: 'bg-[#F5F1E8] text-[#D97757] border-[#D97757]/50',
+          onClick: () => setActiveTab('accounting_management'),
+        },
+        {
+          title: 'التصدير الفوري للإكسل المفلتر',
+          value: 'Excel (.xlsx)',
+          subLabel: 'تصدير مطابق تماماً للفلاتر النشطة والـ 17 عموداً',
+          progressPercent: 100,
+          badgeText: 'تصدير مباشر 📊',
+          badgeColor: 'bg-[#EEF6F1] text-[#2D6A4F] border-[#2D6A4F]/40',
+          onClick: () => setActiveTab('accounting_management'),
         },
       ];
     }
@@ -2570,6 +2669,7 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
     knowledgeArticles,
     publishedArticlesCount,
     draftArticlesCount,
+    accountingEntriesCount,
   ]);
 
   // ===========================================================================
@@ -2821,8 +2921,18 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
                 >
                   ·
                 </span>
-                <span className="inline-flex items-center gap-1 text-[11px] sm:text-xs font-display font-bold text-[#D97757]">
-                  <Crown className="w-3.5 h-3.5 text-[#D97757] shrink-0" />
+                <span
+                  className={`inline-flex items-center gap-1 text-[11px] sm:text-xs font-display font-bold ${
+                    effectiveHubRole === 'مدير المحاسبة'
+                      ? 'text-[#2D6A4F]'
+                      : 'text-[#D97757]'
+                  }`}
+                >
+                  {effectiveHubRole === 'مدير المحاسبة' ? (
+                    <Receipt className="w-3.5 h-3.5 text-[#2D6A4F] shrink-0" />
+                  ) : (
+                    <Crown className="w-3.5 h-3.5 text-[#D97757] shrink-0" />
+                  )}
                   <span>{roleDisplayBadgeLabel}</span>
                 </span>
                 <span
@@ -2858,8 +2968,18 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
             <span aria-hidden="true" className="text-[#D8C7B2] select-none">
               ·
             </span>
-            <span className="inline-flex items-center gap-1 text-[11px] font-display font-bold text-[#D97757]">
-              <Crown className="w-3.5 h-3.5 text-[#D97757] shrink-0" />
+            <span
+              className={`inline-flex items-center gap-1 text-[11px] font-display font-bold ${
+                effectiveHubRole === 'مدير المحاسبة'
+                  ? 'text-[#2D6A4F]'
+                  : 'text-[#D97757]'
+              }`}
+            >
+              {effectiveHubRole === 'مدير المحاسبة' ? (
+                <Receipt className="w-3.5 h-3.5 text-[#2D6A4F] shrink-0" />
+              ) : (
+                <Crown className="w-3.5 h-3.5 text-[#D97757] shrink-0" />
+              )}
               <span>{roleDisplayBadgeLabel}</span>
             </span>
             <span className="w-full text-[11px] font-semibold text-[#1F1F1C]/65 tabular-nums leading-snug">
@@ -3062,9 +3182,14 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
 
                 const getAdaptiveColsClass = (
                   count: number,
-                  layoutMode: 'two_col' | 'three_col' | 'single_col'
+                  layoutMode:
+                    | 'two_col'
+                    | 'three_col'
+                    | 'single_col'
+                    | 'two_plus_three'
                 ) => {
-                  if (count <= 1 || layoutMode === 'single_col') return 'grid-cols-1';
+                  if (count <= 1 || layoutMode === 'single_col')
+                    return 'grid-cols-1';
                   if (count === 2 || layoutMode === 'two_col')
                     return 'grid-cols-1 md:grid-cols-2';
                   return 'grid-cols-1 md:grid-cols-3';
@@ -3074,6 +3199,9 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
                   group: (typeof visibleWorkspaceGroups)[number]
                 ) => {
                   const GroupIcon = group.icon;
+                  const useSymmetricTwoPlusThree =
+                    group.layoutMode === 'two_plus_three' &&
+                    group.windows.length === 5;
 
                   return (
                     <section
@@ -3103,16 +3231,33 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
 
                       {/* Warm Sand Zone Well Surface (#EFE7DA) Elevating Pure-White Cards */}
                       <div className="bg-[#EFE7DA] p-4 sm:p-5 flex-1 flex flex-col">
-                        <div
-                          className={`grid gap-4 items-stretch flex-1 ${getAdaptiveColsClass(
-                            group.windows.length,
-                            group.layoutMode
-                          )}`}
-                        >
-                          {group.windows.map((win) =>
-                            renderHubWindowCard(win, group)
-                          )}
-                        </div>
+                        {useSymmetricTwoPlusThree ? (
+                          <div className="space-y-4 flex-1 flex flex-col">
+                            {/* Row 1 (50% / 50%): Sovereign Approval & Research Compass */}
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-stretch">
+                              {group.windows
+                                .slice(0, 2)
+                                .map((win) => renderHubWindowCard(win, group))}
+                            </div>
+                            {/* Row 2 (33.3% x 3): Users RBAC | Smart Accounting | Executive Reports */}
+                            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-stretch">
+                              {group.windows
+                                .slice(2, 5)
+                                .map((win) => renderHubWindowCard(win, group))}
+                            </div>
+                          </div>
+                        ) : (
+                          <div
+                            className={`grid gap-4 items-stretch flex-1 ${getAdaptiveColsClass(
+                              group.windows.length,
+                              group.layoutMode
+                            )}`}
+                          >
+                            {group.windows.map((win) =>
+                              renderHubWindowCard(win, group)
+                            )}
+                          </div>
+                        )}
                       </div>
                     </section>
                   );
@@ -3370,6 +3515,13 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
                                   المؤسس
                                 </span>
                               )}
+                              {normalizeTeamRoleAlias(st.role) ===
+                                'مدير المحاسبة' && (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#2D6A4F]/12 border border-[#2D6A4F]/30 text-[#2D6A4F] text-[10px] font-bold">
+                                  <Receipt className="w-3 h-3" />
+                                  <span>المحاسبة</span>
+                                </span>
+                              )}
                             </div>
                           </td>
                           <td
@@ -3519,6 +3671,20 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
           )}
 
         {/* =====================================================================
+            PANEL 1.45: إدارة المحاسبة الذكية (حصرية للمدير العام والمايسترو ومدير المحاسبة فقط)
+           ===================================================================== */}
+        {activeTab === 'accounting_management' &&
+          allowedTabs.includes('accounting_management') &&
+          loggedInMember && (
+            <AccountingManagementTab
+              actorName={loggedInMember.name}
+              actorEmail={loggedInMember.email}
+              actorRole={effectiveHubRole}
+              onTotalCountChange={(count) => setAccountingEntriesCount(count)}
+            />
+          )}
+
+        {/* =====================================================================
             PANEL 1.5: مكتبة المصادر المركزية (حصرية لأمين المكتبة والمدير العام والمايسترو)
            ===================================================================== */}
         {activeTab === 'central_library' &&
@@ -3643,7 +3809,6 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
             const totalActiveSubs =
               liveBillingSummary?.totalActiveSubscribers ?? liveBillingRows.length;
             const stripeSubsCount = liveBillingSummary?.stripePaidSubscribers ?? 0;
-            const stripeRevenueUsd = liveBillingSummary?.totalStripeRevenueUsd ?? 0;
             const inviteSubsCount = liveBillingSummary?.inviteCodeSubscribers ?? 0;
             const planBreakdown = liveBillingSummary?.breakdown ?? {
               basic_monthly: 0,
@@ -3661,7 +3826,7 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
                 data-testid="unified-orders-subscriptions-workspace"
                 className="space-y-5"
               >
-                {/* Compact Unified KPI Strip (4 balanced cards in 1 row) */}
+                {/* Compact Unified KPI Strip (4 balanced operational cards in 1 row — zero financial totals) */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5">
                   {/* KPI 1: Total Customers & Registered Orders */}
                   <div className="bg-[#FFFEFA] rounded-2xl border border-[#D8C7B2] p-4 flex flex-col justify-between">
@@ -3683,16 +3848,16 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
                         </span>
                       </div>
                       <div className="text-[11px] font-semibold text-[#1F1F1C]/60 mt-1">
-                        سجل الطلبات المتزامن مع محرك الاشتراكات الحي
+                        سجل الطلبات المتزامن مع حالة الاشتراكات الحية
                       </div>
                     </div>
                   </div>
 
-                  {/* KPI 2: Stripe Paid Subscribers & Confirmed Revenue */}
+                  {/* KPI 2: Stripe Active Subscriptions Count (Operational Only) */}
                   <div className="bg-[#FFFEFA] rounded-2xl border border-[#D8C7B2] p-4 flex flex-col justify-between">
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-xs font-extrabold text-[#2E5239]">
-                        💳 مشتركون بدفع حقيقي عبر Stripe
+                        💳 مفعّل — اشتراك Stripe
                       </span>
                       <span className="w-8 h-8 rounded-xl bg-[#EEF5F0] border border-[#C7DFCE] flex items-center justify-center text-[#2E5239] shrink-0">
                         <CreditCard className="w-4 h-4" />
@@ -3703,19 +3868,12 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
                         <span className="text-2xl font-black text-[#1F1F1C] tabular-nums">
                           {stripeSubsCount.toLocaleString('en-US')}
                         </span>
-                        <span
-                          dir="ltr"
-                          className="text-sm font-black text-[#2E5239] bg-[#EEF5F0] border border-[#C7DFCE] px-2.5 py-0.5 rounded-md tabular-nums"
-                        >
-                          $
-                          {stripeRevenueUsd.toLocaleString('en-US', {
-                            minimumFractionDigits: 2,
-                            maximumFractionDigits: 2,
-                          })}
+                        <span className="text-[11px] font-extrabold text-[#2E5239] bg-[#EEF5F0] border border-[#C7DFCE] px-2.5 py-0.5 rounded-md">
+                          مفعّل — Stripe
                         </span>
                       </div>
                       <div className="text-[11px] font-semibold text-[#1F1F1C]/60 mt-1">
-                        إيرادات فعلية مؤكدة عبر بوابة Stripe
+                        حسابات مشتركين مفعّلة بنجاح عبر بوابة Stripe
                       </div>
                     </div>
                   </div>
@@ -3838,7 +3996,7 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
                           : 'text-[#1F1F1C]/75 hover:bg-[#F5F1E8]'
                       }`}
                     >
-                      <span>💳 سجل حركات الاشتراكات والتفصيل المالي</span>
+                      <span>💳 سجل الاشتراكات وحالة التفعيل</span>
                       <span
                         className={`px-2 py-0.5 rounded-md text-[11px] tabular-nums ${
                           ordersWorkspaceTab === 'billing_ledger'
@@ -4047,42 +4205,37 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
                                             <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-bold">
                                               {isStripe ? (
                                                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#EEF5F0] text-[#2E5239] border border-[#C7DFCE] whitespace-nowrap">
-                                                  💳 دفع Stripe
+                                                  💳 مفعّل — اشتراك Stripe
                                                 </span>
                                               ) : isInvite ? (
                                                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#FBF3E4] text-[#8B5E1A] border border-[#E6CFA6] whitespace-nowrap">
-                                                  🎟️ كود دعوة
+                                                  🎟️ مفعّل — كود دعوة
                                                   {billingRow.inviteReference
                                                     ? ` (${billingRow.inviteReference})`
                                                     : ''}
                                                 </span>
                                               ) : (
                                                 <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 border border-slate-200 whitespace-nowrap">
-                                                  تفعيل إداري
+                                                  مفعّل — تفعيل إداري
                                                 </span>
                                               )}
 
-                                              <span
-                                                dir="ltr"
-                                                className="font-extrabold text-[#1F1F1C]/80 tabular-nums"
-                                              >
-                                                ${billingRow.amountUsd.toFixed(2)}
-                                              </span>
                                               {billingRow.activatedAt && (
-                                                <span className="text-[#1F1F1C]/55">
-                                                  ·{' '}
+                                                <span className="text-[#1F1F1C]/60">
+                                                  تفعيل:{' '}
                                                   {formatShortArabicDate(
                                                     billingRow.activatedAt
                                                   )}
                                                 </span>
                                               )}
-                                            </div>
-                                          ) : order.paidRevenueUsd > 0 ? (
-                                            <div
-                                              dir="ltr"
-                                              className="text-[10px] font-bold text-[#1F1F1C]/60 tabular-nums text-right"
-                                            >
-                                              ${order.paidRevenueUsd}
+                                              {billingRow.expiresAt && (
+                                                <span className="text-[#1F1F1C]/50">
+                                                  · تجديد:{' '}
+                                                  {formatShortArabicDate(
+                                                    billingRow.expiresAt
+                                                  )}
+                                                </span>
+                                              )}
                                             </div>
                                           ) : null}
                                         </div>
@@ -5052,7 +5205,7 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
         {/* Live Subscriptions Ledger is now unified inside PANEL 3 (orders_support) */}
 
         {/* =====================================================================
-            PANEL 5: لوحة التقارير والإدارة العليا (Executive Reports)
+            PANEL 5: لوحة التقارير والتحليلات العليا (100% Operational & Scientific — Zero Financial Figures)
            ===================================================================== */}
         {activeTab === 'executive_reports' &&
           allowedTabs.includes('executive_reports') && (
@@ -5062,10 +5215,10 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
                 <div className="flex flex-wrap items-center justify-between gap-3 bg-[#FAF7F2] rounded-2xl border border-[#D8C7B2] px-4 py-3">
                   <div>
                     <h2 className="text-sm sm:text-base font-display font-extrabold text-[#1F1F1C]">
-                      التقارير والتحليلات العليا
+                      التقارير والتحليلات العليا — الأداء التشغيلي والعلمي
                     </h2>
                     <p className="text-[11px] text-[#1F1F1C]/65">
-                      مؤشرات الإيرادات والاشتراكات وإنتاجية الباحثين وصحة المنظومة
+                      مؤشرات إنجاز التذاكر، أداء مديري البحوث، الكتب المرقمنة، نمو شجرة آدم، ونشاط منجم التفريغ الآلي
                     </p>
                   </div>
                   <button
@@ -5080,63 +5233,138 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
                 </div>
               )}
 
-              <AdminSubscriptionsLedgerTab compactHeader />
-
               <LiveBackendEndpointInspectorModal
                 isOpen={isServerInspectorOpen}
                 onClose={() => setIsServerInspectorOpen(false)}
               />
 
+              {/* 4 Pure Operational & Scientific Executive KPIs */}
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                <div className="bg-[#F5F1E8] rounded-2xl border border-[#D8C7B2] p-5 shadow-sm">
+                <div className="bg-[#FFFFFF] rounded-2xl border border-[#D8C7B2] p-5">
                   <div className="text-xs font-bold text-[#1F1F1C]/70">
-                    إجمالي الإيرادات الفعلية
+                    نمو شجرة آدم المرجعية
                   </div>
-                  <div className="text-2xl font-extrabold text-[#1F1F1C] mt-1">
-                    ${metrics.totalRevenue}
+                  <div className="text-2xl font-extrabold text-[#1F1F1C] mt-1 font-mono tabular-nums">
+                    474,949+
                   </div>
-                  <div className="text-[11px] text-[#1F1F1C]/70 mt-1">
-                    {metrics.annualSubscribers} اشتراك سنوي · {metrics.paidRootUnlocks}{' '}
-                    فتح جذر
+                  <div className="text-[11px] text-[#2D6A4F] font-bold mt-1 tabular-nums">
+                    {pendingSovereignAdamCount > 0
+                      ? `${pendingSovereignAdamCount} مقترح بانتظار التصديق السيادي`
+                      : 'طابور التصديق السيادي صافٍ ✓'}
                   </div>
                 </div>
 
-                <div className="bg-[#F5F1E8] rounded-2xl border border-[#D8C7B2] p-5 shadow-sm">
+                <div className="bg-[#FFFFFF] rounded-2xl border border-[#D8C7B2] p-5">
                   <div className="text-xs font-bold text-[#1F1F1C]/70">
-                    إجمالي طلبات العملاء المسجلة
+                    المكتبة المركزية والكتب المرقمنة
                   </div>
-                  <div className="text-2xl font-extrabold text-[#1F1F1C] mt-1">
-                    {metrics.totalOrders}
+                  <div className="text-2xl font-extrabold text-[#1F1F1C] mt-1 font-mono tabular-nums">
+                    22,960+
                   </div>
-                  <div className="text-[11px] text-[#1F1F1C]/70 mt-1">
-                    مخزنة في Firebase (`customer_orders`)
+                  <div className="text-[11px] text-[#1F1F1C]/70 mt-1 tabular-nums">
+                    طابور منجم التفريغ:{' '}
+                    {(lake4Stats.queued_volumes_total || 6198).toLocaleString(
+                      'ar-EG'
+                    )}{' '}
+                    مجلد
                   </div>
                 </div>
 
-                <div className="bg-[#F5F1E8] rounded-2xl border border-[#D8C7B2] p-5 shadow-sm">
+                <div className="bg-[#FFFFFF] rounded-2xl border border-[#D8C7B2] p-5">
                   <div className="text-xs font-bold text-[#1F1F1C]/70">
-                    تذاكر البحث والتحقيق النَّسبي
+                    تذاكر البحث ونشاط منجم التفريغ
                   </div>
-                  <div className="text-2xl font-extrabold text-[#1F1F1C] mt-1">
-                    {researchTicketsCount}
+                  <div className="text-2xl font-extrabold text-[#1F1F1C] mt-1 font-mono tabular-nums">
+                    {researchTicketsCount.toLocaleString('en-US')}
                   </div>
-                  <div className="text-[11px] text-[#1F1F1C]/70 mt-1">
-                    مخزنة في Firebase (`research_tickets`)
+                  <div className="text-[11px] text-[#1F1F1C]/70 mt-1 tabular-nums">
+                    {lake4Stats.multi_source_corroborated_clusters.toLocaleString(
+                      'ar-EG'
+                    )}{' '}
+                    كتلة متعددة المصادر ·{' '}
+                    {lake4Stats.ready_proactive_tickets.toLocaleString('ar-EG')}{' '}
+                    تذكرة استباقية
                   </div>
                 </div>
 
-                <div className="bg-[#F5F1E8] rounded-2xl border border-[#D8C7B2] p-5 shadow-sm">
+                <div className="bg-[#FFFFFF] rounded-2xl border border-[#D8C7B2] p-5">
                   <div className="text-xs font-bold text-[#1F1F1C]/70">
-                    أعضاء الفريق ومقالات المركز المعرفي
+                    الفرق البحثية والمركز المعرفي
                   </div>
-                  <div className="text-2xl font-extrabold text-[#1F1F1C] mt-1">
-                    {staffList.length} أعضاء · {metrics.totalArticles} مقال
+                  <div className="text-2xl font-extrabold text-[#1F1F1C] mt-1 font-mono tabular-nums">
+                    {staffList.length} عضو · {metrics.totalArticles} مادة
                   </div>
-                  <div className="text-[11px] text-[#1F1F1C]/70 mt-1">
-                    {metrics.openSupportCount} تذاكر دعم مفتوحة
+                  <div className="text-[11px] text-[#1F1F1C]/70 mt-1 tabular-nums">
+                    {metrics.totalOrders} طلب مسجل · {metrics.openSupportCount}{' '}
+                    تذكرة دعم مفتوحة
                   </div>
                 </div>
               </div>
+
+              {/* Operational Research Managers & Jurisdictions Roster */}
+              {(() => {
+                const researchManagers = staffList.filter((st) =>
+                  isResearchManagerRole(st.role)
+                );
+                const specialistResearchers = staffList.filter(
+                  (st) => normalizeTeamRoleAlias(st.role) === 'باحث مختص'
+                );
+                return (
+                  <div className="bg-[#FFFFFF] rounded-2xl border border-[#D8C7B2] p-5 space-y-3.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#EFE7DA]">
+                      <div>
+                        <h3 className="text-sm font-extrabold text-[#1F1F1C]">
+                          توزيع مديري البحوث والاختصاصات الجغرافية والنسبية (MM)
+                        </h3>
+                        <p className="text-[11px] text-[#1F1F1C]/65 mt-0.5">
+                          متابعة التغطية العلمية والتشغيلية لفرق التحقيق دون أي بيانات مالية
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2 text-[11px] font-bold">
+                        <span className="px-2.5 py-1 rounded-lg bg-[#FAF7F2] border border-[#D8C7B2] text-[#1F1F1C] tabular-nums">
+                          {researchManagers.length} مدير بحوث
+                        </span>
+                        <span className="px-2.5 py-1 rounded-lg bg-[#FAF7F2] border border-[#D8C7B2] text-[#1F1F1C] tabular-nums">
+                          {specialistResearchers.length} باحث مختص
+                        </span>
+                      </div>
+                    </div>
+
+                    {researchManagers.length === 0 ? (
+                      <div className="text-xs text-[#1F1F1C]/60 py-4 text-center">
+                        لا يوجد مديرو بحوث مسجلون حالياً.
+                      </div>
+                    ) : (
+                      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                        {researchManagers.map((rm) => (
+                          <div
+                            key={rm.id}
+                            className="rounded-xl bg-[#FAF7F2] border border-[#E5DEC9] p-3.5 space-y-1.5"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-xs font-extrabold text-[#1F1F1C] truncate">
+                                {rm.name}
+                              </span>
+                              <span
+                                className={`text-[10.5px] font-extrabold ${
+                                  rm.status === 'نشط'
+                                    ? 'text-[#2D6A4F]'
+                                    : 'text-[#D97757]'
+                                }`}
+                              >
+                                {rm.status}
+                              </span>
+                            </div>
+                            <div className="text-[11px] font-semibold text-[#2D6A4F]">
+                              {formatJurisdictionBrief(rm.jurisdictionScope)}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
 
               {/* ===============================================================
                   PILLAR 3: RESEARCHER PRODUCTIVITY, KPI & MONTHLY INCENTIVES
@@ -5527,9 +5755,9 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 {[
-                  { id: 'free', label: 'باقة مجانية ($0)', rev: 0, wal: 0 },
-                  { id: 'paid_5_root', label: 'فتح الجذر ($5)', rev: 5, wal: 0 },
-                  { id: 'annual_vip', label: 'اشتراك سنوي ($60)', rev: 60, wal: 25 },
+                  { id: 'free', label: 'الباقة المجانية', rev: 0, wal: 0 },
+                  { id: 'paid_5_root', label: 'الباقة الأساسية', rev: 5, wal: 0 },
+                  { id: 'annual_vip', label: 'الباقة المميزة', rev: 60, wal: 25 },
                 ].map((tier) => (
                   <button
                     key={tier.id}

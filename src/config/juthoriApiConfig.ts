@@ -125,6 +125,17 @@ export const JUTHORI_JURISDICTION_RESEARCHERS_UPSERT_URL = `${JUTHORI_BACKEND_HT
 export const JUTHORI_JURISDICTION_EVALUATE_ROUTING_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/jurisdiction/evaluate-routing`;
 export const JUTHORI_JURISDICTION_TICKET_STATE_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/jurisdiction/ticket-state`;
 
+// Stage 8 — Smart Management Accounting (Invoices AI/Smart Intake, 17-Column Ledger, Lookups, Attachments & Filtered XLSX Export)
+export const JUTHORI_ACCOUNTING_ENTRIES_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/accounting/entries`;
+export const JUTHORI_ACCOUNTING_ENTRIES_UPSERT_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/accounting/entries/upsert`;
+export const JUTHORI_ACCOUNTING_PARSE_INTAKE_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/accounting/parse-intake`;
+export const JUTHORI_ACCOUNTING_LOOKUPS_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/accounting/lookups`;
+export const JUTHORI_ACCOUNTING_LOOKUPS_ADD_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/accounting/lookups/add`;
+export const JUTHORI_ACCOUNTING_EXPORT_XLSX_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/accounting/export.xlsx`;
+export const JUTHORI_ACCOUNTING_ATTACHMENT_BASE_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/accounting/attachment`;
+export const JUTHORI_ACCOUNTING_REVENUES_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/accounting/revenues`;
+export const JUTHORI_ACCOUNTING_REVENUES_EXPORT_XLSX_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/accounting/revenues/export.xlsx`;
+
 export interface SafeJsonResult<T = unknown> {
   ok: boolean;
   status: number;

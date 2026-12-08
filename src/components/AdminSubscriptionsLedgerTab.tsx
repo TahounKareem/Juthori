@@ -204,17 +204,17 @@ export const AdminSubscriptionsLedgerTab: React.FC<
               <div className="space-y-1">
                 <div className="inline-flex items-center gap-2 text-xs font-extrabold text-[#1C2A3A]">
                   <CreditCard className="w-3.5 h-3.5 text-[#D97757]" />
-                  <span>مراقبة الاشتراكات والإيرادات الحية — Stripe وأكواد الدعوة</span>
+                  <span>سجل الاشتراكات وحالة التفعيل — Stripe وأكواد الدعوة</span>
                 </div>
                 <h2
                   className={`${
                     compactHeader ? 'text-lg sm:text-xl' : 'text-xl sm:text-2xl'
                   } font-extrabold text-[#1F1F1C]`}
                 >
-                  سجل المشتركين الحي وتفصيل القنوات والباقات الأربع
+                  سجل المشتركين الحي وتفصيل قنوات التفعيل والباقات
                 </h2>
                 <p className="text-xs sm:text-sm text-[#1F1F1C]/70">
-                  متصل مباشرةً بمحرك الاشتراكات الحي — يفرّق فورياً بين مدفوعات Stripe الفعلية وتفعيلات أكواد الدعوة المجانية.
+                  متصل مباشرةً بمحرك الاشتراكات الحي لمتابعة حالة تفعيل المشتركين والباقات وتواريخ التجديد.
                 </p>
               </div>
 
@@ -260,7 +260,7 @@ export const AdminSubscriptionsLedgerTab: React.FC<
             <div className="bg-[#FFFEFA] rounded-2xl border border-[#D8C7B2] p-4 flex flex-col justify-between">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-extrabold text-[#2E5239]">
-                  💳 مشتركون بدفع حقيقي عبر Stripe
+                  💳 مفعّل — اشتراك Stripe
                 </span>
                 <span className="w-8 h-8 rounded-xl bg-[#EEF5F0] border border-[#C7DFCE] flex items-center justify-center text-[#2E5239]">
                   <CreditCard className="w-4 h-4" />
@@ -271,18 +271,12 @@ export const AdminSubscriptionsLedgerTab: React.FC<
                   <span className="text-2xl font-black text-[#1F1F1C] tabular-nums">
                     {summary.stripePaidSubscribers.toLocaleString('en-US')}
                   </span>
-                  <span
-                    dir="ltr"
-                    className="text-sm font-black text-[#2E5239] bg-[#EEF5F0] border border-[#C7DFCE] px-2.5 py-0.5 rounded-lg tabular-nums"
-                  >
-                    ${summary.totalStripeRevenueUsd.toLocaleString('en-US', {
-                      minimumFractionDigits: 2,
-                      maximumFractionDigits: 2,
-                    })}
+                  <span className="text-[11px] font-extrabold text-[#2E5239] bg-[#EEF5F0] border border-[#C7DFCE] px-2.5 py-0.5 rounded-lg">
+                    حسابات نشطة
                   </span>
                 </div>
                 <div className="text-[11px] font-semibold text-[#1F1F1C]/60 mt-1">
-                  إيرادات فعلية مؤكدة عبر بوابة Stripe
+                  اشتراكات مفعّلة وموثقة عبر بوابة Stripe
                 </div>
               </div>
             </div>
@@ -290,7 +284,7 @@ export const AdminSubscriptionsLedgerTab: React.FC<
             <div className="bg-[#FFFEFA] rounded-2xl border border-[#D8C7B2] p-4 flex flex-col justify-between">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-extrabold text-[#9A6B2F]">
-                  🎟️ مشتركون عبر كود الدعوة المجاني
+                  🎟️ مفعّل — كود دعوة
                 </span>
                 <span className="w-8 h-8 rounded-xl bg-[#FBF3E4] border border-[#E6CFA6] flex items-center justify-center text-[#9A6B2F]">
                   <Ticket className="w-4 h-4" />
@@ -301,7 +295,7 @@ export const AdminSubscriptionsLedgerTab: React.FC<
                   {summary.inviteCodeSubscribers.toLocaleString('en-US')}
                 </div>
                 <div className="text-[11px] font-semibold text-[#1F1F1C]/60 mt-1">
-                  تفعيل فوري بكود دعوة موثّق من الخادم ($0)
+                  تفعيل فوري بكود دعوة موثّق من الخادم
                 </div>
               </div>
             </div>
@@ -508,8 +502,7 @@ export const AdminSubscriptionsLedgerTab: React.FC<
               <tr className="bg-[#FAF8F4] border-b border-[#E7DCCB] text-[11px] font-extrabold text-[#1F1F1C]/70">
                 <th className="py-3 px-4">المشترك والعائلة</th>
                 <th className="py-3 px-4">الباقة والدورة</th>
-                <th className="py-3 px-4">قناة التفعيل والمرجع</th>
-                <th className="py-3 px-4">القيمة</th>
+                <th className="py-3 px-4">وسيلة وحالة التفعيل</th>
                 <th className="py-3 px-4">التفعيل والتجديد</th>
                 <th className="py-3 px-4">الحالة</th>
               </tr>
@@ -517,7 +510,7 @@ export const AdminSubscriptionsLedgerTab: React.FC<
             <tbody className="divide-y divide-[#EFE7DA] text-xs">
               {loading && displayedRows.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="py-10 text-center text-[#1F1F1C]/65">
+                  <td colSpan={5} className="py-10 text-center text-[#1F1F1C]/65">
                     <div className="inline-flex items-center gap-2 font-bold">
                       <Loader2 className="w-4 h-4 animate-spin text-[#D97757]" />
                       <span>جارٍ تحميل سجل الاشتراكات الحي من السيرفر...</span>
@@ -526,7 +519,7 @@ export const AdminSubscriptionsLedgerTab: React.FC<
                 </tr>
               ) : displayedRows.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="py-10 text-center text-[#1F1F1C]/65">
+                  <td colSpan={5} className="py-10 text-center text-[#1F1F1C]/65">
                     <div className="font-bold text-sm text-[#1F1F1C]">
                       لا توجد اشتراكات مطابقة لمعايير التصفية الحالية
                     </div>
@@ -586,18 +579,18 @@ export const AdminSubscriptionsLedgerTab: React.FC<
                         <div className="space-y-1.5">
                           {isStripe ? (
                             <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#EEF5F0] text-[#2E5239] border border-[#C7DFCE] text-[11px] font-extrabold whitespace-nowrap">
-                              <span>💳 دفع Stripe</span>
+                              <span>💳 مفعّل — اشتراك Stripe</span>
                             </span>
                           ) : isInvite ? (
                             <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#FBF3E4] text-[#8B5E1A] border border-[#E6CFA6] text-[11px] font-extrabold whitespace-nowrap">
                               <span>
-                                🎟️ كود دعوة
+                                🎟️ مفعّل — كود دعوة
                                 {row.inviteReference ? ` (${row.inviteReference})` : ''}
                               </span>
                             </span>
                           ) : (
                             <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100 text-slate-800 border border-slate-200 text-[11px] font-extrabold whitespace-nowrap">
-                              <span>⚙️ تفعيل إداري</span>
+                              <span>⚙️ مفعّل — تفعيل إداري</span>
                             </span>
                           )}
 
@@ -615,7 +608,7 @@ export const AdminSubscriptionsLedgerTab: React.FC<
                                 onClick={() =>
                                   void handleCopySession(row.stripeSessionId!)
                                 }
-                                title="نسخ Stripe Session ID"
+                                title="نسخ مرجع التفعيل"
                                 className="p-1 rounded-md hover:bg-[#F5F1E8] text-[#1F1F1C]/60 hover:text-[#1C2A3A] cursor-pointer"
                               >
                                 {copiedId === row.stripeSessionId ? (
@@ -627,22 +620,6 @@ export const AdminSubscriptionsLedgerTab: React.FC<
                             </div>
                           )}
                         </div>
-                      </td>
-
-                      {/* Amount */}
-                      <td className="py-3 px-4 align-top">
-                        {isInvite || row.amountUsd === 0 ? (
-                          <span className="inline-flex items-center px-2.5 py-0.5 rounded-md bg-[#FBF3E4] border border-[#E6CFA6] text-[#8B5E1A] font-extrabold text-[11px] tabular-nums">
-                            $0 · مجاني
-                          </span>
-                        ) : (
-                          <span
-                            dir="ltr"
-                            className="inline-block font-black text-[#2E5239] text-sm tabular-nums"
-                          >
-                            ${row.amountUsd.toFixed(2)}
-                          </span>
-                        )}
                       </td>
 
                       {/* Dates */}

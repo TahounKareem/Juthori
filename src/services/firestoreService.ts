@@ -681,12 +681,19 @@ export type TeamRoleType =
   | 'أمين المكتبة'
   | 'مدير البحوث'
   | 'باحث مختص'
+  | 'مدير المحاسبة'
   | 'مدير إدارة الطلبات وخدمة العملاء'
   | 'مدير تحرير المركز المعرفي';
 
 export function resolveStaffRbacRole(
   role?: TeamRoleType | string | null
-): 'super_admin' | 'librarian' | 'research_manager' | 'researcher' | 'customer' {
+):
+  | 'super_admin'
+  | 'librarian'
+  | 'research_manager'
+  | 'researcher'
+  | 'accounting_manager'
+  | 'customer' {
   switch (role) {
     case 'المايسترو':
     case 'مدير عام':
@@ -698,6 +705,9 @@ export function resolveStaffRbacRole(
       return 'research_manager';
     case 'باحث مختص':
       return 'researcher';
+    case 'مدير المحاسبة':
+    case 'accounting_manager':
+      return 'accounting_manager';
     default:
       return 'customer';
   }
@@ -1456,6 +1466,13 @@ export function getPermissionsForTeamRole(role: TeamRoleType): string[] {
         'عرض الملفات والطلبات المسندة إليه فقط من مدير البحوث',
         'إعداد مسودات سلاسل الربط ومواد كشّافي ورفعها بحالة بانتظار اعتماد مدير البحوث',
         'الاطلاع على المصادر ومعايرة الصفحات وتصحيح إحالات التوثيق دون تعديل الكتالوج العام',
+      ];
+    case 'مدير المحاسبة':
+      return [
+        'لوحة تحكم إدارة المحاسبة والمصروفات التشغيلية حصراً',
+        'الإدخال الذكي للفواتير وإيميلات الاشتراكات واستخراج القيود تلقائياً',
+        'إدارة السجل المحاسبي الموحد (17 عموداً) وتحديث القوائم المنسدلة والمرفقات',
+        'تصدير تقارير الإكسل (.xlsx) المفلترة ومتابعة نسب السداد والتوثيق',
       ];
     case 'مدير إدارة الطلبات وخدمة العملاء':
       return [

@@ -1,0 +1,3434 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  ArrowDownLeft,
+  ArrowUpRight,
+  Building2,
+  Calendar,
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Copy,
+  CreditCard,
+  Crown,
+  Download,
+  Edit2,
+  FileSpreadsheet,
+  FileText,
+  Filter,
+  Image as ImageIcon,
+  Loader2,
+  Lock,
+  Mail,
+  Paperclip,
+  Plus,
+  Receipt,
+  RefreshCw,
+  RotateCcw,
+  Search,
+  SlidersHorizontal,
+  Sparkles,
+  Table2,
+  Ticket,
+  Trash2,
+  TrendingUp,
+  Upload,
+  Wallet,
+  X,
+} from 'lucide-react';
+import {
+  AccountingEntryRecord,
+  AccountingFilterParams,
+  AccountingLookupField,
+  AccountingLookups,
+  AccountingRevenueFilterParams,
+  AccountingRevenueRow,
+  AccountingRevenueSummary,
+  AccountingSummary,
+  DEFAULT_ACCOUNTING_LOOKUPS,
+  addAccountingLookupOption,
+  buildAccountingAttachmentUrl,
+  buildAccountingExportXlsxUrl,
+  buildAccountingRevenuesExportXlsxUrl,
+  computeAccountingRevenueSummary,
+  computeAccountingSummary,
+  createBlankAccountingEntry,
+  deleteAccountingEntry,
+  fetchAccountingEntries,
+  fetchAccountingLookups,
+  fetchAccountingRevenues,
+  formatAccountingMoney,
+  isAccountingAuthorizedRole,
+  parseAccountingIntake,
+  upsertAccountingEntry,
+} from '../services/accountingService';
+
+interface AccountingManagementTabProps {
+  actorName: string;
+  actorEmail: string;
+  actorRole: string;
+  onTotalCountChange?: (count: number) => void;
+}
+
+type AccountingMainSection = 'expenses' | 'revenues';
+type TableViewMode = 'smart' | 'excel_17';
+
+interface InlineEditCellState {
+  entryId: string;
+  field: keyof AccountingEntryRecord;
+  value: string;
+}
+
+const FULL_17_COLUMNS: Array<{
+  key: keyof AccountingEntryRecord;
+  header: string;
+  widthClass: string;
+  kind: 'date' | 'text' | 'number' | 'lookup' | 'documented';
+  lookupField?: AccountingLookupField;
+}> = [
+  { key: 'payment_date', header: 'Payment date', widthClass: 'min-w-[132px]', kind: 'date' },
+  { key: 'transaction_id', header: 'Transaction ID', widthClass: 'min-w-[140px]', kind: 'text' },
+  { key: 'cost_center', header: 'Cost center', widthClass: 'min-w-[115px]', kind: 'lookup', lookupField: 'cost_center' },
+  { key: 'entry_type', header: 'Type', widthClass: 'min-w-[165px]', kind: 'lookup', lookupField: 'entry_type' },
+  { key: 'main_category', header: 'Main Category', widthClass: 'min-w-[165px]', kind: 'lookup', lookupField: 'main_category' },
+  { key: 'sub_category', header: 'Sub Category', widthClass: 'min-w-[165px]', kind: 'lookup', lookupField: 'sub_category' },
+  { key: 'description', header: 'Decription', widthClass: 'min-w-[230px]', kind: 'text' },
+  { key: 'invoice_no', header: 'Invoice No.', widthClass: 'min-w-[130px]', kind: 'text' },
+  { key: 'receiver_vendor', header: 'Receiver / Vendor', widthClass: 'min-w-[165px]', kind: 'lookup', lookupField: 'receiver_vendor' },
+  { key: 'paid', header: 'Paid', widthClass: 'min-w-[110px]', kind: 'number' },
+  { key: 'unpaid', header: 'Unpaid', widthClass: 'min-w-[110px]', kind: 'number' },
+  { key: 'date_of_invoice', header: 'Date of invoice', widthClass: 'min-w-[132px]', kind: 'date' },
+  { key: 'currency', header: 'Currency', widthClass: 'min-w-[92px]', kind: 'lookup', lookupField: 'currency' },
+  { key: 'requested_by', header: 'Requested By', widthClass: 'min-w-[135px]', kind: 'text' },
+  { key: 'approved_by', header: 'Approved By', widthClass: 'min-w-[135px]', kind: 'text' },
+  { key: 'notes', header: 'Notes', widthClass: 'min-w-[200px]', kind: 'text' },
+  { key: 'documented', header: 'Documented', widthClass: 'min-w-[110px]', kind: 'documented' },
+];
+
+function isImageMimeOrName(mime?: string | null, filename?: string | null): boolean {
+  const m = (mime || '').toLowerCase();
+  if (m.startsWith('image/')) return true;
+  const f = (filename || '').toLowerCase();
+  return /\.(png|jpe?g|webp|gif)$/i.test(f);
+}
+
+function readFileAsBase64(file: File): Promise<{ base64: string; dataUrl: string }> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = typeof reader.result === 'string' ? reader.result : '';
+      const commaIdx = dataUrl.indexOf(',');
+      const base64 = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl;
+      resolve({ base64, dataUrl });
+    };
+    reader.onerror = () => reject(new Error('تعذر قراءة الملف المرفوع'));
+    reader.readAsDataURL(file);
+  });
+}
+
+function formatFileSizeKb(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = ({
+  actorName,
+  actorEmail,
+  actorRole,
+  onTotalCountChange,
+}) => {
+  const isAuthorized = isAccountingAuthorizedRole(actorRole);
+
+  // Main Section Switcher: Management Expenses vs Live Stripe Revenues
+  const [activeSection, setActiveSection] =
+    useState<AccountingMainSection>('expenses');
+
+  // Core Data State (Expenses)
+  const [lookups, setLookups] = useState<AccountingLookups>({
+    ...DEFAULT_ACCOUNTING_LOOKUPS,
+  });
+  const [entries, setEntries] = useState<AccountingEntryRecord[]>([]);
+  const [summary, setSummary] = useState<AccountingSummary>(() =>
+    computeAccountingSummary([])
+  );
+
+  // Core Data State (Live Stripe Revenues)
+  const [revenueRows, setRevenueRows] = useState<AccountingRevenueRow[]>([]);
+  const [revenueSummary, setRevenueSummary] = useState<AccountingRevenueSummary>(
+    () => computeAccountingRevenueSummary([])
+  );
+  const [globalRevenueSummary, setGlobalRevenueSummary] =
+    useState<AccountingRevenueSummary>(() => computeAccountingRevenueSummary([]));
+  const [isLoadingRevenues, setIsLoadingRevenues] = useState<boolean>(true);
+  const [revenuesError, setRevenuesError] = useState<string | null>(null);
+  const [revSearchInput, setRevSearchInput] = useState<string>('');
+  const [debouncedRevSearch, setDebouncedRevSearch] = useState<string>('');
+  const [revChannelFilter, setRevChannelFilter] = useState<
+    '' | 'STRIPE' | 'INVITE_CODE'
+  >('');
+  const [revPlanFilter, setRevPlanFilter] = useState<string>('');
+  const [revDateFrom, setRevDateFrom] = useState<string>('');
+  const [revDateTo, setRevDateTo] = useState<string>('');
+  const [copiedSessionId, setCopiedSessionId] = useState<string | null>(null);
+  const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [toastBanner, setToastBanner] = useState<{
+    type: 'success' | 'error';
+    message: string;
+  } | null>(null);
+
+  // Filters State
+  const [searchInput, setSearchInput] = useState<string>('');
+  const [debouncedSearch, setDebouncedSearch] = useState<string>('');
+  const [filterCostCenter, setFilterCostCenter] = useState<string>('');
+  const [filterEntryType, setFilterEntryType] = useState<string>('');
+  const [filterPaymentStatus, setFilterPaymentStatus] = useState<
+    '' | 'paid' | 'unpaid'
+  >('');
+  const [filterDateFrom, setFilterDateFrom] = useState<string>('');
+  const [filterDateTo, setFilterDateTo] = useState<string>('');
+  const [filterMainCategory, setFilterMainCategory] = useState<string>('');
+  const [filterSubCategory, setFilterSubCategory] = useState<string>('');
+  const [filterVendor, setFilterVendor] = useState<string>('');
+  const [filterCurrency, setFilterCurrency] = useState<string>('');
+  const [filterDocumented, setFilterDocumented] = useState<'' | 'Yes' | 'No'>('');
+  const [isExtraFiltersOpen, setIsExtraFiltersOpen] = useState<boolean>(false);
+  const extraFilterRef = useRef<HTMLDivElement | null>(null);
+
+  // View Mode
+  const [viewMode, setViewMode] = useState<TableViewMode>('smart');
+
+  // Smart Intake Station State
+  const [isIntakeOpen, setIsIntakeOpen] = useState<boolean>(true);
+  const [isDragOver, setIsDragOver] = useState<boolean>(false);
+  const [intakeFile, setIntakeFile] = useState<{
+    filename: string;
+    mime_type: string;
+    size: number;
+    base64: string;
+    dataUrl: string;
+  } | null>(null);
+  const [intakeEmailText, setIntakeEmailText] = useState<string>('');
+  const [isParsingIntake, setIsParsingIntake] = useState<boolean>(false);
+  const [intakeError, setIntakeError] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Review & Edit Modal State
+  const [isEditModalOpen, setIsEditModalOpen] = useState<boolean>(false);
+  const [editingDraft, setEditingDraft] = useState<AccountingEntryRecord>(() =>
+    createBlankAccountingEntry(actorName)
+  );
+  const [draftExtractedPreview, setDraftExtractedPreview] = useState<string>('');
+  const [draftLocalPreviewUrl, setDraftLocalPreviewUrl] = useState<string | null>(
+    null
+  );
+  const [draftLocalMime, setDraftLocalMime] = useState<string | null>(null);
+  const [draftWarnings, setDraftWarnings] = useState<string[]>([]);
+  const [isSavingEntry, setIsSavingEntry] = useState<boolean>(false);
+  const [saveEntryError, setSaveEntryError] = useState<string | null>(null);
+
+  // Inline `+` Lookup Quick-Add inside Modal
+  const [addingLookupField, setAddingLookupField] =
+    useState<AccountingLookupField | null>(null);
+  const [newLookupInput, setNewLookupInput] = useState<string>('');
+  const [isSavingLookup, setIsSavingLookup] = useState<boolean>(false);
+
+  // Inline Double-Click Cell Edit in 17-Column Mode
+  const [inlineCell, setInlineCell] = useState<InlineEditCellState | null>(null);
+  const [isSavingInlineCell, setIsSavingInlineCell] = useState<boolean>(false);
+
+  // Modals for Attachment Preview, Email Preview, Delete Confirmation
+  const [previewAttachment, setPreviewAttachment] = useState<{
+    attachmentId: string;
+    filename?: string | null;
+    mimeType?: string | null;
+    invoiceNo?: string;
+  } | null>(null);
+  const [previewEmailModal, setPreviewEmailModal] = useState<{
+    emailText: string;
+    vendor?: string;
+    invoiceNo?: string;
+  } | null>(null);
+  const [copiedEmail, setCopiedEmail] = useState<boolean>(false);
+  const [pendingDeleteEntry, setPendingDeleteEntry] =
+    useState<AccountingEntryRecord | null>(null);
+  const [isDeletingEntry, setIsDeletingEntry] = useState<boolean>(false);
+
+  const showToast = useCallback((type: 'success' | 'error', message: string) => {
+    setToastBanner({ type, message });
+  }, []);
+
+  useEffect(() => {
+    if (!toastBanner) return;
+    const t = setTimeout(() => setToastBanner(null), 4500);
+    return () => clearTimeout(t);
+  }, [toastBanner]);
+
+  // Debounce search input
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(searchInput.trim());
+    }, 260);
+    return () => clearTimeout(timer);
+  }, [searchInput]);
+
+  // Close extra filters popover on outside click
+  useEffect(() => {
+    if (!isExtraFiltersOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (
+        extraFilterRef.current &&
+        !extraFilterRef.current.contains(e.target as Node)
+      ) {
+        setIsExtraFiltersOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, [isExtraFiltersOpen]);
+
+  const activeFilters = useMemo<AccountingFilterParams>(
+    () => ({
+      search: debouncedSearch || undefined,
+      cost_center: filterCostCenter || undefined,
+      entry_type: filterEntryType || undefined,
+      payment_status: filterPaymentStatus || undefined,
+      date_from: filterDateFrom || undefined,
+      date_to: filterDateTo || undefined,
+      main_category: filterMainCategory || undefined,
+      sub_category: filterSubCategory || undefined,
+      receiver_vendor: filterVendor || undefined,
+      currency: filterCurrency || undefined,
+      documented: filterDocumented || undefined,
+    }),
+    [
+      debouncedSearch,
+      filterCostCenter,
+      filterEntryType,
+      filterPaymentStatus,
+      filterDateFrom,
+      filterDateTo,
+      filterMainCategory,
+      filterSubCategory,
+      filterVendor,
+      filterCurrency,
+      filterDocumented,
+    ]
+  );
+
+  const extraActiveCount = useMemo(() => {
+    let c = 0;
+    if (filterMainCategory) c++;
+    if (filterSubCategory) c++;
+    if (filterVendor) c++;
+    if (filterCurrency) c++;
+    if (filterDocumented) c++;
+    return c;
+  }, [
+    filterMainCategory,
+    filterSubCategory,
+    filterVendor,
+    filterCurrency,
+    filterDocumented,
+  ]);
+
+  const totalActiveFiltersCount = useMemo(() => {
+    let c = extraActiveCount;
+    if (debouncedSearch) c++;
+    if (filterCostCenter) c++;
+    if (filterEntryType) c++;
+    if (filterPaymentStatus) c++;
+    if (filterDateFrom || filterDateTo) c++;
+    return c;
+  }, [
+    extraActiveCount,
+    debouncedSearch,
+    filterCostCenter,
+    filterEntryType,
+    filterPaymentStatus,
+    filterDateFrom,
+    filterDateTo,
+  ]);
+
+  const resetAllFilters = useCallback(() => {
+    setSearchInput('');
+    setDebouncedSearch('');
+    setFilterCostCenter('');
+    setFilterEntryType('');
+    setFilterPaymentStatus('');
+    setFilterDateFrom('');
+    setFilterDateTo('');
+    setFilterMainCategory('');
+    setFilterSubCategory('');
+    setFilterVendor('');
+    setFilterCurrency('');
+    setFilterDocumented('');
+  }, []);
+
+  const applyDatePreset = useCallback((preset: 'this_month' | 'this_quarter' | 'year_2026') => {
+    const now = new Date();
+    const y = now.getFullYear();
+    const m = now.getMonth();
+    const pad = (n: number) => String(n).padStart(2, '0');
+
+    if (preset === 'this_month') {
+      const start = `${y}-${pad(m + 1)}-01`;
+      const endDay = new Date(y, m + 1, 0).getDate();
+      const end = `${y}-${pad(m + 1)}-${pad(endDay)}`;
+      setFilterDateFrom(start);
+      setFilterDateTo(end);
+      return;
+    }
+    if (preset === 'this_quarter') {
+      const qStartMonth = Math.floor(m / 3) * 3;
+      const start = `${y}-${pad(qStartMonth + 1)}-01`;
+      const endDay = new Date(y, qStartMonth + 3, 0).getDate();
+      const end = `${y}-${pad(qStartMonth + 3)}-${pad(endDay)}`;
+      setFilterDateFrom(start);
+      setFilterDateTo(end);
+      return;
+    }
+    setFilterDateFrom('2026-01-01');
+    setFilterDateTo('2026-12-31');
+  }, []);
+
+  // Load Lookups once
+  const loadLookups = useCallback(async () => {
+    if (!isAuthorized) return;
+    const res = await fetchAccountingLookups();
+    setLookups(res.lookups);
+  }, [isAuthorized]);
+
+  // Load Entries whenever activeFilters change
+  const loadEntries = useCallback(async () => {
+    if (!isAuthorized) return;
+    setIsLoading(true);
+    setLoadError(null);
+    const res = await fetchAccountingEntries(activeFilters);
+    if (res.ok) {
+      setEntries(res.entries);
+      setSummary(res.summary);
+      if (totalActiveFiltersCount === 0 && onTotalCountChange) {
+        onTotalCountChange(res.summary.total_count);
+      }
+    } else {
+      setLoadError(res.error || 'تعذر جلب القيود المحاسبية من الخادم.');
+    }
+    setIsLoading(false);
+  }, [isAuthorized, activeFilters, totalActiveFiltersCount, onTotalCountChange]);
+
+  useEffect(() => {
+    void loadLookups();
+  }, [loadLookups]);
+
+  useEffect(() => {
+    void loadEntries();
+  }, [loadEntries]);
+
+  // Debounce revenues search input
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedRevSearch(revSearchInput.trim());
+    }, 260);
+    return () => clearTimeout(timer);
+  }, [revSearchInput]);
+
+  const activeRevenueFilters = useMemo<AccountingRevenueFilterParams>(
+    () => ({
+      search: debouncedRevSearch || undefined,
+      channel: revChannelFilter || undefined,
+      plan: revPlanFilter || undefined,
+      date_from: revDateFrom || undefined,
+      date_to: revDateTo || undefined,
+    }),
+    [
+      debouncedRevSearch,
+      revChannelFilter,
+      revPlanFilter,
+      revDateFrom,
+      revDateTo,
+    ]
+  );
+
+  const activeRevenueFiltersCount = useMemo(() => {
+    let c = 0;
+    if (debouncedRevSearch) c++;
+    if (revChannelFilter) c++;
+    if (revPlanFilter) c++;
+    if (revDateFrom || revDateTo) c++;
+    return c;
+  }, [
+    debouncedRevSearch,
+    revChannelFilter,
+    revPlanFilter,
+    revDateFrom,
+    revDateTo,
+  ]);
+
+  const resetRevenueFilters = useCallback(() => {
+    setRevSearchInput('');
+    setDebouncedRevSearch('');
+    setRevChannelFilter('');
+    setRevPlanFilter('');
+    setRevDateFrom('');
+    setRevDateTo('');
+  }, []);
+
+  const loadRevenues = useCallback(async () => {
+    if (!isAuthorized) return;
+    setIsLoadingRevenues(true);
+    setRevenuesError(null);
+    const res = await fetchAccountingRevenues(activeRevenueFilters);
+    if (res.ok) {
+      setRevenueRows(res.rows);
+      setRevenueSummary(res.summary);
+      if (activeRevenueFiltersCount === 0) {
+        setGlobalRevenueSummary(res.summary);
+      }
+    } else {
+      setRevenuesError(
+        res.error || 'تعذر جلب سجل إيرادات الاشتراكات الحية من الخادم.'
+      );
+    }
+    setIsLoadingRevenues(false);
+  }, [isAuthorized, activeRevenueFilters, activeRevenueFiltersCount]);
+
+  useEffect(() => {
+    void loadRevenues();
+  }, [loadRevenues]);
+
+  const handleExportRevenuesExcel = () => {
+    const url = buildAccountingRevenuesExportXlsxUrl(activeRevenueFilters);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `juthori-stripe-revenues-${new Date()
+      .toISOString()
+      .slice(0, 10)}.xlsx`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
+
+  const handleCopyStripeSession = async (sessionId: string) => {
+    try {
+      await navigator.clipboard.writeText(sessionId);
+      setCopiedSessionId(sessionId);
+      setTimeout(() => setCopiedSessionId(null), 1800);
+    } catch {
+      // Clipboard unavailable
+    }
+  };
+
+  const formatRevenueStatusAr = (
+    raw?: string
+  ): { label: string; isPositive: boolean } => {
+    const clean = String(raw || 'active')
+      .trim()
+      .toLowerCase();
+    if (
+      clean === 'active' ||
+      clean === 'paid' ||
+      clean === 'completed' ||
+      clean === 'succeeded' ||
+      clean === 'trialing'
+    ) {
+      return { label: 'نشط', isPositive: true };
+    }
+    if (clean === 'past_due' || clean === 'pending') {
+      return { label: 'قيد المراجعة', isPositive: false };
+    }
+    if (clean === 'canceled' || clean === 'cancelled') {
+      return { label: 'ملغى', isPositive: false };
+    }
+    if (clean === 'expired') {
+      return { label: 'منتهي', isPositive: false };
+    }
+    return { label: raw || 'نشط', isPositive: true };
+  };
+
+  const usdPaidExpenses = summary.by_currency?.USD?.paid || 0;
+  const netUsdPosition =
+    globalRevenueSummary.net_stripe_revenue_usd - usdPaidExpenses;
+
+  // Intake file handling
+  const handleSelectIntakeFile = useCallback(async (file: File | null) => {
+    if (!file) return;
+    setIntakeError(null);
+    const allowedMimes = [
+      'application/pdf',
+      'image/png',
+      'image/jpeg',
+      'image/jpg',
+      'image/webp',
+    ];
+    const extAllowed = /\.(pdf|png|jpe?g|webp)$/i.test(file.name);
+    if (!allowedMimes.includes(file.type.toLowerCase()) && !extAllowed) {
+      setIntakeError('يرجى رفع ملف بصيغة PDF أو صورة (PNG / JPG / WEBP) فقط.');
+      return;
+    }
+    if (file.size > 15 * 1024 * 1024) {
+      setIntakeError('حجم الملف يتجاوز الحد المسموح (15 ميجابايت).');
+      return;
+    }
+    try {
+      const { base64, dataUrl } = await readFileAsBase64(file);
+      setIntakeFile({
+        filename: file.name,
+        mime_type:
+          file.type ||
+          (file.name.toLowerCase().endsWith('.pdf')
+            ? 'application/pdf'
+            : 'image/png'),
+        size: file.size,
+        base64,
+        dataUrl,
+      });
+    } catch {
+      setIntakeError('تعذر قراءة الملف المختار. يرجى المحاولة مرة أخرى.');
+    }
+  }, []);
+
+  const handleRunSmartParse = async () => {
+    if (!intakeFile && !intakeEmailText.trim()) {
+      setIntakeError(
+        'يرجى رفع ملف فاتورة (PDF أو صورة) أو لصق نص إيميل تأكيد الاشتراك أولاً.'
+      );
+      return;
+    }
+    setIntakeError(null);
+    setIsParsingIntake(true);
+
+    const res = await parseAccountingIntake({
+      filename: intakeFile?.filename || '',
+      mime_type: intakeFile?.mime_type || '',
+      file_base64: intakeFile?.base64 || '',
+      email_text: intakeEmailText.trim(),
+    });
+
+    setIsParsingIntake(false);
+
+    if (!res.ok) {
+      setIntakeError(
+        res.error || 'تعذر الاستخراج الآلي للبيانات. يمكنك الإدخال اليدوي مباشرة.'
+      );
+      return;
+    }
+
+    const baseBlank = createBlankAccountingEntry(actorName);
+    const hasDoc = Boolean(
+      res.attachment_id || intakeFile || intakeEmailText.trim()
+    );
+
+    setEditingDraft({
+      ...baseBlank,
+      ...res.draft,
+      id: '',
+      requested_by: res.draft.requested_by || actorName || '',
+      attachment_id: res.attachment_id ?? res.draft.attachment_id ?? null,
+      attachment_filename:
+        res.attachment_filename ??
+        res.draft.attachment_filename ??
+        intakeFile?.filename ??
+        null,
+      attachment_mime_type:
+        res.attachment_mime_type ??
+        res.draft.attachment_mime_type ??
+        intakeFile?.mime_type ??
+        null,
+      email_text:
+        res.draft.email_text ||
+        (intakeEmailText.trim() ? intakeEmailText.trim() : null),
+      documented: hasDoc ? 'Yes' : res.draft.documented || 'No',
+    });
+    setDraftExtractedPreview(res.extracted_preview || intakeEmailText.trim());
+    setDraftLocalPreviewUrl(intakeFile?.dataUrl || null);
+    setDraftLocalMime(intakeFile?.mime_type || null);
+    setDraftWarnings(res.warnings || []);
+    setSaveEntryError(null);
+    setAddingLookupField(null);
+    setIsEditModalOpen(true);
+  };
+
+  const openManualAddModal = () => {
+    setEditingDraft(createBlankAccountingEntry(actorName));
+    setDraftExtractedPreview('');
+    setDraftLocalPreviewUrl(null);
+    setDraftLocalMime(null);
+    setDraftWarnings([]);
+    setSaveEntryError(null);
+    setAddingLookupField(null);
+    setIsEditModalOpen(true);
+  };
+
+  const openEditRowModal = (entry: AccountingEntryRecord) => {
+    setEditingDraft({ ...entry });
+    setDraftExtractedPreview(entry.email_text || '');
+    setDraftLocalPreviewUrl(null);
+    setDraftLocalMime(entry.attachment_mime_type || null);
+    setDraftWarnings([]);
+    setSaveEntryError(null);
+    setAddingLookupField(null);
+    setIsEditModalOpen(true);
+  };
+
+  const handleSaveEntryModal = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSaveEntryError(null);
+    setIsSavingEntry(true);
+
+    const res = await upsertAccountingEntry(editingDraft, {
+      name: actorName,
+      email: actorEmail,
+      role: actorRole,
+    });
+
+    setIsSavingEntry(false);
+
+    if (!res.ok) {
+      setSaveEntryError(res.error || 'تعذر حفظ القيد المحاسبي في السجل.');
+      return;
+    }
+
+    setIsEditModalOpen(false);
+    // Clear smart intake inputs after saving a newly parsed draft
+    if (!editingDraft.id) {
+      setIntakeFile(null);
+      setIntakeEmailText('');
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+    showToast(
+      'success',
+      editingDraft.id
+        ? 'تم تحديث القيد المحاسبي وحفظ التعديلات بنجاح.'
+        : 'تم اعتماد وحفظ الصف المحاسبي الجديد في السجل بنجاح.'
+    );
+    await loadEntries();
+  };
+
+  const handleAddNewLookupValue = async (field: AccountingLookupField) => {
+    const val = newLookupInput.trim();
+    if (!val) return;
+    setIsSavingLookup(true);
+    const res = await addAccountingLookupOption(field, val);
+    setIsSavingLookup(false);
+
+    if (res.ok && res.lookups) {
+      setLookups(res.lookups);
+      setEditingDraft((prev) => ({ ...prev, [field]: val }));
+      setAddingLookupField(null);
+      setNewLookupInput('');
+      showToast('success', `تمت إضافة «${val}» إلى القائمة وتحديدها تلقائياً.`);
+    } else {
+      // Optimistically add locally if backend returns non-fatal warning, but still report error
+      showToast(
+        'error',
+        res.error || 'تعذر حفظ القيمة الجديدة في الخادم حالياً.'
+      );
+    }
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!pendingDeleteEntry) return;
+    setIsDeletingEntry(true);
+    const res = await deleteAccountingEntry(pendingDeleteEntry.id);
+    setIsDeletingEntry(false);
+
+    if (!res.ok) {
+      showToast('error', res.error || 'تعذر حذف القيد المحاسبي.');
+      return;
+    }
+
+    setPendingDeleteEntry(null);
+    showToast('success', 'تم حذف القيد المحاسبي من السجل.');
+    await loadEntries();
+  };
+
+  // Inline Double-Click Cell Commit (Full 17-Column Mode)
+  const commitInlineCellEdit = async (entry: AccountingEntryRecord) => {
+    if (!inlineCell || inlineCell.entryId !== entry.id) return;
+    const { field, value } = inlineCell;
+    const prevRaw = String(entry[field] ?? '');
+    setInlineCell(null);
+
+    if (value === prevRaw) return;
+
+    const updated: AccountingEntryRecord = { ...entry };
+    if (field === 'paid' || field === 'unpaid') {
+      const num = Number(value.replace(/,/g, ''));
+      updated[field] = Number.isFinite(num) ? num : 0;
+    } else if (field === 'documented') {
+      updated.documented = value === 'Yes' ? 'Yes' : 'No';
+    } else {
+      (updated as unknown as Record<string, unknown>)[field] = value;
+    }
+
+    setIsSavingInlineCell(true);
+    // Optimistic update
+    setEntries((prev) => prev.map((r) => (r.id === entry.id ? updated : r)));
+    const res = await upsertAccountingEntry(updated, {
+      name: actorName,
+      email: actorEmail,
+      role: actorRole,
+    });
+    setIsSavingInlineCell(false);
+
+    if (!res.ok) {
+      showToast('error', res.error || 'تعذر حفظ تعديل الخلية.');
+      await loadEntries();
+    } else {
+      showToast('success', 'تم حفظ تعديل الخلية فورياً.');
+      await loadEntries();
+    }
+  };
+
+  const handleExportExcel = () => {
+    const url = buildAccountingExportXlsxUrl(activeFilters);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `juthori-accounting-${new Date()
+      .toISOString()
+      .slice(0, 10)}.xlsx`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
+
+  // Strict RBAC guard
+  if (!isAuthorized) {
+    return (
+      <div className="bg-[#FAF7F2] rounded-2xl border border-[#D8C7B2] p-8 text-center space-y-3">
+        <div className="w-12 h-12 rounded-2xl bg-[#EFE7DA] border border-[#D8C7B2] text-[#D97757] mx-auto flex items-center justify-center">
+          <Lock className="w-6 h-6" />
+        </div>
+        <h3 className="text-base font-extrabold font-display text-[#1F1F1C]">
+          صلاحية مقيدة — إدارة المحاسبة
+        </h3>
+        <p className="text-xs text-[#1F1F1C]/70 max-w-md mx-auto leading-relaxed">
+          هذه اللوحة مخصصة حصرياً لصلاحيات المدير العام والمايسترو ومدير المحاسبة.
+        </p>
+      </div>
+    );
+  }
+
+  const renderLookupSelectWithAdd = (
+    label: string,
+    field: AccountingLookupField,
+    options: string[],
+    value: string
+  ) => {
+    const isAddingThis = addingLookupField === field;
+    const normalizedOptions =
+      value && !options.some((o) => o.toLowerCase() === value.toLowerCase())
+        ? [value, ...options]
+        : options;
+
+    return (
+      <div className="space-y-1.5">
+        <label className="flex items-center justify-between text-[11px] font-bold text-[#1F1F1C]/80">
+          <span>{label}</span>
+          <button
+            type="button"
+            onClick={() => {
+              if (isAddingThis) {
+                setAddingLookupField(null);
+                setNewLookupInput('');
+              } else {
+                setAddingLookupField(field);
+                setNewLookupInput('');
+              }
+            }}
+            title={`إضافة خيار جديد إلى ${label}`}
+            className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-[#EFE7DA] hover:bg-[#D8C7B2]/60 border border-[#D8C7B2] text-[10px] font-extrabold text-[#1F1F1C] cursor-pointer transition"
+          >
+            <Plus className="w-3 h-3 text-[#D97757]" />
+            <span>جديد</span>
+          </button>
+        </label>
+
+        {!isAddingThis ? (
+          <select
+            value={value}
+            onChange={(e) =>
+              setEditingDraft((prev) => ({ ...prev, [field]: e.target.value }))
+            }
+            className="w-full px-3 py-2 rounded-xl bg-[#FFFFFF] border border-[#D8C7B2] focus:border-[#D97757] focus:outline-none text-xs font-semibold text-[#1F1F1C]"
+          >
+            <option value="">— اختر —</option>
+            {normalizedOptions.map((opt) => (
+              <option key={opt} value={opt}>
+                {opt}
+              </option>
+            ))}
+          </select>
+        ) : (
+          <div className="flex items-center gap-1.5">
+            <input
+              type="text"
+              autoFocus
+              value={newLookupInput}
+              onChange={(e) => setNewLookupInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  void handleAddNewLookupValue(field);
+                } else if (e.key === 'Escape') {
+                  setAddingLookupField(null);
+                  setNewLookupInput('');
+                }
+              }}
+              placeholder="اكتب القيمة الجديدة..."
+              className="flex-1 px-2.5 py-2 rounded-xl bg-[#FFFFFF] border border-[#D97757] focus:outline-none text-xs text-[#1F1F1C]"
+            />
+            <button
+              type="button"
+              disabled={isSavingLookup || !newLookupInput.trim()}
+              onClick={() => void handleAddNewLookupValue(field)}
+              className="px-2.5 py-2 rounded-xl bg-[#2D6A4F] hover:bg-[#23543E] text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+            >
+              {isSavingLookup ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Check className="w-3.5 h-3.5" />
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setAddingLookupField(null);
+                setNewLookupInput('');
+              }}
+              className="px-2 py-2 rounded-xl bg-[#EFE7DA] hover:bg-[#D8C7B2]/60 text-[#1F1F1C] text-xs cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  return (
+    <div
+      data-testid="smart-accounting-workspace"
+      className="space-y-5 text-right"
+    >
+      {/* Inline Toast Banner */}
+      {toastBanner && (
+        <div
+          className={`flex items-center justify-between gap-3 px-4 py-3 rounded-xl border text-xs font-bold ${
+            toastBanner.type === 'success'
+              ? 'bg-[#EEF6F1] border-[#2D6A4F]/35 text-[#1B4332]'
+              : 'bg-[#FDF2EE] border-[#D97757]/45 text-[#8A2C12]'
+          }`}
+        >
+          <div className="flex items-center gap-2">
+            {toastBanner.type === 'success' ? (
+              <CheckCircle2 className="w-4 h-4 text-[#2D6A4F] shrink-0" />
+            ) : (
+              <AlertTriangle className="w-4 h-4 text-[#D97757] shrink-0" />
+            )}
+            <span>{toastBanner.message}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setToastBanner(null)}
+            className="p-1 rounded-lg hover:bg-black/5 cursor-pointer"
+            aria-label="إغلاق الإشعار"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
+      {/* =====================================================================
+          1. WORKSPACE HEADER BAR (Single Source of Financial Truth)
+         ===================================================================== */}
+      <div className="bg-[#FFFFFF] rounded-2xl border border-[#D8C7B2] px-5 py-4 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="w-10 h-10 rounded-xl bg-[#335C67]/12 border border-[#335C67]/25 text-[#335C67] flex items-center justify-center shrink-0">
+            <Receipt className="w-5 h-5" />
+          </div>
+          <div className="min-w-0">
+            <h2 className="text-base sm:text-lg font-extrabold font-display text-[#1F1F1C] truncate">
+              إدارة المحاسبة والمركز المالي الموحد
+            </h2>
+            <p className="text-xs text-[#1F1F1C]/65 truncate">
+              المصدر الحصري لكافة البيانات والأرقام المالية · سجل المصروفات (17 عموداً) وإيرادات اشتراكات Stripe الحية
+            </p>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => {
+              void loadEntries();
+              void loadRevenues();
+            }}
+            disabled={isLoading || isLoadingRevenues}
+            title="تحديث السجلات المالية"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#FAF7F2] hover:bg-[#EFE7DA] border border-[#D8C7B2] text-xs font-bold text-[#1F1F1C] cursor-pointer transition whitespace-nowrap shrink-0 disabled:opacity-50"
+          >
+            <RefreshCw
+              className={`w-3.5 h-3.5 ${
+                isLoading || isLoadingRevenues ? 'animate-spin' : ''
+              }`}
+            />
+            <span>تحديث حي</span>
+          </button>
+
+          {activeSection === 'expenses' && (
+            <button
+              type="button"
+              data-testid="accounting-manual-add-btn"
+              onClick={openManualAddModal}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#D97757] hover:bg-[#C46546] text-[#FAF7F2] text-xs font-extrabold cursor-pointer transition whitespace-nowrap shrink-0"
+            >
+              <Plus className="w-4 h-4" />
+              <span>إضافة قيد يدوي</span>
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* =====================================================================
+          1.5 NET FINANCIAL POSITION STRIP & MAIN 2-TAB SWITCHER
+         ===================================================================== */}
+      <div className="bg-[#FBF8F3] rounded-2xl border border-[#D8C7B2] p-4 space-y-3.5">
+        {/* Compact Net Financial Position Bar */}
+        <div
+          data-testid="accounting-net-position-bar"
+          className="grid grid-cols-1 md:grid-cols-3 gap-3"
+        >
+          <div className="bg-[#FFFFFF] rounded-xl border border-[#C7DFCE] px-4 py-3 flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className="text-[11px] font-bold text-[#2D6A4F] flex items-center gap-1.5">
+                <ArrowDownLeft className="w-3.5 h-3.5 shrink-0" />
+                <span>إيرادات Stripe المحصّلة فعلياً</span>
+              </div>
+              <div
+                dir="ltr"
+                className="text-lg font-extrabold font-mono text-[#166534] tabular-nums text-right mt-0.5"
+              >
+                $
+                {globalRevenueSummary.net_stripe_revenue_usd.toLocaleString(
+                  'en-US',
+                  { minimumFractionDigits: 2, maximumFractionDigits: 2 }
+                )}{' '}
+                <span className="text-[11px] font-bold text-[#166534]/70">
+                  USD
+                </span>
+              </div>
+            </div>
+            <span className="text-[11px] font-bold text-[#1F1F1C]/60 tabular-nums whitespace-nowrap">
+              {globalRevenueSummary.stripe_paid_count} اشتراك مدفوع
+            </span>
+          </div>
+
+          <div className="bg-[#FFFFFF] rounded-xl border border-[#E5DEC9] px-4 py-3 flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className="text-[11px] font-bold text-[#8A2C12] flex items-center gap-1.5">
+                <ArrowUpRight className="w-3.5 h-3.5 shrink-0 text-[#D97757]" />
+                <span>المصروفات التشغيلية المدفوعة</span>
+              </div>
+              <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 mt-0.5 font-mono tabular-nums">
+                {summary.currency_list.filter((c) => c.paid > 0).length > 0 ? (
+                  summary.currency_list
+                    .filter((c) => c.paid > 0)
+                    .map((c) => (
+                      <span
+                        key={c.currency}
+                        className="text-base font-extrabold text-[#1F1F1C]"
+                      >
+                        {formatAccountingMoney(c.paid, c.currency)}
+                      </span>
+                    ))
+                ) : (
+                  <span className="text-base font-extrabold text-[#1F1F1C]/45">
+                    0.00
+                  </span>
+                )}
+              </div>
+            </div>
+            <span className="text-[11px] font-bold text-[#1F1F1C]/60 tabular-nums whitespace-nowrap">
+              {summary.total_count} قيد
+            </span>
+          </div>
+
+          <div className="bg-[#FFFFFF] rounded-xl border border-[#335C67]/30 px-4 py-3 flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className="text-[11px] font-bold text-[#335C67] flex items-center gap-1.5">
+                <Wallet className="w-3.5 h-3.5 shrink-0" />
+                <span>صافي المركز النقدي (بالدولار USD)</span>
+              </div>
+              <div
+                dir="ltr"
+                className={`text-lg font-extrabold font-mono tabular-nums text-right mt-0.5 ${
+                  netUsdPosition >= 0 ? 'text-[#166534]' : 'text-[#B45309]'
+                }`}
+              >
+                {netUsdPosition >= 0 ? '+' : '-'}$
+                {Math.abs(netUsdPosition).toLocaleString('en-US', {
+                  minimumFractionDigits: 2,
+                  maximumFractionDigits: 2,
+                })}{' '}
+                <span className="text-[11px] font-bold text-[#1F1F1C]/55">
+                  USD
+                </span>
+              </div>
+            </div>
+            <span className="text-[10.5px] font-semibold text-[#1F1F1C]/55 text-left">
+              إيرادات Stripe − مصروفات USD
+            </span>
+          </div>
+        </div>
+
+        {/* Main 2-Tab Switcher */}
+        <div
+          role="tablist"
+          aria-label="أقسام إدارة المحاسبة"
+          className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1"
+        >
+          <button
+            type="button"
+            role="tab"
+            data-testid="accounting-tab-expenses"
+            aria-selected={activeSection === 'expenses'}
+            onClick={() => setActiveSection('expenses')}
+            className={`px-4 py-3 rounded-xl border text-xs sm:text-sm font-extrabold transition flex items-center justify-between gap-2 cursor-pointer ${
+              activeSection === 'expenses'
+                ? 'bg-[#335C67] text-[#FAF7F2] border-[#335C67] shadow-xs'
+                : 'bg-[#FFFFFF] text-[#1F1F1C]/80 border-[#D8C7B2] hover:bg-[#EFE7DA]/70'
+            }`}
+          >
+            <span className="flex items-center gap-2 truncate">
+              <span aria-hidden="true">📤</span>
+              <span className="truncate">
+                سجل المصروفات والفواتير (Management Expenses)
+              </span>
+            </span>
+            <span
+              className={`px-2 py-0.5 rounded-lg text-[11px] font-mono tabular-nums shrink-0 ${
+                activeSection === 'expenses'
+                  ? 'bg-white/20 text-white'
+                  : 'bg-[#FAF7F2] border border-[#D8C7B2] text-[#1F1F1C]'
+              }`}
+            >
+              {summary.total_count}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            data-testid="accounting-tab-revenues"
+            aria-selected={activeSection === 'revenues'}
+            onClick={() => setActiveSection('revenues')}
+            className={`px-4 py-3 rounded-xl border text-xs sm:text-sm font-extrabold transition flex items-center justify-between gap-2 cursor-pointer ${
+              activeSection === 'revenues'
+                ? 'bg-[#2D6A4F] text-[#FAF7F2] border-[#2D6A4F] shadow-xs'
+                : 'bg-[#FFFFFF] text-[#1F1F1C]/80 border-[#D8C7B2] hover:bg-[#EFE7DA]/70'
+            }`}
+          >
+            <span className="flex items-center gap-2 truncate">
+              <span aria-hidden="true">📥</span>
+              <span className="truncate">
+                إيرادات الاشتراكات الحية (Stripe Revenues)
+              </span>
+            </span>
+            <span
+              className={`px-2 py-0.5 rounded-lg text-[11px] font-mono tabular-nums shrink-0 ${
+                activeSection === 'revenues'
+                  ? 'bg-white/20 text-white'
+                  : 'bg-[#EEF6F1] border border-[#C7DFCE] text-[#166534]'
+              }`}
+            >
+              $
+              {globalRevenueSummary.net_stripe_revenue_usd.toLocaleString(
+                'en-US',
+                { minimumFractionDigits: 0, maximumFractionDigits: 2 }
+              )}
+            </span>
+          </button>
+        </div>
+      </div>
+
+      {/* =====================================================================
+          TAB 1: MANAGEMENT EXPENSES (SMART INTAKE + 4 KPIs + 17-COL LEDGER)
+         ===================================================================== */}
+      {activeSection === 'expenses' && (
+        <>
+          {/* 2. COLLAPSIBLE SMART INTAKE STATION */}
+          <section className="bg-[#FFFFFF] rounded-2xl border border-[#D8C7B2] overflow-hidden">
+        <button
+          type="button"
+          onClick={() => setIsIntakeOpen((prev) => !prev)}
+          className="w-full px-5 py-3.5 bg-[#FBF8F3] hover:bg-[#F5F1E8] border-b border-[#E5DEC9] flex items-center justify-between gap-3 cursor-pointer transition text-right"
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span className="w-8 h-8 rounded-lg bg-[#D97757]/12 border border-[#D97757]/25 text-[#D97757] flex items-center justify-center shrink-0">
+              <Sparkles className="w-4 h-4" />
+            </span>
+            <div className="min-w-0">
+              <h3 className="text-sm font-extrabold font-display text-[#1F1F1C]">
+                الإدخال الذكي للفواتير وإيميلات الاشتراكات
+              </h3>
+              <p className="text-[11px] text-[#1F1F1C]/65 truncate">
+                ارفع ملف الفاتورة (PDF / صورة) أو الصق نص إيميل التأكيد لاستخراج الأعمدة الـ 17 تلقائياً ومراجعتها قبل الحفظ
+              </p>
+            </div>
+          </div>
+
+          <span className="inline-flex items-center gap-1 text-xs font-bold text-[#1F1F1C]/70 shrink-0">
+            <span>{isIntakeOpen ? 'طيّ المحطة' : 'فتح محطة الإدخال الذكي'}</span>
+            {isIntakeOpen ? (
+              <ChevronUp className="w-4 h-4" />
+            ) : (
+              <ChevronDown className="w-4 h-4" />
+            )}
+          </span>
+        </button>
+
+        {isIntakeOpen && (
+          <div className="p-5 space-y-4">
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              {/* Drag & Drop File Zone */}
+              <div className="space-y-1.5">
+                <label className="text-xs font-bold text-[#1F1F1C] flex items-center gap-1.5">
+                  <Upload className="w-3.5 h-3.5 text-[#D97757]" />
+                  <span>رفع ملف الفاتورة (PDF / PNG / JPG / WEBP)</span>
+                </label>
+
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="application/pdf,image/png,image/jpeg,image/webp"
+                  onChange={(e) =>
+                    void handleSelectIntakeFile(e.target.files?.[0] || null)
+                  }
+                  className="hidden"
+                />
+
+                {!intakeFile ? (
+                  <div
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      setIsDragOver(true);
+                    }}
+                    onDragLeave={() => setIsDragOver(false)}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      setIsDragOver(false);
+                      const dropped = e.dataTransfer.files?.[0] || null;
+                      void handleSelectIntakeFile(dropped);
+                    }}
+                    onClick={() => fileInputRef.current?.click()}
+                    className={`min-h-[126px] rounded-xl border-2 border-dashed p-4 flex flex-col items-center justify-center gap-2 text-center cursor-pointer transition ${
+                      isDragOver
+                        ? 'border-[#D97757] bg-[#FDF5F1]'
+                        : 'border-[#D8C7B2] bg-[#FAF7F2] hover:border-[#D97757]/70 hover:bg-[#F5F1E8]'
+                    }`}
+                  >
+                    <div className="w-9 h-9 rounded-xl bg-[#FFFFFF] border border-[#D8C7B2] text-[#D97757] flex items-center justify-center">
+                      <Upload className="w-4 h-4" />
+                    </div>
+                    <div className="text-xs font-bold text-[#1F1F1C]">
+                      اسحب وأفلت الفاتورة هنا أو انقر لاختيار ملف
+                    </div>
+                    <div className="text-[11px] text-[#1F1F1C]/55">
+                      يدعم PDF وملفات الصور حتى 15 ميجابايت
+                    </div>
+                  </div>
+                ) : (
+                  <div className="min-h-[126px] rounded-xl border border-[#2D6A4F]/40 bg-[#F4FAF6] p-3.5 flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      {isImageMimeOrName(
+                        intakeFile.mime_type,
+                        intakeFile.filename
+                      ) ? (
+                        <img
+                          src={intakeFile.dataUrl}
+                          alt={intakeFile.filename}
+                          className="w-14 h-14 rounded-lg object-cover border border-[#D8C7B2] shrink-0"
+                        />
+                      ) : (
+                        <div className="w-14 h-14 rounded-lg bg-[#FFFFFF] border border-[#D8C7B2] text-[#D97757] flex items-center justify-center shrink-0">
+                          <FileText className="w-6 h-6" />
+                        </div>
+                      )}
+                      <div className="min-w-0">
+                        <div
+                          className="text-xs font-extrabold text-[#1F1F1C] truncate"
+                          dir="ltr"
+                        >
+                          {intakeFile.filename}
+                        </div>
+                        <div className="text-[11px] text-[#2D6A4F] font-semibold mt-0.5 tabular-nums">
+                          جاهز للاستخراج · {formatFileSizeKb(intakeFile.size)}
+                        </div>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIntakeFile(null);
+                        if (fileInputRef.current) fileInputRef.current.value = '';
+                      }}
+                      className="p-1.5 rounded-lg bg-[#FFFFFF] hover:bg-[#FDF2EE] border border-[#D8C7B2] text-[#1F1F1C]/70 hover:text-[#D97757] cursor-pointer shrink-0"
+                      title="إزالة الملف"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {/* Paste Confirmation Email Textarea */}
+              <div className="space-y-1.5">
+                <label className="text-xs font-bold text-[#1F1F1C] flex items-center justify-between">
+                  <span className="flex items-center gap-1.5">
+                    <Mail className="w-3.5 h-3.5 text-[#335C67]" />
+                    <span>لصق نص إيميل تأكيد الدفع / الاشتراك (اختياري)</span>
+                  </span>
+                  {intakeEmailText && (
+                    <button
+                      type="button"
+                      onClick={() => setIntakeEmailText('')}
+                      className="text-[11px] text-[#1F1F1C]/55 hover:text-[#D97757] cursor-pointer"
+                    >
+                      مسح النص
+                    </button>
+                  )}
+                </label>
+
+                <textarea
+                  value={intakeEmailText}
+                  onChange={(e) => setIntakeEmailText(e.target.value)}
+                  rows={5}
+                  placeholder="الصق هنا نص إيميل الفاتورة أو إيصال Stripe / AWS / Hostinger / Google Workspace ليتم استخراج المبلغ، العملة، التاريخ، ورقم الفاتورة آلياً..."
+                  className="w-full min-h-[126px] px-3.5 py-2.5 rounded-xl bg-[#FAF7F2] border border-[#D8C7B2] focus:bg-[#FFFFFF] focus:border-[#D97757] focus:outline-none text-xs text-[#1F1F1C] leading-relaxed resize-y"
+                />
+              </div>
+            </div>
+
+            {intakeError && (
+              <div className="flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-[#FDF2EE] border border-[#D97757]/40 text-xs font-bold text-[#8A2C12]">
+                <AlertTriangle className="w-4 h-4 text-[#D97757] shrink-0" />
+                <span>{intakeError}</span>
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+              <div className="text-[11px] text-[#1F1F1C]/60">
+                يتم فتح نافذة مراجعة وتدقيق كاملة قبل اعتماد وحفظ أي صف في السجل المحاسبي.
+              </div>
+
+              <button
+                type="button"
+                data-testid="accounting-smart-parse-btn"
+                disabled={isParsingIntake || (!intakeFile && !intakeEmailText.trim())}
+                onClick={() => void handleRunSmartParse()}
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#335C67] hover:bg-[#274851] text-[#FAF7F2] text-xs font-extrabold cursor-pointer transition whitespace-nowrap shrink-0 disabled:opacity-50"
+              >
+                {isParsingIntake ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>جاري تحليل واستخراج الحقول المحاسبية...</span>
+                  </>
+                ) : (
+                  <>
+                    <Sparkles className="w-4 h-4" />
+                    <span>استخراج وتحويل تلقائي إلى قيد محاسبي</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        )}
+      </section>
+
+      {/* =====================================================================
+          3. LIVE 4 KPI SUMMARY CARDS (Dynamic with Active Filters)
+         ===================================================================== */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+        {/* Card 1: Total Paid by Currency */}
+        <div className="bg-[#FFFFFF] rounded-2xl border border-[#D8C7B2] p-4 flex flex-col justify-between gap-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-bold text-[#1F1F1C]/70">
+              إجمالي المدفوع (Paid)
+            </span>
+            <span className="w-2.5 h-2.5 rounded-full bg-[#16A34A]" />
+          </div>
+          <div className="space-y-1">
+            {summary.currency_list.filter((c) => c.paid > 0).length > 0 ? (
+              summary.currency_list
+                .filter((c) => c.paid > 0)
+                .map((c) => (
+                  <div
+                    key={c.currency}
+                    className="flex items-baseline justify-between gap-2 tabular-nums"
+                  >
+                    <span className="text-lg font-extrabold text-[#166534] font-mono">
+                      {formatAccountingMoney(c.paid)}
+                    </span>
+                    <span className="text-[11px] font-bold text-[#1F1F1C]/60 font-mono">
+                      {c.currency}
+                    </span>
+                  </div>
+                ))
+            ) : (
+              <div className="text-lg font-extrabold text-[#1F1F1C]/40 tabular-nums font-mono">
+                0.00
+              </div>
+            )}
+          </div>
+          <div className="text-[11px] text-[#1F1F1C]/55 tabular-nums pt-1 border-t border-[#EFE7DA]">
+            {summary.paid_count} قيد مدفوع ضمن العرض الحالي
+          </div>
+        </div>
+
+        {/* Card 2: Total Unpaid by Currency */}
+        <div className="bg-[#FFFFFF] rounded-2xl border border-[#D8C7B2] p-4 flex flex-col justify-between gap-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-bold text-[#1F1F1C]/70">
+              إجمالي المستحق غير المدفوع (Unpaid)
+            </span>
+            <span className="w-2.5 h-2.5 rounded-full bg-[#D97706]" />
+          </div>
+          <div className="space-y-1">
+            {summary.currency_list.filter((c) => c.unpaid > 0).length > 0 ? (
+              summary.currency_list
+                .filter((c) => c.unpaid > 0)
+                .map((c) => (
+                  <div
+                    key={c.currency}
+                    className="flex items-baseline justify-between gap-2 tabular-nums"
+                  >
+                    <span className="text-lg font-extrabold text-[#B45309] font-mono">
+                      {formatAccountingMoney(c.unpaid)}
+                    </span>
+                    <span className="text-[11px] font-bold text-[#1F1F1C]/60 font-mono">
+                      {c.currency}
+                    </span>
+                  </div>
+                ))
+            ) : (
+              <div className="text-lg font-extrabold text-[#2D6A4F] tabular-nums font-mono">
+                0.00
+              </div>
+            )}
+          </div>
+          <div className="text-[11px] text-[#1F1F1C]/55 tabular-nums pt-1 border-t border-[#EFE7DA]">
+            {summary.unpaid_count > 0
+              ? `${summary.unpaid_count} قيد مستحق بانتظار السداد`
+              : 'لا توجد مستحقات غير مدفوعة حالياً'}
+          </div>
+        </div>
+
+        {/* Card 3: Matching Entries Count */}
+        <div className="bg-[#FFFFFF] rounded-2xl border border-[#D8C7B2] p-4 flex flex-col justify-between gap-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-bold text-[#1F1F1C]/70">
+              عدد القيود المطابقة للفلاتر
+            </span>
+            <Building2 className="w-4 h-4 text-[#335C67]" />
+          </div>
+          <div className="text-2xl font-extrabold text-[#1F1F1C] tabular-nums font-mono">
+            {summary.total_count.toLocaleString('en-US')}
+          </div>
+          <div className="text-[11px] text-[#1F1F1C]/55 pt-1 border-t border-[#EFE7DA]">
+            {totalActiveFiltersCount > 0
+              ? `${totalActiveFiltersCount} فلتر نشط مطبق على السجل`
+              : 'يعرض كامل السجل المحاسبي المعتمد'}
+          </div>
+        </div>
+
+        {/* Card 4: Documentation Percentage */}
+        <div className="bg-[#FFFFFF] rounded-2xl border border-[#D8C7B2] p-4 flex flex-col justify-between gap-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-bold text-[#1F1F1C]/70">
+              نسبة التوثيق بالمرفقات (Documented)
+            </span>
+            <Paperclip className="w-4 h-4 text-[#2D6A4F]" />
+          </div>
+          <div className="space-y-2">
+            <div className="flex items-baseline justify-between gap-2">
+              <span className="text-2xl font-extrabold text-[#1F1F1C] tabular-nums font-mono">
+                {summary.documented_percent}%
+              </span>
+              <span className="text-[11px] font-bold text-[#2D6A4F] tabular-nums">
+                {summary.documented_count} / {summary.total_count} موثّق
+              </span>
+            </div>
+            <div className="w-full h-1.5 rounded-full bg-[#EFE7DA] overflow-hidden">
+              <div
+                className="h-full rounded-full bg-[#2D6A4F] transition-all duration-300"
+                style={{ width: `${Math.min(100, summary.documented_percent)}%` }}
+              />
+            </div>
+          </div>
+          <div className="text-[11px] text-[#1F1F1C]/55 pt-1 border-t border-[#EFE7DA]">
+            القيود الموثقة بفاتورة PDF أو إيميل تأكيد
+          </div>
+        </div>
+      </div>
+
+      {/* =====================================================================
+          4. CALM SINGLE-ROW PRIMARY FILTER BAR + POPOVER + EXCEL EXPORT
+         ===================================================================== */}
+      <div className="bg-[#FFFFFF] rounded-2xl border border-[#D8C7B2] p-3.5 space-y-3">
+        <div className="flex flex-wrap xl:flex-nowrap items-center gap-2">
+          {/* Instant Search */}
+          <div className="relative flex-1 min-w-[210px]">
+            <Search className="w-3.5 h-3.5 text-[#1F1F1C]/45 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={searchInput}
+              onChange={(e) => setSearchInput(e.target.value)}
+              placeholder="ابحث برقم الفاتورة، البيان، المورد، Transaction ID..."
+              className="w-full pr-9 pl-3 py-2 rounded-xl bg-[#FAF7F2] border border-[#D8C7B2] focus:bg-[#FFFFFF] focus:border-[#D97757] focus:outline-none text-xs text-[#1F1F1C]"
+            />
+          </div>
+
+          {/* Cost center */}
+          <select
+            aria-label="مركز التكلفة"
+            value={filterCostCenter}
+            onChange={(e) => setFilterCostCenter(e.target.value)}
+            className="px-2.5 py-2 rounded-xl bg-[#FAF7F2] border border-[#D8C7B2] focus:border-[#D97757] focus:outline-none text-xs font-bold text-[#1F1F1C] cursor-pointer"
+          >
+            <option value="">مركز التكلفة: الكل</option>
+            {lookups.cost_center.map((cc) => (
+              <option key={cc} value={cc}>
+                {cc}
+              </option>
+            ))}
+          </select>
+
+          {/* Type */}
+          <select
+            aria-label="النوع"
+            value={filterEntryType}
+            onChange={(e) => setFilterEntryType(e.target.value)}
+            className="px-2.5 py-2 rounded-xl bg-[#FAF7F2] border border-[#D8C7B2] focus:border-[#D97757] focus:outline-none text-xs font-bold text-[#1F1F1C] cursor-pointer max-w-[175px]"
+          >
+            <option value="">النوع (Type): الكل</option>
+            {lookups.entry_type.map((t) => (
+              <option key={t} value={t}>
+                {t}
+              </option>
+            ))}
+          </select>
+
+          {/* Payment Status */}
+          <select
+            aria-label="حالة السداد"
+            value={filterPaymentStatus}
+            onChange={(e) =>
+              setFilterPaymentStatus(e.target.value as '' | 'paid' | 'unpaid')
+            }
+            className="px-2.5 py-2 rounded-xl bg-[#FAF7F2] border border-[#D8C7B2] focus:border-[#D97757] focus:outline-none text-xs font-bold text-[#1F1F1C] cursor-pointer"
+          >
+            <option value="">حالة السداد: الكل</option>
+            <option value="paid">مدفوع (Paid)</option>
+            <option value="unpaid">غير مدفوع (Unpaid)</option>
+          </select>
+
+          {/* Extra Filters Popover */}
+          <div className="relative" ref={extraFilterRef}>
+            <button
+              type="button"
+              onClick={() => setIsExtraFiltersOpen((prev) => !prev)}
+              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-bold cursor-pointer transition whitespace-nowrap shrink-0 ${
+                extraActiveCount > 0 || isExtraFiltersOpen
+                  ? 'bg-[#335C67]/10 border-[#335C67] text-[#335C67]'
+                  : 'bg-[#FAF7F2] border-[#D8C7B2] text-[#1F1F1C] hover:bg-[#EFE7DA]'
+              }`}
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5" />
+              <span>فلاتر إضافية</span>
+              {extraActiveCount > 0 && (
+                <span className="px-1.5 py-0.2 rounded-md bg-[#335C67] text-white text-[10px] font-mono tabular-nums">
+                  {extraActiveCount}
+                </span>
+              )}
+            </button>
+
+            {isExtraFiltersOpen && (
+              <div className="absolute left-0 mt-2 w-80 sm:w-96 bg-[#FFFFFF] rounded-2xl border border-[#D8C7B2] shadow-xl p-4 z-30 space-y-3 text-right">
+                <div className="flex items-center justify-between pb-2 border-b border-[#EFE7DA]">
+                  <span className="text-xs font-extrabold text-[#1F1F1C] flex items-center gap-1.5">
+                    <Filter className="w-3.5 h-3.5 text-[#335C67]" />
+                    <span>فلاتر تصنيف متقدمة</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={resetAllFilters}
+                    className="inline-flex items-center gap-1 text-[11px] font-bold text-[#D97757] hover:underline cursor-pointer"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    <span>إعادة ضبط</span>
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block text-[11px] font-bold text-[#1F1F1C]/70 mb-1">
+                      Main Category
+                    </label>
+                    <select
+                      value={filterMainCategory}
+                      onChange={(e) => setFilterMainCategory(e.target.value)}
+                      className="w-full px-2.5 py-1.5 rounded-lg bg-[#FAF7F2] border border-[#D8C7B2] text-xs text-[#1F1F1C]"
+                    >
+                      <option value="">الكل</option>
+                      {lookups.main_category.map((mc) => (
+                        <option key={mc} value={mc}>
+                          {mc}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-bold text-[#1F1F1C]/70 mb-1">
+                      Sub Category
+                    </label>
+                    <select
+                      value={filterSubCategory}
+                      onChange={(e) => setFilterSubCategory(e.target.value)}
+                      className="w-full px-2.5 py-1.5 rounded-lg bg-[#FAF7F2] border border-[#D8C7B2] text-xs text-[#1F1F1C]"
+                    >
+                      <option value="">الكل</option>
+                      {lookups.sub_category.map((sc) => (
+                        <option key={sc} value={sc}>
+                          {sc}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-bold text-[#1F1F1C]/70 mb-1">
+                      Receiver / Vendor
+                    </label>
+                    <select
+                      value={filterVendor}
+                      onChange={(e) => setFilterVendor(e.target.value)}
+                      className="w-full px-2.5 py-1.5 rounded-lg bg-[#FAF7F2] border border-[#D8C7B2] text-xs text-[#1F1F1C]"
+                    >
+                      <option value="">الكل</option>
+                      {lookups.receiver_vendor.map((v) => (
+                        <option key={v} value={v}>
+                          {v}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-bold text-[#1F1F1C]/70 mb-1">
+                      Currency
+                    </label>
+                    <select
+                      value={filterCurrency}
+                      onChange={(e) => setFilterCurrency(e.target.value)}
+                      className="w-full px-2.5 py-1.5 rounded-lg bg-[#FAF7F2] border border-[#D8C7B2] text-xs text-[#1F1F1C]"
+                    >
+                      <option value="">الكل</option>
+                      {lookups.currency.map((cur) => (
+                        <option key={cur} value={cur}>
+                          {cur}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="sm:col-span-2">
+                    <label className="block text-[11px] font-bold text-[#1F1F1C]/70 mb-1">
+                      Documented (التوثيق بالمرفقات)
+                    </label>
+                    <select
+                      value={filterDocumented}
+                      onChange={(e) =>
+                        setFilterDocumented(e.target.value as '' | 'Yes' | 'No')
+                      }
+                      className="w-full px-2.5 py-1.5 rounded-lg bg-[#FAF7F2] border border-[#D8C7B2] text-xs text-[#1F1F1C]"
+                    >
+                      <option value="">الكل</option>
+                      <option value="Yes">موثّق (Yes)</option>
+                      <option value="No">غير موثّق (No)</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Prominent Emerald Green Excel Export Button */}
+          <button
+            type="button"
+            data-testid="accounting-export-xlsx-btn"
+            onClick={handleExportExcel}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#1B7A56] hover:bg-[#156345] text-white text-xs font-extrabold cursor-pointer transition whitespace-nowrap shrink-0"
+          >
+            <FileSpreadsheet className="w-4 h-4" />
+            <span>تحميل Excel (.xlsx) حسب الفلاتر الحالية</span>
+          </button>
+        </div>
+
+        {/* Date Range Strip + Quick Presets + Active Reset */}
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-[#EFE7DA] text-xs">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#1F1F1C]/65">
+              <Calendar className="w-3.5 h-3.5 text-[#335C67]" />
+              <span>الفترة الزمنية:</span>
+            </span>
+            <input
+              type="date"
+              aria-label="من تاريخ"
+              value={filterDateFrom}
+              onChange={(e) => setFilterDateFrom(e.target.value)}
+              className="px-2.5 py-1 rounded-lg bg-[#FAF7F2] border border-[#D8C7B2] text-[11px] font-mono text-[#1F1F1C]"
+            />
+            <span className="text-[11px] text-[#1F1F1C]/50">إلى</span>
+            <input
+              type="date"
+              aria-label="إلى تاريخ"
+              value={filterDateTo}
+              onChange={(e) => setFilterDateTo(e.target.value)}
+              className="px-2.5 py-1 rounded-lg bg-[#FAF7F2] border border-[#D8C7B2] text-[11px] font-mono text-[#1F1F1C]"
+            />
+
+            <div className="flex items-center gap-1.5 mr-1">
+              <button
+                type="button"
+                onClick={() => applyDatePreset('this_month')}
+                className="px-2 py-1 rounded-lg bg-[#F5F1E8] hover:bg-[#EFE7DA] border border-[#D8C7B2] text-[11px] font-bold text-[#1F1F1C] cursor-pointer transition"
+              >
+                هذا الشهر
+              </button>
+              <button
+                type="button"
+                onClick={() => applyDatePreset('this_quarter')}
+                className="px-2 py-1 rounded-lg bg-[#F5F1E8] hover:bg-[#EFE7DA] border border-[#D8C7B2] text-[11px] font-bold text-[#1F1F1C] cursor-pointer transition"
+              >
+                الربع الحالي
+              </button>
+              <button
+                type="button"
+                onClick={() => applyDatePreset('year_2026')}
+                className="px-2 py-1 rounded-lg bg-[#F5F1E8] hover:bg-[#EFE7DA] border border-[#D8C7B2] text-[11px] font-bold text-[#1F1F1C] cursor-pointer transition"
+              >
+                سنة 2026
+              </button>
+            </div>
+          </div>
+
+          {totalActiveFiltersCount > 0 && (
+            <button
+              type="button"
+              onClick={resetAllFilters}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#FDF2EE] hover:bg-[#F9E3DA] border border-[#D97757]/35 text-[11px] font-bold text-[#8A2C12] cursor-pointer transition"
+            >
+              <RotateCcw className="w-3 h-3" />
+              <span>إعادة ضبط الفلاتر ({totalActiveFiltersCount})</span>
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* =====================================================================
+          5. DUAL VIEW MODE TOGGLE & LEDGER TABLE
+         ===================================================================== */}
+      <div className="bg-[#FFFFFF] rounded-2xl border border-[#D8C7B2] overflow-hidden">
+        {/* Table Toolbar */}
+        <div className="px-4 py-3 bg-[#FBF8F3] border-b border-[#E5DEC9] flex flex-wrap items-center justify-between gap-3">
+          <div className="inline-flex items-center p-1 rounded-xl bg-[#EFE7DA] border border-[#D8C7B2]">
+            <button
+              type="button"
+              data-testid="accounting-view-smart"
+              onClick={() => setViewMode('smart')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-extrabold cursor-pointer transition ${
+                viewMode === 'smart'
+                  ? 'bg-[#FFFFFF] text-[#1F1F1C] shadow-2xs'
+                  : 'text-[#1F1F1C]/65 hover:text-[#1F1F1C]'
+              }`}
+            >
+              <Sparkles className="w-3.5 h-3.5 text-[#D97757]" />
+              <span>العرض الذكي المنظم</span>
+            </button>
+            <button
+              type="button"
+              data-testid="accounting-view-excel"
+              onClick={() => setViewMode('excel_17')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-extrabold cursor-pointer transition ${
+                viewMode === 'excel_17'
+                  ? 'bg-[#FFFFFF] text-[#1F1F1C] shadow-2xs'
+                  : 'text-[#1F1F1C]/65 hover:text-[#1F1F1C]'
+              }`}
+            >
+              <Table2 className="w-3.5 h-3.5 text-[#335C67]" />
+              <span>عرض جدول الإكسل الكامل — 17 عموداً</span>
+            </button>
+          </div>
+
+          <div className="text-[11px] font-semibold text-[#1F1F1C]/65 flex items-center gap-2">
+            {viewMode === 'excel_17' && (
+              <span>انقر نقراً مزدوجاً على أي خلية لتعديلها مباشرةً</span>
+            )}
+            {isSavingInlineCell && (
+              <span className="inline-flex items-center gap-1 text-[#2D6A4F] font-bold">
+                <Loader2 className="w-3 h-3 animate-spin" />
+                <span>جاري الحفظ...</span>
+              </span>
+            )}
+          </div>
+        </div>
+
+        {/* Loading State */}
+        {isLoading && (
+          <div className="p-6 space-y-3">
+            {[1, 2, 3, 4].map((i) => (
+              <div
+                key={i}
+                className="h-12 rounded-xl bg-[#FAF7F2] border border-[#EFE7DA] animate-pulse"
+              />
+            ))}
+          </div>
+        )}
+
+        {/* Error State */}
+        {!isLoading && loadError && (
+          <div className="p-8 text-center space-y-3">
+            <AlertTriangle className="w-7 h-7 text-[#D97757] mx-auto" />
+            <div className="text-sm font-extrabold text-[#1F1F1C]">
+              تعذر تحميل السجل المحاسبي
+            </div>
+            <p className="text-xs text-[#1F1F1C]/65 max-w-md mx-auto">
+              {loadError}
+            </p>
+            <button
+              type="button"
+              onClick={() => void loadEntries()}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#D97757] text-white text-xs font-bold cursor-pointer"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              <span>إعادة المحاولة</span>
+            </button>
+          </div>
+        )}
+
+        {/* Empty State */}
+        {!isLoading && !loadError && entries.length === 0 && (
+          <div className="p-10 text-center space-y-3">
+            <div className="w-12 h-12 rounded-2xl bg-[#FAF7F2] border border-[#D8C7B2] text-[#335C67] mx-auto flex items-center justify-center">
+              <Receipt className="w-6 h-6" />
+            </div>
+            <div className="text-sm font-extrabold text-[#1F1F1C]">
+              {totalActiveFiltersCount > 0
+                ? 'لا توجد قيود محاسبية مطابقة للفلاتر الحالية'
+                : 'السجل المحاسبي فارغ حالياً'}
+            </div>
+            <p className="text-xs text-[#1F1F1C]/65 max-w-md mx-auto">
+              {totalActiveFiltersCount > 0
+                ? 'جرّب توسيع نطاق التاريخ أو إعادة ضبط الفلاتر لعرض جميع القيود.'
+                : 'ابدأ برفع فاتورة في محطة الإدخال الذكي أعلاه أو أضف أول قيد محاسبي يدوياً.'}
+            </p>
+            <div className="flex items-center justify-center gap-2 pt-1">
+              {totalActiveFiltersCount > 0 ? (
+                <button
+                  type="button"
+                  onClick={resetAllFilters}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#EFE7DA] hover:bg-[#E5D9C7] text-[#1F1F1C] text-xs font-bold cursor-pointer"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>إعادة ضبط الفلاتر</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={openManualAddModal}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#D97757] hover:bg-[#C46546] text-white text-xs font-bold cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>إضافة أول قيد محاسبي</span>
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* MODE 1: Smart Organized 6-Column View (Default) */}
+        {!isLoading && !loadError && entries.length > 0 && viewMode === 'smart' && (
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[920px] text-right border-collapse">
+              <thead>
+                <tr className="bg-[#FAF7F2] border-b border-[#E5DEC9] text-[11px] font-extrabold text-[#1F1F1C]/70">
+                  <th className="py-3 px-4">التاريخ ورقم الفاتورة</th>
+                  <th className="py-3 px-4">مركز التكلفة والتصنيف</th>
+                  <th className="py-3 px-4">البيان والمورد</th>
+                  <th className="py-3 px-4">المدفوع / المستحق والعملة</th>
+                  <th className="py-3 px-4">التوثيق والمرفق</th>
+                  <th className="py-3 px-4 text-center">إجراءات</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#EFE7DA] text-xs">
+                {entries.map((entry) => (
+                  <tr
+                    key={entry.id || `${entry.invoice_no}-${entry.payment_date}`}
+                    className="hover:bg-[#FBF8F3] transition-colors"
+                  >
+                    {/* 1. Date & Invoice No */}
+                    <td className="py-3 px-4 align-top whitespace-nowrap">
+                      <div className="font-mono font-bold text-[#1F1F1C] tabular-nums">
+                        {entry.payment_date || entry.date_of_invoice || '—'}
+                      </div>
+                      {entry.invoice_no && (
+                        <div className="text-[11px] text-[#335C67] font-mono mt-0.5">
+                          #{entry.invoice_no}
+                        </div>
+                      )}
+                      {entry.transaction_id && (
+                        <div
+                          className="text-[10px] text-[#1F1F1C]/50 font-mono truncate max-w-[140px]"
+                          title={entry.transaction_id}
+                        >
+                          TX: {entry.transaction_id}
+                        </div>
+                      )}
+                    </td>
+
+                    {/* 2. Cost Center & Classification */}
+                    <td className="py-3 px-4 align-top">
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-[11px] font-extrabold text-[#335C67]">
+                          {entry.cost_center || 'General'}
+                        </span>
+                        {entry.entry_type && (
+                          <>
+                            <span className="text-[#1F1F1C]/30">·</span>
+                            <span className="text-[11px] font-bold text-[#1F1F1C]">
+                              {entry.entry_type}
+                            </span>
+                          </>
+                        )}
+                      </div>
+                      {(entry.main_category || entry.sub_category) && (
+                        <div className="text-[11px] text-[#1F1F1C]/65 mt-0.5">
+                          {[entry.main_category, entry.sub_category]
+                            .filter(Boolean)
+                            .join(' / ')}
+                        </div>
+                      )}
+                    </td>
+
+                    {/* 3. Description & Vendor */}
+                    <td className="py-3 px-4 align-top max-w-[280px]">
+                      <div className="font-bold text-[#1F1F1C] line-clamp-2">
+                        {entry.description || '—'}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2 text-[11px] text-[#1F1F1C]/65 mt-0.5">
+                        {entry.receiver_vendor && (
+                          <span className="font-semibold text-[#1F1F1C]/80">
+                            {entry.receiver_vendor}
+                          </span>
+                        )}
+                        {entry.requested_by && (
+                          <span>· طلب: {entry.requested_by}</span>
+                        )}
+                        {entry.approved_by && (
+                          <span>· اعتماد: {entry.approved_by}</span>
+                        )}
+                      </div>
+                      {entry.notes && (
+                        <div
+                          className="text-[10.5px] text-[#1F1F1C]/50 truncate mt-0.5"
+                          title={entry.notes}
+                        >
+                          ملاحظة: {entry.notes}
+                        </div>
+                      )}
+                    </td>
+
+                    {/* 4. Paid / Unpaid & Currency */}
+                    <td className="py-3 px-4 align-top whitespace-nowrap tabular-nums font-mono">
+                      {entry.paid > 0 && (
+                        <div className="text-xs font-extrabold text-[#166534]">
+                          {formatAccountingMoney(entry.paid, entry.currency)}{' '}
+                          <span className="text-[10px] font-sans font-bold text-[#166534]/75">
+                            مدفوع
+                          </span>
+                        </div>
+                      )}
+                      {entry.unpaid > 0 && (
+                        <div className="text-xs font-extrabold text-[#B45309] mt-0.5">
+                          {formatAccountingMoney(entry.unpaid, entry.currency)}{' '}
+                          <span className="text-[10px] font-sans font-bold text-[#B45309]/80">
+                            مستحق
+                          </span>
+                        </div>
+                      )}
+                      {entry.paid === 0 && entry.unpaid === 0 && (
+                        <div className="text-xs text-[#1F1F1C]/45">
+                          0 {entry.currency}
+                        </div>
+                      )}
+                    </td>
+
+                    {/* 5. Documentation & Attachment / Email */}
+                    <td className="py-3 px-4 align-top whitespace-nowrap">
+                      <div className="flex flex-col items-start gap-1.5">
+                        <span
+                          className={`inline-flex items-center gap-1 text-[11px] font-extrabold ${
+                            entry.documented === 'Yes'
+                              ? 'text-[#2D6A4F]'
+                              : 'text-[#1F1F1C]/50'
+                          }`}
+                        >
+                          <span
+                            className={`w-1.5 h-1.5 rounded-full ${
+                              entry.documented === 'Yes'
+                                ? 'bg-[#16A34A]'
+                                : 'bg-[#D8C7B2]'
+                            }`}
+                          />
+                          <span>
+                            {entry.documented === 'Yes' ? 'موثّق (Yes)' : 'غير موثّق (No)'}
+                          </span>
+                        </span>
+
+                        <div className="flex items-center gap-1.5">
+                          {entry.attachment_id && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setPreviewAttachment({
+                                  attachmentId: entry.attachment_id!,
+                                  filename: entry.attachment_filename,
+                                  mimeType: entry.attachment_mime_type,
+                                  invoiceNo: entry.invoice_no,
+                                })
+                              }
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#F4FAF6] hover:bg-[#E4F3E9] border border-[#2D6A4F]/30 text-[#1B4332] text-[11px] font-bold cursor-pointer transition"
+                            >
+                              <Paperclip className="w-3 h-3" />
+                              <span>معاينة الفاتورة</span>
+                            </button>
+                          )}
+
+                          {entry.email_text && (
+                            <button
+                              type="button"
+                              title="معاينة إيميل التأكيد المرفق"
+                              onClick={() =>
+                                setPreviewEmailModal({
+                                  emailText: entry.email_text!,
+                                  vendor: entry.receiver_vendor,
+                                  invoiceNo: entry.invoice_no,
+                                })
+                              }
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#FAF7F2] hover:bg-[#EFE7DA] border border-[#D8C7B2] text-[#335C67] text-[11px] font-bold cursor-pointer transition"
+                            >
+                              <Mail className="w-3 h-3" />
+                              <span>إيميل</span>
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </td>
+
+                    {/* 6. Actions */}
+                    <td className="py-3 px-4 align-top whitespace-nowrap text-center">
+                      <div className="inline-flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => openEditRowModal(entry)}
+                          title="تعديل الصف بالكامل"
+                          className="p-1.5 rounded-lg bg-[#FAF7F2] hover:bg-[#EFE7DA] border border-[#D8C7B2] text-[#1F1F1C] cursor-pointer transition"
+                        >
+                          <Edit2 className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setPendingDeleteEntry(entry)}
+                          title="حذف القيد"
+                          className="p-1.5 rounded-lg bg-[#FAF7F2] hover:bg-[#FDF2EE] border border-[#D8C7B2] text-[#D97757] cursor-pointer transition"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        {/* MODE 2: Full 17-Column Excel View with Sticky First & Actions Columns */}
+        {!isLoading && !loadError && entries.length > 0 && viewMode === 'excel_17' && (
+          <div className="overflow-x-auto">
+            <table className="w-full text-right border-collapse">
+              <thead>
+                <tr className="bg-[#FAF7F2] border-b border-[#D8C7B2] text-[11px] font-extrabold text-[#1F1F1C]/80 whitespace-nowrap">
+                  {FULL_17_COLUMNS.map((col, idx) => (
+                    <th
+                      key={col.key}
+                      className={`py-2.5 px-3 border-l border-[#EFE7DA] ${col.widthClass} ${
+                        idx === 0
+                          ? 'sticky right-0 z-20 bg-[#F5F1E8] shadow-[-2px_0_6px_rgba(31,31,28,0.06)]'
+                          : ''
+                      }`}
+                    >
+                      <span dir="ltr" className="inline-block">
+                        {col.header}
+                      </span>
+                    </th>
+                  ))}
+                  <th className="py-2.5 px-3 min-w-[130px] text-center sticky left-0 z-20 bg-[#F5F1E8] border-r border-[#D8C7B2] shadow-[2px_0_6px_rgba(31,31,28,0.06)]">
+                    المرفق / إجراءات
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#EFE7DA] text-xs">
+                {entries.map((entry) => (
+                  <tr
+                    key={entry.id || `${entry.invoice_no}-${entry.payment_date}`}
+                    className="hover:bg-[#FBF8F3] transition-colors"
+                  >
+                    {FULL_17_COLUMNS.map((col, idx) => {
+                      const isEditingThisCell =
+                        inlineCell?.entryId === entry.id &&
+                        inlineCell?.field === col.key;
+                      const rawVal = entry[col.key];
+                      const displayVal =
+                        col.kind === 'number'
+                          ? formatAccountingMoney(Number(rawVal || 0))
+                          : String(rawVal ?? '');
+
+                      return (
+                        <td
+                          key={col.key}
+                          onDoubleClick={() =>
+                            setInlineCell({
+                              entryId: entry.id,
+                              field: col.key,
+                              value: String(rawVal ?? ''),
+                            })
+                          }
+                          title="انقر نقراً مزدوجاً للتعديل السريع"
+                          className={`py-2 px-3 border-l border-[#EFE7DA] align-middle cursor-cell ${
+                            col.kind === 'number' || col.kind === 'date'
+                              ? 'font-mono tabular-nums'
+                              : ''
+                          } ${
+                            idx === 0
+                              ? 'sticky right-0 z-10 bg-[#FFFFFF] shadow-[-2px_0_6px_rgba(31,31,28,0.05)] font-bold'
+                              : ''
+                          }`}
+                        >
+                          {isEditingThisCell ? (
+                            col.kind === 'lookup' && col.lookupField ? (
+                              <select
+                                autoFocus
+                                value={inlineCell.value}
+                                onChange={(e) =>
+                                  setInlineCell({
+                                    ...inlineCell,
+                                    value: e.target.value,
+                                  })
+                                }
+                                onBlur={() => void commitInlineCellEdit(entry)}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') {
+                                    void commitInlineCellEdit(entry);
+                                  } else if (e.key === 'Escape') {
+                                    setInlineCell(null);
+                                  }
+                                }}
+                                className="w-full px-1.5 py-1 rounded-md bg-[#FFFFFF] border border-[#D97757] text-xs focus:outline-none"
+                              >
+                                <option value="">—</option>
+                                {lookups[col.lookupField].map((opt) => (
+                                  <option key={opt} value={opt}>
+                                    {opt}
+                                  </option>
+                                ))}
+                              </select>
+                            ) : col.kind === 'documented' ? (
+                              <select
+                                autoFocus
+                                value={inlineCell.value}
+                                onChange={(e) =>
+                                  setInlineCell({
+                                    ...inlineCell,
+                                    value: e.target.value,
+                                  })
+                                }
+                                onBlur={() => void commitInlineCellEdit(entry)}
+                                className="w-full px-1.5 py-1 rounded-md bg-[#FFFFFF] border border-[#D97757] text-xs focus:outline-none"
+                              >
+                                <option value="Yes">Yes</option>
+                                <option value="No">No</option>
+                              </select>
+                            ) : (
+                              <input
+                                type={
+                                  col.kind === 'date'
+                                    ? 'date'
+                                    : col.kind === 'number'
+                                    ? 'number'
+                                    : 'text'
+                                }
+                                step={col.kind === 'number' ? '0.01' : undefined}
+                                autoFocus
+                                value={inlineCell.value}
+                                onChange={(e) =>
+                                  setInlineCell({
+                                    ...inlineCell,
+                                    value: e.target.value,
+                                  })
+                                }
+                                onBlur={() => void commitInlineCellEdit(entry)}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') {
+                                    void commitInlineCellEdit(entry);
+                                  } else if (e.key === 'Escape') {
+                                    setInlineCell(null);
+                                  }
+                                }}
+                                className="w-full px-1.5 py-1 rounded-md bg-[#FFFFFF] border border-[#D97757] text-xs focus:outline-none"
+                              />
+                            )
+                          ) : (
+                            <span
+                              className={
+                                col.key === 'paid' && Number(rawVal || 0) > 0
+                                  ? 'font-bold text-[#166534]'
+                                  : col.key === 'unpaid' &&
+                                    Number(rawVal || 0) > 0
+                                  ? 'font-bold text-[#B45309]'
+                                  : col.key === 'documented'
+                                  ? rawVal === 'Yes'
+                                    ? 'font-bold text-[#2D6A4F]'
+                                    : 'text-[#1F1F1C]/45'
+                                  : 'text-[#1F1F1C]'
+                              }
+                            >
+                              {displayVal || '—'}
+                            </span>
+                          )}
+                        </td>
+                      );
+                    })}
+
+                    {/* Sticky Actions & Attachment Column */}
+                    <td className="py-2 px-3 whitespace-nowrap text-center sticky left-0 z-10 bg-[#FFFFFF] border-r border-[#D8C7B2] shadow-[2px_0_6px_rgba(31,31,28,0.05)]">
+                      <div className="inline-flex items-center gap-1">
+                        {entry.attachment_id && (
+                          <button
+                            type="button"
+                            title="معاينة الفاتورة المرفقة"
+                            onClick={() =>
+                              setPreviewAttachment({
+                                attachmentId: entry.attachment_id!,
+                                filename: entry.attachment_filename,
+                                mimeType: entry.attachment_mime_type,
+                                invoiceNo: entry.invoice_no,
+                              })
+                            }
+                            className="p-1.5 rounded-lg bg-[#F4FAF6] hover:bg-[#E4F3E9] border border-[#2D6A4F]/30 text-[#1B4332] cursor-pointer"
+                          >
+                            <Paperclip className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                        {entry.email_text && (
+                          <button
+                            type="button"
+                            title="معاينة نص إيميل التأكيد"
+                            onClick={() =>
+                              setPreviewEmailModal({
+                                emailText: entry.email_text!,
+                                vendor: entry.receiver_vendor,
+                                invoiceNo: entry.invoice_no,
+                              })
+                            }
+                            className="p-1.5 rounded-lg bg-[#FAF7F2] hover:bg-[#EFE7DA] border border-[#D8C7B2] text-[#335C67] cursor-pointer"
+                          >
+                            <Mail className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          title="تعديل الصف"
+                          onClick={() => openEditRowModal(entry)}
+                          className="p-1.5 rounded-lg bg-[#FAF7F2] hover:bg-[#EFE7DA] border border-[#D8C7B2] text-[#1F1F1C] cursor-pointer"
+                        >
+                          <Edit2 className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          title="حذف القيد"
+                          onClick={() => setPendingDeleteEntry(entry)}
+                          className="p-1.5 rounded-lg bg-[#FAF7F2] hover:bg-[#FDF2EE] border border-[#D8C7B2] text-[#D97757] cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+        </>
+      )}
+
+      {/* =====================================================================
+          TAB 2: LIVE STRIPE SUBSCRIPTION REVENUES (EXCLUSIVE FINANCIAL TAB)
+         ===================================================================== */}
+      {activeSection === 'revenues' && (
+        <div
+          data-testid="accounting-stripe-revenues-panel"
+          className="space-y-4"
+        >
+          {/* 4 Live Financial Revenue KPI Cards */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+            {/* KPI 1: Net Real Stripe Revenue ($) */}
+            <div className="bg-[#FFFFFF] rounded-2xl border border-[#C7DFCE] p-4 flex flex-col justify-between gap-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-bold text-[#1F1F1C]/75">
+                  صافي إيرادات Stripe المحصّلة فعلياً ($)
+                </span>
+                <span className="w-8 h-8 rounded-xl bg-[#EEF6F1] border border-[#C7DFCE] text-[#2D6A4F] flex items-center justify-center shrink-0">
+                  <CreditCard className="w-4 h-4" />
+                </span>
+              </div>
+              <div
+                dir="ltr"
+                className="text-2xl font-extrabold font-mono text-[#166534] tabular-nums text-right"
+              >
+                $
+                {revenueSummary.net_stripe_revenue_usd.toLocaleString('en-US', {
+                  minimumFractionDigits: 2,
+                  maximumFractionDigits: 2,
+                })}
+              </div>
+              <div className="text-[11px] text-[#1F1F1C]/55 pt-1 border-t border-[#EFE7DA]">
+                مدفوعات نقدية حقيقية فقط (تستبعد أكواد الدعوة المجانية)
+              </div>
+            </div>
+
+            {/* KPI 2: Paid Stripe Checkout Count */}
+            <div className="bg-[#FFFFFF] rounded-2xl border border-[#D8C7B2] p-4 flex flex-col justify-between gap-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-bold text-[#1F1F1C]/75">
+                  عدد الاشتراكات المدفوعة (Stripe Checkout)
+                </span>
+                <span className="w-8 h-8 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] text-[#335C67] flex items-center justify-center shrink-0">
+                  <CheckCircle2 className="w-4 h-4" />
+                </span>
+              </div>
+              <div className="text-2xl font-extrabold font-mono text-[#1F1F1C] tabular-nums">
+                {revenueSummary.stripe_paid_count.toLocaleString('en-US')}
+              </div>
+              <div className="text-[11px] text-[#1F1F1C]/55 pt-1 border-t border-[#EFE7DA]">
+                اشتراكات مؤكدة الدفع عبر بوابة Stripe الحية
+              </div>
+            </div>
+
+            {/* KPI 3: Free Invite Code Activations ($0) */}
+            <div className="bg-[#FFFFFF] rounded-2xl border border-[#E6CFA6] p-4 flex flex-col justify-between gap-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-bold text-[#8B5E1A]">
+                  تفعيلات كود الدعوة التأسيسي / المجاني ($0)
+                </span>
+                <span className="w-8 h-8 rounded-xl bg-[#FBF3E4] border border-[#E6CFA6] text-[#8B5E1A] flex items-center justify-center shrink-0">
+                  <Ticket className="w-4 h-4" />
+                </span>
+              </div>
+              <div className="flex items-baseline justify-between gap-2">
+                <span className="text-2xl font-extrabold font-mono text-[#1F1F1C] tabular-nums">
+                  {revenueSummary.invite_code_count.toLocaleString('en-US')}
+                </span>
+                <span className="text-xs font-mono font-extrabold text-[#8B5E1A] tabular-nums">
+                  $0.00
+                </span>
+              </div>
+              <div className="text-[11px] text-[#1F1F1C]/55 pt-1 border-t border-[#EFE7DA]">
+                فصل محاسبي شفاف عن المشتركين الدافعين
+              </div>
+            </div>
+
+            {/* KPI 4: ARPU */}
+            <div className="bg-[#FFFFFF] rounded-2xl border border-[#D8C7B2] p-4 flex flex-col justify-between gap-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-bold text-[#1F1F1C]/75">
+                  متوسط العائد لكل اشتراك مدفوع (ARPU)
+                </span>
+                <span className="w-8 h-8 rounded-xl bg-[#335C67]/10 border border-[#335C67]/25 text-[#335C67] flex items-center justify-center shrink-0">
+                  <TrendingUp className="w-4 h-4" />
+                </span>
+              </div>
+              <div
+                dir="ltr"
+                className="text-2xl font-extrabold font-mono text-[#335C67] tabular-nums text-right"
+              >
+                $
+                {revenueSummary.arpu_usd.toLocaleString('en-US', {
+                  minimumFractionDigits: 2,
+                  maximumFractionDigits: 2,
+                })}
+              </div>
+              <div className="text-[11px] text-[#1F1F1C]/55 pt-1 border-t border-[#EFE7DA]">
+                متوسط التحصيل الفعلي لكل اشتراك Stripe مدفوع
+              </div>
+            </div>
+          </div>
+
+          {/* Calm Single-Row Revenue Filter Bar + Prominent Emerald Excel Export */}
+          <div className="bg-[#FFFFFF] rounded-2xl border border-[#D8C7B2] p-3.5 space-y-3">
+            <div className="flex flex-wrap xl:flex-nowrap items-center gap-2">
+              {/* Instant Search */}
+              <div className="relative flex-1 min-w-[220px]">
+                <Search className="w-3.5 h-3.5 text-[#1F1F1C]/45 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={revSearchInput}
+                  onChange={(e) => setRevSearchInput(e.target.value)}
+                  placeholder="اسم المشترك، البريد، اسم العائلة، أو رقم عملية Stripe Session ID..."
+                  className="w-full pr-9 pl-3 py-2 rounded-xl bg-[#FAF7F2] border border-[#D8C7B2] focus:bg-[#FFFFFF] focus:border-[#2D6A4F] focus:outline-none text-xs text-[#1F1F1C]"
+                />
+              </div>
+
+              {/* Activation Channel Filter */}
+              <select
+                aria-label="قناة التفعيل"
+                value={revChannelFilter}
+                onChange={(e) =>
+                  setRevChannelFilter(
+                    e.target.value as '' | 'STRIPE' | 'INVITE_CODE'
+                  )
+                }
+                className="px-2.5 py-2 rounded-xl bg-[#FAF7F2] border border-[#D8C7B2] focus:border-[#2D6A4F] focus:outline-none text-xs font-bold text-[#1F1F1C] cursor-pointer"
+              >
+                <option value="">قناة التفعيل: الكل</option>
+                <option value="STRIPE">💳 مدفوع عبر Stripe فقط</option>
+                <option value="INVITE_CODE">🎟️ كود دعوة مجاني فقط</option>
+              </select>
+
+              {/* Plan Filter */}
+              <select
+                aria-label="الباقة"
+                value={revPlanFilter}
+                onChange={(e) => setRevPlanFilter(e.target.value)}
+                className="px-2.5 py-2 rounded-xl bg-[#FAF7F2] border border-[#D8C7B2] focus:border-[#2D6A4F] focus:outline-none text-xs font-bold text-[#1F1F1C] cursor-pointer"
+              >
+                <option value="">الباقة: الكل</option>
+                <option value="basic">الباقة الأساسية (الكل)</option>
+                <option value="basic_monthly">الباقة الأساسية — شهري</option>
+                <option value="basic_yearly">الباقة الأساسية — سنوي</option>
+                <option value="premium">الباقة المميزة (الكل)</option>
+                <option value="premium_monthly">الباقة المميزة — شهري</option>
+                <option value="premium_yearly">الباقة المميزة — سنوي</option>
+              </select>
+
+              {/* Prominent Emerald Green Revenues Excel Export */}
+              <button
+                type="button"
+                data-testid="accounting-revenues-export-xlsx-btn"
+                onClick={handleExportRevenuesExcel}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#1B7A56] hover:bg-[#156345] text-white text-xs font-extrabold cursor-pointer transition whitespace-nowrap shrink-0"
+              >
+                <FileSpreadsheet className="w-4 h-4" />
+                <span>تحميل سجل الإيرادات Excel (.xlsx)</span>
+              </button>
+            </div>
+
+            {/* Date Range Row + Active Filter Reset */}
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-[#EFE7DA] text-xs">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#1F1F1C]/65">
+                  <Calendar className="w-3.5 h-3.5 text-[#2D6A4F]" />
+                  <span>الفترة الزمنية:</span>
+                </span>
+                <input
+                  type="date"
+                  aria-label="إيرادات من تاريخ"
+                  value={revDateFrom}
+                  onChange={(e) => setRevDateFrom(e.target.value)}
+                  className="px-2.5 py-1 rounded-lg bg-[#FAF7F2] border border-[#D8C7B2] text-[11px] font-mono text-[#1F1F1C]"
+                />
+                <span className="text-[11px] text-[#1F1F1C]/50">إلى</span>
+                <input
+                  type="date"
+                  aria-label="إيرادات إلى تاريخ"
+                  value={revDateTo}
+                  onChange={(e) => setRevDateTo(e.target.value)}
+                  className="px-2.5 py-1 rounded-lg bg-[#FAF7F2] border border-[#D8C7B2] text-[11px] font-mono text-[#1F1F1C]"
+                />
+              </div>
+
+              {activeRevenueFiltersCount > 0 && (
+                <button
+                  type="button"
+                  onClick={resetRevenueFilters}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#FDF2EE] hover:bg-[#F9E3DA] border border-[#D97757]/35 text-[11px] font-bold text-[#8A2C12] cursor-pointer transition"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  <span>إعادة ضبط الفلاتر ({activeRevenueFiltersCount})</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Organized Live Stripe Revenues Table */}
+          <div className="bg-[#FFFFFF] rounded-2xl border border-[#D8C7B2] overflow-hidden">
+            <div className="px-4 py-3 bg-[#FBF8F3] border-b border-[#E5DEC9] flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs font-extrabold text-[#1F1F1C] flex items-center gap-2">
+                <CreditCard className="w-4 h-4 text-[#2D6A4F]" />
+                <span>سجل إيرادات الاشتراكات الحية</span>
+                <span className="px-2 py-0.5 rounded-md bg-[#FFFFFF] border border-[#D8C7B2] text-[11px] font-mono tabular-nums text-[#1F1F1C]">
+                  {revenueRows.length} سجل
+                </span>
+              </div>
+              {isLoadingRevenues && (
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#2D6A4F]">
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  <span>جارٍ المزامنة الحية...</span>
+                </span>
+              )}
+            </div>
+
+            {isLoadingRevenues && revenueRows.length === 0 ? (
+              <div className="p-6 space-y-3">
+                {[1, 2, 3, 4].map((i) => (
+                  <div
+                    key={i}
+                    className="h-12 rounded-xl bg-[#FAF7F2] border border-[#EFE7DA] animate-pulse"
+                  />
+                ))}
+              </div>
+            ) : revenuesError && revenueRows.length === 0 ? (
+              <div className="p-8 text-center space-y-3">
+                <AlertTriangle className="w-7 h-7 text-[#D97757] mx-auto" />
+                <div className="text-sm font-extrabold text-[#1F1F1C]">
+                  تعذر جلب سجل الإيرادات
+                </div>
+                <p className="text-xs text-[#1F1F1C]/65 max-w-md mx-auto">
+                  {revenuesError}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => void loadRevenues()}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#2D6A4F] text-white text-xs font-bold cursor-pointer"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span>إعادة المحاولة</span>
+                </button>
+              </div>
+            ) : revenueRows.length === 0 ? (
+              <div className="p-10 text-center space-y-2.5">
+                <div className="w-12 h-12 rounded-2xl bg-[#FAF7F2] border border-[#D8C7B2] text-[#2D6A4F] mx-auto flex items-center justify-center">
+                  <CreditCard className="w-6 h-6" />
+                </div>
+                <div className="text-sm font-extrabold text-[#1F1F1C]">
+                  {activeRevenueFiltersCount > 0
+                    ? 'لا توجد إيرادات أو اشتراكات مطابقة للفلاتر الحالية'
+                    : 'لا توجد سجلات إيرادات مسجلة حتى الآن'}
+                </div>
+                {activeRevenueFiltersCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={resetRevenueFilters}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#EFE7DA] hover:bg-[#E5D9C7] text-[#1F1F1C] text-xs font-bold cursor-pointer"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>إعادة ضبط الفلاتر</span>
+                  </button>
+                )}
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[960px] text-right border-collapse">
+                  <thead>
+                    <tr className="bg-[#FAF7F2] border-b border-[#E5DEC9] text-[11px] font-extrabold text-[#1F1F1C]/70">
+                      <th className="py-3 px-4">تاريخ الدفع</th>
+                      <th className="py-3 px-4">رقم عملية Stripe (Session ID)</th>
+                      <th className="py-3 px-4">المشترك وبريده وعائلته</th>
+                      <th className="py-3 px-4">الباقة</th>
+                      <th className="py-3 px-4">قناة التفعيل</th>
+                      <th className="py-3 px-4">المبلغ المحصّل والعملة</th>
+                      <th className="py-3 px-4">حالة الاشتراك</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#EFE7DA] text-xs">
+                    {revenueRows.map((row) => {
+                      const isStripe = row.activation_channel === 'STRIPE';
+                      const isInvite = row.activation_channel === 'INVITE_CODE';
+                      const statusMeta = formatRevenueStatusAr(
+                        row.subscription_status
+                      );
+
+                      return (
+                        <tr
+                          key={row.id}
+                          className="hover:bg-[#FBF8F3] transition-colors"
+                        >
+                          {/* 1. Payment Date */}
+                          <td className="py-3 px-4 align-top whitespace-nowrap font-mono font-bold text-[#1F1F1C] tabular-nums">
+                            {row.payment_date || '—'}
+                          </td>
+
+                          {/* 2. Copyable Stripe Session ID / Invite Ref */}
+                          <td className="py-3 px-4 align-top whitespace-nowrap">
+                            {row.stripe_session_id ? (
+                              <div className="inline-flex items-center gap-1.5">
+                                <code
+                                  dir="ltr"
+                                  title={row.stripe_session_id}
+                                  className="text-[11px] font-mono bg-[#FAF7F2] text-[#1F1F1C]/80 px-2 py-0.5 rounded-md border border-[#D8C7B2] max-w-[180px] truncate"
+                                >
+                                  {row.stripe_session_id}
+                                </code>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void handleCopyStripeSession(
+                                      row.stripe_session_id
+                                    )
+                                  }
+                                  title="نسخ Stripe Session ID"
+                                  className="p-1 rounded-md hover:bg-[#EFE7DA] text-[#1F1F1C]/60 hover:text-[#1F1F1C] cursor-pointer transition"
+                                >
+                                  {copiedSessionId === row.stripe_session_id ? (
+                                    <Check className="w-3.5 h-3.5 text-[#16A34A]" />
+                                  ) : (
+                                    <Copy className="w-3.5 h-3.5" />
+                                  )}
+                                </button>
+                              </div>
+                            ) : row.invite_code ? (
+                              <span
+                                dir="ltr"
+                                className="text-[11px] font-mono text-[#8B5E1A] bg-[#FBF3E4] border border-[#E6CFA6] px-2 py-0.5 rounded-md"
+                              >
+                                {row.invite_code}
+                              </span>
+                            ) : (
+                              <span className="text-[#1F1F1C]/40">—</span>
+                            )}
+                          </td>
+
+                          {/* 3. Subscriber Name, Email & Family */}
+                          <td className="py-3 px-4 align-top">
+                            <div className="font-extrabold text-[#1F1F1C]">
+                              {row.subscriber_name}
+                            </div>
+                            <div className="text-[11px] font-semibold text-[#D97757] mt-0.5">
+                              عائلة {row.family_name}
+                            </div>
+                            {row.subscriber_email && (
+                              <div
+                                dir="ltr"
+                                className="text-[11px] font-mono text-[#1F1F1C]/60 text-right mt-0.5"
+                              >
+                                {row.subscriber_email}
+                              </div>
+                            )}
+                          </td>
+
+                          {/* 4. Plan */}
+                          <td className="py-3 px-4 align-top whitespace-nowrap">
+                            <span
+                              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-extrabold border ${
+                                row.plan_tier === 'premium'
+                                  ? 'bg-[#1C2A3A] text-[#E6B86A] border-[#1C2A3A]'
+                                  : 'bg-[#FAF7F2] text-[#1F1F1C] border-[#D8C7B2]'
+                              }`}
+                            >
+                              {row.plan_tier === 'premium' && (
+                                <Crown className="w-3 h-3" />
+                              )}
+                              <span>{row.plan_label}</span>
+                            </span>
+                          </td>
+
+                          {/* 5. Activation Channel Badge */}
+                          <td className="py-3 px-4 align-top whitespace-nowrap">
+                            {isStripe ? (
+                              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#EEF6F1] text-[#166534] border border-[#C7DFCE] text-[11px] font-extrabold">
+                                <span>💳 دفع Stripe</span>
+                              </span>
+                            ) : isInvite ? (
+                              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#FBF3E4] text-[#8B5E1A] border border-[#E6CFA6] text-[11px] font-extrabold">
+                                <span>🎟️ كود دعوة مجاني</span>
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#F5F1E8] text-[#1F1F1C]/80 border border-[#D8C7B2] text-[11px] font-extrabold">
+                                <span>⚙️ تفعيل إداري</span>
+                              </span>
+                            )}
+                          </td>
+
+                          {/* 6. Collected Amount & Currency */}
+                          <td className="py-3 px-4 align-top whitespace-nowrap tabular-nums font-mono">
+                            {isInvite || row.amount === 0 ? (
+                              <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-[#FBF3E4] border border-[#E6CFA6] text-[#8B5E1A] text-[11px] font-bold">
+                                $0.00 · مجاني
+                              </span>
+                            ) : (
+                              <span
+                                dir="ltr"
+                                className="inline-block text-sm font-extrabold text-[#166534]"
+                              >
+                                ${row.amount.toFixed(2)}{' '}
+                                <span className="text-[10px] font-bold text-[#166534]/75">
+                                  {row.currency}
+                                </span>
+                              </span>
+                            )}
+                          </td>
+
+                          {/* 7. Subscription Status */}
+                          <td className="py-3 px-4 align-top whitespace-nowrap">
+                            <span
+                              className={`inline-flex items-center gap-1.5 text-[11px] font-extrabold ${
+                                statusMeta.isPositive
+                                  ? 'text-[#166534]'
+                                  : 'text-[#B45309]'
+                              }`}
+                            >
+                              <span
+                                className={`w-2 h-2 rounded-full ${
+                                  statusMeta.isPositive
+                                    ? 'bg-[#16A34A]'
+                                    : 'bg-[#D97706]'
+                                }`}
+                              />
+                              <span>{statusMeta.label}</span>
+                            </span>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* =====================================================================
+          MODAL 1: 4-SECTION REVIEW & EDIT MODAL (ALL 17 FIELDS + SIDE PREVIEW)
+         ===================================================================== */}
+      {isEditModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          onClick={() => {
+            if (!isSavingEntry) setIsEditModalOpen(false);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#1F1F1C]/55 backdrop-blur-[2px] p-3 sm:p-5 overflow-y-auto"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className={`w-full ${
+              draftExtractedPreview || draftLocalPreviewUrl || editingDraft.attachment_id
+                ? 'max-w-6xl'
+                : 'max-w-4xl'
+            } max-h-[92dvh] bg-[#FAF7F2] rounded-2xl border border-[#D8C7B2] shadow-2xl flex flex-col overflow-hidden text-right my-auto`}
+          >
+            {/* Modal Header */}
+            <div className="px-5 py-4 bg-[#FFFFFF] border-b border-[#D8C7B2] flex items-center justify-between gap-3 shrink-0">
+              <div className="flex items-center gap-2.5">
+                <span className="w-9 h-9 rounded-xl bg-[#335C67]/12 border border-[#335C67]/25 text-[#335C67] flex items-center justify-center">
+                  <Receipt className="w-4 h-4" />
+                </span>
+                <div>
+                  <h3 className="text-sm sm:text-base font-extrabold font-display text-[#1F1F1C]">
+                    {editingDraft.id
+                      ? 'تعديل القيد المحاسبي (17 حقلاً)'
+                      : 'مراجعة واعتماد القيد المحاسبي قبل الحفظ'}
+                  </h3>
+                  <p className="text-[11px] text-[#1F1F1C]/60">
+                    جميع الأعمدة مطابقة لهيكل جدول Google Sheets الرسمي — يمكنك إضافة خيارات جديدة للقوائم عبر زر (+)
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={isSavingEntry}
+                onClick={() => setIsEditModalOpen(false)}
+                className="p-1.5 rounded-lg hover:bg-[#EFE7DA] text-[#1F1F1C]/70 cursor-pointer"
+                aria-label="إغلاق"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Modal Body */}
+            <form
+              onSubmit={handleSaveEntryModal}
+              className="flex-1 overflow-y-auto p-5 space-y-4"
+            >
+              {draftWarnings.length > 0 && (
+                <div className="px-4 py-2.5 rounded-xl bg-[#FEF9EC] border border-[#D97706]/35 text-xs text-[#92400E] space-y-0.5">
+                  <div className="font-extrabold">ملاحظات محرك الاستخراج:</div>
+                  {draftWarnings.map((w, i) => (
+                    <div key={i}>• {w}</div>
+                  ))}
+                </div>
+              )}
+
+              <div
+                className={
+                  draftExtractedPreview ||
+                  draftLocalPreviewUrl ||
+                  editingDraft.attachment_id
+                    ? 'grid grid-cols-1 lg:grid-cols-12 gap-5 items-start'
+                    : 'space-y-4'
+                }
+              >
+                {/* Form 4 Sections */}
+                <div
+                  className={
+                    draftExtractedPreview ||
+                    draftLocalPreviewUrl ||
+                    editingDraft.attachment_id
+                      ? 'lg:col-span-8 space-y-4'
+                      : 'space-y-4'
+                  }
+                >
+                  {/* Section 1: Identity & Dates */}
+                  <div className="bg-[#FFFFFF] rounded-xl border border-[#D8C7B2] p-4 space-y-3">
+                    <h4 className="text-xs font-extrabold text-[#335C67] pb-2 border-b border-[#EFE7DA]">
+                      1. التواريخ والمرجعيات (Dates & References)
+                    </h4>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                      <div className="space-y-1">
+                        <label className="block text-[11px] font-bold text-[#1F1F1C]/80">
+                          Payment date
+                        </label>
+                        <input
+                          type="date"
+                          value={editingDraft.payment_date}
+                          onChange={(e) =>
+                            setEditingDraft((p) => ({
+                              ...p,
+                              payment_date: e.target.value,
+                            }))
+                          }
+                          className="w-full px-3 py-2 rounded-xl bg-[#FAF7F2] border border-[#D8C7B2] focus:bg-[#FFFFFF] focus:border-[#D97757] focus:outline-none text-xs font-mono text-[#1F1F1C]"
+                        />
+                      </div>
+
+                      <div className="space-y-1">
+                        <label className="block text-[11px] font-bold text-[#1F1F1C]/80">
+                          Date of invoice
+                        </label>
+                        <input
+                          type="date"
+                          value={editingDraft.date_of_invoice}
+                          onChange={(e) =>
+                            setEditingDraft((p) => ({
+                              ...p,
+                              date_of_invoice: e.target.value,
+                            }))
+                          }
+                          className="w-full px-3 py-2 rounded-xl bg-[#FAF7F2] border border-[#D8C7B2] focus:bg-[#FFFFFF] focus:border-[#D97757] focus:outline-none text-xs font-mono text-[#1F1F1C]"
+                        />
+                      </div>
+
+                      <div className="space-y-1">
+                        <label className="block text-[11px] font-bold text-[#1F1F1C]/80">
+                          Invoice No.
+                        </label>
+                        <input
+                          type="text"
+                          value={editingDraft.invoice_no}
+                          onChange={(e) =>
+                            setEditingDraft((p) => ({
+                              ...p,
+                              invoice_no: e.target.value,
+                            }))
+                          }
+                          placeholder="INV-2026-001"
+                          className="w-full px-3 py-2 rounded-xl bg-[#FAF7F2] border border-[#D8C7B2] focus:bg-[#FFFFFF] focus:border-[#D97757] focus:outline-none text-xs font-mono text-[#1F1F1C]"
+                        />
+                      </div>
+
+                      <div className="space-y-1">
+                        <label className="block text-[11px] font-bold text-[#1F1F1C]/80">
+                          Transaction ID
+                        </label>
+                        <input
+                          type="text"
+                          value={editingDraft.transaction_id}
+                          onChange={(e) =>
+                            setEditingDraft((p) => ({
+                              ...p,
+                              transaction_id: e.target.value,
+                            }))
+                          }
+                          placeholder="TXN / Stripe ID"
+                          className="w-full px-3 py-2 rounded-xl bg-[#FAF7F2] border border-[#D8C7B2] focus:bg-[#FFFFFF] focus:border-[#D97757] focus:outline-none text-xs font-mono text-[#1F1F1C]"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Section 2: Cost Center & Categorization */}
+                  <div className="bg-[#FFFFFF] rounded-xl border border-[#D8C7B2] p-4 space-y-3">
+                    <h4 className="text-xs font-extrabold text-[#335C67] pb-2 border-b border-[#EFE7DA]">
+                      2. مركز التكلفة والتصنيف المحاسبي (Cost Center & Categories)
+                    </h4>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      {renderLookupSelectWithAdd(
+                        'Cost center',
+                        'cost_center',
+                        lookups.cost_center,
+                        editingDraft.cost_center
+                      )}
+                      {renderLookupSelectWithAdd(
+                        'Type',
+                        'entry_type',
+                        lookups.entry_type,
+                        editingDraft.entry_type
+                      )}
+                      {renderLookupSelectWithAdd(
+                        'Main Category',
+                        'main_category',
+                        lookups.main_category,
+                        editingDraft.main_category
+                      )}
+                      {renderLookupSelectWithAdd(
+                        'Sub Category',
+                        'sub_category',
+                        lookups.sub_category,
+                        editingDraft.sub_category
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Section 3: Description, Vendor & Financial Amounts */}
+                  <div className="bg-[#FFFFFF] rounded-xl border border-[#D8C7B2] p-4 space-y-3">
+                    <h4 className="text-xs font-extrabold text-[#335C67] pb-2 border-b border-[#EFE7DA]">
+                      3. البيان والمورد والمبالغ المالية (Vendor & Amounts)
+                    </h4>
+                    <div className="space-y-3">
+                      <div className="space-y-1">
+                        <label className="block text-[11px] font-bold text-[#1F1F1C]/80">
+                          Decription
+                        </label>
+                        <input
+                          type="text"
+                          value={editingDraft.description}
+                          onChange={(e) =>
+                            setEditingDraft((p) => ({
+                              ...p,
+                              description: e.target.value,
+                            }))
+                          }
+                          placeholder="وصف واضح للمصروف أو الفاتورة..."
+                          className="w-full px-3 py-2 rounded-xl bg-[#FAF7F2] border border-[#D8C7B2] focus:bg-[#FFFFFF] focus:border-[#D97757] focus:outline-none text-xs text-[#1F1F1C]"
+                        />
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                        <div className="sm:col-span-2 lg:col-span-1">
+                          {renderLookupSelectWithAdd(
+                            'Receiver / Vendor',
+                            'receiver_vendor',
+                            lookups.receiver_vendor,
+                            editingDraft.receiver_vendor
+                          )}
+                        </div>
+
+                        <div>
+                          {renderLookupSelectWithAdd(
+                            'Currency',
+                            'currency',
+                            lookups.currency,
+                            editingDraft.currency
+                          )}
+                        </div>
+
+                        <div className="space-y-1.5">
+                          <label className="block text-[11px] font-bold text-[#166534]">
+                            Paid
+                          </label>
+                          <input
+                            type="number"
+                            step="0.01"
+                            min="0"
+                            value={editingDraft.paid}
+                            onChange={(e) =>
+                              setEditingDraft((p) => ({
+                                ...p,
+                                paid: Number(e.target.value || 0),
+                              }))
+                            }
+                            className="w-full px-3 py-2 rounded-xl bg-[#F4FAF6] border border-[#2D6A4F]/40 focus:bg-[#FFFFFF] focus:border-[#2D6A4F] focus:outline-none text-xs font-mono font-bold text-[#166534] tabular-nums"
+                          />
+                        </div>
+
+                        <div className="space-y-1.5">
+                          <label className="block text-[11px] font-bold text-[#B45309]">
+                            Unpaid
+                          </label>
+                          <input
+                            type="number"
+                            step="0.01"
+                            min="0"
+                            value={editingDraft.unpaid}
+                            onChange={(e) =>
+                              setEditingDraft((p) => ({
+                                ...p,
+                                unpaid: Number(e.target.value || 0),
+                              }))
+                            }
+                            className="w-full px-3 py-2 rounded-xl bg-[#FEF9EC] border border-[#D97706]/40 focus:bg-[#FFFFFF] focus:border-[#D97706] focus:outline-none text-xs font-mono font-bold text-[#B45309] tabular-nums"
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Section 4: Governance, Notes & Documentation */}
+                  <div className="bg-[#FFFFFF] rounded-xl border border-[#D8C7B2] p-4 space-y-3">
+                    <h4 className="text-xs font-extrabold text-[#335C67] pb-2 border-b border-[#EFE7DA]">
+                      4. الاعتماد والملاحظات والتوثيق (Approvals & Documentation)
+                    </h4>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div className="space-y-1">
+                        <label className="block text-[11px] font-bold text-[#1F1F1C]/80">
+                          Requested By
+                        </label>
+                        <input
+                          type="text"
+                          value={editingDraft.requested_by}
+                          onChange={(e) =>
+                            setEditingDraft((p) => ({
+                              ...p,
+                              requested_by: e.target.value,
+                            }))
+                          }
+                          placeholder="اسم مقدم الطلب"
+                          className="w-full px-3 py-2 rounded-xl bg-[#FAF7F2] border border-[#D8C7B2] focus:bg-[#FFFFFF] focus:border-[#D97757] focus:outline-none text-xs text-[#1F1F1C]"
+                        />
+                      </div>
+
+                      <div className="space-y-1">
+                        <label className="block text-[11px] font-bold text-[#1F1F1C]/80">
+                          Approved By
+                        </label>
+                        <input
+                          type="text"
+                          value={editingDraft.approved_by}
+                          onChange={(e) =>
+                            setEditingDraft((p) => ({
+                              ...p,
+                              approved_by: e.target.value,
+                            }))
+                          }
+                          placeholder="اسم المعتمد"
+                          className="w-full px-3 py-2 rounded-xl bg-[#FAF7F2] border border-[#D8C7B2] focus:bg-[#FFFFFF] focus:border-[#D97757] focus:outline-none text-xs text-[#1F1F1C]"
+                        />
+                      </div>
+
+                      <div className="space-y-1">
+                        <label className="block text-[11px] font-bold text-[#1F1F1C]/80">
+                          Documented
+                        </label>
+                        <select
+                          value={editingDraft.documented}
+                          onChange={(e) =>
+                            setEditingDraft((p) => ({
+                              ...p,
+                              documented: e.target.value === 'Yes' ? 'Yes' : 'No',
+                            }))
+                          }
+                          className="w-full px-3 py-2 rounded-xl bg-[#FAF7F2] border border-[#D8C7B2] focus:bg-[#FFFFFF] focus:border-[#D97757] focus:outline-none text-xs font-bold text-[#1F1F1C]"
+                        >
+                          <option value="Yes">Yes (موثّق)</option>
+                          <option value="No">No (غير موثّق)</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    <div className="space-y-1">
+                      <label className="block text-[11px] font-bold text-[#1F1F1C]/80">
+                        Notes
+                      </label>
+                      <textarea
+                        rows={2}
+                        value={editingDraft.notes}
+                        onChange={(e) =>
+                          setEditingDraft((p) => ({
+                            ...p,
+                            notes: e.target.value,
+                          }))
+                        }
+                        placeholder="أي ملاحظات محاسبية إضافية..."
+                        className="w-full px-3 py-2 rounded-xl bg-[#FAF7F2] border border-[#D8C7B2] focus:bg-[#FFFFFF] focus:border-[#D97757] focus:outline-none text-xs text-[#1F1F1C] resize-y"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* Side Extracted Preview & Attachment Panel */}
+                {(draftExtractedPreview ||
+                  draftLocalPreviewUrl ||
+                  editingDraft.attachment_id) && (
+                  <div className="lg:col-span-4 bg-[#FFFFFF] rounded-xl border border-[#D8C7B2] p-4 space-y-3 lg:sticky lg:top-0">
+                    <h4 className="text-xs font-extrabold text-[#1F1F1C] flex items-center gap-1.5 pb-2 border-b border-[#EFE7DA]">
+                      <Paperclip className="w-3.5 h-3.5 text-[#D97757]" />
+                      <span>معاينة المرفق والنص المستخرج</span>
+                    </h4>
+
+                    {(draftLocalPreviewUrl || editingDraft.attachment_id) && (
+                      <div className="rounded-xl border border-[#EFE7DA] overflow-hidden bg-[#FAF7F2]">
+                        {isImageMimeOrName(
+                          draftLocalMime || editingDraft.attachment_mime_type,
+                          editingDraft.attachment_filename
+                        ) ? (
+                          <img
+                            src={
+                              draftLocalPreviewUrl ||
+                              buildAccountingAttachmentUrl(
+                                editingDraft.attachment_id!
+                              )
+                            }
+                            alt="معاينة الفاتورة"
+                            className="w-full max-h-64 object-contain bg-white"
+                          />
+                        ) : (
+                          <iframe
+                            title="معاينة PDF"
+                            src={
+                              draftLocalPreviewUrl ||
+                              buildAccountingAttachmentUrl(
+                                editingDraft.attachment_id!
+                              )
+                            }
+                            className="w-full h-64 bg-white"
+                          />
+                        )}
+                      </div>
+                    )}
+
+                    {draftExtractedPreview && (
+                      <div className="space-y-1">
+                        <div className="text-[11px] font-bold text-[#1F1F1C]/65">
+                          النص المستخرج / إيميل التأكيد:
+                        </div>
+                        <pre
+                          dir="auto"
+                          className="p-3 rounded-xl bg-[#FAF7F2] border border-[#EFE7DA] text-[11px] text-[#1F1F1C]/85 whitespace-pre-wrap break-words max-h-72 overflow-y-auto font-sans leading-relaxed"
+                        >
+                          {draftExtractedPreview}
+                        </pre>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {saveEntryError && (
+                <div className="flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-[#FDF2EE] border border-[#D97757]/40 text-xs font-bold text-[#8A2C12]">
+                  <AlertTriangle className="w-4 h-4 text-[#D97757] shrink-0" />
+                  <span>{saveEntryError}</span>
+                </div>
+              )}
+
+              {/* Modal Footer */}
+              <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-[#D8C7B2]">
+                <button
+                  type="button"
+                  disabled={isSavingEntry}
+                  onClick={() => setIsEditModalOpen(false)}
+                  className="px-4 py-2.5 rounded-xl bg-[#EFE7DA] hover:bg-[#E3D7C5] text-xs font-bold text-[#1F1F1C] cursor-pointer disabled:opacity-50"
+                >
+                  إلغاء
+                </button>
+                <button
+                  type="submit"
+                  data-testid="accounting-save-entry-btn"
+                  disabled={isSavingEntry}
+                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#2D6A4F] hover:bg-[#23543E] text-white text-xs font-extrabold cursor-pointer transition disabled:opacity-50"
+                >
+                  {isSavingEntry ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <span>جاري الحفظ في السجل...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Check className="w-4 h-4" />
+                      <span>اعتماد وحفظ الصف في السجل</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* =====================================================================
+          MODAL 2: ATTACHMENT PREVIEW MODAL (PDF IFRAME / IMAGE + DOWNLOAD)
+         ===================================================================== */}
+      {previewAttachment && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setPreviewAttachment(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#1F1F1C]/60 backdrop-blur-[2px] p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-4xl h-[86dvh] bg-[#FAF7F2] rounded-2xl border border-[#D8C7B2] shadow-2xl flex flex-col overflow-hidden text-right"
+          >
+            <div className="px-5 py-3.5 bg-[#FFFFFF] border-b border-[#D8C7B2] flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                {isImageMimeOrName(
+                  previewAttachment.mimeType,
+                  previewAttachment.filename
+                ) ? (
+                  <ImageIcon className="w-4 h-4 text-[#2D6A4F] shrink-0" />
+                ) : (
+                  <FileText className="w-4 h-4 text-[#D97757] shrink-0" />
+                )}
+                <div className="min-w-0">
+                  <div className="text-sm font-extrabold text-[#1F1F1C] truncate">
+                    معاينة الفاتورة المرفقة{' '}
+                    {previewAttachment.invoiceNo
+                      ? `(#${previewAttachment.invoiceNo})`
+                      : ''}
+                  </div>
+                  {previewAttachment.filename && (
+                    <div
+                      className="text-[11px] text-[#1F1F1C]/60 font-mono truncate"
+                      dir="ltr"
+                    >
+                      {previewAttachment.filename}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 shrink-0">
+                <a
+                  href={buildAccountingAttachmentUrl(
+                    previewAttachment.attachmentId
+                  )}
+                  download={
+                    previewAttachment.filename ||
+                    `invoice-${previewAttachment.attachmentId}`
+                  }
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#2D6A4F] hover:bg-[#23543E] text-white text-xs font-bold transition"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>تحميل المرفق</span>
+                </a>
+                <button
+                  type="button"
+                  onClick={() => setPreviewAttachment(null)}
+                  className="p-1.5 rounded-lg hover:bg-[#EFE7DA] text-[#1F1F1C]/70 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            <div className="flex-1 bg-[#EFE7DA]/60 p-4 overflow-auto flex items-center justify-center">
+              {isImageMimeOrName(
+                previewAttachment.mimeType,
+                previewAttachment.filename
+              ) ? (
+                <img
+                  src={buildAccountingAttachmentUrl(
+                    previewAttachment.attachmentId
+                  )}
+                  alt={previewAttachment.filename || 'الفاتورة المرفقة'}
+                  className="max-w-full max-h-full object-contain rounded-xl border border-[#D8C7B2] bg-white shadow-sm"
+                />
+              ) : (
+                <iframe
+                  title="معاينة الفاتورة PDF"
+                  src={buildAccountingAttachmentUrl(
+                    previewAttachment.attachmentId
+                  )}
+                  className="w-full h-full rounded-xl border border-[#D8C7B2] bg-white"
+                />
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* =====================================================================
+          MODAL 3: EMAIL CONFIRMATION PREVIEW MODAL
+         ===================================================================== */}
+      {previewEmailModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          onClick={() => {
+            setPreviewEmailModal(null);
+            setCopiedEmail(false);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#1F1F1C]/55 backdrop-blur-[2px] p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-2xl max-h-[82dvh] bg-[#FAF7F2] rounded-2xl border border-[#D8C7B2] shadow-2xl flex flex-col overflow-hidden text-right"
+          >
+            <div className="px-5 py-3.5 bg-[#FFFFFF] border-b border-[#D8C7B2] flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <Mail className="w-4 h-4 text-[#335C67]" />
+                <span className="text-sm font-extrabold text-[#1F1F1C]">
+                  إيميل التأكيد المرفق
+                  {previewEmailModal.vendor
+                    ? ` — ${previewEmailModal.vendor}`
+                    : ''}
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(
+                      previewEmailModal.emailText
+                    );
+                    setCopiedEmail(true);
+                    setTimeout(() => setCopiedEmail(false), 2000);
+                  }}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#FAF7F2] hover:bg-[#EFE7DA] border border-[#D8C7B2] text-xs font-bold text-[#1F1F1C] cursor-pointer"
+                >
+                  {copiedEmail ? (
+                    <>
+                      <Check className="w-3.5 h-3.5 text-[#2D6A4F]" />
+                      <span>تم النسخ</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3.5 h-3.5" />
+                      <span>نسخ النص</span>
+                    </>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPreviewEmailModal(null);
+                    setCopiedEmail(false);
+                  }}
+                  className="p-1.5 rounded-lg hover:bg-[#EFE7DA] text-[#1F1F1C]/70 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-5">
+              <pre
+                dir="auto"
+                className="p-4 rounded-xl bg-[#FFFFFF] border border-[#D8C7B2] text-xs text-[#1F1F1C] whitespace-pre-wrap break-words font-sans leading-relaxed"
+              >
+                {previewEmailModal.emailText}
+              </pre>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* =====================================================================
+          MODAL 4: DELETE CONFIRMATION MODAL
+         ===================================================================== */}
+      {pendingDeleteEntry && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          onClick={() => {
+            if (!isDeletingEntry) setPendingDeleteEntry(null);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#1F1F1C]/55 backdrop-blur-[2px] p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md bg-[#FAF7F2] rounded-2xl border border-[#D8C7B2] shadow-2xl p-5 space-y-4 text-right"
+          >
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-[#FDF2EE] border border-[#D97757]/40 text-[#D97757] flex items-center justify-center shrink-0">
+                <AlertTriangle className="w-5 h-5" />
+              </div>
+              <div className="space-y-1 flex-1">
+                <h3 className="text-sm font-extrabold text-[#1F1F1C]">
+                  تأكيد حذف القيد المحاسبي
+                </h3>
+                <p className="text-xs text-[#1F1F1C]/70 leading-relaxed">
+                  هل أنت متأكد من حذف هذا الصف نهائياً من السجل المحاسبي؟ لا يمكن التراجع عن هذا الإجراء.
+                </p>
+              </div>
+            </div>
+
+            <div className="p-3 rounded-xl bg-[#FFFFFF] border border-[#D8C7B2] text-xs space-y-1">
+              <div className="font-bold text-[#1F1F1C]">
+                {pendingDeleteEntry.description ||
+                  pendingDeleteEntry.receiver_vendor ||
+                  'قيد محاسبي'}
+              </div>
+              <div className="text-[11px] text-[#1F1F1C]/65 font-mono tabular-nums">
+                {pendingDeleteEntry.payment_date ||
+                  pendingDeleteEntry.date_of_invoice ||
+                  '—'}{' '}
+                ·{' '}
+                {pendingDeleteEntry.invoice_no
+                  ? `#${pendingDeleteEntry.invoice_no}`
+                  : 'بدون رقم فاتورة'}{' '}
+                ·{' '}
+                {formatAccountingMoney(
+                  pendingDeleteEntry.paid || pendingDeleteEntry.unpaid,
+                  pendingDeleteEntry.currency
+                )}
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#D8C7B2]">
+              <button
+                type="button"
+                disabled={isDeletingEntry}
+                onClick={() => setPendingDeleteEntry(null)}
+                className="px-4 py-2 rounded-xl bg-[#EFE7DA] hover:bg-[#E3D7C5] text-xs font-bold text-[#1F1F1C] cursor-pointer disabled:opacity-50"
+              >
+                إلغاء
+              </button>
+              <button
+                type="button"
+                disabled={isDeletingEntry}
+                onClick={() => void handleConfirmDelete()}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#D97757] hover:bg-[#C46546] text-white text-xs font-extrabold cursor-pointer disabled:opacity-50"
+              >
+                {isDeletingEntry ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Trash2 className="w-3.5 h-3.5" />
+                )}
+                <span>{isDeletingEntry ? 'جاري الحذف...' : 'نعم، تأكيد الحذف'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
