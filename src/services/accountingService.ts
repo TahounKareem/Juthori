@@ -1301,7 +1301,7 @@ function mergeServerAndVisionDraft(
   }
 
   const dateOfInvoice =
-    visionDraft.date_of_invoice || serverDraft.date_of_invoice || '';
+    serverDraft.date_of_invoice || visionDraft.date_of_invoice || '';
   let paymentDate =
     visionDraft.payment_date || serverDraft.payment_date || '';
   if (paid > 0 && unpaid === 0 && !paymentDate && dateOfInvoice) {
@@ -1570,10 +1570,18 @@ export async function parseAccountingIntake(
       }
     }
 
+    const hasPaymentProofFile =
+      normalizedFiles.some(
+        (f) => f.doc_role === 'RECEIPT' || f.doc_role === 'BANK_SLIP'
+      ) ||
+      serverNormalizedDraft.attachments.some(
+        (a) => a.doc_role === 'RECEIPT' || a.doc_role === 'BANK_SLIP'
+      );
+
     const mergedDraft = mergeServerAndVisionDraft(
       serverNormalizedDraft,
       visionRes?.ok ? visionRes.draft : undefined,
-      Boolean(payload.is_already_paid)
+      Boolean(payload.is_already_paid) || hasPaymentProofFile
     );
 
     const extractedPreview = String(
@@ -1940,9 +1948,7 @@ export async function upsertAccountingEntry(
       approved_by: entry.approved_by || '',
       notes: entry.notes || '',
       documented:
-        entry.documented === 'Yes' ||
-        cleanAttachments.length > 0 ||
-        Boolean(entry.email_text?.trim())
+        cleanAttachments.length > 0 || Boolean(entry.email_text?.trim())
           ? 'Yes'
           : 'No',
       attachments: cleanAttachments,

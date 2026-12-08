@@ -149,7 +149,7 @@ const FULL_17_COLUMNS: Array<{
   { key: 'requested_by', header: 'Requested By', widthClass: 'min-w-[135px]', kind: 'text' },
   { key: 'approved_by', header: 'Approved By', widthClass: 'min-w-[135px]', kind: 'text' },
   { key: 'notes', header: 'Notes', widthClass: 'min-w-[200px]', kind: 'text' },
-  { key: 'documented', header: 'Documented', widthClass: 'min-w-[110px]', kind: 'documented' },
+  { key: 'documented', header: 'Documented', widthClass: 'min-w-[160px]', kind: 'documented' },
 ];
 
 function isImageMimeOrName(mime?: string | null, filename?: string | null): boolean {
@@ -865,11 +865,21 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
     let invoiceDate = res.draft.date_of_invoice || '';
     let paymentDate = res.draft.payment_date || '';
 
-    // Apply "Already Paid" quick toggle if checked by manager
-    if (intakeAlreadyPaid) {
+    const hasPaymentProofAttachment =
+      serverAttachments.some(
+        (a) => a.doc_role === 'RECEIPT' || a.doc_role === 'BANK_SLIP'
+      ) ||
+      filesToParse.some(
+        (f) => f.doc_role === 'RECEIPT' || f.doc_role === 'BANK_SLIP'
+      );
+
+    // Apply "Already Paid" quick toggle OR automatic settlement when a Receipt/Bank Slip accompanies the Invoice
+    if (intakeAlreadyPaid || hasPaymentProofAttachment) {
       const total = Number((paidVal + unpaidVal).toFixed(2));
-      paidVal = total;
-      unpaidVal = 0;
+      if (total > 0) {
+        paidVal = total;
+        unpaidVal = 0;
+      }
       if (!paymentDate && invoiceDate) paymentDate = invoiceDate;
       if (!invoiceDate && paymentDate) invoiceDate = paymentDate;
     }
@@ -1239,7 +1249,15 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
         };
       });
 
-      if (wasCoreEmpty) {
+      const isPaymentProofUpload =
+        chosenRole === 'RECEIPT' || chosenRole === 'BANK_SLIP';
+      const shouldMergeReceiptProof =
+        isPaymentProofUpload &&
+        (!String(editingDraft.transaction_id || '').trim() ||
+          Number(editingDraft.unpaid || 0) > 0 ||
+          !String(editingDraft.payment_date || '').trim());
+
+      if (wasCoreEmpty || shouldMergeReceiptProof) {
         void runModalVisionExtractionOnFiles(
           [
             {
@@ -1249,7 +1267,8 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
               doc_role: chosenRole,
             },
           ],
-          false
+          false,
+          chosenRole
         );
       } else {
         showToast(
@@ -1380,7 +1399,21 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
         };
       });
 
-      if (wasCoreEmpty) {
+      const uploadedHasPaymentProof = uploadedItems.some(
+        (u) => u.doc_role === 'RECEIPT' || u.doc_role === 'BANK_SLIP'
+      );
+      const shouldMergeReceiptProof =
+        uploadedHasPaymentProof &&
+        (!String(editingDraft.transaction_id || '').trim() ||
+          Number(editingDraft.unpaid || 0) > 0 ||
+          !String(editingDraft.payment_date || '').trim());
+      const primaryUploadedRole: AccountingDocRole = uploadedHasPaymentProof
+        ? uploadedItems.find(
+            (u) => u.doc_role === 'RECEIPT' || u.doc_role === 'BANK_SLIP'
+          )?.doc_role || 'RECEIPT'
+        : uploadedItems[0]?.doc_role || 'AUTO';
+
+      if (wasCoreEmpty || shouldMergeReceiptProof) {
         void runModalVisionExtractionOnFiles(
           items.map((it) => ({
             filename: it.filename,
@@ -1388,7 +1421,8 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
             file_base64: it.base64,
             doc_role: it.doc_role || 'AUTO',
           })),
-          false
+          false,
+          primaryUploadedRole
         );
       } else {
         showToast(
@@ -1476,12 +1510,16 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
     return 'AUTO';
   };
 
-  // Merge Gemini Vision extracted data into MODAL 1 without violating Zero-Guessing
+  // Merge extracted data into MODAL 1 cleanly:
+  // - Never violates Zero-Guessing on Cost Center / Requested By / Approved By
+  // - When extracting from a RECEIPT / BANK_SLIP: preserves existing invoice_no & date_of_invoice,
+  //   populates transaction_id & payment_date from the receipt, and auto-switches to Paid!
   const applyVisionDraftToEditingModal = (
     extracted: Partial<AccountingEntryRecord>,
     detectedHint: string | null,
     extractedTextSummary: string | undefined,
-    overwriteExisting: boolean
+    overwriteExisting: boolean,
+    sourceDocRole?: AccountingDocRole
   ) => {
     const rawVendor = String(extracted.receiver_vendor || '').trim();
     let vendorHint = String(
@@ -1501,36 +1539,99 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
     const vPaid = Number(extracted.paid || 0);
     const vUnpaid = Number(extracted.unpaid || 0);
     const hasVisionMoney = vPaid + vUnpaid > 0;
+    const isReceiptSource =
+      sourceDocRole === 'RECEIPT' || sourceDocRole === 'BANK_SLIP';
 
     setEditingDraft((prev) => {
-      const prevHasMoney = Number(prev.paid || 0) + Number(prev.unpaid || 0) > 0;
-      const nextPaid =
+      const prevTotal = Number(prev.paid || 0) + Number(prev.unpaid || 0);
+      const prevHasMoney = prevTotal > 0;
+      const draftAlreadyHasReceipt = (prev.attachments || []).some(
+        (a) => a.doc_role === 'RECEIPT' || a.doc_role === 'BANK_SLIP'
+      );
+
+      let nextPaid =
         hasVisionMoney && (overwriteExisting || !prevHasMoney)
           ? vPaid
           : prev.paid;
-      const nextUnpaid =
+      let nextUnpaid =
         hasVisionMoney && (overwriteExisting || !prevHasMoney)
           ? vUnpaid
           : prev.unpaid;
+
+      // Harmonize Invoice + Receipt: a receipt/bank slip settles the entry automatically to Paid
+      if (isReceiptSource || draftAlreadyHasReceipt) {
+        const combinedTotal = Number(
+          (
+            (hasVisionMoney && (!prevHasMoney || isReceiptSource)
+              ? vPaid + vUnpaid
+              : prevTotal) || nextPaid + nextUnpaid
+          ).toFixed(2)
+        );
+        if (combinedTotal > 0) {
+          nextPaid = combinedTotal;
+          nextUnpaid = 0;
+        }
+      }
 
       const nextCurrency =
         extracted.currency && (overwriteExisting || !prevHasMoney)
           ? extracted.currency
           : prev.currency || 'EUR';
 
-      let nextInvoiceDate =
-        extracted.date_of_invoice && (overwriteExisting || !prev.date_of_invoice)
-          ? extracted.date_of_invoice
-          : prev.date_of_invoice;
-      let nextPaymentDate =
-        extracted.payment_date && (overwriteExisting || !prev.payment_date)
-          ? extracted.payment_date
-          : prev.payment_date;
+      const prevInvNo = String(prev.invoice_no || '').trim();
+      const extInvNo = String(extracted.invoice_no || '').trim();
+      const extTxId = String(extracted.transaction_id || '').trim();
 
-      const inferredMode = inferSettlementMode({
-        paid: nextPaid,
-        unpaid: nextUnpaid,
-      });
+      let nextInvoiceNo = prevInvNo;
+      let nextTransactionId = String(prev.transaction_id || '').trim();
+      let nextInvoiceDate = String(prev.date_of_invoice || '').trim();
+      let nextPaymentDate = String(prev.payment_date || '').trim();
+
+      if (isReceiptSource) {
+        // Keep Invoice No. & Date of Invoice untouched when already extracted from the Invoice
+        if (!nextInvoiceNo && extInvNo && extInvNo !== extTxId) {
+          nextInvoiceNo = extInvNo;
+        }
+        // Populate Transaction ID from receipt (falling back to extInvNo if it differs from invoice_no)
+        if (extTxId) {
+          nextTransactionId = extTxId;
+        } else if (extInvNo && prevInvNo && extInvNo !== prevInvNo) {
+          nextTransactionId = extInvNo;
+        }
+        // Populate Payment Date from receipt without clobbering Date of Invoice
+        const receiptPayDate =
+          String(extracted.payment_date || '').trim() ||
+          String(extracted.date_of_invoice || '').trim();
+        if (receiptPayDate) {
+          nextPaymentDate = receiptPayDate;
+        }
+        if (!nextInvoiceDate && receiptPayDate) {
+          nextInvoiceDate = receiptPayDate;
+        }
+      } else {
+        nextInvoiceNo =
+          extInvNo && (overwriteExisting || !prevInvNo) ? extInvNo : prevInvNo;
+        nextTransactionId =
+          extTxId && (overwriteExisting || !nextTransactionId)
+            ? extTxId
+            : nextTransactionId;
+        nextInvoiceDate =
+          extracted.date_of_invoice && (overwriteExisting || !nextInvoiceDate)
+            ? extracted.date_of_invoice
+            : nextInvoiceDate;
+        nextPaymentDate =
+          extracted.payment_date && (overwriteExisting || !nextPaymentDate)
+            ? extracted.payment_date
+            : nextPaymentDate;
+      }
+
+      const inferredMode: SettlementMode =
+        isReceiptSource && nextPaid > 0
+          ? 'paid'
+          : inferSettlementMode({
+              paid: nextPaid,
+              unpaid: nextUnpaid,
+            });
       if (inferredMode === 'paid') {
         if (!nextPaymentDate && nextInvoiceDate) nextPaymentDate = nextInvoiceDate;
         if (!nextInvoiceDate && nextPaymentDate) nextInvoiceDate = nextPaymentDate;
@@ -1547,32 +1648,31 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
         currency: nextCurrency,
         date_of_invoice: nextInvoiceDate,
         payment_date: nextPaymentDate,
-        invoice_no:
-          extracted.invoice_no && (overwriteExisting || !prev.invoice_no)
-            ? extracted.invoice_no
-            : prev.invoice_no,
-        transaction_id:
-          extracted.transaction_id && (overwriteExisting || !prev.transaction_id)
-            ? extracted.transaction_id
-            : prev.transaction_id,
+        invoice_no: nextInvoiceNo,
+        transaction_id: nextTransactionId,
         description:
-          extracted.description && (overwriteExisting || !prev.description)
+          extracted.description &&
+          ((overwriteExisting && !isReceiptSource) || !prev.description)
             ? extracted.description
             : prev.description,
         entry_type:
-          extracted.entry_type && (overwriteExisting || !prev.entry_type)
+          extracted.entry_type &&
+          ((overwriteExisting && !isReceiptSource) || !prev.entry_type)
             ? extracted.entry_type
             : prev.entry_type,
         main_category:
-          extracted.main_category && (overwriteExisting || !prev.main_category)
+          extracted.main_category &&
+          ((overwriteExisting && !isReceiptSource) || !prev.main_category)
             ? extracted.main_category
             : prev.main_category,
         sub_category:
-          extracted.sub_category && (overwriteExisting || !prev.sub_category)
+          extracted.sub_category &&
+          ((overwriteExisting && !isReceiptSource) || !prev.sub_category)
             ? extracted.sub_category
             : prev.sub_category,
         receiver_vendor:
-          resolvedVendor && (overwriteExisting || !prev.receiver_vendor)
+          resolvedVendor &&
+          ((overwriteExisting && !isReceiptSource) || !prev.receiver_vendor)
             ? resolvedVendor
             : prev.receiver_vendor,
         detected_vendor_hint: vendorHint || prev.detected_vendor_hint || null,
@@ -1598,7 +1698,8 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
       file_base64: string;
       doc_role: AccountingDocRole;
     }>,
-    overwriteExisting: boolean
+    overwriteExisting: boolean,
+    sourceDocRole?: AccountingDocRole
   ) => {
     setIsExtractingModalAtt(true);
     setComplementaryError(null);
@@ -1631,15 +1732,22 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
       setDraftReconciliation(res.reconciliation);
     }
 
+    const effectiveSourceRole =
+      sourceDocRole ||
+      (files.length === 1 ? files[0].doc_role : undefined);
+
     applyVisionDraftToEditingModal(
       res.draft,
       res.detected_vendor_hint || null,
       res.extracted_preview,
-      overwriteExisting
+      overwriteExisting,
+      effectiveSourceRole
     );
     showToast(
       'success',
-      usedSource === 'gemini_fallback'
+      effectiveSourceRole === 'RECEIPT' || effectiveSourceRole === 'BANK_SLIP'
+        ? '✅ تم دمج بيانات إيصال السداد (رقم العملية وتاريخ الدفع) وتحديث حالة القيد إلى «مسدد» مع الحفاظ على بيانات الفاتورة!'
+        : usedSource === 'gemini_fallback'
         ? '✨ تم إرفاق المستند واستخراج بياناته عبر المحرك البصري الاحتياطي (Fallback)!'
         : '⚡ تم إرفاق المستند واستخراج بياناته تلقائياً بالمحرك المحلي المجاني ($0)!'
     );
@@ -1668,11 +1776,16 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
       res.draft,
       res.detected_vendor_hint || null,
       res.extracted_text_summary,
-      true
+      true,
+      att.doc_role
     );
+    const isReceiptAtt =
+      att.doc_role === 'RECEIPT' || att.doc_role === 'BANK_SLIP';
     showToast(
       'success',
-      `✨ تمت إعادة القراءة الذكية العميقة للمرفق (${att.filename}) وتحديث الحقول بنجاح!`
+      isReceiptAtt
+        ? `✅ تم استخراج بيانات الإيصال (${att.filename}) ودمج رقم العملية وتاريخ السداد وتحويل القيد إلى «مسدد» مع الحفاظ على رقم الفاتورة!`
+        : `✨ تمت إعادة القراءة الذكية العميقة للمرفق (${att.filename}) وتحديث الحقول بنجاح!`
     );
   };
 
@@ -1855,7 +1968,9 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
         attachment_filename: nextList[0]?.filename ?? null,
         attachment_mime_type: nextList[0]?.mime_type ?? null,
         documented:
-          nextList.length > 0 || prev.email_text ? 'Yes' : prev.documented,
+          nextList.length > 0 || Boolean(prev.email_text?.trim())
+            ? 'Yes'
+            : 'No',
       };
     });
   };
@@ -1900,11 +2015,23 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
     setSaveEntryError(null);
     setIsSavingEntry(true);
 
-    const res = await upsertAccountingEntry(editingDraft, {
-      name: actorName,
-      email: actorEmail,
-      role: actorRole,
-    });
+    const autoDocumented: 'Yes' | 'No' =
+      (editingDraft.attachments || []).length > 0 ||
+      Boolean(editingDraft.email_text?.trim())
+        ? 'Yes'
+        : 'No';
+
+    const res = await upsertAccountingEntry(
+      {
+        ...editingDraft,
+        documented: autoDocumented,
+      },
+      {
+        name: actorName,
+        email: actorEmail,
+        role: actorRole,
+      }
+    );
 
     setIsSavingEntry(false);
 
@@ -3194,18 +3321,46 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                           ? formatAccountingMoney(Number(rawVal || 0))
                           : String(rawVal ?? '');
 
+                      const getExcelDocLinkLabel = (
+                        role?: AccountingDocRole
+                      ): string => {
+                        switch (role) {
+                          case 'INVOICE':
+                            return '📄 Invoice';
+                          case 'RECEIPT':
+                            return '🧾 Receipt';
+                          case 'BANK_SLIP':
+                            return '🏦 Bank Slip';
+                          case 'PO_CONTRACT':
+                            return '📑 Contract';
+                          case 'CREDIT_NOTE':
+                            return '↩️ Credit Note';
+                          case 'STATEMENT':
+                            return '📊 Statement';
+                          default:
+                            return '📄 File';
+                        }
+                      };
+
                       return (
                         <td
                           key={col.key}
-                          onDoubleClick={() =>
+                          onDoubleClick={() => {
+                            if (col.kind === 'documented') return;
                             setInlineCell({
                               entryId: entry.id,
                               field: col.key,
                               value: String(rawVal ?? ''),
-                            })
+                            });
+                          }}
+                          title={
+                            col.kind === 'documented'
+                              ? 'روابط المرفقات المباشرة'
+                              : 'انقر نقراً مزدوجاً للتعديل السريع'
                           }
-                          title="انقر نقراً مزدوجاً للتعديل السريع"
-                          className={`py-2 px-3 border-l border-[#EFE7DA] align-middle cursor-cell ${
+                          className={`py-2 px-3 border-l border-[#EFE7DA] align-middle ${
+                            col.kind === 'documented' ? '' : 'cursor-cell'
+                          } ${
                             col.kind === 'number' || col.kind === 'date'
                               ? 'font-mono tabular-nums'
                               : ''
@@ -3215,7 +3370,43 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                               : ''
                           }`}
                         >
-                          {isEditingThisCell ? (
+                          {col.kind === 'documented' ? (
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {entry.attachments.length > 0 ? (
+                                entry.attachments.map((att, attIdx) => (
+                                  <a
+                                    key={`${att.attachment_id}-${attIdx}`}
+                                    href={
+                                      att.local_data_url ||
+                                      buildAccountingAttachmentUrl(
+                                        att.attachment_id
+                                      )
+                                    }
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    title={att.filename}
+                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#F4FAF6] hover:bg-[#E4F3E9] border border-[#2D6A4F]/25 text-[11px] font-bold text-[#1B4332] hover:underline whitespace-nowrap transition"
+                                  >
+                                    <span>
+                                      {getExcelDocLinkLabel(att.doc_role)}
+                                    </span>
+                                  </a>
+                                ))
+                              ) : entry.email_text?.trim() ? (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    openStandaloneAttachmentsModal(entry)
+                                  }
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#FBF8F3] hover:bg-[#EFE7DA] border border-[#D8C7B2] text-[11px] font-bold text-[#335C67] hover:underline cursor-pointer whitespace-nowrap transition"
+                                >
+                                  <span>✉️ Email</span>
+                                </button>
+                              ) : (
+                                <span className="text-[#1F1F1C]/40">—</span>
+                              )}
+                            </div>
+                          ) : isEditingThisCell ? (
                             col.kind === 'lookup' && col.lookupField ? (
                               <select
                                 autoFocus
@@ -3242,22 +3433,6 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                                     {opt}
                                   </option>
                                 ))}
-                              </select>
-                            ) : col.kind === 'documented' ? (
-                              <select
-                                autoFocus
-                                value={inlineCell.value}
-                                onChange={(e) =>
-                                  setInlineCell({
-                                    ...inlineCell,
-                                    value: e.target.value,
-                                  })
-                                }
-                                onBlur={() => void commitInlineCellEdit(entry)}
-                                className="w-full px-1.5 py-1 rounded-md bg-[#FFFFFF] border border-[#D97757] text-xs focus:outline-none"
-                              >
-                                <option value="Yes">Yes</option>
-                                <option value="No">No</option>
                               </select>
                             ) : (
                               <input
@@ -3296,10 +3471,6 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                                   : col.key === 'unpaid' &&
                                     Number(rawVal || 0) > 0
                                   ? 'font-bold text-[#B45309]'
-                                  : col.key === 'documented'
-                                  ? rawVal === 'Yes'
-                                    ? 'font-bold text-[#2D6A4F]'
-                                    : 'text-[#1F1F1C]/45'
                                   : 'text-[#1F1F1C]'
                               }
                             >
@@ -4401,7 +4572,7 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                               transaction_id: e.target.value,
                             }))
                           }
-                          placeholder="TXN / Stripe ID"
+                          placeholder="رقم العملية أو الإيصال (Receipt # / Bank Ref / Stripe ID)"
                           className="w-full min-h-[44px] sm:min-h-[38px] px-3 py-2 rounded-xl bg-[#FAF7F2] border border-[#D8C7B2] focus:bg-[#FFFFFF] focus:border-[#D97757] focus:outline-none text-xs font-mono text-[#1F1F1C]"
                         />
                       </div>
@@ -4416,7 +4587,7 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
 
                     {/* Row 1: Vendor (4 cols) + Description (8 cols) */}
                     <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-start">
-                      <div className="md:col-span-4 space-y-2">
+                      <div className="md:col-span-4 space-y-1.5">
                         {renderLookupSelectWithAdd(
                           'المورد (Receiver / Vendor)',
                           'receiver_vendor',
@@ -4424,45 +4595,37 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                           editingDraft.receiver_vendor
                         )}
 
-                        {/* Smart Non-Binding Vendor Suggestion Chip */}
-                        {draftVendorHint &&
-                          editingDraft.receiver_vendor.toLowerCase() !==
-                            draftVendorHint.toLowerCase() && (
-                            <div
-                              data-testid="accounting-vendor-hint-chip"
-                              className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-2 rounded-xl bg-[#FEF9EC] border border-[#D97706]/40 text-[11px] text-[#92400E]"
+                        {/* Calm Single-Line Inline Micro-Hint for Unlisted Vendor */}
+                        {draftVendorHint && !editingDraft.receiver_vendor && (
+                          <div
+                            data-testid="accounting-vendor-hint-chip"
+                            className="flex flex-wrap items-center gap-1.5 text-xs text-stone-500 pt-0.5 leading-snug"
+                          >
+                            <span>المورد بالمستند:</span>
+                            <strong className="font-semibold text-stone-700">
+                              {draftVendorHint}
+                            </strong>
+                            <button
+                              type="button"
+                              disabled={isAddingVendorHint}
+                              onClick={() => void handleAcceptVendorHint()}
+                              className="text-emerald-700 hover:underline font-medium cursor-pointer transition disabled:opacity-50 whitespace-nowrap"
                             >
-                              <span className="font-bold">
-                                💡 مرصود:{' '}
-                                <strong className="font-extrabold text-[#1F1F1C]">
-                                  {draftVendorHint}
-                                </strong>
-                              </span>
-                              <div className="flex items-center gap-1">
-                                <button
-                                  type="button"
-                                  disabled={isAddingVendorHint}
-                                  onClick={() => void handleAcceptVendorHint()}
-                                  className="min-h-[32px] inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#2D6A4F] hover:bg-[#23543E] text-white text-[10.5px] font-extrabold cursor-pointer transition disabled:opacity-50 whitespace-nowrap"
-                                >
-                                  {isAddingVendorHint ? (
-                                    <Loader2 className="w-3 h-3 animate-spin" />
-                                  ) : (
-                                    <Plus className="w-3 h-3" />
-                                  )}
-                                  <span>إضافة واختيار</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setDraftVendorHint(null)}
-                                  title="تجاهل الاقتراح"
-                                  className="p-1 rounded-lg hover:bg-black/5 text-[#92400E]/70 cursor-pointer"
-                                >
-                                  <X className="w-3.5 h-3.5" />
-                                </button>
-                              </div>
-                            </div>
-                          )}
+                              {isAddingVendorHint
+                                ? 'جاري الإضافة...'
+                                : '+ إضافة واعتماد'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setDraftVendorHint(null)}
+                              title="تجاهل"
+                              aria-label="تجاهل اقتراح المورد"
+                              className="text-stone-400 hover:text-stone-600 px-0.5 cursor-pointer transition leading-none"
+                            >
+                              ×
+                            </button>
+                          </div>
+                        )}
                       </div>
 
                       <div className="md:col-span-8 space-y-1.5">
@@ -4513,12 +4676,12 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                     </div>
                   </div>
 
-                  {/* Bundle 3: Approvals, Documentation & Notes (Zero Auto-Fill) */}
+                  {/* Bundle 3: Approvals & Notes (Documented is auto-computed in background) */}
                   <div className="bg-[#FFFFFF] rounded-xl border border-[#D8C7B2] p-3.5 sm:p-4 space-y-3">
                     <h4 className="text-xs font-extrabold text-[#335C67] pb-2 border-b border-[#EFE7DA]">
-                      3. الاعتماد والتوثيق والملاحظات
+                      3. الاعتماد والملاحظات
                     </h4>
-                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                       <div className="space-y-1.5">
                         <label className="block text-[11px] font-bold text-[#1F1F1C]/80">
                           طالب الصرف (Requested By)
@@ -4553,25 +4716,6 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                           placeholder="اتركه فارغاً أو أدخل المعتمد"
                           className="w-full min-h-[44px] sm:min-h-[38px] px-3 py-2 rounded-xl bg-[#FAF7F2] border border-[#D8C7B2] focus:bg-[#FFFFFF] focus:border-[#D97757] focus:outline-none text-xs text-[#1F1F1C]"
                         />
-                      </div>
-
-                      <div className="space-y-1.5">
-                        <label className="block text-[11px] font-bold text-[#1F1F1C]/80">
-                          حالة التوثيق (Documented)
-                        </label>
-                        <select
-                          value={editingDraft.documented}
-                          onChange={(e) =>
-                            setEditingDraft((p) => ({
-                              ...p,
-                              documented: e.target.value === 'Yes' ? 'Yes' : 'No',
-                            }))
-                          }
-                          className="w-full min-h-[44px] sm:min-h-[38px] px-3 py-2 rounded-xl bg-[#FAF7F2] border border-[#D8C7B2] focus:bg-[#FFFFFF] focus:border-[#D97757] focus:outline-none text-xs font-bold text-[#1F1F1C]"
-                        >
-                          <option value="Yes">Yes (موثّق)</option>
-                          <option value="No">No (غير موثّق)</option>
-                        </select>
                       </div>
                     </div>
 
