@@ -48,6 +48,7 @@ import {
 import { CorroboratingAlphaEvidence } from '../types/juthori';
 import { MasterSourceLinkRecord } from '../services/masterSourceLinksService';
 import { ResearchSourceInspectorDrawer } from './ResearchSourceInspectorDrawer';
+import { upsertTicketWorkflowState } from '../services/jurisdictionService';
 
 export interface MaestroSovereignApprovalViewProps {
   maestroName: string;
@@ -366,6 +367,15 @@ export const MaestroSovereignApprovalView: React.FC<
       );
 
       if (decision === 'APPROVE') {
+        void upsertTicketWorkflowState({
+          entityId: item.proposal_id,
+          entityType: 'research_ticket',
+          assignedResearcherId: item.researcher_name || 'researcher',
+          assignedResearcherName: item.researcher_name || 'مدير البحوث',
+          workflowState: 'SOVEREIGN_APPROVED',
+          sourceTrackLabelAr: 'بحيرة المشاريع (Lake 3)',
+          updatedBy: maestroName,
+        });
         showCelebration(
           `👑 تم التصديق السيادي وحقن مخرجات عائلة «${item.family_name}» ومصادرها الموثقة داخل شجرة آدم الرسمية بنجاح ✦`
         );
@@ -391,6 +401,20 @@ export const MaestroSovereignApprovalView: React.FC<
         setProposals((prev) =>
           prev.map((p) => (p.id === res.updated!.id ? res.updated! : p))
         );
+        if (proposal.sourceTicketId) {
+          void upsertTicketWorkflowState({
+            entityId: proposal.sourceTicketId,
+            entityType:
+              proposal.sourceTrackLabelAr === 'منجم التفريغ الآلي'
+                ? 'lake4_cluster'
+                : 'research_ticket',
+            assignedResearcherId: proposal.submittedByResearcherId,
+            assignedResearcherName: proposal.submittedByResearcherName,
+            workflowState: 'SOVEREIGN_APPROVED',
+            sourceTrackLabelAr: proposal.sourceTrackLabelAr,
+            updatedBy: maestroName,
+          });
+        }
         onApprovedProposalCommitted?.(res.updated);
         showCelebration(
           `✦ تم التصديق السيادي ودمج «${proposal.targetNodeName}» في شجرة آدم الأم بنجاح — ارتفع رصيد العقد الموثقة!`
@@ -412,6 +436,20 @@ export const MaestroSovereignApprovalView: React.FC<
       });
       if (res.ok && res.approvedCount > 0) {
         for (const p of pendingProposals) {
+          if (p.sourceTicketId) {
+            void upsertTicketWorkflowState({
+              entityId: p.sourceTicketId,
+              entityType:
+                p.sourceTrackLabelAr === 'منجم التفريغ الآلي'
+                  ? 'lake4_cluster'
+                  : 'research_ticket',
+              assignedResearcherId: p.submittedByResearcherId,
+              assignedResearcherName: p.submittedByResearcherName,
+              workflowState: 'SOVEREIGN_APPROVED',
+              sourceTrackLabelAr: p.sourceTrackLabelAr,
+              updatedBy: maestroName,
+            });
+          }
           onApprovedProposalCommitted?.({
             ...p,
             status: 'approved_by_maestro',
@@ -1075,6 +1113,19 @@ export const MaestroSovereignApprovalView: React.FC<
                               <ShieldCheck className="w-3.5 h-3.5" />
                               <span>جد تاريخي موثق (خالي من الأحياء)</span>
                             </span>
+                            {proposal.sourceTrackLabelAr && (
+                              <>
+                                <span
+                                  aria-hidden="true"
+                                  className="text-[#D8C7B2]"
+                                >
+                                  ·
+                                </span>
+                                <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-[#FAF3E1] border border-[#C8943A]/50 text-[#8C5A14] text-[10.5px] font-display font-extrabold">
+                                  مسار: {proposal.sourceTrackLabelAr}
+                                </span>
+                              </>
+                            )}
                             {proposal.sourceFamilyName && (
                               <>
                                 <span
@@ -1102,11 +1153,16 @@ export const MaestroSovereignApprovalView: React.FC<
                                 )}
                               </span>
                               <span>
-                                الباحث:{' '}
+                                مدير البحوث:{' '}
                                 <strong className="text-[#1F1F1C]">
                                   {proposal.submittedByResearcherName}
                                 </strong>
                               </span>
+                              {proposal.submittedByResearcherScope && (
+                                <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-[#EDF5F0] border border-[#2E5239]/30 text-[#2E5239] text-[10.5px] font-bold">
+                                  {proposal.submittedByResearcherScope}
+                                </span>
+                              )}
                             </span>
 
                             {proposal.approvedByManagerName && (

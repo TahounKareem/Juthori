@@ -51,10 +51,28 @@ import {
 import { CorroboratingAlphaEvidence } from '../types/juthori';
 import { MasterSourceLinkRecord } from '../services/masterSourceLinksService';
 import { ResearchSourceInspectorDrawer } from './ResearchSourceInspectorDrawer';
+import { TeamMemberRecord } from '../services/firestoreService';
+import { stageAdamTreeProposal } from '../services/adamSovereignFirewallService';
+import {
+  JURISDICTION_TICKET_STATE_SYNC_EVENT,
+  TICKET_WORKFLOW_BADGE_META,
+  TicketWorkflowStateRecord,
+  evaluateJurisdictionRoutingLocal,
+  fetchAllTicketWorkflowStates,
+  formatJurisdictionBrief,
+  getActiveResearchManagers,
+  getTrackedWorkflowRecord,
+  inferMmCodeFromLineageContext,
+  isExecutiveMaestroOrGM,
+  upsertTicketWorkflowState,
+} from '../services/jurisdictionService';
+import { ResearcherAssignmentPicker } from './ResearcherAssignmentPicker';
 
 export interface DataLake4MineWorkspaceProps {
   activeStaffName: string;
   activeStaffRole: string;
+  activeStaffId?: string;
+  staffList?: TeamMemberRecord[];
   compactMode?: boolean;
   onToast?: (message: string) => void;
   onOpenSovereignApproval?: () => void;
@@ -214,14 +232,53 @@ function buildLensEvidenceFromLake4(
 export const DataLake4MineWorkspace: React.FC<DataLake4MineWorkspaceProps> = ({
   activeStaffName,
   activeStaffRole,
+  activeStaffId,
+  staffList = [],
   compactMode = false,
   onToast,
   onOpenSovereignApproval,
 }) => {
+  const isExecutiveUser = useMemo(
+    () => isExecutiveMaestroOrGM(activeStaffRole),
+    [activeStaffRole]
+  );
+  const activeResearchManagers = useMemo(
+    () => getActiveResearchManagers(staffList),
+    [staffList]
+  );
   const allowHarvestTrigger = useMemo(
     () => canTriggerHarvestBatch(activeStaffRole),
     [activeStaffRole]
   );
+
+  // Live Jurisdiction Ticket State Map & Executive Researcher Filter
+  const [ticketStateMap, setTicketStateMap] = useState<
+    Record<string, TicketWorkflowStateRecord>
+  >({});
+  const [executiveResearcherFilter, setExecutiveResearcherFilter] =
+    useState<string>('ALL');
+
+  useEffect(() => {
+    let mounted = true;
+    const syncStates = () => {
+      void fetchAllTicketWorkflowStates().then((map) => {
+        if (mounted) setTicketStateMap(map);
+      });
+    };
+    syncStates();
+    if (typeof window !== 'undefined') {
+      window.addEventListener(JURISDICTION_TICKET_STATE_SYNC_EVENT, syncStates);
+    }
+    return () => {
+      mounted = false;
+      if (typeof window !== 'undefined') {
+        window.removeEventListener(
+          JURISDICTION_TICKET_STATE_SYNC_EVENT,
+          syncStates
+        );
+      }
+    };
+  }, []);
 
   // Live Factory Stats
   const [stats, setStats] = useState<Lake4FactoryStats>(EMPTY_LAKE4_STATS);
@@ -425,9 +482,96 @@ export const DataLake4MineWorkspace: React.FC<DataLake4MineWorkspaceProps> = ({
     void loadClusters();
   }, [loadClusters]);
 
+  const resolveClusterJurisdictionMeta = useCallback(
+    (cluster: Lake4ClusterRecord) => {
+      const liveState = getTrackedWorkflowRecord(
+        ticketStateMap,
+        cluster.cluster_key
+      );
+      const geoHint = cluster.merged_locations?.[0] || '';
+      const mmHint = inferMmCodeFromLineageContext(
+        `${cluster.display_name} ${cluster.primary_macro_tribe || ''} ${(
+          cluster.merged_lineage || []
+        ).join(' ')}`
+      );
+      const autoRoute = evaluateJurisdictionRoutingLocal(staffList, {
+        geoCountry: geoHint,
+        mmCode: mmHint,
+        contextText: `${cluster.display_name} ${cluster.primary_macro_tribe || ''} ${(
+          cluster.merged_locations || []
+        ).join(' ')}`,
+      });
+      const assignedId =
+        liveState?.assignedResearcherId ||
+        autoRoute.recommendedMember?.id ||
+        '';
+      const assignedName =
+        liveState?.assignedResearcherName ||
+        autoRoute.recommendedMember?.name ||
+        '';
+      const workflowState =
+        liveState?.workflowState ||
+        (cluster.status === 'SENT_TO_SOVEREIGN'
+          ? 'PENDING_SOVEREIGN_APPROVAL'
+          : cluster.status === 'VERIFIED_WAITING_ANCHOR'
+          ? 'IN_PROGRESS'
+          : 'ASSIGNED_PENDING');
+      return {
+        assignedId,
+        assignedName,
+        workflowState,
+        geoHint,
+        mmHint,
+        liveState,
+      };
+    },
+    [ticketStateMap, staffList]
+  );
+
+  // Strict Workspace Isolation for non-executive Research Managers + Executive Filter for GM/Maestro
+  const visibleClusters = useMemo(() => {
+    return clusters.filter((cluster) => {
+      const meta = resolveClusterJurisdictionMeta(cluster);
+      if (!isExecutiveUser) {
+        if (activeStaffId && meta.assignedId) {
+          return (
+            meta.assignedId === activeStaffId ||
+            (activeStaffName &&
+              meta.assignedName.trim() === activeStaffName.trim())
+          );
+        }
+        if (activeStaffName && meta.assignedName) {
+          return meta.assignedName.trim() === activeStaffName.trim();
+        }
+        return true;
+      }
+      if (executiveResearcherFilter !== 'ALL') {
+        const target = activeResearchManagers.find(
+          (m) => m.id === executiveResearcherFilter
+        );
+        return (
+          meta.assignedId === executiveResearcherFilter ||
+          (target ? meta.assignedName.trim() === target.name.trim() : false)
+        );
+      }
+      return true;
+    });
+  }, [
+    clusters,
+    resolveClusterJurisdictionMeta,
+    isExecutiveUser,
+    activeStaffId,
+    activeStaffName,
+    executiveResearcherFilter,
+    activeResearchManagers,
+  ]);
+
   const activeCluster = useMemo(
-    () => clusters.find((c) => c.cluster_key === selectedClusterKey) || clusters[0] || null,
-    [clusters, selectedClusterKey]
+    () =>
+      visibleClusters.find((c) => c.cluster_key === selectedClusterKey) ||
+      visibleClusters[0] ||
+      null,
+    [visibleClusters, selectedClusterKey]
   );
 
   // Hydrate quick editor whenever activeCluster changes
@@ -577,14 +721,96 @@ export const DataLake4MineWorkspace: React.FC<DataLake4MineWorkspaceProps> = ({
     }
 
     if (action === 'APPROVE_TO_SOVEREIGN') {
+      const currentActorMember = staffList.find(
+        (m) =>
+          (activeStaffId && m.id === activeStaffId) ||
+          m.name.trim() === (activeStaffName || '').trim()
+      );
+      const actorScopeLabel = currentActorMember?.jurisdictionScope
+        ? formatJurisdictionBrief(currentActorMember.jurisdictionScope)
+        : undefined;
+      const evidenceSummary = (activeCluster.evidences || [])
+        .slice(0, 4)
+        .map(
+          (ev) =>
+            `${ev.book_title}${ev.volume ? ` (ج${ev.volume}` : ''}${
+              ev.pdf_page ? `${ev.volume ? ' / ' : ' ('}ص${ev.pdf_page})` : ev.volume ? ')' : ''
+            }`
+        )
+        .join(' · ');
+
+      await stageAdamTreeProposal({
+        actionType: 'add_vertical_link',
+        targetNodeId: `lake4_${activeCluster.cluster_key}`,
+        targetNodeName: cleanName,
+        parentNodeId: targetAdamNodeId || undefined,
+        parentNodeName:
+          targetAdamNodeName.trim() ||
+          activeCluster.primary_macro_tribe ||
+          'شجرة آدم المرجعية',
+        ancestralChainPreview:
+          editLineageChain.length > 0
+            ? editLineageChain.join(' ← ')
+            : activeCluster.primary_macro_tribe || undefined,
+        sourceReferenceText:
+          evidenceSummary || 'توثيق منجم التفريغ الآلي (Data Lake 4)',
+        submittedByResearcherId: activeStaffId || 'lake4_researcher',
+        submittedByResearcherName: activeStaffName || 'مدير البحوث',
+        submittedByResearcherScope: actorScopeLabel,
+        sourceTrackLabelAr: 'منجم التفريغ الآلي',
+        sourceTicketId: activeCluster.cluster_key,
+        sourceFamilyName: cleanName,
+      });
+
+      const savedState = await upsertTicketWorkflowState({
+        entityId: activeCluster.cluster_key,
+        entityType: 'lake4_cluster',
+        assignedResearcherId:
+          activeStaffId ||
+          resolveClusterJurisdictionMeta(activeCluster).assignedId ||
+          'researcher',
+        assignedResearcherName:
+          activeStaffName ||
+          resolveClusterJurisdictionMeta(activeCluster).assignedName ||
+          'مدير البحوث',
+        workflowState: 'PENDING_SOVEREIGN_APPROVAL',
+        sourceTrackLabelAr: 'منجم التفريغ الآلي',
+        geoCountry: cleanLocations[0] || undefined,
+        updatedBy: activeStaffName || 'مدير البحوث',
+      });
+      setTicketStateMap((prev) => ({
+        ...prev,
+        [activeCluster.cluster_key]: savedState,
+      }));
+
       notify(
         `👑 تم اعتماد عنقود «${cleanName}» (${formatNum(
           activeCluster.sources_count
-        )} مصادر) ورفعه لبوابة التصديق السيادي لإثراء شجرة آدم دون لمس AdamNode مباشرةً ✓`,
+        )} مصادر) وإحالته لطابور التصديق السيادي لإثراء شجرة آدم دون مساس مباشر بشجرة آدم ✓`,
         'success',
         true
       );
     } else if (action === 'SAVE_VERIFIED_LAKE4') {
+      const savedState = await upsertTicketWorkflowState({
+        entityId: activeCluster.cluster_key,
+        entityType: 'lake4_cluster',
+        assignedResearcherId:
+          activeStaffId ||
+          resolveClusterJurisdictionMeta(activeCluster).assignedId ||
+          'researcher',
+        assignedResearcherName:
+          activeStaffName ||
+          resolveClusterJurisdictionMeta(activeCluster).assignedName ||
+          'مدير البحوث',
+        workflowState: 'IN_PROGRESS',
+        sourceTrackLabelAr: 'منجم التفريغ الآلي',
+        geoCountry: cleanLocations[0] || undefined,
+        updatedBy: activeStaffName || 'مدير البحوث',
+      });
+      setTicketStateMap((prev) => ({
+        ...prev,
+        [activeCluster.cluster_key]: savedState,
+      }));
       notify(
         `💾 تم حفظ عنقود «${cleanName}» كعنقود محقق في البحيرة الرابعة بانتظار عقدة أم.`
       );
@@ -1043,6 +1269,28 @@ export const DataLake4MineWorkspace: React.FC<DataLake4MineWorkspaceProps> = ({
             />
           </div>
 
+          {/* Executive Researcher Filter (GM & Maestro ONLY) */}
+          {isExecutiveUser && activeResearchManagers.length > 0 && (
+            <div className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-[#FAF7F2] border border-[#D8C7B2]">
+              <span className="text-[11px] font-display font-extrabold text-[#1F1F1C]/80 whitespace-nowrap">
+                👤 تصفية حسب مدير البحوث:
+              </span>
+              <select
+                aria-label="تصفية عناقيد المنجم حسب مدير البحوث"
+                value={executiveResearcherFilter}
+                onChange={(e) => setExecutiveResearcherFilter(e.target.value)}
+                className="bg-transparent text-xs font-display font-bold text-[#1F1F1C] focus:outline-none cursor-pointer"
+              >
+                <option value="ALL">الكل ({formatNum(clusters.length)})</option>
+                {activeResearchManagers.map((rm) => (
+                  <option key={rm.id} value={rm.id}>
+                    {rm.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
           {/* Status Segmented Tabs */}
           <div
             role="tablist"
@@ -1116,7 +1364,7 @@ export const DataLake4MineWorkspace: React.FC<DataLake4MineWorkspaceProps> = ({
             <div className="h-32 w-full rounded-xl bg-[#E8DED2]/50" />
           </div>
         </div>
-      ) : clusters.length === 0 ? (
+      ) : visibleClusters.length === 0 ? (
         <div className="rounded-3xl bg-[#FAF7F2] border border-[#D8C7B2] p-10 text-center space-y-3">
           <Pickaxe className="w-9 h-9 text-[#2E5239]/75 mx-auto" />
           <h3 className="text-base font-display font-extrabold text-[#1F1F1C]">
@@ -1167,15 +1415,15 @@ export const DataLake4MineWorkspace: React.FC<DataLake4MineWorkspaceProps> = ({
           <aside className="lg:col-span-4 rounded-3xl bg-[#FAF7F2] border border-[#D8C7B2] overflow-hidden lg:sticky lg:top-4 lg:max-h-[82vh] flex flex-col">
             <div className="px-4 py-3 bg-[#F5F1E8] border-b border-[#D8C7B2] flex items-center justify-between gap-2 shrink-0">
               <div className="text-xs font-display font-extrabold text-[#1F1F1C] tabular-nums">
-                عناقيد المنجم ({formatNum(totalClusters)})
+                عناقيد المنجم ({formatNum(visibleClusters.length)})
               </div>
               <span className="text-[11px] text-[#1F1F1C]/60">
-                مرتبة بالتواطؤ ثم الثقة
+                {isExecutiveUser ? 'مرتبة بالتواطؤ ثم الثقة' : 'عناقيد نطاق اختصاصك فقط'}
               </span>
             </div>
 
             <div className="divide-y divide-[#D8C7B2]/60 overflow-y-auto flex-1 max-h-[46vh] lg:max-h-none">
-              {clusters.map((cluster) => {
+              {visibleClusters.map((cluster) => {
                 const isSelected =
                   activeCluster?.cluster_key === cluster.cluster_key;
                 const isSovereignDirect = Boolean(cluster.is_sovereign_direct);
@@ -1186,6 +1434,8 @@ export const DataLake4MineWorkspace: React.FC<DataLake4MineWorkspaceProps> = ({
                     : cluster.confidence_score
                 );
                 const adamRelation = getAdamTreeRelationBadge(cluster);
+                const jMeta = resolveClusterJurisdictionMeta(cluster);
+                const wfBadge = TICKET_WORKFLOW_BADGE_META[jMeta.workflowState];
 
                 return (
                   <button
@@ -1236,7 +1486,7 @@ export const DataLake4MineWorkspace: React.FC<DataLake4MineWorkspaceProps> = ({
                           )}
                         </div>
 
-                        <div>
+                        <div className="flex flex-wrap items-center gap-1">
                           <span
                             className={`inline-block max-w-full truncate px-2 py-0.5 rounded-lg border text-[10.5px] font-display font-bold ${adamRelation.badgeClass}`}
                             title={adamRelation.label}
@@ -1244,6 +1494,21 @@ export const DataLake4MineWorkspace: React.FC<DataLake4MineWorkspaceProps> = ({
                             {adamRelation.label}
                           </span>
                         </div>
+
+                        {isExecutiveUser && (
+                          <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                            {jMeta.assignedName && (
+                              <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-[#FDFBF7] border border-[#D8C7B2] text-[#1F1F1C] text-[10px] font-bold">
+                                👤 يعمل عليها: {jMeta.assignedName}
+                              </span>
+                            )}
+                            <span
+                              className={`inline-flex items-center px-2 py-0.5 rounded-md border text-[10px] font-extrabold ${wfBadge.badgeClass}`}
+                            >
+                              {wfBadge.labelAr}
+                            </span>
+                          </div>
+                        )}
                       </div>
 
                       <div className="shrink-0 text-left space-y-1">
@@ -1558,6 +1823,51 @@ export const DataLake4MineWorkspace: React.FC<DataLake4MineWorkspaceProps> = ({
                         المراجع: {activeStaffName}
                       </span>
                     </div>
+
+                    {isExecutiveUser &&
+                      activeResearchManagers.length > 0 &&
+                      activeCluster &&
+                      (() => {
+                        const jMeta =
+                          resolveClusterJurisdictionMeta(activeCluster);
+                        return (
+                          <ResearcherAssignmentPicker
+                            compact
+                            staffList={staffList}
+                            selectedResearcherId={jMeta.assignedId}
+                            geoCountry={jMeta.geoHint}
+                            mmCode={jMeta.mmHint}
+                            contextText={`${activeCluster.display_name} ${
+                              activeCluster.primary_macro_tribe || ''
+                            }`}
+                            label="👤 إسناد / إعادة إسناد هذا العنقود لمدير البحوث:"
+                            onSelectResearcher={async (member, meta) => {
+                              const saved = await upsertTicketWorkflowState({
+                                entityId: activeCluster.cluster_key,
+                                entityType: 'lake4_cluster',
+                                assignedResearcherId: member.id,
+                                assignedResearcherName: member.name,
+                                workflowState:
+                                  jMeta.workflowState === 'SOVEREIGN_APPROVED'
+                                    ? 'SOVEREIGN_APPROVED'
+                                    : 'ASSIGNED_PENDING',
+                                sourceTrackLabelAr: 'منجم التفريغ الآلي',
+                                geoCountry: jMeta.geoHint || undefined,
+                                mmCode: jMeta.mmHint || undefined,
+                                overrideOutOfScope: meta.overrideConfirmed,
+                                updatedBy: activeStaffName || 'الإدارة العليا',
+                              });
+                              setTicketStateMap((prev) => ({
+                                ...prev,
+                                [activeCluster.cluster_key]: saved,
+                              }));
+                              notify(
+                                `✓ تم إسناد عنقود «${activeCluster.display_name}» إلى مدير البحوث (${member.name})`
+                              );
+                            }}
+                          />
+                        );
+                      })()}
 
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                       <div className="space-y-1">

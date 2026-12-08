@@ -44,6 +44,7 @@ import {
   Send,
   ShieldCheck,
   Sparkles,
+  Target,
   Ticket,
   Trash2,
   Trees,
@@ -68,6 +69,7 @@ import {
   KnowledgeContentType,
   LegalAuditTrailEntry,
   ResearchTicketData,
+  ResearcherJurisdictionScope,
   SupportTicketRecord,
   TeamMemberRecord,
   TeamRoleType,
@@ -91,9 +93,18 @@ import {
   saveKnowledgeArticleToFirebase,
   signOutStaffPortalSession,
   updateCustomerOrderInFirebase,
+  updateTeamMemberJurisdictionInFirebase,
   updateTeamMemberRoleInFirebase,
   updateTeamMemberStatusInFirebase,
 } from '../services/firestoreService';
+import {
+  DEFAULT_FULL_JURISDICTION_SCOPE,
+  formatJurisdictionBrief,
+  initializeExistingResearchManagersJurisdiction,
+  isResearchManagerRole,
+  upsertResearcherJurisdictionOnServer,
+} from '../services/jurisdictionService';
+import { JurisdictionScopeEditor } from './JurisdictionScopeEditor';
 import { JuthoriLogo } from './JuthoriLogo';
 import { ResilientImage } from './ResilientImage';
 import { ResearcherStudio } from './ResearcherStudio';
@@ -403,16 +414,10 @@ function getAllowedTabsForRole(role: TeamRoleType | string): AdminModuleTab[] {
         'command_hub',
         'research_studio',
         'lake4_harvest_mine',
-        'direct_search_inspection',
         'adam_tree_management',
       ];
     case 'باحث مختص':
-      return [
-        'command_hub',
-        'research_studio',
-        'lake4_harvest_mine',
-        'direct_search_inspection',
-      ];
+      return ['command_hub', 'research_studio', 'lake4_harvest_mine'];
     case 'مدير إدارة الطلبات وخدمة العملاء':
       return ['command_hub', 'orders_support'];
     case 'مدير تحرير المركز المعرفي':
@@ -814,8 +819,48 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
   const [newStaffEmail, setNewStaffEmail] = useState('');
   const [newStaffPassword, setNewStaffPassword] = useState('');
   const [newStaffRole, setNewStaffRole] = useState<TeamRoleType>('مدير البحوث');
+  const [newStaffJurisdiction, setNewStaffJurisdiction] =
+    useState<ResearcherJurisdictionScope>({
+      ...DEFAULT_FULL_JURISDICTION_SCOPE,
+    });
   const [isAddingStaff, setIsAddingStaff] = useState(false);
   const [addStaffError, setAddStaffError] = useState<string | null>(null);
+
+  // Edit Jurisdiction Modal State for existing Research Manager accounts
+  const [editingJurisdictionMember, setEditingJurisdictionMember] =
+    useState<TeamMemberRecord | null>(null);
+  const [editingJurisdictionDraft, setEditingJurisdictionDraft] =
+    useState<ResearcherJurisdictionScope>({
+      ...DEFAULT_FULL_JURISDICTION_SCOPE,
+    });
+  const [isSavingJurisdiction, setIsSavingJurisdiction] = useState(false);
+
+  // Bootstrap any existing active مدير البحوث without saved jurisdiction scope -> full scope & sync to server
+  const bootstrappedResearchManagersRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    if (!loggedInMember || staffList.length === 0) return;
+    const unbootstrapped = staffList.filter(
+      (m) =>
+        isResearchManagerRole(m.role) &&
+        !bootstrappedResearchManagersRef.current.has(m.id)
+    );
+    if (unbootstrapped.length === 0) return;
+    unbootstrapped.forEach((m) =>
+      bootstrappedResearchManagersRef.current.add(m.id)
+    );
+    void initializeExistingResearchManagersJurisdiction(
+      unbootstrapped,
+      (updatedMember) => {
+        setStaffList((prev) =>
+          prev.map((item) =>
+            item.id === updatedMember.id
+              ? { ...item, jurisdictionScope: updatedMember.jurisdictionScope }
+              : item
+          )
+        );
+      }
+    );
+  }, [loggedInMember, staffList]);
 
   // 5. Orders & Support Filtering State
   const [orderSearchQuery, setOrderSearchQuery] = useState('');
@@ -1301,15 +1346,46 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
       return;
     }
 
+    if (
+      newStaffRole === 'مدير البحوث' &&
+      !newStaffJurisdiction.all_geo &&
+      newStaffJurisdiction.geo_countries.length === 0
+    ) {
+      setAddStaffError(
+        'يرجى تحديد دولة واحدة على الأقل في النطاق الجغرافي أو تفعيل خيار «كل النطاقات الجغرافية».'
+      );
+      return;
+    }
+    if (
+      newStaffRole === 'مدير البحوث' &&
+      !newStaffJurisdiction.all_mm &&
+      newStaffJurisdiction.mm_codes.length === 0
+    ) {
+      setAddStaffError(
+        'يرجى تحديد رمز نسبي (MM) واحد على الأقل أو تفعيل خيار «كل النطاقات النسبية».'
+      );
+      return;
+    }
+
     setIsAddingStaff(true);
     try {
+      const effectiveJurisdiction =
+        newStaffRole === 'مدير البحوث' ? newStaffJurisdiction : undefined;
       const { member, emailDispatched, registeredInAuth } = await addTeamMemberToFirebase({
         name: cleanName,
         email: newStaffEmail.trim(),
         passwordHash: cleanPass,
         role: newStaffRole,
         invitedByName: loggedInMember?.name || 'كريم طاحون (المايسترو)',
+        jurisdictionScope: effectiveJurisdiction,
       });
+
+      if (member.role === 'مدير البحوث') {
+        void upsertResearcherJurisdictionOnServer(
+          member,
+          member.jurisdictionScope || DEFAULT_FULL_JURISDICTION_SCOPE
+        );
+      }
 
       setStaffList((prev) => {
         const filtered = prev.filter(
@@ -1320,6 +1396,7 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
       setNewStaffName('');
       setNewStaffEmail('');
       setNewStaffPassword('');
+      setNewStaffJurisdiction({ ...DEFAULT_FULL_JURISDICTION_SCOPE });
       setAddStaffError(null);
       setShowAddStaffModal(false);
       triggerToast(
@@ -1343,6 +1420,51 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
     }
   };
 
+  const handleSaveEditedJurisdiction = async () => {
+    if (!editingJurisdictionMember) return;
+    if (
+      !editingJurisdictionDraft.all_geo &&
+      editingJurisdictionDraft.geo_countries.length === 0
+    ) {
+      triggerToast('يرجى تحديد دولة واحدة على الأقل أو تفعيل كل النطاقات الجغرافية.');
+      return;
+    }
+    if (
+      !editingJurisdictionDraft.all_mm &&
+      editingJurisdictionDraft.mm_codes.length === 0
+    ) {
+      triggerToast('يرجى تحديد رمز نسبي (MM) واحد على الأقل أو تفعيل كل النطاقات النسبية.');
+      return;
+    }
+
+    setIsSavingJurisdiction(true);
+    try {
+      await updateTeamMemberJurisdictionInFirebase(
+        editingJurisdictionMember.id,
+        editingJurisdictionDraft
+      );
+      await upsertResearcherJurisdictionOnServer(
+        editingJurisdictionMember,
+        editingJurisdictionDraft
+      );
+      setStaffList((prev) =>
+        prev.map((m) =>
+          m.id === editingJurisdictionMember.id
+            ? { ...m, jurisdictionScope: editingJurisdictionDraft }
+            : m
+        )
+      );
+      triggerToast(
+        `🎯 تم تحديث نطاق اختصاص "${editingJurisdictionMember.name}" ومزامنته مع محرك التوجيه الآلي ✓`
+      );
+      setEditingJurisdictionMember(null);
+    } catch {
+      triggerToast('تعذر حفظ نطاق الاختصاص. يرجى المحاولة مجدداً.');
+    } finally {
+      setIsSavingJurisdiction(false);
+    }
+  };
+
   const handleToggleStaffStatus = async (member: TeamMemberRecord) => {
     if (member.id === FOUNDING_MAESTRO_MEMBER.id) {
       triggerToast('لا يمكن إيقاف الحساب التأسيسي للمايسترو.');
@@ -1353,6 +1475,12 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
     setStaffList((prev) =>
       prev.map((m) => (m.id === member.id ? { ...m, status: nextStatus } : m))
     );
+    if (isResearchManagerRole(member.role)) {
+      void upsertResearcherJurisdictionOnServer(
+        { ...member, status: nextStatus },
+        member.jurisdictionScope || DEFAULT_FULL_JURISDICTION_SCOPE
+      );
+    }
     triggerToast(`تم تحديث حالة حساب "${member.name}" إلى (${nextStatus}).`);
   };
 
@@ -1366,8 +1494,23 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
     }
     if (member.role === nextRole) return;
     await updateTeamMemberRoleInFirebase(member.id, nextRole);
+    let nextScope = member.jurisdictionScope;
+    if (nextRole === 'مدير البحوث' && !nextScope) {
+      nextScope = { ...DEFAULT_FULL_JURISDICTION_SCOPE };
+      await updateTeamMemberJurisdictionInFirebase(member.id, nextScope);
+    }
+    if (nextRole === 'مدير البحوث' && nextScope) {
+      void upsertResearcherJurisdictionOnServer(
+        { ...member, role: nextRole },
+        nextScope
+      );
+    }
     setStaffList((prev) =>
-      prev.map((m) => (m.id === member.id ? { ...m, role: nextRole } : m))
+      prev.map((m) =>
+        m.id === member.id
+          ? { ...m, role: nextRole, jurisdictionScope: nextScope }
+          : m
+      )
     );
     triggerToast(
       `تم تحديث دور "${member.name}" إلى (${TEAM_ROLE_SELECT_LABELS[nextRole] || nextRole}) في قاعدة البيانات ✓`
@@ -1742,7 +1885,7 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
     id: string;
     title: string;
     icon: React.ComponentType<{ className?: string }>;
-    layoutMode: 'two_col' | 'three_plus_two' | 'single_col';
+    layoutMode: 'two_col' | 'three_col' | 'single_col';
     placement: 'full' | 'split_pair';
     spineBorderClass: string;
     iconBoxClass: string;
@@ -1753,8 +1896,25 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
     windowIds: Array<Exclude<AdminModuleTab, 'command_hub' | 'billing_subscriptions'>>;
   }> = [
     {
+      id: 'sovereign_governance',
+      title: 'القيادة السيادية والحوكمة العليا',
+      icon: Crown,
+      layoutMode: 'two_col',
+      placement: 'full',
+      spineBorderClass: 'border-r-[#335C67]',
+      iconBoxClass: 'bg-[#335C67]/12 border-[#335C67]/30 text-[#335C67]',
+      outerBorderClass: 'border-[#D8CBB8]',
+      cardHoverBorderClass: 'hover:border-[#335C67]',
+      windowIds: [
+        'maestro_sovereign_approval',
+        'direct_search_inspection',
+        'users_rbac',
+        'executive_reports',
+      ],
+    },
+    {
       id: 'care_ops',
-      title: 'العناية بالمشتركين والعمليات اليومية',
+      title: 'العناية بالمشتركين والعمليات البحثية',
       icon: Headset,
       layoutMode: 'two_col',
       placement: 'full',
@@ -1765,10 +1925,10 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
       windowIds: ['orders_support', 'research_studio'],
     },
     {
-      id: 'scientific_adam',
-      title: 'المنظومة العلمية وإثراء شجرة آدم',
+      id: 'reference_adam',
+      title: 'البنية المرجعية وشجرة آدم',
       icon: GitBranch,
-      layoutMode: 'three_plus_two',
+      layoutMode: 'three_col',
       placement: 'full',
       spineBorderClass: 'border-r-[#2D6A4F]',
       iconBoxClass: 'bg-[#2D6A4F]/12 border-[#2D6A4F]/30 text-[#2D6A4F]',
@@ -1778,21 +1938,7 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
         'central_library',
         'lake4_harvest_mine',
         'adam_tree_management',
-        'direct_search_inspection',
-        'maestro_sovereign_approval',
       ],
-    },
-    {
-      id: 'governance_analytics',
-      title: 'الحوكمة الإدارية والتحليلات العليا',
-      icon: ShieldCheck,
-      layoutMode: 'two_col',
-      placement: 'full',
-      spineBorderClass: 'border-r-[#335C67]',
-      iconBoxClass: 'bg-[#335C67]/12 border-[#335C67]/30 text-[#335C67]',
-      outerBorderClass: 'border-[#D8CBB8]',
-      cardHoverBorderClass: 'hover:border-[#335C67]',
-      windowIds: ['users_rbac', 'executive_reports'],
     },
     {
       id: 'editorial_knowledge',
@@ -1817,7 +1963,7 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
       outerBorderClass: 'border-dashed border-[#6D597A]/45',
       cardHoverBorderClass: 'hover:border-[#6D597A]/70',
       isUnderPreparation: true,
-      statusBadgeText: '⏳ قيد التجهيز للإطلاق',
+      statusBadgeText: '⏳ قيد التجهيز',
       windowIds: ['kashafi_studio'],
     },
   ];
@@ -2916,7 +3062,7 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
 
                 const getAdaptiveColsClass = (
                   count: number,
-                  layoutMode: 'two_col' | 'three_plus_two' | 'single_col'
+                  layoutMode: 'two_col' | 'three_col' | 'single_col'
                 ) => {
                   if (count <= 1 || layoutMode === 'single_col') return 'grid-cols-1';
                   if (count === 2 || layoutMode === 'two_col')
@@ -2928,12 +3074,6 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
                   group: (typeof visibleWorkspaceGroups)[number]
                 ) => {
                   const GroupIcon = group.icon;
-                  const isFiveCardScientificSplit =
-                    group.layoutMode === 'three_plus_two' &&
-                    group.windows.length === 5;
-                  const isFourCardScientificSplit =
-                    group.layoutMode === 'three_plus_two' &&
-                    group.windows.length === 4;
 
                   return (
                     <section
@@ -2963,39 +3103,16 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
 
                       {/* Warm Sand Zone Well Surface (#EFE7DA) Elevating Pure-White Cards */}
                       <div className="bg-[#EFE7DA] p-4 sm:p-5 flex-1 flex flex-col">
-                        {isFiveCardScientificSplit ? (
-                          <div className="space-y-4">
-                            {/* Top Row: 3 equal cards (33.3% each) */}
-                            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-stretch">
-                              {group.windows
-                                .slice(0, 3)
-                                .map((win) => renderHubWindowCard(win, group))}
-                            </div>
-                            {/* Bottom Row: 2 equal cards (50% / 50% full width) */}
-                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-stretch">
-                              {group.windows
-                                .slice(3, 5)
-                                .map((win) => renderHubWindowCard(win, group))}
-                            </div>
-                          </div>
-                        ) : isFourCardScientificSplit ? (
-                          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-stretch flex-1">
-                            {group.windows.map((win) =>
-                              renderHubWindowCard(win, group)
-                            )}
-                          </div>
-                        ) : (
-                          <div
-                            className={`grid gap-4 items-stretch flex-1 ${getAdaptiveColsClass(
-                              group.windows.length,
-                              group.layoutMode
-                            )}`}
-                          >
-                            {group.windows.map((win) =>
-                              renderHubWindowCard(win, group)
-                            )}
-                          </div>
-                        )}
+                        <div
+                          className={`grid gap-4 items-stretch flex-1 ${getAdaptiveColsClass(
+                            group.windows.length,
+                            group.layoutMode
+                          )}`}
+                        >
+                          {group.windows.map((win) =>
+                            renderHubWindowCard(win, group)
+                          )}
+                        </div>
                       </div>
                     </section>
                   );
@@ -3229,100 +3346,141 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
               </div>
 
               <div className="overflow-x-auto">
-                <table className="w-full min-w-[680px] text-right border-collapse">
+                <table className="w-full min-w-[780px] text-right border-collapse">
                   <thead>
                     <tr className="bg-[#F5F1E8] border-b border-[#D8C7B2] text-[11px] font-bold text-[#1F1F1C]/70">
                       <th className="py-3 px-4">اسم العضو</th>
                       <th className="py-3 px-4">البريد الإلكتروني</th>
                       <th className="py-3 px-4">الصلاحية</th>
+                      <th className="py-3 px-4">نطاق الاختصاص (جغرافي × نسبي)</th>
                       <th className="py-3 px-4">الحالة</th>
                       <th className="py-3 px-4">إجراءات</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#D8C7B2] text-xs">
-                    {staffList.map((st) => (
-                      <tr key={st.id} className="hover:bg-[#F5F1E8]">
-                        <td className="py-3.5 px-4 font-bold text-[#1F1F1C]">
-                          <div className="flex items-center gap-2">
-                            <span>{st.name}</span>
-                            {st.role === 'المايسترو' && (
-                              <span className="px-2 py-0.5 rounded bg-[#D97757]/15 text-[#D97757] text-[10px] font-bold">
-                                المؤسس
+                    {staffList.map((st) => {
+                      const isResearchMgr = isResearchManagerRole(st.role);
+                      return (
+                        <tr key={st.id} className="hover:bg-[#F5F1E8]">
+                          <td className="py-3.5 px-4 font-bold text-[#1F1F1C]">
+                            <div className="flex items-center gap-2">
+                              <span>{st.name}</span>
+                              {st.role === 'المايسترو' && (
+                                <span className="px-2 py-0.5 rounded bg-[#D97757]/15 text-[#D97757] text-[10px] font-bold">
+                                  المؤسس
+                                </span>
+                              )}
+                            </div>
+                          </td>
+                          <td
+                            className="py-3.5 px-4 font-mono text-[11px] text-[#1F1F1C]/70"
+                            dir="ltr"
+                          >
+                            {st.email}
+                          </td>
+                          <td className="py-3.5 px-4">
+                            {st.id !== FOUNDING_MAESTRO_MEMBER.id ? (
+                              <select
+                                aria-label={`تعديل دور ${st.name}`}
+                                value={normalizeTeamRoleAlias(st.role)}
+                                onChange={(e) =>
+                                  void handleChangeStaffRole(
+                                    st,
+                                    e.target.value as TeamRoleType
+                                  )
+                                }
+                                className="max-w-[260px] px-2.5 py-1.5 rounded-xl bg-[#FAF7F2] text-[#1F1F1C] border border-[#D8C7B2] focus:border-[#D97757] focus:outline-none font-bold text-[11px] cursor-pointer"
+                              >
+                                {ALL_TEAM_ROLES.map((r) => (
+                                  <option key={r} value={r}>
+                                    {TEAM_ROLE_SELECT_LABELS[r]}
+                                  </option>
+                                ))}
+                              </select>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 font-bold text-[11px] text-[#D97757]">
+                                {TEAM_ROLE_SELECT_LABELS[
+                                  normalizeTeamRoleAlias(st.role)
+                                ] || st.role}
                               </span>
                             )}
-                          </div>
-                        </td>
-                        <td
-                          className="py-3.5 px-4 font-mono text-[11px] text-[#1F1F1C]/70"
-                          dir="ltr"
-                        >
-                          {st.email}
-                        </td>
-                        <td className="py-3.5 px-4">
-                          {st.id !== FOUNDING_MAESTRO_MEMBER.id ? (
-                            <select
-                              aria-label={`تعديل دور ${st.name}`}
-                              value={normalizeTeamRoleAlias(st.role)}
-                              onChange={(e) =>
-                                void handleChangeStaffRole(
-                                  st,
-                                  e.target.value as TeamRoleType
-                                )
-                              }
-                              className="max-w-[260px] px-2.5 py-1.5 rounded-xl bg-[#FAF7F2] text-[#1F1F1C] border border-[#D8C7B2] focus:border-[#D97757] focus:outline-none font-bold text-[11px] cursor-pointer"
+                          </td>
+                          <td className="py-3.5 px-4">
+                            {isResearchMgr ? (
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#FDFBF7] border border-[#2D6A4F]/30 text-[#2D6A4F] text-[10px] font-bold max-w-[240px] truncate">
+                                  {formatJurisdictionBrief(st.jurisdictionScope)}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingJurisdictionMember(st);
+                                    setEditingJurisdictionDraft(
+                                      st.jurisdictionScope
+                                        ? {
+                                            all_geo: st.jurisdictionScope.all_geo,
+                                            geo_countries: [
+                                              ...(st.jurisdictionScope.geo_countries || []),
+                                            ],
+                                            all_mm: st.jurisdictionScope.all_mm,
+                                            mm_codes: [
+                                              ...(st.jurisdictionScope.mm_codes || []),
+                                            ],
+                                          }
+                                        : { ...DEFAULT_FULL_JURISDICTION_SCOPE }
+                                    );
+                                  }}
+                                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#2D6A4F]/10 hover:bg-[#2D6A4F]/20 border border-[#2D6A4F]/30 text-[#2D6A4F] text-[10px] font-extrabold cursor-pointer transition"
+                                >
+                                  <Target className="w-3 h-3" />
+                                  <span>تعديل النطاق</span>
+                                </button>
+                              </div>
+                            ) : (
+                              <span className="text-[11px] text-[#1F1F1C]/45 font-bold">
+                                —
+                              </span>
+                            )}
+                          </td>
+                          <td className="py-3.5 px-4">
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${
+                                st.status === 'نشط'
+                                  ? 'bg-[#F5F1E8] text-[#1F1F1C] border border-[#D8C7B2]'
+                                  : 'bg-[#F5F1E8] text-[#D97757] border border-[#D8C7B2]'
+                              }`}
                             >
-                              {ALL_TEAM_ROLES.map((r) => (
-                                <option key={r} value={r}>
-                                  {TEAM_ROLE_SELECT_LABELS[r]}
-                                </option>
-                              ))}
-                            </select>
-                          ) : (
-                            <span className="inline-flex items-center gap-1 font-bold text-[11px] text-[#D97757]">
-                              {TEAM_ROLE_SELECT_LABELS[
-                                normalizeTeamRoleAlias(st.role)
-                              ] || st.role}
+                              {st.status}
                             </span>
-                          )}
-                        </td>
-                        <td className="py-3.5 px-4">
-                          <span
-                            className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${
-                              st.status === 'نشط'
-                                ? 'bg-[#F5F1E8] text-[#1F1F1C] border border-[#D8C7B2]'
-                                : 'bg-[#F5F1E8] text-[#D97757] border border-[#D8C7B2]'
-                            }`}
-                          >
-                            {st.status}
-                          </span>
-                        </td>
-                        <td className="py-3.5 px-4">
-                          {st.id !== FOUNDING_MAESTRO_MEMBER.id ? (
-                            <div className="flex items-center gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() => handleToggleStaffStatus(st)}
-                                className="px-2.5 py-1 rounded-lg border border-[#D8C7B2] hover:bg-[#F5F1E8] text-[11px] font-bold text-[#1F1F1C] cursor-pointer"
-                              >
-                                {st.status === 'نشط' ? 'إيقاف مؤقت' : 'إعادة تفعيل'}
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleDeleteStaffMember(st)}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[#D8C7B2] bg-[#F5F1E8] hover:bg-[#E8DED2] text-[11px] font-bold text-[#D97757] cursor-pointer"
-                              >
-                                <Trash2 className="w-3 h-3" />
-                                <span>حذف</span>
-                              </button>
-                            </div>
-                          ) : (
-                            <span className="text-[11px] text-[#1F1F1C]/70 font-bold">
-                              حساب سيادي دائم
-                            </span>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
+                          </td>
+                          <td className="py-3.5 px-4">
+                            {st.id !== FOUNDING_MAESTRO_MEMBER.id ? (
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => handleToggleStaffStatus(st)}
+                                  className="px-2.5 py-1 rounded-lg border border-[#D8C7B2] hover:bg-[#F5F1E8] text-[11px] font-bold text-[#1F1F1C] cursor-pointer"
+                                >
+                                  {st.status === 'نشط' ? 'إيقاف مؤقت' : 'إعادة تفعيل'}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteStaffMember(st)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[#D8C7B2] bg-[#F5F1E8] hover:bg-[#E8DED2] text-[11px] font-bold text-[#D97757] cursor-pointer"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                  <span>حذف</span>
+                                </button>
+                              </div>
+                            ) : (
+                              <span className="text-[11px] text-[#1F1F1C]/70 font-bold">
+                                حساب سيادي دائم
+                              </span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -3369,6 +3527,7 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
             <CentralSourcesLibraryTab
               activeStaffRole={effectiveHubRole}
               activeStaffName={loggedInMember.name}
+              staffList={staffList}
               onToast={triggerToast}
               onBackToCommandHub={() => setActiveTab('command_hub')}
             />
@@ -3383,6 +3542,8 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
             <DataLake4MineWorkspace
               activeStaffRole={effectiveHubRole}
               activeStaffName={loggedInMember.name}
+              activeStaffId={loggedInMember.id}
+              staffList={staffList}
               onToast={triggerToast}
               onOpenSovereignApproval={
                 allowedTabs.includes('maestro_sovereign_approval')
@@ -5148,7 +5309,7 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
          ======================================================================= */}
       {showAddStaffModal && (
         <div className="fixed inset-0 z-50 bg-[#1F1F1C]/60 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-[#F5F1E8] rounded-3xl border border-[#D97757]/50 max-w-md w-full max-h-[90dvh] overflow-y-auto p-5 sm:p-6 shadow-2xl my-auto">
+          <div className="bg-[#F5F1E8] rounded-3xl border border-[#D97757]/50 max-w-2xl w-full max-h-[90dvh] overflow-y-auto p-5 sm:p-6 shadow-2xl my-auto">
             <h3 className="text-base font-bold text-[#1F1F1C] mb-1">
               إضافة عضو جديد في فريق العمل (/Team)
             </h3>
@@ -5244,6 +5405,13 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
                 </select>
               </div>
 
+              {newStaffRole === 'مدير البحوث' && (
+                <JurisdictionScopeEditor
+                  value={newStaffJurisdiction}
+                  onChange={setNewStaffJurisdiction}
+                />
+              )}
+
               <div className="flex items-center justify-end gap-2 pt-3">
                 <button
                   type="button"
@@ -5267,6 +5435,64 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* =======================================================================
+          MODAL 1.5: Edit Dual Jurisdiction Scope for Research Manager
+         ======================================================================= */}
+      {editingJurisdictionMember && (
+        <div className="fixed inset-0 z-50 bg-[#1F1F1C]/60 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-[#F5F1E8] rounded-3xl border border-[#2D6A4F]/40 max-w-2xl w-full max-h-[90dvh] overflow-y-auto p-5 sm:p-6 shadow-2xl space-y-4 my-auto">
+            <div className="flex items-center justify-between border-b border-[#D8C7B2] pb-3">
+              <div>
+                <h3 className="text-base font-extrabold text-[#1F1F1C] flex items-center gap-2">
+                  <Target className="w-4 h-4 text-[#2D6A4F]" />
+                  <span>
+                    تعديل نطاق اختصاص مدير البحوث: {editingJurisdictionMember.name}
+                  </span>
+                </h3>
+                <p className="text-[11px] text-[#1F1F1C]/65 mt-0.5">
+                  تُحفظ التعديلات في قاعدة بيانات الفريق وتُزامن فورياً مع محرك التوجيه الآلي للتذاكر.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingJurisdictionMember(null)}
+                className="px-3 py-1 rounded-lg bg-[#E8DED2] text-xs font-bold text-[#1F1F1C] cursor-pointer"
+              >
+                إغلاق
+              </button>
+            </div>
+
+            <JurisdictionScopeEditor
+              value={editingJurisdictionDraft}
+              onChange={setEditingJurisdictionDraft}
+            />
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#D8C7B2]">
+              <button
+                type="button"
+                onClick={() => setEditingJurisdictionMember(null)}
+                className="px-4 py-2 rounded-xl bg-[#E8DED2] text-xs font-bold text-[#1F1F1C] cursor-pointer"
+              >
+                إلغاء
+              </button>
+              <button
+                type="button"
+                disabled={isSavingJurisdiction}
+                onClick={() => void handleSaveEditedJurisdiction()}
+                className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl bg-[#2D6A4F] hover:bg-[#23533E] text-[#F5F1E8] text-xs font-extrabold cursor-pointer disabled:opacity-50"
+              >
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                <span>
+                  {isSavingJurisdiction
+                    ? 'جاري الحفظ والمزامنة...'
+                    : 'حفظ نطاق الاختصاص ومزامنته'}
+                </span>
+              </button>
+            </div>
           </div>
         </div>
       )}

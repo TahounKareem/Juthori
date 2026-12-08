@@ -71,11 +71,25 @@ import {
   fetchSovereignDispatchedSources,
   isSovereignDispatchAuthorized,
 } from '../services/lake4HarvestService';
+import { TeamMemberRecord } from '../services/firestoreService';
+import {
+  JURISDICTION_TICKET_STATE_SYNC_EVENT,
+  TICKET_WORKFLOW_BADGE_META,
+  TicketWorkflowStateRecord,
+  evaluateJurisdictionRoutingLocal,
+  fetchAllTicketWorkflowStates,
+  getTrackedWorkflowRecord,
+  inferMmCodeFromLineageContext,
+  isExecutiveMaestroOrGM,
+  upsertTicketWorkflowState,
+} from '../services/jurisdictionService';
+import { ResearcherAssignmentPicker } from './ResearcherAssignmentPicker';
 import { forceScrollToTop } from '../utils/scrollToTop';
 
 interface CentralSourcesLibraryTabProps {
   activeStaffRole: string;
   activeStaffName: string;
+  staffList?: TeamMemberRecord[];
   onToast?: (message: string) => void;
   onBackToCommandHub?: () => void;
 }
@@ -195,7 +209,7 @@ function toLensEvidence(
 
 export const CentralSourcesLibraryTab: React.FC<
   CentralSourcesLibraryTabProps
-> = ({ activeStaffRole, activeStaffName, onToast }) => {
+> = ({ activeStaffRole, activeStaffName, staffList = [], onToast }) => {
   const actorRole: CentralLibraryActorRole = useMemo(
     () => resolveCentralLibraryActorRole(activeStaffRole),
     [activeStaffRole]
@@ -205,7 +219,9 @@ export const CentralSourcesLibraryTab: React.FC<
     [activeStaffRole]
   );
   const canSovereignDispatch = useMemo(
-    () => isSovereignDispatchAuthorized(activeStaffRole),
+    () =>
+      isExecutiveMaestroOrGM(activeStaffRole) &&
+      isSovereignDispatchAuthorized(activeStaffRole),
     [activeStaffRole]
   );
 
@@ -216,15 +232,45 @@ export const CentralSourcesLibraryTab: React.FC<
   const [dispatchedMap, setDispatchedMap] = useState<
     Record<string, Lake4SovereignDispatchedSource>
   >({});
+  const [ticketStateMap, setTicketStateMap] = useState<
+    Record<string, TicketWorkflowStateRecord>
+  >({});
   const [sovereignDispatchItem, setSovereignDispatchItem] =
     useState<CentralLibraryResourceItem | null>(null);
   const [sovereignDirectorNote, setSovereignDirectorNote] =
     useState<string>('');
+  const [dispatchAssignedResearcherId, setDispatchAssignedResearcherId] =
+    useState<string>('');
+  const [dispatchOverrideConfirmed, setDispatchOverrideConfirmed] =
+    useState<boolean>(false);
   const [isDispatchingSovereign, setIsDispatchingSovereign] =
     useState<boolean>(false);
   const [sovereignDispatchError, setSovereignDispatchError] = useState<
     string | null
   >(null);
+
+  useEffect(() => {
+    if (!canSovereignDispatch) return;
+    let mounted = true;
+    const syncStates = () => {
+      void fetchAllTicketWorkflowStates().then((map) => {
+        if (mounted) setTicketStateMap(map);
+      });
+    };
+    syncStates();
+    if (typeof window !== 'undefined') {
+      window.addEventListener(JURISDICTION_TICKET_STATE_SYNC_EVENT, syncStates);
+    }
+    return () => {
+      mounted = false;
+      if (typeof window !== 'undefined') {
+        window.removeEventListener(
+          JURISDICTION_TICKET_STATE_SYNC_EVENT,
+          syncStates
+        );
+      }
+    };
+  }, [canSovereignDispatch]);
 
   // Query & Filter State (Default scope=genealogy isolates DASI foreign epigraphy)
   const [scope, setScope] = useState<CentralLibraryScope>('genealogy');
@@ -614,8 +660,33 @@ export const CentralSourcesLibraryTab: React.FC<
   const openSovereignDispatchModal = (item: CentralLibraryResourceItem) => {
     if (!canSovereignDispatch) return;
     const existing = dispatchedMap[item.resource_id];
+    const existingWorkflow = getTrackedWorkflowRecord(
+      ticketStateMap,
+      item.resource_id
+    );
+    const geoHint =
+      item.country ||
+      item.countries_names?.[0] ||
+      item.geo_arc_hierarchy?.[0] ||
+      '';
+    const mmHint =
+      item.segmentary_MM ||
+      inferMmCodeFromLineageContext(
+        `${item.title} ${(item.segmentary_tribes || []).join(' ')} ${(item.tags || []).join(' ')}`
+      );
+    const autoRoute = evaluateJurisdictionRoutingLocal(staffList, {
+      geoCountry: geoHint,
+      mmCode: mmHint,
+      contextText: `${item.title} ${geoHint}`,
+    });
     setSovereignDispatchItem(item);
     setSovereignDirectorNote(existing?.director_note || '');
+    setDispatchAssignedResearcherId(
+      existingWorkflow?.assignedResearcherId ||
+        autoRoute.recommendedMember?.id ||
+        ''
+    );
+    setDispatchOverrideConfirmed(false);
     setSovereignDispatchError(null);
   };
 
@@ -628,6 +699,19 @@ export const CentralSourcesLibraryTab: React.FC<
 
     const targetItem = sovereignDispatchItem;
     const noteText = sovereignDirectorNote.trim();
+    const chosenMember = staffList.find(
+      (m) => m.id === dispatchAssignedResearcherId
+    );
+    const geoHint =
+      targetItem.country ||
+      targetItem.countries_names?.[0] ||
+      targetItem.geo_arc_hierarchy?.[0] ||
+      '';
+    const mmHint =
+      targetItem.segmentary_MM ||
+      inferMmCodeFromLineageContext(
+        `${targetItem.title} ${(targetItem.segmentary_tribes || []).join(' ')} ${(targetItem.tags || []).join(' ')}`
+      );
     const res = await dispatchSourceToLake4Sovereign({
       resource_id: targetItem.resource_id,
       directed_by: (activeStaffName || '').trim() || 'الإدارة العليا',
@@ -640,6 +724,25 @@ export const CentralSourcesLibraryTab: React.FC<
         res.error || 'تعذر إطلاق التفريغ الفوري في المسار السيادي حالياً.'
       );
       return;
+    }
+
+    if (chosenMember) {
+      const savedWorkflow = await upsertTicketWorkflowState({
+        entityId: targetItem.resource_id,
+        entityType: 'library_source',
+        assignedResearcherId: chosenMember.id,
+        assignedResearcherName: chosenMember.name,
+        workflowState: 'ASSIGNED_PENDING',
+        sourceTrackLabelAr: 'توجيه مكتبة المصادر للمنجم',
+        geoCountry: geoHint || undefined,
+        mmCode: mmHint || undefined,
+        overrideOutOfScope: dispatchOverrideConfirmed,
+        updatedBy: activeStaffName || 'الإدارة العليا',
+      });
+      setTicketStateMap((prev) => ({
+        ...prev,
+        [targetItem.resource_id]: savedWorkflow,
+      }));
     }
 
     setDispatchedMap((prev) => {
@@ -1643,36 +1746,75 @@ export const CentralSourcesLibraryTab: React.FC<
                             const dispatchedInfo =
                               dispatchedMap[item.resource_id];
                             if (dispatchedInfo) {
+                              const liveState = getTrackedWorkflowRecord(
+                                ticketStateMap,
+                                item.resource_id
+                              );
+                              const fallbackRoute =
+                                !liveState && staffList.length > 0
+                                  ? evaluateJurisdictionRoutingLocal(staffList, {
+                                      geoCountry:
+                                        item.country ||
+                                        item.countries_names?.[0] ||
+                                        item.geo_arc_hierarchy?.[0] ||
+                                        '',
+                                      mmCode: item.segmentary_MM || undefined,
+                                      contextText: item.title,
+                                    }).recommendedMember
+                                  : null;
+                              const assigneeLabel =
+                                liveState?.assignedResearcherName ||
+                                fallbackRoute?.name ||
+                                null;
+                              const badgeMeta =
+                                TICKET_WORKFLOW_BADGE_META[
+                                  liveState?.workflowState ||
+                                    (dispatchedInfo.mentions_extracted > 0
+                                      ? 'IN_PROGRESS'
+                                      : 'ASSIGNED_PENDING')
+                                ];
                               return (
-                                <div className="inline-flex items-center rounded-xl bg-[#FAF3E1] border border-[#C8943A] overflow-hidden">
-                                  <span
-                                    title={
-                                      dispatchedInfo.director_note
-                                        ? `توجيه: ${dispatchedInfo.director_note}`
-                                        : 'مصدر موجه عبر المسار السيادي في منجم التفريغ الآلي'
-                                    }
-                                    className="min-h-[38px] px-3 py-1.5 text-[#8C5A14] text-xs font-display font-extrabold inline-flex items-center gap-1.5 tabular-nums whitespace-nowrap"
-                                  >
-                                    <Crown className="w-3.5 h-3.5 text-[#B47D22] shrink-0" />
-                                    <span>
-                                      👑 موجه للمنجم (
-                                      {formatNumber(
-                                        dispatchedInfo.mentions_extracted
-                                      )}{' '}
-                                      شاهد)
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <div className="inline-flex items-center rounded-xl bg-[#FAF3E1] border border-[#C8943A] overflow-hidden">
+                                    <span
+                                      title={
+                                        dispatchedInfo.director_note
+                                          ? `توجيه: ${dispatchedInfo.director_note}`
+                                          : 'مصدر موجه عبر المسار السيادي في منجم التفريغ الآلي'
+                                      }
+                                      className="min-h-[38px] px-3 py-1.5 text-[#8C5A14] text-xs font-display font-extrabold inline-flex items-center gap-1.5 tabular-nums whitespace-nowrap"
+                                    >
+                                      <Crown className="w-3.5 h-3.5 text-[#B47D22] shrink-0" />
+                                      <span>
+                                        👑 موجه للمنجم (
+                                        {formatNumber(
+                                          dispatchedInfo.mentions_extracted
+                                        )}{' '}
+                                        شاهد)
+                                      </span>
                                     </span>
-                                  </span>
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      openSovereignDispatchModal(item)
-                                    }
-                                    title="إعادة توجيه المصدر أو تحديث ملاحظة الأولوية للباحثين"
-                                    className="min-h-[38px] px-2.5 py-1.5 border-r border-[#C8943A]/60 bg-[#F3E5C2]/70 hover:bg-[#ECD7A5] text-[#7A4D0D] text-[11px] font-display font-extrabold inline-flex items-center gap-1 transition cursor-pointer whitespace-nowrap"
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        openSovereignDispatchModal(item)
+                                      }
+                                      title="إعادة توجيه المصدر أو تغيير مدير البحوث المسند إليه"
+                                      className="min-h-[38px] px-2.5 py-1.5 border-r border-[#C8943A]/60 bg-[#F3E5C2]/70 hover:bg-[#ECD7A5] text-[#7A4D0D] text-[11px] font-display font-extrabold inline-flex items-center gap-1 transition cursor-pointer whitespace-nowrap"
+                                    >
+                                      <RefreshCw className="w-3 h-3 shrink-0" />
+                                      <span>إعادة توجيه</span>
+                                    </button>
+                                  </div>
+                                  {assigneeLabel && (
+                                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#FDFBF7] border border-[#D8C7B2] text-[#1F1F1C] text-[11px] font-bold">
+                                      👤 يعمل عليها: {assigneeLabel}
+                                    </span>
+                                  )}
+                                  <span
+                                    className={`inline-flex items-center px-2.5 py-1 rounded-lg border text-[11px] font-extrabold ${badgeMeta.badgeClass}`}
                                   >
-                                    <RefreshCw className="w-3 h-3 shrink-0" />
-                                    <span>إعادة توجيه</span>
-                                  </button>
+                                    {badgeMeta.labelAr}
+                                  </span>
                                 </div>
                               );
                             }
@@ -2578,6 +2720,34 @@ export const CentralSourcesLibraryTab: React.FC<
                     </div>
                   )}
                 </div>
+
+                {/* Dual-Jurisdiction Researcher Assignment Picker */}
+                {staffList.length > 0 && (
+                  <ResearcherAssignmentPicker
+                    staffList={staffList}
+                    selectedResearcherId={dispatchAssignedResearcherId}
+                    onSelectResearcher={(member, meta) => {
+                      setDispatchAssignedResearcherId(member.id);
+                      setDispatchOverrideConfirmed(meta.overrideConfirmed);
+                    }}
+                    geoCountry={
+                      sovereignDispatchItem.country ||
+                      sovereignDispatchItem.countries_names?.[0] ||
+                      sovereignDispatchItem.geo_arc_hierarchy?.[0] ||
+                      ''
+                    }
+                    mmCode={
+                      sovereignDispatchItem.segmentary_MM ||
+                      inferMmCodeFromLineageContext(
+                        `${sovereignDispatchItem.title} ${(
+                          sovereignDispatchItem.segmentary_tribes || []
+                        ).join(' ')} ${(sovereignDispatchItem.tags || []).join(' ')}`
+                      )
+                    }
+                    contextText={sovereignDispatchItem.title}
+                    label="🎯 إسناد هذا المصدر إلى مدير البحوث المختص (توجيه آلي حسب النطاق)"
+                  />
+                )}
 
                 {/* Optional Director Note Field */}
                 <div className="space-y-1.5">

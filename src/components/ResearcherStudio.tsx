@@ -198,6 +198,21 @@ import {
   fetchLake4Stats,
 } from '../services/lake4HarvestService';
 import {
+  JURISDICTION_TICKET_STATE_SYNC_EVENT,
+  TICKET_WORKFLOW_BADGE_META,
+  TicketWorkflowStateCode,
+  TicketWorkflowStateRecord,
+  evaluateJurisdictionRoutingLocal,
+  fetchAllTicketWorkflowStates,
+  formatJurisdictionBrief,
+  getActiveResearchManagers,
+  getTrackedWorkflowRecord,
+  inferMmCodeFromLineageContext,
+  isExecutiveMaestroOrGM,
+  upsertTicketWorkflowState,
+} from '../services/jurisdictionService';
+import { ResearcherAssignmentPicker } from './ResearcherAssignmentPicker';
+import {
   EmbeddedAdamTreeDiffDrawer,
   formatArcCodeWithArabicLabel,
 } from './EmbeddedAdamTreeDiffDrawer';
@@ -743,6 +758,7 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
   // UNIFIED RBAC + AWS S3 SOURCE LINKS + CUSTOMER PLAN TIERS + DRAWER STATES
   // =========================================================================
   const normalizedStaffRole = (activeStaffMember?.role || '').trim();
+  const isExecutiveUser = isExecutiveMaestroOrGM(normalizedStaffRole);
   const isSpecialistResearcherOnly = normalizedStaffRole === 'باحث مختص';
   const isResearchManagerOrAdmin =
     !isSpecialistResearcherOnly &&
@@ -751,7 +767,39 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
       normalizedStaffRole === 'المايسترو' ||
       isMaestroSovereignRole(normalizedStaffRole) ||
       !normalizedStaffRole);
-  const canOpenSovereignRoom = isMaestroSovereignRole(normalizedStaffRole);
+  const canOpenSovereignRoom =
+    isExecutiveUser && isMaestroSovereignRole(normalizedStaffRole);
+
+  // Live Dual-Jurisdiction Ticket States & Executive Researcher Filter
+  const [ticketStateMap, setTicketStateMap] = useState<
+    Record<string, TicketWorkflowStateRecord>
+  >({});
+  const [executiveResearcherFilter, setExecutiveResearcherFilter] =
+    useState<string>('ALL');
+  const [directiveOverrideConfirmed, setDirectiveOverrideConfirmed] =
+    useState<boolean>(false);
+
+  useEffect(() => {
+    let mounted = true;
+    const syncStates = () => {
+      void fetchAllTicketWorkflowStates().then((map) => {
+        if (mounted) setTicketStateMap(map);
+      });
+    };
+    syncStates();
+    if (typeof window !== 'undefined') {
+      window.addEventListener(JURISDICTION_TICKET_STATE_SYNC_EVENT, syncStates);
+    }
+    return () => {
+      mounted = false;
+      if (typeof window !== 'undefined') {
+        window.removeEventListener(
+          JURISDICTION_TICKET_STATE_SYNC_EVENT,
+          syncStates
+        );
+      }
+    };
+  }, []);
 
   const [masterSourceLinksMap, setMasterSourceLinksMap] = useState<
     Record<string, MasterSourceLinkRecord>
@@ -2635,10 +2683,108 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
     return 5;
   };
 
+  const activeResearchManagers = useMemo(() => {
+    const pool = staffList && staffList.length > 0 ? staffList : researchManagersList;
+    return getActiveResearchManagers(pool);
+  }, [staffList, researchManagersList]);
+
+  const resolveTicketEffectiveJurisdiction = useCallback(
+    (t: ResearcherStudioTicket) => {
+      const liveState =
+        getTrackedWorkflowRecord(ticketStateMap, t.id) ||
+        getTrackedWorkflowRecord(ticketStateMap, t.firestoreDocId);
+
+      const isGenericName = (name?: string) => {
+        const clean = (name || '').trim();
+        return (
+          !clean ||
+          clean === 'فريق التحقيق النَّسبي' ||
+          clean === 'فريق التحقيق النسبي' ||
+          clean === 'مدير البحوث' ||
+          clean === 'باحث جذوري'
+        );
+      };
+
+      const geoHint =
+        t.inferredCountries?.[0] || t.searchLocation || t.locationLabel || '';
+      const mmHint = inferMmCodeFromLineageContext(
+        `${t.familyName || ''} ${t.subRootName || ''} ${t.motherTribeName || ''} ${
+          t.title || ''
+        }`
+      );
+
+      let assignedId = liveState?.assignedResearcherId || '';
+      let assignedName = liveState?.assignedResearcherName || '';
+
+      if (!assignedId && t.assignedResearcherId) {
+        const matchedReal = activeResearchManagers.find(
+          (m) => m.id === t.assignedResearcherId
+        );
+        if (matchedReal) {
+          assignedId = matchedReal.id;
+          assignedName = matchedReal.name;
+        } else if (!isGenericName(t.assignedResearcherName)) {
+          assignedId = t.assignedResearcherId;
+          assignedName = t.assignedResearcherName || '';
+        }
+      }
+
+      if (!assignedId && !isGenericName(t.assignedResearcherName)) {
+        const matchedByName = activeResearchManagers.find(
+          (m) => m.name.trim() === (t.assignedResearcherName || '').trim()
+        );
+        if (matchedByName) {
+          assignedId = matchedByName.id;
+          assignedName = matchedByName.name;
+        }
+      }
+
+      if (!assignedId && activeResearchManagers.length > 0) {
+        const routed = evaluateJurisdictionRoutingLocal(activeResearchManagers, {
+          geoCountry: geoHint,
+          mmCode: mmHint,
+          contextText: `${t.familyName || ''} ${t.motherTribeName || ''} ${
+            t.locationLabel || ''
+          }`,
+        });
+        if (routed.recommendedMember) {
+          assignedId = routed.recommendedMember.id;
+          assignedName = routed.recommendedMember.name;
+        }
+      }
+
+      const workflowState: TicketWorkflowStateCode =
+        liveState?.workflowState ||
+        (isTicketClosedStatus(t.status)
+          ? 'SOVEREIGN_APPROVED'
+          : t.lifecycleStage === 'IN_REVIEW' || t.lifecycleStage === 'NEEDS_INFO'
+          ? 'IN_PROGRESS'
+          : 'ASSIGNED_PENDING');
+
+      return {
+        assignedId,
+        assignedName:
+          assignedName ||
+          (!isGenericName(t.assignedResearcherName)
+            ? t.assignedResearcherName || ''
+            : activeResearchManagers[0]?.name || 'مدير البحوث'),
+        workflowState,
+        geoHint,
+        mmHint,
+        liveState,
+      };
+    },
+    [ticketStateMap, activeResearchManagers]
+  );
+
   const activeVisibleTickets = useMemo(() => {
     const isAssignedToActiveStaff = (t: ResearcherStudioTicket): number => {
       if (!activeStaffMember) return 0;
+      const meta = resolveTicketEffectiveJurisdiction(t);
       if (
+        (meta.assignedId && meta.assignedId === activeStaffMember.id) ||
+        (meta.assignedName &&
+          meta.assignedName.trim() === activeStaffMember.name.trim()) ||
         (t.assignedResearcherId &&
           t.assignedResearcherId === activeStaffMember.id) ||
         (t.assignedResearcherName &&
@@ -2649,9 +2795,23 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
       return 0;
     };
 
-    const roleScoped = isSpecialistResearcherOnly
+    // Strict Workspace Isolation: Research Managers & Specialist Researchers ONLY see their own assigned tickets
+    let roleScoped = !isExecutiveUser
       ? tickets.filter((t) => isAssignedToActiveStaff(t) === 1)
       : tickets;
+
+    if (isExecutiveUser && executiveResearcherFilter !== 'ALL') {
+      const targetMgr = activeResearchManagers.find(
+        (m) => m.id === executiveResearcherFilter
+      );
+      roleScoped = roleScoped.filter((t) => {
+        const meta = resolveTicketEffectiveJurisdiction(t);
+        return (
+          meta.assignedId === executiveResearcherFilter ||
+          (targetMgr ? meta.assignedName.trim() === targetMgr.name.trim() : false)
+        );
+      });
+    }
 
     const openOnly = roleScoped.filter((t) => !isTicketClosedStatus(t.status));
     const effectiveList = openOnly.length > 0 ? openOnly : roleScoped;
@@ -2667,7 +2827,14 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
         (a.p3StrategicMeta?.strategic_score || 0)
       );
     });
-  }, [tickets, isSpecialistResearcherOnly, activeStaffMember]);
+  }, [
+    tickets,
+    isExecutiveUser,
+    activeStaffMember,
+    executiveResearcherFilter,
+    activeResearchManagers,
+    resolveTicketEffectiveJurisdiction,
+  ]);
 
   const filteredInboxTickets = useMemo(() => {
     if (inboxCategoryFilter === 'ALL_PRIORITY_SORTED') {
@@ -2831,6 +2998,27 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
         const citations = (builtTicket.corroboratingEvidence || []).map((ev) =>
           formatAlphaEvidenceCitation(ev)
         );
+        const p3GeoHint =
+          builtTicket.inferredCountries?.[0] || builtTicket.locationLabel || '';
+        const p3MmHint = inferMmCodeFromLineageContext(
+          `${builtTicket.familyName} ${builtTicket.subRootName || ''} ${
+            builtTicket.motherTribeName || ''
+          }`
+        );
+        const p3Route = evaluateJurisdictionRoutingLocal(
+          activeResearchManagers,
+          {
+            geoCountry: p3GeoHint,
+            mmCode: p3MmHint,
+            contextText: `${builtTicket.familyName} ${
+              builtTicket.motherTribeName || ''
+            } ${p3GeoHint}`,
+          }
+        );
+        if (p3Route.recommendedMember) {
+          builtTicket.assignedResearcherId = p3Route.recommendedMember.id;
+          builtTicket.assignedResearcherName = p3Route.recommendedMember.name;
+        }
 
         const savedFirestoreDoc = await saveGeneratedResearchTicketToFirebase({
           ticketId: builtTicket.id,
@@ -2844,6 +3032,8 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
             builtTicket.inferredCountries?.[0] || 'الجزيرة العربية',
           originRegion: builtTicket.locationLabel,
           clientName: builtTicket.clientName,
+          assignedResearcherId: builtTicket.assignedResearcherId,
+          assignedResearcherName: builtTicket.assignedResearcherName,
           verifiedSources: citations,
           corroboratingAlphaEvidence: builtTicket.corroboratingEvidence || [],
           fullStitchedLineage: builtTicket.fullStitchedLineage || [],
@@ -2853,6 +3043,23 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
         });
 
         builtTicket.firestoreDocId = savedFirestoreDoc.id;
+        if (p3Route.recommendedMember) {
+          const savedWf = await upsertTicketWorkflowState({
+            entityId: builtTicket.id,
+            entityType: 'research_ticket',
+            assignedResearcherId: p3Route.recommendedMember.id,
+            assignedResearcherName: p3Route.recommendedMember.name,
+            workflowState: 'ASSIGNED_PENDING',
+            sourceTrackLabelAr: 'إثراء استباقي',
+            geoCountry: p3GeoHint || undefined,
+            mmCode: p3MmHint || undefined,
+            updatedBy: activeStaffMember?.name || 'الإدارة العليا',
+          });
+          setTicketStateMap((prev) => ({
+            ...prev,
+            [builtTicket.id]: savedWf,
+          }));
+        }
         persistedTickets.push(builtTicket);
       }
 
@@ -4182,6 +4389,28 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
             : item
         )
       );
+      const savedDirectiveWf = await upsertTicketWorkflowState({
+        entityId: newTkt.id,
+        entityType: 'research_ticket',
+        assignedResearcherId: assignedManagerId,
+        assignedResearcherName: assignedManagerName,
+        workflowState: 'ASSIGNED_PENDING',
+        sourceTrackLabelAr: 'تكليف بوصلة الجذور',
+        geoCountry:
+          (directSearchCountry && directSearchCountry !== 'غير محدد / كل الدول'
+            ? directSearchCountry.trim()
+            : newTkt.inferredCountries?.[0]) || undefined,
+        mmCode: inferMmCodeFromLineageContext(
+          `${newTkt.familyName} ${newTkt.motherTribeName || ''}`
+        ),
+        overrideOutOfScope: directiveOverrideConfirmed,
+        updatedBy: activeStaffMember?.name || 'الإدارة العليا',
+      });
+      setTicketStateMap((prev) => ({
+        ...prev,
+        [newTkt.id]: savedDirectiveWf,
+      }));
+      setDirectiveOverrideConfirmed(false);
       setCreatedAssignedTicketId(newTkt.id);
       showToast(
         `🟣 تم إنشاء تذكرة استقصاء تكليفي محايدة (${neutralDirectiveTitle}) وإسنادها إلى (${assignedManagerName}) في مرصد البحوث!`
@@ -8540,6 +8769,24 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
       enriched_branches: [resolvedSubRoot],
     };
 
+    const ticketTierA = resolveTicketPriorityTier(ticket);
+    const sourceTrackLabelArA =
+      ticketTierA === 'ASSIGNED_RESEARCH'
+        ? 'تكليف بوصلة الجذور'
+        : ticketTierA === 'P3_PROACTIVE_ALPHA_ENRICHMENT'
+        ? 'إثراء استباقي'
+        : ticketTierA === 'P4_LAKE4_MULTI_SOURCE_HARVEST'
+        ? 'منجم التفريغ الآلي'
+        : 'تحقيق مشترك';
+    const actorMemberA = activeResearchManagers.find(
+      (m) =>
+        (activeStaffMember?.id && m.id === activeStaffMember.id) ||
+        m.name.trim() === (activeStaffMember?.name || '').trim()
+    );
+    const actorScopeLabelA = actorMemberA?.jurisdictionScope
+      ? formatJurisdictionBrief(actorMemberA.jurisdictionScope)
+      : undefined;
+
     // Always stage historical enrichment into Adam Tree Sandbox so it appears immediately in Sovereign Approval
     await stageAdamTreeProposal({
       actionType: 'relink_branch',
@@ -8570,7 +8817,9 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
       submittedByResearcherName:
         activeStaffMember?.name ||
         ticket.assignedResearcherName ||
-        'باحث مرصد جذوري',
+        'مدير البحوث',
+      submittedByResearcherScope: actorScopeLabelA,
+      sourceTrackLabelAr: sourceTrackLabelArA,
       approvedByManagerId: isResearchManagerOrAdmin
         ? activeStaffMember?.id || 'research_manager'
         : undefined,
@@ -8662,36 +8911,43 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
         activeStaffMember?.name ||
         ticket.assignedResearcherName ||
         'مدير البحوث — مرصد جذوري';
+      const nextFirestoreStage = isExecutiveUser ? 'RESOLVED' : 'IN_REVIEW';
       await updateResearchTicketFullInFirebase(resolvedFirestoreDocId, {
-        status: 'RESOLVED',
-        lifecycleStage: 'RESOLVED',
+        status: nextFirestoreStage,
+        lifecycleStage: nextFirestoreStage,
         adamNodeId: newAdamNodeId,
         verifiedSources: selectedCitations.join(' | '),
       });
-      await updateTicketLifecycleAndResolutionByStaff({
-        ticketId: resolvedFirestoreDocId,
-        stage: 'RESOLVED',
-        researcherId: staffId,
-        researcherName: staffName,
-        messageBody: `تم اعتماد وتوثيق ربط عائلة (${ticket.familyName}) بعمود نسبها التاريخي (${resolvedSubRoot} ⬅️ ${resolvedMotherTribe}) حتى آدم عليه السلام، ويمكنكم الآن اعتماده في سجلكم بنقرة واحدة.`,
-        researchFindings: `تم التحقق من سلسلة النسب واعتماد اتصال الأسرة بـ (${resolvedSubRoot}) من قبيلة (${resolvedMotherTribe}) وتوثيق (${selectedCitations.length}) مراجع تاريخية.`,
-        verifiedSources: selectedCitations.join(' | '),
-        resolutionPayload: {
-          decisionTitle: `قرار توثيق نسبي معتمد — عائلة ${ticket.familyName}`,
-          verifiedRootBranch: resolvedSubRoot,
-          verifiedRootTribe: resolvedMotherTribe,
-          certifiedAncestorName: liveNodes[0]?.name || undefined,
-          certifiedAncestorRank: liveNodes[0]?.nodeCode
-            ? `عقدة معتمدة (${liveNodes[0].nodeCode})`
-            : 'جد مرجعي معتمد بالمرصد',
-          verifiedCitation: selectedCitations.join(' | '),
-          summaryNotes: `تم ربط وتوثيق السلسلة (${liveNodes
-            .map((n) => n.name)
-            .join(' ⬅️ ')}) في شجرة آدم.`,
-        },
-      }).catch(() => {});
+      if (isExecutiveUser) {
+        await updateTicketLifecycleAndResolutionByStaff({
+          ticketId: resolvedFirestoreDocId,
+          stage: 'RESOLVED',
+          researcherId: staffId,
+          researcherName: staffName,
+          messageBody: `تم اعتماد وتوثيق ربط عائلة (${ticket.familyName}) بعمود نسبها التاريخي (${resolvedSubRoot} ⬅️ ${resolvedMotherTribe}) حتى آدم عليه السلام، ويمكنكم الآن اعتماده في سجلكم بنقرة واحدة.`,
+          researchFindings: `تم التحقق من سلسلة النسب واعتماد اتصال الأسرة بـ (${resolvedSubRoot}) من قبيلة (${resolvedMotherTribe}) وتوثيق (${selectedCitations.length}) مراجع تاريخية.`,
+          verifiedSources: selectedCitations.join(' | '),
+          resolutionPayload: {
+            decisionTitle: `قرار توثيق نسبي معتمد — عائلة ${ticket.familyName}`,
+            verifiedRootBranch: resolvedSubRoot,
+            verifiedRootTribe: resolvedMotherTribe,
+            certifiedAncestorName: liveNodes[0]?.name || undefined,
+            certifiedAncestorRank: liveNodes[0]?.nodeCode
+              ? `عقدة معتمدة (${liveNodes[0].nodeCode})`
+              : 'جد مرجعي معتمد بالمرصد',
+            verifiedCitation: selectedCitations.join(' | '),
+            summaryNotes: `تم ربط وتوثيق السلسلة (${liveNodes
+              .map((n) => n.name)
+              .join(' ⬅️ ')}) في شجرة آدم.`,
+          },
+        }).catch(() => {});
+      }
     }
-    if (ticket.userId && ticket.userId !== 'system_proactive_miner') {
+    if (
+      isExecutiveUser &&
+      ticket.userId &&
+      ticket.userId !== 'system_proactive_miner'
+    ) {
       await sendCustomerNotification({
         userId: ticket.userId,
         title: `🎉 تم اعتماد وربط عمود نسب (${ticket.familyName}) بشجرة آدم!`,
@@ -8703,6 +8959,29 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
       });
     }
 
+    const savedWfA = await upsertTicketWorkflowState({
+      entityId: ticket.id,
+      entityType: 'research_ticket',
+      assignedResearcherId:
+        activeStaffMember?.id ||
+        resolveTicketEffectiveJurisdiction(ticket).assignedId ||
+        'researcher',
+      assignedResearcherName:
+        activeStaffMember?.name ||
+        resolveTicketEffectiveJurisdiction(ticket).assignedName ||
+        'مدير البحوث',
+      workflowState: isExecutiveUser
+        ? 'SOVEREIGN_APPROVED'
+        : 'PENDING_SOVEREIGN_APPROVAL',
+      sourceTrackLabelAr: sourceTrackLabelArA,
+      geoCountry: ticket.inferredCountries?.[0] || ticket.locationLabel,
+      updatedBy: activeStaffMember?.name || 'مدير البحوث',
+    });
+    setTicketStateMap((prev) => ({
+      ...prev,
+      [ticket.id]: savedWfA,
+    }));
+
     // 4. Record KPI Telemetry
     recordKpiTicketCompletion(ticket, selectedCitations.length);
 
@@ -8713,8 +8992,12 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
           ? {
               ...t,
               firestoreDocId: resolvedFirestoreDocId,
-              status: 'CLOSED_AND_ENRICHED' as const,
-              lifecycleStage: 'RESOLVED' as const,
+              status: isExecutiveUser
+                ? ('CLOSED_AND_ENRICHED' as const)
+                : ('investigating' as const),
+              lifecycleStage: isExecutiveUser
+                ? ('RESOLVED' as const)
+                : ('IN_REVIEW' as const),
               extractedNodes: liveNodes,
               subRootName: resolvedSubRoot,
               motherTribeName: resolvedMotherTribe,
@@ -8733,18 +9016,21 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
       return updated;
     });
 
-    onApproveAlphaMergeIntoAdam({
-      familyName: ticket.familyName,
-      subRootName: resolvedSubRoot,
-      motherTribeName: resolvedMotherTribe,
-      approveSources: true,
-      isAdamEnrichmentOnly: false,
-      addedVerifiedSources: selectedCitations,
-      addedSiblingBranches: [resolvedSubRoot],
-      addedLocations: ticket.inferredCountries || [ticket.locationLabel],
-      customExtractedNodes: liveNodes,
-      customJunctionNodeName: customBridgeChain,
-    });
+    // Mandatory Sovereign Approval Closure: Only GM/Maestro writes directly to canonical Adam Tree
+    if (isExecutiveUser) {
+      onApproveAlphaMergeIntoAdam({
+        familyName: ticket.familyName,
+        subRootName: resolvedSubRoot,
+        motherTribeName: resolvedMotherTribe,
+        approveSources: true,
+        isAdamEnrichmentOnly: false,
+        addedVerifiedSources: selectedCitations,
+        addedSiblingBranches: [resolvedSubRoot],
+        addedLocations: ticket.inferredCountries || [ticket.locationLabel],
+        customExtractedNodes: liveNodes,
+        customJunctionNodeName: customBridgeChain,
+      });
+    }
 
     setSovereignCompletionBanner({
       familyName: ticket.familyName,
@@ -8752,7 +9038,9 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
       nextTicketId: nextOpenTicketId,
     });
     showToast(
-      `تم حفظ التعديلات وتوثيق الربط لعائلة (${ticket.familyName}) وإحالتها إلى غرفة التصديق السيادي بنجاح ✓`
+      isExecutiveUser
+        ? `✅ تم التصديق السيادي ودمج عمود نسب (${ticket.familyName}) في شجرة آدم الأم بنجاح ✓`
+        : `👑 تم إكمال التحقيق وإحالة مخرجات عائلة (${ticket.familyName}) إلى طابور التصديق السيادي لإثراء شجرة آدم بانتظار اعتماد المايسترو/المدير العام ✓`
     );
   };
 
@@ -8855,28 +9143,49 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
         activeStaffMember?.name ||
         ticket.assignedResearcherName ||
         'مدير البحوث — مرصد جذوري';
+      const nextStageB = isExecutiveUser ? 'RESOLVED' : 'IN_REVIEW';
       await updateResearchTicketFullInFirebase(resolvedFirestoreDocIdB, {
-        status: 'RESOLVED',
-        lifecycleStage: 'RESOLVED',
+        status: nextStageB,
+        lifecycleStage: nextStageB,
         verifiedSources: selectedCitations.join(' | '),
       });
-      await updateTicketLifecycleAndResolutionByStaff({
-        ticketId: resolvedFirestoreDocIdB,
-        stage: 'RESOLVED',
-        researcherId: staffId,
-        researcherName: staffName,
-        messageBody: `تم إثراء وتوثيق سجل عائلة (${ticket.familyName}) بالمراجع والفروع التاريخية الإضافية في شجرة آدم.`,
-        researchFindings: `تم تدقيق وإثراء عقدة (${ticket.familyName}) في شجرة آدم بعدد (${selectedCitations.length}) مصادر موثقة.`,
-        verifiedSources: selectedCitations.join(' | '),
-        resolutionPayload: {
-          decisionTitle: `قرار إثراء وتوثيق مرجعي — عائلة ${ticket.familyName}`,
-          verifiedRootBranch: ticket.subRootName || undefined,
-          verifiedRootTribe: ticket.motherTribeName || undefined,
-          verifiedCitation: selectedCitations.join(' | '),
-          summaryNotes: `تم اعتماد إثراء السجل بالمصادر والفروع التاريخية الموثقة.`,
-        },
-      }).catch(() => {});
+      if (isExecutiveUser) {
+        await updateTicketLifecycleAndResolutionByStaff({
+          ticketId: resolvedFirestoreDocIdB,
+          stage: 'RESOLVED',
+          researcherId: staffId,
+          researcherName: staffName,
+          messageBody: `تم إثراء وتوثيق سجل عائلة (${ticket.familyName}) بالمراجع والفروع التاريخية الإضافية في شجرة آدم.`,
+          researchFindings: `تم تدقيق وإثراء عقدة (${ticket.familyName}) في شجرة آدم بعدد (${selectedCitations.length}) مصادر موثقة.`,
+          verifiedSources: selectedCitations.join(' | '),
+          resolutionPayload: {
+            decisionTitle: `قرار إثراء وتوثيق مرجعي — عائلة ${ticket.familyName}`,
+            verifiedRootBranch: ticket.subRootName || undefined,
+            verifiedRootTribe: ticket.motherTribeName || undefined,
+            verifiedCitation: selectedCitations.join(' | '),
+            summaryNotes: `تم اعتماد إثراء السجل بالمصادر والفروع التاريخية الموثقة.`,
+          },
+        }).catch(() => {});
+      }
     }
+
+    const ticketTierB = resolveTicketPriorityTier(ticket);
+    const sourceTrackLabelArB =
+      ticketTierB === 'ASSIGNED_RESEARCH'
+        ? 'تكليف بوصلة الجذور'
+        : ticketTierB === 'P3_PROACTIVE_ALPHA_ENRICHMENT'
+        ? 'إثراء استباقي'
+        : ticketTierB === 'P4_LAKE4_MULTI_SOURCE_HARVEST'
+        ? 'منجم التفريغ الآلي'
+        : 'تحقيق مشترك';
+    const actorMemberB = activeResearchManagers.find(
+      (m) =>
+        (activeStaffMember?.id && m.id === activeStaffMember.id) ||
+        m.name.trim() === (activeStaffMember?.name || '').trim()
+    );
+    const actorScopeLabelB = actorMemberB?.jurisdictionScope
+      ? formatJurisdictionBrief(actorMemberB.jurisdictionScope)
+      : undefined;
 
     // Stage reference & branch enrichments into Adam Tree Sovereign Approval sandbox
     await stageAdamTreeProposal({
@@ -8905,7 +9214,9 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
       submittedByResearcherName:
         activeStaffMember?.name ||
         ticket.assignedResearcherName ||
-        'باحث مرصد جذوري',
+        'مدير البحوث',
+      submittedByResearcherScope: actorScopeLabelB,
+      sourceTrackLabelAr: sourceTrackLabelArB,
       approvedByManagerId: isResearchManagerOrAdmin
         ? activeStaffMember?.id || 'research_manager'
         : undefined,
@@ -8916,6 +9227,29 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
       sourceFamilyName: ticket.familyName,
     });
 
+    const savedWfB = await upsertTicketWorkflowState({
+      entityId: ticket.id,
+      entityType: 'research_ticket',
+      assignedResearcherId:
+        activeStaffMember?.id ||
+        resolveTicketEffectiveJurisdiction(ticket).assignedId ||
+        'researcher',
+      assignedResearcherName:
+        activeStaffMember?.name ||
+        resolveTicketEffectiveJurisdiction(ticket).assignedName ||
+        'مدير البحوث',
+      workflowState: isExecutiveUser
+        ? 'SOVEREIGN_APPROVED'
+        : 'PENDING_SOVEREIGN_APPROVAL',
+      sourceTrackLabelAr: sourceTrackLabelArB,
+      geoCountry: parsedLocations[0] || ticket.inferredCountries?.[0] || ticket.locationLabel,
+      updatedBy: activeStaffMember?.name || 'مدير البحوث',
+    });
+    setTicketStateMap((prev) => ({
+      ...prev,
+      [ticket.id]: savedWfB,
+    }));
+
     recordKpiTicketCompletion(ticket, selectedCitations.length);
 
     let nextOpenTicketIdB: string | undefined;
@@ -8925,8 +9259,12 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
           ? {
               ...t,
               firestoreDocId: resolvedFirestoreDocIdB,
-              status: 'CLOSED_AND_ENRICHED' as const,
-              lifecycleStage: 'RESOLVED' as const,
+              status: isExecutiveUser
+                ? ('CLOSED_AND_ENRICHED' as const)
+                : ('investigating' as const),
+              lifecycleStage: isExecutiveUser
+                ? ('RESOLVED' as const)
+                : ('IN_REVIEW' as const),
             }
           : t
       );
@@ -8942,17 +9280,20 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
       return updated;
     });
 
-    onApproveAlphaMergeIntoAdam({
-      familyName: ticket.familyName,
-      subRootName: ticket.subRootName,
-      motherTribeName: ticket.motherTribeName,
-      approveSources: true,
-      isAdamEnrichmentOnly: true,
-      addedVerifiedSources: selectedCitations,
-      addedSiblingBranches: parsedBranches,
-      addedNotables: parsedNotables,
-      addedLocations: parsedLocations,
-    });
+    // Mandatory Sovereign Approval Closure: Only GM/Maestro writes directly to canonical Adam Tree
+    if (isExecutiveUser) {
+      onApproveAlphaMergeIntoAdam({
+        familyName: ticket.familyName,
+        subRootName: ticket.subRootName,
+        motherTribeName: ticket.motherTribeName,
+        approveSources: true,
+        isAdamEnrichmentOnly: true,
+        addedVerifiedSources: selectedCitations,
+        addedSiblingBranches: parsedBranches,
+        addedNotables: parsedNotables,
+        addedLocations: parsedLocations,
+      });
+    }
 
     setSovereignCompletionBanner({
       familyName: ticket.familyName,
@@ -8960,7 +9301,9 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
       nextTicketId: nextOpenTicketIdB,
     });
     showToast(
-      `تم حفظ إثراء المراجع والفروع لعائلة (${ticket.familyName}) وإحالتها إلى غرفة التصديق السيادي بنجاح ✓`
+      isExecutiveUser
+        ? `✅ تم التصديق السيادي وإثراء عقدة (${ticket.familyName}) في شجرة آدم بنجاح ✓`
+        : `👑 تم إكمال إثراء المراجع والفروع لعائلة (${ticket.familyName}) وإحالتها لطابور التصديق السيادي بانتظار اعتماد المايسترو/المدير العام ✓`
     );
   };
 
@@ -9030,11 +9373,12 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
 
   const handleQuickAssignTicketToResearcher = async (
     ticket: ResearcherStudioTicket,
-    targetStaffId: string
+    targetStaffId: string,
+    overrideOutOfScope = false
   ) => {
-    const targetMember = assignableResearchers.find(
-      (m) => m.id === targetStaffId
-    );
+    const targetMember =
+      activeResearchManagers.find((m) => m.id === targetStaffId) ||
+      assignableResearchers.find((m) => m.id === targetStaffId);
     if (!targetMember) return;
     setAssigningTicketId(ticket.id);
     try {
@@ -9045,6 +9389,26 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
         status: 'IN_REVIEW',
         lifecycleStage: 'IN_REVIEW',
       }).catch(() => {});
+
+      const meta = resolveTicketEffectiveJurisdiction(ticket);
+      const savedWf = await upsertTicketWorkflowState({
+        entityId: ticket.id,
+        entityType: 'research_ticket',
+        assignedResearcherId: targetMember.id,
+        assignedResearcherName: targetMember.name,
+        workflowState:
+          meta.workflowState === 'SOVEREIGN_APPROVED'
+            ? 'SOVEREIGN_APPROVED'
+            : 'ASSIGNED_PENDING',
+        geoCountry: meta.geoHint || undefined,
+        mmCode: meta.mmHint || undefined,
+        overrideOutOfScope,
+        updatedBy: activeStaffMember?.name || 'الإدارة العليا',
+      });
+      setTicketStateMap((prev) => ({
+        ...prev,
+        [ticket.id]: savedWf,
+      }));
 
       setTickets((prev) =>
         prev.map((t) =>
@@ -10720,25 +11084,37 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                     >
                       {!createdAssignedTicketId ? (
                         <>
-                          {researchManagersList.length > 0 && (
-                            <div className="inline-flex items-center gap-2 rounded-xl border border-[#D8C7B2] bg-[#F5F1E8] px-3 py-2 text-xs text-[#1F1F1C]">
-                              <span className="font-extrabold text-[#D97757]">
-                                إسناد إلى:
-                              </span>
-                              <select
-                                value={selectedAssigneeManagerId}
-                                onChange={(e) =>
-                                  setSelectedAssigneeManagerId(e.target.value)
+                          {activeResearchManagers.length > 0 && (
+                            <div className="w-full max-w-xl">
+                              <ResearcherAssignmentPicker
+                                compact
+                                staffList={activeResearchManagers}
+                                selectedResearcherId={selectedAssigneeManagerId}
+                                geoCountry={
+                                  activeSearchCountryForFilter ||
+                                  effectiveFinalResultForShowcase.originCountry ||
+                                  ''
                                 }
-                                aria-label="اختيار الباحث المسندة إليه التذكرة"
-                                className="bg-transparent font-bold text-[#1F1F1C] focus:outline-none cursor-pointer"
-                              >
-                                {researchManagersList.map((mgr) => (
-                                  <option key={mgr.id} value={mgr.id}>
-                                    {mgr.name} ({mgr.role})
-                                  </option>
-                                ))}
-                              </select>
+                                mmCode={inferMmCodeFromLineageContext(
+                                  `${
+                                    effectiveFinalResultForShowcase.familyName || ''
+                                  } ${
+                                    effectiveFinalResultForShowcase.rootTribeName || ''
+                                  }`
+                                )}
+                                contextText={`${
+                                  effectiveFinalResultForShowcase.familyName || ''
+                                } ${
+                                  effectiveFinalResultForShowcase.rootTribeName || ''
+                                }`}
+                                label="🎯 إسناد التكليف إلى مدير البحوث المختص:"
+                                onSelectResearcher={(member, meta) => {
+                                  setSelectedAssigneeManagerId(member.id);
+                                  setDirectiveOverrideConfirmed(
+                                    meta.overrideConfirmed
+                                  );
+                                }}
+                              />
                             </div>
                           )}
                           <button
@@ -13023,56 +13399,83 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                       )}
                     </div>
 
-                    <span
-                      aria-hidden="true"
-                      className="w-px h-6 bg-[#E2D6C5] shrink-0"
-                    />
-
-                    {/* GROUP 4: إجراءات التوليد والتصديق */}
-                    <div className="flex items-center gap-1.5">
-                      {/* 9. Generate Proactive Batch (Wand2) */}
-                      <div className="relative group/dock">
-                        <button
-                          type="button"
-                          disabled={isGeneratingP3Batch}
-                          onClick={() => handleAutoRefillNextP3Tickets(3)}
-                          data-testid="auto-generate-p3-batch-btn"
-                          aria-label="توليد دفعة مهام إثراء استباقي جديدة"
-                          className="h-9 w-9 rounded-xl bg-[#F5F1E8] hover:bg-[#E4E8FA] text-[#3730A3] border border-[#C7D2FE] inline-flex items-center justify-center cursor-pointer transition-all disabled:opacity-55"
+                    {/* Executive Filter by Research Manager (GM & Maestro ONLY) */}
+                    {isExecutiveUser && activeResearchManagers.length > 0 && (
+                      <div className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-[#FAF7F2] border border-[#D8C7B2]">
+                        <span className="text-[11px] font-display font-extrabold text-[#1F1F1C]/80 whitespace-nowrap">
+                          👤 تصفية حسب مدير البحوث:
+                        </span>
+                        <select
+                          aria-label="تصفية التذاكر حسب مدير البحوث"
+                          value={executiveResearcherFilter}
+                          onChange={(e) =>
+                            setExecutiveResearcherFilter(e.target.value)
+                          }
+                          className="bg-transparent text-xs font-display font-bold text-[#1F1F1C] focus:outline-none cursor-pointer"
                         >
-                          {isGeneratingP3Batch ? (
-                            <Loader2 className="w-4 h-4 animate-spin shrink-0" />
-                          ) : (
-                            <Wand2 className="w-4 h-4 shrink-0" />
-                          )}
-                        </button>
-                        {renderDockTooltip(
-                          isGeneratingP3Batch
-                            ? 'جارٍ توليد دفعة مهام إثراء استباقي...'
-                            : 'توليد دفعة مهام إثراء استباقي جديدة',
-                          'left'
-                        )}
+                          <option value="ALL">الكل</option>
+                          {activeResearchManagers.map((rm) => (
+                            <option key={rm.id} value={rm.id}>
+                              {rm.name}
+                            </option>
+                          ))}
+                        </select>
                       </div>
+                    )}
 
-                      {/* 10. Sovereign Approval Queue (Crown — Warm Gold) */}
-                      {onOpenSovereignApproval && (
-                        <div className="relative group/dock">
-                          <button
-                            type="button"
-                            onClick={onOpenSovereignApproval}
-                            data-testid="dock-sovereign-approval-btn"
-                            aria-label="طابور التصديق السيادي لإثراء شجرة آدم"
-                            className="h-9 w-9 rounded-xl bg-[#FDF8EC] hover:bg-[#F6E9CB] border border-[#D8B979] text-[#9A6B2F] inline-flex items-center justify-center cursor-pointer transition-all shadow-2xs"
-                          >
-                            <Crown className="w-4 h-4 shrink-0" />
-                          </button>
-                          {renderDockTooltip(
-                            'طابور التصديق السيادي لإثراء شجرة آدم',
-                            'left'
+                    {/* GROUP 4: إجراءات التوليد والتصديق — Strictly Executive (GM & Maestro ONLY) */}
+                    {isExecutiveUser && (
+                      <>
+                        <span
+                          aria-hidden="true"
+                          className="w-px h-6 bg-[#E2D6C5] shrink-0"
+                        />
+                        <div className="flex items-center gap-1.5">
+                          {/* 9. Generate Proactive Batch (Wand2) — Strictly GM & Maestro */}
+                          <div className="relative group/dock">
+                            <button
+                              type="button"
+                              disabled={isGeneratingP3Batch}
+                              onClick={() => handleAutoRefillNextP3Tickets(3)}
+                              data-testid="auto-generate-p3-batch-btn"
+                              aria-label="توليد دفعة مهام إثراء استباقي جديدة"
+                              className="h-9 w-9 rounded-xl bg-[#F5F1E8] hover:bg-[#E4E8FA] text-[#3730A3] border border-[#C7D2FE] inline-flex items-center justify-center cursor-pointer transition-all disabled:opacity-55"
+                            >
+                              {isGeneratingP3Batch ? (
+                                <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                              ) : (
+                                <Wand2 className="w-4 h-4 shrink-0" />
+                              )}
+                            </button>
+                            {renderDockTooltip(
+                              isGeneratingP3Batch
+                                ? 'جارٍ توليد دفعة مهام إثراء استباقي...'
+                                : 'توليد دفعة مهام إثراء استباقي جديدة',
+                              'left'
+                            )}
+                          </div>
+
+                          {/* 10. Sovereign Approval Queue (Crown — Warm Gold) — Strictly GM & Maestro */}
+                          {canOpenSovereignRoom && onOpenSovereignApproval && (
+                            <div className="relative group/dock">
+                              <button
+                                type="button"
+                                onClick={onOpenSovereignApproval}
+                                data-testid="dock-sovereign-approval-btn"
+                                aria-label="طابور التصديق السيادي لإثراء شجرة آدم"
+                                className="h-9 w-9 rounded-xl bg-[#FDF8EC] hover:bg-[#F6E9CB] border border-[#D8B979] text-[#9A6B2F] inline-flex items-center justify-center cursor-pointer transition-all shadow-2xs"
+                              >
+                                <Crown className="w-4 h-4 shrink-0" />
+                              </button>
+                              {renderDockTooltip(
+                                'طابور التصديق السيادي لإثراء شجرة آدم',
+                                'left'
+                              )}
+                            </div>
                           )}
                         </div>
-                      )}
-                    </div>
+                      </>
+                    )}
                   </div>
                 </div>
               );
@@ -13085,9 +13488,13 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
               <DataLake4MineWorkspace
                 activeStaffName={activeStaffMember?.name || 'باحث جذوري'}
                 activeStaffRole={activeStaffMember?.role || 'باحث مختص'}
+                activeStaffId={activeStaffMember?.id}
+                staffList={staffList}
                 compactMode
                 onToast={showToast}
-                onOpenSovereignApproval={onOpenSovereignApproval}
+                onOpenSovereignApproval={
+                  isExecutiveUser ? onOpenSovereignApproval : undefined
+                }
               />
             ) : (
             /* ===================================================================
@@ -13198,16 +13605,30 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                                         </span>
                                       );
                                     })()}
-                                    {(tier === 'ASSIGNED_RESEARCH' ||
-                                      tkt.assignedResearcherName) && (
-                                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#F5F1E8] border border-[#D8C7B2] text-[#1F1F1C] text-[10px] font-extrabold">
-                                        <span>
-                                          👤 مسندة إلى:{' '}
-                                          {tkt.assignedResearcherName ||
-                                            'مدير البحوث'}
-                                        </span>
-                                      </span>
-                                    )}
+                                    {(() => {
+                                      const jMeta =
+                                        resolveTicketEffectiveJurisdiction(tkt);
+                                      const wfBadge =
+                                        TICKET_WORKFLOW_BADGE_META[
+                                          jMeta.workflowState
+                                        ];
+                                      return (
+                                        <>
+                                          {jMeta.assignedName && (
+                                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#F5F1E8] border border-[#D8C7B2] text-[#1F1F1C] text-[10px] font-extrabold">
+                                              <span>
+                                                👤 يعمل عليها: {jMeta.assignedName}
+                                              </span>
+                                            </span>
+                                          )}
+                                          <span
+                                            className={`inline-flex items-center px-2 py-0.5 rounded-md border text-[10px] font-extrabold ${wfBadge.badgeClass}`}
+                                          >
+                                            {wfBadge.labelAr}
+                                          </span>
+                                        </>
+                                      );
+                                    })()}
                                     {tkt.priorityTag === 'PRIORITY_REGISTRAR' && (
                                       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#E8DED2] border border-[#D8C7B2] text-[#D97757] text-[10px] font-extrabold">
                                         <span>أولوية أمين السجل</span>
@@ -13312,48 +13733,61 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                             {selectedTicket.searchLocation ||
                               selectedTicket.locationLabel}
                           </span>
-                          {(resolveTicketPriorityTier(selectedTicket) ===
-                            'ASSIGNED_RESEARCH' ||
-                            selectedTicket.assignedResearcherName) && (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#F5F1E8] border border-[#D8C7B2] text-[#1F1F1C] text-[11px] font-extrabold">
-                              <span className="w-1.5 h-1.5 rounded-full bg-[#D97757] shrink-0" />
-                              <span>
-                                👤{' '}
-                                {selectedTicket.assignedResearcherName ||
-                                  'مدير البحوث'}
-                              </span>
-                            </span>
-                          )}
+                          {(() => {
+                            const jMeta =
+                              resolveTicketEffectiveJurisdiction(selectedTicket);
+                            const wfBadge =
+                              TICKET_WORKFLOW_BADGE_META[jMeta.workflowState];
+                            return (
+                              <>
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#F5F1E8] border border-[#D8C7B2] text-[#1F1F1C] text-[11px] font-extrabold">
+                                  <span className="w-1.5 h-1.5 rounded-full bg-[#D97757] shrink-0" />
+                                  <span>👤 يعمل عليها: {jMeta.assignedName}</span>
+                                </span>
+                                <span
+                                  className={`inline-flex items-center px-2 py-0.5 rounded-md border text-[10.5px] font-extrabold ${wfBadge.badgeClass}`}
+                                >
+                                  {wfBadge.labelAr}
+                                </span>
+                              </>
+                            );
+                          })()}
                         </div>
 
                         <div className="flex flex-wrap items-center gap-2">
-                          {/* 1-Click Quick Researcher Assignment Dropdown (Research Manager / Admin) */}
-                          {isResearchManagerOrAdmin &&
-                            assignableResearchers.length > 0 && (
-                              <select
-                                aria-label="إسناد سريع لباحث مختص"
-                                value={selectedTicket.assignedResearcherId || ''}
-                                disabled={
-                                  assigningTicketId === selectedTicket.id
-                                }
-                                onChange={(e) => {
-                                  if (e.target.value) {
-                                    handleQuickAssignTicketToResearcher(
-                                      selectedTicket,
-                                      e.target.value
-                                    );
-                                  }
-                                }}
-                                className="px-2.5 py-1.5 rounded-lg bg-[#F5F1E8] border border-[#D8C7B2] text-[11px] font-bold text-[#1F1F1C] focus:outline-none focus:border-[#D97757] cursor-pointer"
-                              >
-                                <option value="">إسناد سريع لباحث...</option>
-                                {assignableResearchers.map((staff) => (
-                                  <option key={staff.id} value={staff.id}>
-                                    {staff.name} ({staff.role})
-                                  </option>
-                                ))}
-                              </select>
-                            )}
+                          {/* Executive Quick Researcher Reassignment Picker with Out-of-Scope Warning */}
+                          {isExecutiveUser &&
+                            activeResearchManagers.length > 0 &&
+                            (() => {
+                              const jMeta =
+                                resolveTicketEffectiveJurisdiction(
+                                  selectedTicket
+                                );
+                              return (
+                                <div className="w-full sm:w-auto sm:min-w-[290px]">
+                                  <ResearcherAssignmentPicker
+                                    compact
+                                    staffList={activeResearchManagers}
+                                    selectedResearcherId={jMeta.assignedId}
+                                    geoCountry={jMeta.geoHint}
+                                    mmCode={jMeta.mmHint}
+                                    contextText={`${selectedTicket.familyName} ${
+                                      selectedTicket.motherTribeName || ''
+                                    }`}
+                                    disabled={
+                                      assigningTicketId === selectedTicket.id
+                                    }
+                                    onSelectResearcher={(member, meta) => {
+                                      void handleQuickAssignTicketToResearcher(
+                                        selectedTicket,
+                                        member.id,
+                                        meta.overrideConfirmed
+                                      );
+                                    }}
+                                  />
+                                </div>
+                              );
+                            })()}
 
                           {/* Client Comms & Dossier Slide-Over Drawer Trigger Button */}
                           {(() => {
@@ -13921,18 +14355,20 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                         لا توجد تذاكر بحثية نشطة حالياً في هذا المسار
                       </h3>
                     </div>
-                    <div className="pt-1 flex justify-center">
-                      <button
-                        type="button"
-                        disabled={isGeneratingP3Batch}
-                        onClick={() => handleAutoRefillNextP3Tickets(3)}
-                        className="px-5 py-2.5 rounded-xl bg-[#D97757] hover:bg-[#D97757]/90 text-[#F5F1E8] text-xs sm:text-sm font-extrabold cursor-pointer transition-all shadow-2xs"
-                      >
-                        {isGeneratingP3Batch
-                          ? 'جارٍ التوليد والربط بقاعدة البيانات...'
-                          : 'توليد دفعة مهام إثراء استباقي جديدة'}
-                      </button>
-                    </div>
+                    {isExecutiveUser && (
+                      <div className="pt-1 flex justify-center">
+                        <button
+                          type="button"
+                          disabled={isGeneratingP3Batch}
+                          onClick={() => handleAutoRefillNextP3Tickets(3)}
+                          className="px-5 py-2.5 rounded-xl bg-[#D97757] hover:bg-[#D97757]/90 text-[#F5F1E8] text-xs sm:text-sm font-extrabold cursor-pointer transition-all shadow-2xs"
+                        >
+                          {isGeneratingP3Batch
+                            ? 'جارٍ التوليد والربط بقاعدة البيانات...'
+                            : 'توليد دفعة مهام إثراء استباقي جديدة'}
+                        </button>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>

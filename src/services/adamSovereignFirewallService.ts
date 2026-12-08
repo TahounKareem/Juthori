@@ -744,6 +744,8 @@ export interface AdamStagingProposalRecord {
   previousNodeSnapshot?: AdamStagingNodeSnapshot;
   submittedByResearcherId: string;
   submittedByResearcherName: string;
+  submittedByResearcherScope?: string;
+  sourceTrackLabelAr?: string;
   approvedByManagerId?: string;
   approvedByManagerName?: string;
   sourceTicketId?: string;
@@ -938,6 +940,8 @@ export async function stageAdamTreeProposal(params: {
   previousNodeSnapshot?: AdamStagingNodeSnapshot;
   submittedByResearcherId: string;
   submittedByResearcherName: string;
+  submittedByResearcherScope?: string;
+  sourceTrackLabelAr?: string;
   approvedByManagerId?: string;
   approvedByManagerName?: string;
   sourceTicketId?: string;
@@ -987,6 +991,8 @@ export async function stageAdamTreeProposal(params: {
     previousNodeSnapshot: params.previousNodeSnapshot,
     submittedByResearcherId: params.submittedByResearcherId,
     submittedByResearcherName: params.submittedByResearcherName.slice(0, 140),
+    submittedByResearcherScope: params.submittedByResearcherScope?.slice(0, 200),
+    sourceTrackLabelAr: params.sourceTrackLabelAr?.slice(0, 120),
     approvedByManagerId: params.approvedByManagerId,
     approvedByManagerName: params.approvedByManagerName?.slice(0, 140),
     sourceTicketId: params.sourceTicketId?.slice(0, 128),

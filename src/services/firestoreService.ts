@@ -1195,6 +1195,13 @@ export interface CustomerNotificationData {
   createdAt: string;
 }
 
+export interface ResearcherJurisdictionScope {
+  all_geo: boolean;
+  geo_countries: string[];
+  all_mm: boolean;
+  mm_codes: string[];
+}
+
 export interface TeamMemberRecord {
   id: string;
   name: string;
@@ -1208,6 +1215,7 @@ export interface TeamMemberRecord {
   permissions: string[];
   specialtyRegion?: string;
   specialtyTribes?: string;
+  jurisdictionScope?: ResearcherJurisdictionScope;
   canonicalMemberId?: string;
   isAuthUidBinding?: boolean;
   createdAt: string;
@@ -7342,6 +7350,7 @@ export async function addTeamMemberToFirebase(params: {
   passwordHash: string;
   role: TeamRoleType;
   invitedByName?: string;
+  jurisdictionScope?: ResearcherJurisdictionScope;
 }): Promise<{
   member: TeamMemberRecord;
   emailDispatched: boolean;
@@ -7376,6 +7385,16 @@ export async function addTeamMemberToFirebase(params: {
 
   // 2. Deterministic document ID prevents duplicate rows at the database level
   const id = getTeamMemberDocIdByEmail(cleanEmail);
+  const resolvedScope: ResearcherJurisdictionScope | undefined =
+    params.role === 'مدير البحوث'
+      ? params.jurisdictionScope || {
+          all_geo: true,
+          geo_countries: [],
+          all_mm: true,
+          mm_codes: [],
+        }
+      : params.jurisdictionScope;
+
   const newMember: TeamMemberRecord = {
     id,
     name: params.name.trim(),
@@ -7387,6 +7406,7 @@ export async function addTeamMemberToFirebase(params: {
     completedTickets: 0,
     avgCompletionTime: 'جديد',
     permissions: getPermissionsForTeamRole(params.role),
+    ...(resolvedScope ? { jurisdictionScope: resolvedScope } : {}),
     createdAt: new Date().toISOString(),
   };
 
@@ -7514,6 +7534,28 @@ export async function updateTeamMemberRoleInFirebase(
     invalidateTeamEmailCache(existing.email);
   } catch (err) {
     console.warn('[updateTeamMemberRoleInFirebase] warning:', err);
+  }
+}
+
+export async function updateTeamMemberJurisdictionInFirebase(
+  memberId: string,
+  jurisdictionScope: ResearcherJurisdictionScope
+): Promise<void> {
+  const safeId = memberId.replace(/[^a-zA-Z0-9_-]/g, '_');
+  if (!safeId) return;
+  try {
+    const existing = await dualGetDoc<TeamMemberRecord>(['team_members', safeId]);
+    if (!existing) return;
+    const updatedMember: TeamMemberRecord = {
+      ...existing,
+      jurisdictionScope,
+    };
+    await dualSetDoc(
+      ['team_members', safeId],
+      updatedMember as unknown as Record<string, unknown>
+    );
+  } catch (err) {
+    console.warn('[updateTeamMemberJurisdictionInFirebase] warning:', err);
   }
 }
 

@@ -119,6 +119,12 @@ export const JUTHORI_BILLING_ADMIN_LEDGER_URL = `${JUTHORI_BACKEND_HTTPS_URL}/ap
 // Stage 6 — User-Isolated Direct Family Node Custom Overlay (Never Mutates Canonical Adam Tree)
 export const JUTHORI_FAMILY_NODE_CUSTOM_OVERLAY_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/family-node/custom-overlay`;
 
+// Stage 7 — Multi-Researcher Dual Jurisdiction (Geo × MM Codes), Auto-Routing & Live Ticket State
+export const JUTHORI_JURISDICTION_MM_CODES_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/jurisdiction/mm-codes`;
+export const JUTHORI_JURISDICTION_RESEARCHERS_UPSERT_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/jurisdiction/researchers/upsert`;
+export const JUTHORI_JURISDICTION_EVALUATE_ROUTING_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/jurisdiction/evaluate-routing`;
+export const JUTHORI_JURISDICTION_TICKET_STATE_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/jurisdiction/ticket-state`;
+
 export interface SafeJsonResult<T = unknown> {
   ok: boolean;
   status: number;
