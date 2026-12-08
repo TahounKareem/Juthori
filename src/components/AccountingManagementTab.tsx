@@ -17,6 +17,7 @@ import {
   FileSpreadsheet,
   FileText,
   Filter,
+  LayoutList,
   Loader2,
   Lock,
   Mail,
@@ -117,6 +118,112 @@ interface InlineEditCellState {
   entryId: string;
   field: keyof AccountingEntryRecord;
   value: string;
+}
+
+interface PremiumDescriptionParts {
+  vendor: string;
+  title: string;
+  dateRange: string | null;
+  billingCycle: string | null;
+  extraTags: string[];
+}
+
+function formatPremiumDescription(
+  entry: Pick<AccountingEntryRecord, 'description' | 'receiver_vendor'>
+): PremiumDescriptionParts {
+  const rawDesc = (entry.description || '').trim();
+  const explicitVendor = (entry.receiver_vendor || '').trim();
+
+  const dateRanges: string[] = [];
+  const billingCycles: string[] = [];
+  const extraTags: string[] = [];
+
+  const isDateLike = (txt: string): boolean =>
+    /\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec|20\d{2})\b/i.test(
+      txt
+    ) || /\b\d{4}[-/]\d{1,2}[-/]\d{1,2}\b/.test(txt);
+
+  const isBillingLike = (txt: string): boolean =>
+    /\b(?:billed|every|monthly|yearly|annual|annually|quarterly|weekly|recurring|per\s+month|per\s+year|subscription|renewal|auto-?renew)\b/i.test(
+      txt
+    );
+
+  const formatDateRangeText = (txt: string): string => {
+    let cleaned = txt.trim();
+    cleaned = cleaned.replace(/\s+(?:to|until|through)\s+/gi, ' → ');
+    cleaned = cleaned.replace(
+      /([A-Za-z]+\s+\d{1,2}(?:,?\s*\d{4})?)\s*[-–—]\s*([A-Za-z]+\s+\d{1,2})/g,
+      '$1 → $2'
+    );
+    cleaned = cleaned.replace(
+      /(\d{4}-\d{2}-\d{2})\s*[-–—]\s*(\d{4}-\d{2}-\d{2})/g,
+      '$1 → $2'
+    );
+    return cleaned;
+  };
+
+  const capitalizeFirst = (txt: string): string =>
+    txt ? txt.charAt(0).toUpperCase() + txt.slice(1) : txt;
+
+  const withoutParens = rawDesc
+    .replace(/\(([^()]+)\)/g, (fullMatch, inner: string) => {
+      const trimmedInner = inner.trim();
+      if (!trimmedInner) return '';
+      if (isDateLike(trimmedInner)) {
+        dateRanges.push(formatDateRangeText(trimmedInner));
+        return '';
+      }
+      if (isBillingLike(trimmedInner)) {
+        billingCycles.push(capitalizeFirst(trimmedInner));
+        return '';
+      }
+      if (trimmedInner.length <= 36) {
+        extraTags.push(trimmedInner);
+        return '';
+      }
+      return fullMatch;
+    })
+    .replace(/\s{2,}/g, ' ')
+    .replace(/^[\s—–-]+|[\s—–-]+$/g, '')
+    .trim();
+
+  let vendor = explicitVendor;
+  let title = withoutParens;
+
+  const dashSplit = title.match(/^([^—–-]{2,40}?)\s+[—–-]\s+(.+)$/);
+  if (dashSplit) {
+    const candidatePrefix = dashSplit[1].trim();
+    const candidateRest = dashSplit[2].trim();
+    if (!vendor) {
+      vendor = candidatePrefix;
+      title = candidateRest;
+    } else if (
+      candidatePrefix.toLowerCase() === vendor.toLowerCase() ||
+      candidatePrefix.toLowerCase().includes(vendor.toLowerCase()) ||
+      vendor.toLowerCase().includes(candidatePrefix.toLowerCase())
+    ) {
+      title = candidateRest;
+    }
+  } else if (vendor) {
+    const escapedVendor = vendor.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const leadingVendorRe = new RegExp(
+      `^${escapedVendor}\\s*(?:[:—–-]\\s*|\\s+[-—–]\\s+)`,
+      'i'
+    );
+    if (leadingVendorRe.test(title)) {
+      title = title.replace(leadingVendorRe, '').trim();
+    } else if (title.toLowerCase() === vendor.toLowerCase()) {
+      title = '';
+    }
+  }
+
+  return {
+    vendor,
+    title,
+    dateRange: dateRanges[0] || null,
+    billingCycle: billingCycles[0] || null,
+    extraTags,
+  };
 }
 
 function inferSettlementMode(
@@ -229,6 +336,9 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
   const [revPlanFilter, setRevPlanFilter] = useState<string>('');
   const [revDateFrom, setRevDateFrom] = useState<string>('');
   const [revDateTo, setRevDateTo] = useState<string>('');
+  const [isRevExtraFiltersOpen, setIsRevExtraFiltersOpen] =
+    useState<boolean>(false);
+  const revExtraFilterRef = useRef<HTMLDivElement | null>(null);
   const [copiedSessionId, setCopiedSessionId] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -373,20 +483,28 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
     return () => clearTimeout(timer);
   }, [searchInput]);
 
-  // Close extra filters popover on outside click
+  // Close extra filters popovers on outside click
   useEffect(() => {
-    if (!isExtraFiltersOpen) return;
+    if (!isExtraFiltersOpen && !isRevExtraFiltersOpen) return;
     const handleOutside = (e: MouseEvent) => {
       if (
+        isExtraFiltersOpen &&
         extraFilterRef.current &&
         !extraFilterRef.current.contains(e.target as Node)
       ) {
         setIsExtraFiltersOpen(false);
       }
+      if (
+        isRevExtraFiltersOpen &&
+        revExtraFilterRef.current &&
+        !revExtraFilterRef.current.contains(e.target as Node)
+      ) {
+        setIsRevExtraFiltersOpen(false);
+      }
     };
     document.addEventListener('mousedown', handleOutside);
     return () => document.removeEventListener('mousedown', handleOutside);
-  }, [isExtraFiltersOpen]);
+  }, [isExtraFiltersOpen, isRevExtraFiltersOpen]);
 
   const activeFilters = useMemo<AccountingFilterParams>(
     () => ({
@@ -419,6 +537,9 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
 
   const extraActiveCount = useMemo(() => {
     let c = 0;
+    if (filterCostCenter) c++;
+    if (filterEntryType) c++;
+    if (filterPaymentStatus) c++;
     if (filterMainCategory) c++;
     if (filterSubCategory) c++;
     if (filterVendor) c++;
@@ -426,6 +547,9 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
     if (filterDocumented) c++;
     return c;
   }, [
+    filterCostCenter,
+    filterEntryType,
+    filterPaymentStatus,
     filterMainCategory,
     filterSubCategory,
     filterVendor,
@@ -433,23 +557,19 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
     filterDocumented,
   ]);
 
+  const revExtraActiveCount = useMemo(() => {
+    let c = 0;
+    if (revChannelFilter) c++;
+    if (revPlanFilter) c++;
+    return c;
+  }, [revChannelFilter, revPlanFilter]);
+
   const totalActiveFiltersCount = useMemo(() => {
     let c = extraActiveCount;
     if (debouncedSearch) c++;
-    if (filterCostCenter) c++;
-    if (filterEntryType) c++;
-    if (filterPaymentStatus) c++;
     if (filterDateFrom || filterDateTo) c++;
     return c;
-  }, [
-    extraActiveCount,
-    debouncedSearch,
-    filterCostCenter,
-    filterEntryType,
-    filterPaymentStatus,
-    filterDateFrom,
-    filterDateTo,
-  ]);
+  }, [extraActiveCount, debouncedSearch, filterDateFrom, filterDateTo]);
 
   const resetAllFilters = useCallback(() => {
     setSearchInput('');
@@ -464,33 +584,6 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
     setFilterVendor('');
     setFilterCurrency('');
     setFilterDocumented('');
-  }, []);
-
-  const applyDatePreset = useCallback((preset: 'this_month' | 'this_quarter' | 'year_2026') => {
-    const now = new Date();
-    const y = now.getFullYear();
-    const m = now.getMonth();
-    const pad = (n: number) => String(n).padStart(2, '0');
-
-    if (preset === 'this_month') {
-      const start = `${y}-${pad(m + 1)}-01`;
-      const endDay = new Date(y, m + 1, 0).getDate();
-      const end = `${y}-${pad(m + 1)}-${pad(endDay)}`;
-      setFilterDateFrom(start);
-      setFilterDateTo(end);
-      return;
-    }
-    if (preset === 'this_quarter') {
-      const qStartMonth = Math.floor(m / 3) * 3;
-      const start = `${y}-${pad(qStartMonth + 1)}-01`;
-      const endDay = new Date(y, qStartMonth + 3, 0).getDate();
-      const end = `${y}-${pad(qStartMonth + 3)}-${pad(endDay)}`;
-      setFilterDateFrom(start);
-      setFilterDateTo(end);
-      return;
-    }
-    setFilterDateFrom('2026-01-01');
-    setFilterDateTo('2026-12-31');
   }, []);
 
   // Load Lookups once
@@ -1014,41 +1107,6 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
     };
     setEditingDraft(cloned);
     setSettlementMode(inferSettlementMode(cloned));
-    setDraftVendorHint(cloned.detected_vendor_hint || null);
-    setDraftExtractedPreview(cloned.email_text || '');
-    setDraftExtractionSource(null);
-    setModalPreviewTab(
-      cloned.attachments.length > 0
-        ? { kind: 'attachment', index: 0 }
-        : { kind: 'email' }
-    );
-    setComplementaryError(null);
-    setDraftWarnings([]);
-    setDraftReconciliation(null);
-    setSettlingMatchEntryId(null);
-    setSaveEntryError(null);
-    setAddingLookupField(null);
-    setIsEditModalOpen(true);
-  };
-
-  // 1-Click Refund Action on Paid Rows: opens MODAL 1 directly in Refunded mode
-  const openRefundRowModal = (entry: AccountingEntryRecord) => {
-    const priorTotal = Number(
-      (Number(entry.paid || 0) + Number(entry.unpaid || 0)).toFixed(2)
-    );
-    const existingRefund = Number(entry.refunded_amount || 0);
-    const todayIso = new Date().toISOString().slice(0, 10);
-    const cloned: AccountingEntryRecord = {
-      ...entry,
-      attachments: Array.isArray(entry.attachments) ? [...entry.attachments] : [],
-      settlement_mode: 'REFUNDED',
-      refunded_amount: existingRefund > 0 ? existingRefund : priorTotal,
-      paid: existingRefund > 0 ? Number(entry.paid || 0) : 0,
-      unpaid: 0,
-      refund_date: entry.refund_date || todayIso,
-    };
-    setEditingDraft(cloned);
-    setSettlementMode('refunded');
     setDraftVendorHint(cloned.detected_vendor_hint || null);
     setDraftExtractedPreview(cloned.email_text || '');
     setDraftExtractionSource(null);
@@ -2438,21 +2496,16 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
       )}
 
       {/* =====================================================================
-          1. WORKSPACE HEADER BAR (Single Source of Financial Truth)
+          1. WORKSPACE HEADER BAR (Clean Juthori Heritage Identity)
          ===================================================================== */}
-      <div className="bg-[#FFFFFF] rounded-2xl border border-[#D8C7B2] px-5 py-4 flex flex-wrap items-center justify-between gap-3">
+      <div className="bg-[#FFFFFF] rounded-2xl border border-[#E5D9C8] px-5 py-3.5 flex items-center justify-between gap-3">
         <div className="flex items-center gap-3 min-w-0">
-          <div className="w-10 h-10 rounded-xl bg-[#335C67]/12 border border-[#335C67]/25 text-[#335C67] flex items-center justify-center shrink-0">
+          <div className="w-10 h-10 rounded-xl bg-[#FAF6EE] border border-[#E5D9C8] text-[#C26D4A] flex items-center justify-center shrink-0">
             <Receipt className="w-5 h-5" />
           </div>
-          <div className="min-w-0">
-            <h2 className="text-base sm:text-lg font-extrabold font-display text-[#1F1F1C] truncate">
-              إدارة المحاسبة والمركز المالي الموحد
-            </h2>
-            <p className="text-xs text-[#1F1F1C]/65 truncate">
-              المصدر الحصري لكافة البيانات والأرقام المالية · سجل المصروفات (17 عموداً) وإيرادات اشتراكات Stripe الحية
-            </p>
-          </div>
+          <h2 className="text-base sm:text-lg font-extrabold font-display text-[#3E2B1C] truncate">
+            إدارة المحاسبة والماليات
+          </h2>
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
@@ -2463,15 +2516,15 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
               void loadRevenues();
             }}
             disabled={isLoading || isLoadingRevenues}
-            title="تحديث السجلات المالية"
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#FAF7F2] hover:bg-[#EFE7DA] border border-[#D8C7B2] text-xs font-bold text-[#1F1F1C] cursor-pointer transition whitespace-nowrap shrink-0 disabled:opacity-50"
+            title="تحديث البيانات"
+            aria-label="تحديث البيانات"
+            className="w-10 h-10 rounded-xl bg-[#FAF6EE] hover:bg-[#F3ECE1] border border-[#E5D9C8] text-[#3E2B1C] flex items-center justify-center cursor-pointer transition shrink-0 disabled:opacity-50"
           >
             <RefreshCw
-              className={`w-3.5 h-3.5 ${
+              className={`w-4 h-4 ${
                 isLoading || isLoadingRevenues ? 'animate-spin' : ''
               }`}
             />
-            <span>تحديث حي</span>
           </button>
 
           {activeSection === 'expenses' && (
@@ -2479,22 +2532,23 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
               type="button"
               data-testid="accounting-manual-add-btn"
               onClick={openManualAddModal}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#D97757] hover:bg-[#C46546] text-[#FAF7F2] text-xs font-extrabold cursor-pointer transition whitespace-nowrap shrink-0"
+              title="إضافة قيد يدوي"
+              aria-label="إضافة قيد يدوي"
+              className="w-10 h-10 rounded-xl bg-[#C26D4A] hover:bg-[#AD5D3B] text-white flex items-center justify-center cursor-pointer transition shrink-0 shadow-2xs"
             >
               <Plus className="w-4 h-4" />
-              <span>إضافة قيد يدوي</span>
             </button>
           )}
         </div>
       </div>
 
       {/* =====================================================================
-          1.5 CLEAN MAIN 2-TAB SWITCHER (TOP KPI BAR REMOVED FOR ZERO CLUTTER)
+          1.5 CLEAN MAIN 2-TAB SWITCHER (Juthori Heritage Palette)
          ===================================================================== */}
       <div
         role="tablist"
-        aria-label="أقسام إدارة المحاسبة"
-        className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 bg-[#FBF8F3] rounded-2xl border border-[#D8C7B2] p-2.5"
+        aria-label="أقسام إدارة المحاسبة والماليات"
+        className="grid grid-cols-2 gap-1.5 bg-[#EFE7DA] p-1.5 rounded-2xl border border-[#DFD2BF]"
       >
         <button
           type="button"
@@ -2502,23 +2556,18 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
           data-testid="accounting-tab-expenses"
           aria-selected={activeSection === 'expenses'}
           onClick={() => setActiveSection('expenses')}
-          className={`px-4 py-3 rounded-xl border text-xs sm:text-sm font-extrabold transition flex items-center justify-between gap-2 cursor-pointer ${
+          className={`px-4 py-2.5 rounded-xl text-sm transition flex items-center justify-center gap-2.5 cursor-pointer ${
             activeSection === 'expenses'
-              ? 'bg-[#335C67] text-[#FAF7F2] border-[#335C67] shadow-xs'
-              : 'bg-[#FFFFFF] text-[#1F1F1C]/80 border-[#D8C7B2] hover:bg-[#EFE7DA]/70'
+              ? 'bg-[#C26D4A] text-white shadow-sm font-bold'
+              : 'text-[#6B5744] hover:text-[#3E2B1C] hover:bg-white/50 font-semibold'
           }`}
         >
-          <span className="flex items-center gap-2 truncate">
-            <span aria-hidden="true">📤</span>
-            <span className="truncate">
-              سجل المصروفات والفواتير (Management Expenses)
-            </span>
-          </span>
+          <span>المصروفات</span>
           <span
             className={`px-2 py-0.5 rounded-lg text-[11px] font-mono tabular-nums shrink-0 ${
               activeSection === 'expenses'
                 ? 'bg-white/20 text-white'
-                : 'bg-[#FAF7F2] border border-[#D8C7B2] text-[#1F1F1C]'
+                : 'bg-[#FAF6EE] border border-[#DFD2BF] text-[#6B5744]'
             }`}
           >
             {summary.total_count}
@@ -2531,23 +2580,18 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
           data-testid="accounting-tab-revenues"
           aria-selected={activeSection === 'revenues'}
           onClick={() => setActiveSection('revenues')}
-          className={`px-4 py-3 rounded-xl border text-xs sm:text-sm font-extrabold transition flex items-center justify-between gap-2 cursor-pointer ${
+          className={`px-4 py-2.5 rounded-xl text-sm transition flex items-center justify-center gap-2.5 cursor-pointer ${
             activeSection === 'revenues'
-              ? 'bg-[#2D6A4F] text-[#FAF7F2] border-[#2D6A4F] shadow-xs'
-              : 'bg-[#FFFFFF] text-[#1F1F1C]/80 border-[#D8C7B2] hover:bg-[#EFE7DA]/70'
+              ? 'bg-[#C26D4A] text-white shadow-sm font-bold'
+              : 'text-[#6B5744] hover:text-[#3E2B1C] hover:bg-white/50 font-semibold'
           }`}
         >
-          <span className="flex items-center gap-2 truncate">
-            <span aria-hidden="true">📥</span>
-            <span className="truncate">
-              إيرادات الاشتراكات الحية (Stripe Revenues)
-            </span>
-          </span>
+          <span>الإيرادات</span>
           <span
             className={`px-2 py-0.5 rounded-lg text-[11px] font-mono tabular-nums shrink-0 ${
               activeSection === 'revenues'
                 ? 'bg-white/20 text-white'
-                : 'bg-[#EEF6F1] border border-[#C7DFCE] text-[#166534]'
+                : 'bg-[#FAF6EE] border border-[#DFD2BF] text-[#6B5744]'
             }`}
           >
             $
@@ -2560,33 +2604,32 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
       </div>
 
       {/* =====================================================================
-          TAB 1: MANAGEMENT EXPENSES (SMART INTAKE + 4 KPIs + 17-COL LEDGER)
+          TAB 1: MANAGEMENT EXPENSES (SMART INTAKE + FILTER BAR + LEDGER)
          ===================================================================== */}
       {activeSection === 'expenses' && (
         <>
           {/* 2. COLLAPSIBLE SMART INTAKE STATION */}
-          <section className="bg-[#FFFFFF] rounded-2xl border border-[#D8C7B2] overflow-hidden">
+          <section className="bg-[#FFFFFF] rounded-2xl border border-[#E5D9C8] overflow-hidden">
         <button
           type="button"
           onClick={() => setIsIntakeOpen((prev) => !prev)}
-          className="w-full px-5 py-3.5 bg-[#FBF8F3] hover:bg-[#F5F1E8] border-b border-[#E5DEC9] flex items-center justify-between gap-3 cursor-pointer transition text-right"
+          title={isIntakeOpen ? 'طي المحطة' : 'فتح المحطة'}
+          className="w-full px-5 py-3.5 bg-[#FAF6EE] hover:bg-[#F3ECE1] border-b border-[#E5D9C8] flex items-center justify-between gap-3 cursor-pointer transition text-right"
         >
           <div className="flex items-center gap-2.5 min-w-0">
-            <span className="w-8 h-8 rounded-lg bg-[#D97757]/12 border border-[#D97757]/25 text-[#D97757] flex items-center justify-center shrink-0">
+            <span className="w-8 h-8 rounded-lg bg-[#FFFFFF] border border-[#E5D9C8] text-[#C26D4A] flex items-center justify-center shrink-0">
               <Sparkles className="w-4 h-4" />
             </span>
-            <div className="min-w-0">
-              <h3 className="text-sm font-extrabold font-display text-[#1F1F1C]">
-                الإدخال الذكي للفواتير وإيميلات الاشتراكات
-              </h3>
-              <p className="text-[11px] text-[#1F1F1C]/65 truncate">
-                ارفع ملف الفاتورة (PDF / صورة) أو الصق نص إيميل التأكيد لاستخراج الأعمدة الـ 17 تلقائياً ومراجعتها قبل الحفظ
-              </p>
-            </div>
+            <h3 className="text-sm font-extrabold font-display text-[#3E2B1C] truncate">
+              صور أو إرفق الفواتير والإيصالات
+            </h3>
           </div>
 
-          <span className="inline-flex items-center gap-1 text-xs font-bold text-[#1F1F1C]/70 shrink-0">
-            <span>{isIntakeOpen ? 'طيّ المحطة' : 'فتح محطة الإدخال الذكي'}</span>
+          <span
+            title={isIntakeOpen ? 'طي المحطة' : 'فتح المحطة'}
+            aria-label={isIntakeOpen ? 'طي المحطة' : 'فتح المحطة'}
+            className="w-8 h-8 rounded-lg hover:bg-[#EFE7DA] text-[#6B5744] flex items-center justify-center shrink-0 transition"
+          >
             {isIntakeOpen ? (
               <ChevronUp className="w-4 h-4" />
             ) : (
@@ -2619,15 +2662,15 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                   )}
                 </div>
 
-                {/* Unified Smart Camera Button (Mobile/Tablet: rear camera, Desktop: QR handoff) */}
+                {/* Unified Smart Camera Button (Juthori Warm Espresso) */}
                 <button
                   type="button"
                   data-testid="intake-camera-scan-btn"
                   onClick={() => handleSmartCameraScan('intake')}
-                  className="w-full min-h-[44px] px-4 py-2 rounded-xl bg-[#335C67] hover:bg-[#274851] text-[#FAF7F2] text-xs font-extrabold cursor-pointer transition inline-flex items-center justify-center gap-2 whitespace-nowrap shadow-2xs"
+                  className="w-full min-h-[44px] px-4 py-2 rounded-xl bg-[#3E2B1C] hover:bg-[#2D1F14] text-[#FAF6EE] text-xs font-extrabold cursor-pointer transition inline-flex items-center justify-center gap-2 whitespace-nowrap shadow-2xs"
                 >
                   <Camera className="w-4 h-4 shrink-0" />
-                  <span>📷 مسح بالكاميرا</span>
+                  <span>مسح بالكاميرا</span>
                 </button>
 
                 <input
@@ -2755,16 +2798,16 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
 
               {/* Paste Confirmation Email Textarea */}
               <div className="space-y-1.5 flex flex-col">
-                <label className="text-xs font-bold text-[#1F1F1C] flex items-center justify-between">
+                <label className="text-xs font-bold text-[#3E2B1C] flex items-center justify-between">
                   <span className="flex items-center gap-1.5">
-                    <Mail className="w-3.5 h-3.5 text-[#335C67]" />
+                    <Mail className="w-3.5 h-3.5 text-[#C26D4A]" />
                     <span>لصق نص إيميل تأكيد الدفع / الاشتراك (اختياري)</span>
                   </span>
                   {intakeEmailText && (
                     <button
                       type="button"
                       onClick={() => setIntakeEmailText('')}
-                      className="text-[11px] text-[#1F1F1C]/55 hover:text-[#D97757] cursor-pointer"
+                      className="text-[11px] text-[#6B5744] hover:text-[#C26D4A] cursor-pointer"
                     >
                       مسح النص
                     </button>
@@ -2776,156 +2819,205 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                   onChange={(e) => setIntakeEmailText(e.target.value)}
                   rows={5}
                   placeholder="الصق هنا نص إيميل الفاتورة أو إيصال Stripe / AWS / Hostinger / Google Workspace ليتم استخراج المبلغ، العملة، التاريخ، ورقم الفاتورة آلياً..."
-                  className="w-full flex-1 min-h-[146px] px-3.5 py-2.5 rounded-xl bg-[#FAF7F2] border border-[#D8C7B2] focus:bg-[#FFFFFF] focus:border-[#D97757] focus:outline-none text-xs text-[#1F1F1C] leading-relaxed resize-y"
+                  className="w-full flex-1 min-h-[146px] px-3.5 py-2.5 rounded-xl bg-[#FAF6EE] border border-[#E5D9C8] focus:bg-[#FFFFFF] focus:border-[#C26D4A] focus:outline-none text-xs text-[#3E2B1C] leading-relaxed resize-y"
                 />
               </div>
             </div>
 
             {intakeError && (
-              <div className="flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-[#FDF2EE] border border-[#D97757]/40 text-xs font-bold text-[#8A2C12]">
-                <AlertTriangle className="w-4 h-4 text-[#D97757] shrink-0" />
+              <div className="flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-[#FDF2EE] border border-[#C26D4A]/40 text-xs font-bold text-[#8A2C12]">
+                <AlertTriangle className="w-4 h-4 text-[#C26D4A] shrink-0" />
                 <span>{intakeError}</span>
               </div>
             )}
 
             <div className="flex items-center justify-end pt-1">
-              <button
-                type="button"
-                data-testid="accounting-smart-parse-btn"
-                disabled={
+              {(() => {
+                const isParseDisabled =
                   isParsingIntake ||
-                  (intakeFiles.length === 0 && !intakeEmailText.trim())
-                }
-                onClick={() => void handleRunSmartParse()}
-                className="min-h-[44px] w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-[#335C67] hover:bg-[#274851] text-[#FAF7F2] text-xs font-extrabold cursor-pointer transition whitespace-nowrap shrink-0 disabled:opacity-50"
-              >
-                {isParsingIntake ? (
-                  <>
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                    <span>جاري تحليل واستخراج الحقول المحاسبية...</span>
-                  </>
-                ) : (
-                  <>
-                    <Sparkles className="w-4 h-4" />
-                    <span>استخراج وتحويل تلقائي إلى قيد محاسبي</span>
-                  </>
-                )}
-              </button>
+                  (intakeFiles.length === 0 && !intakeEmailText.trim());
+                return (
+                  <button
+                    type="button"
+                    data-testid="accounting-smart-parse-btn"
+                    disabled={isParseDisabled}
+                    onClick={() => void handleRunSmartParse()}
+                    className={`min-h-[44px] w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl text-xs font-extrabold transition whitespace-nowrap shrink-0 ${
+                      isParseDisabled
+                        ? 'bg-[#E6DCD0] text-[#9C8B7A] cursor-not-allowed'
+                        : 'bg-[#C26D4A] hover:bg-[#AD5D3B] text-white cursor-pointer shadow-2xs'
+                    }`}
+                  >
+                    {isParsingIntake ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        <span>جاري التحويل إلى قيد محاسبي...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Sparkles className="w-4 h-4" />
+                        <span>تحويل المستند إلى قيد محاسبي</span>
+                      </>
+                    )}
+                  </button>
+                );
+              })()}
             </div>
           </div>
         )}
       </section>
 
       {/* =====================================================================
-          3. CALM SINGLE-ROW PRIMARY FILTER BAR + POPOVER + EXCEL EXPORT
+          3. SINGLE-ROW MINIMALIST FILTER BAR + POPOVER + ICON-ONLY EXCEL EXPORT
          ===================================================================== */}
-      <div className="bg-[#FFFFFF] rounded-2xl border border-[#D8C7B2] p-3.5 space-y-3">
-        <div className="flex flex-wrap xl:flex-nowrap items-center gap-2">
-          {/* Instant Search */}
-          <div className="relative flex-1 min-w-[210px]">
-            <Search className="w-3.5 h-3.5 text-[#1F1F1C]/45 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+      <div className="bg-[#FFFFFF] rounded-2xl border border-[#E5D9C8] p-3">
+        <div className="flex flex-wrap lg:flex-nowrap items-center gap-2">
+          {/* 1. Instant Search */}
+          <div className="relative flex-1 min-w-[220px]">
+            <Search className="w-4 h-4 text-[#6B5744]/65 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
               value={searchInput}
               onChange={(e) => setSearchInput(e.target.value)}
               placeholder="ابحث برقم الفاتورة، البيان، المورد، Transaction ID..."
-              className="w-full pr-9 pl-3 py-2 rounded-xl bg-[#FAF7F2] border border-[#D8C7B2] focus:bg-[#FFFFFF] focus:border-[#D97757] focus:outline-none text-xs text-[#1F1F1C]"
+              className="w-full h-10 pr-9 pl-3 rounded-xl bg-[#FAF6EE] border border-[#E5D9C8] focus:bg-[#FFFFFF] focus:border-[#C26D4A] focus:outline-none text-xs text-[#3E2B1C] placeholder:text-[#6B5744]/60"
             />
           </div>
 
-          {/* Cost center */}
-          <select
-            aria-label="مركز التكلفة"
-            value={filterCostCenter}
-            onChange={(e) => setFilterCostCenter(e.target.value)}
-            className="px-2.5 py-2 rounded-xl bg-[#FAF7F2] border border-[#D8C7B2] focus:border-[#D97757] focus:outline-none text-xs font-bold text-[#1F1F1C] cursor-pointer"
-          >
-            <option value="">مركز التكلفة: الكل</option>
-            {lookups.cost_center.map((cc) => (
-              <option key={cc} value={cc}>
-                {cc}
-              </option>
-            ))}
-          </select>
+          {/* 2. Inline Date Range right beside Search */}
+          <div className="inline-flex items-center gap-1.5 h-10 px-2.5 rounded-xl bg-[#FAF6EE] border border-[#E5D9C8] shrink-0">
+            <Calendar className="w-3.5 h-3.5 text-[#C26D4A] shrink-0" />
+            <input
+              type="date"
+              aria-label="من تاريخ"
+              title="من تاريخ"
+              value={filterDateFrom}
+              onChange={(e) => setFilterDateFrom(e.target.value)}
+              className="bg-transparent text-[11.5px] font-mono text-[#3E2B1C] focus:outline-none cursor-pointer w-[118px]"
+            />
+            <span className="text-[11px] text-[#6B5744]/60 select-none">—</span>
+            <input
+              type="date"
+              aria-label="إلى تاريخ"
+              title="إلى تاريخ"
+              value={filterDateTo}
+              onChange={(e) => setFilterDateTo(e.target.value)}
+              className="bg-transparent text-[11.5px] font-mono text-[#3E2B1C] focus:outline-none cursor-pointer w-[118px]"
+            />
+          </div>
 
-          {/* Type */}
-          <select
-            aria-label="النوع"
-            value={filterEntryType}
-            onChange={(e) => setFilterEntryType(e.target.value)}
-            className="px-2.5 py-2 rounded-xl bg-[#FAF7F2] border border-[#D8C7B2] focus:border-[#D97757] focus:outline-none text-xs font-bold text-[#1F1F1C] cursor-pointer max-w-[175px]"
-          >
-            <option value="">النوع (Type): الكل</option>
-            {lookups.entry_type.map((t) => (
-              <option key={t} value={t}>
-                {t}
-              </option>
-            ))}
-          </select>
-
-          {/* Payment Status */}
-          <select
-            aria-label="حالة السداد"
-            value={filterPaymentStatus}
-            onChange={(e) =>
-              setFilterPaymentStatus(
-                e.target.value as '' | 'paid' | 'unpaid' | 'refunded'
-              )
-            }
-            className="px-2.5 py-2 rounded-xl bg-[#FAF7F2] border border-[#D8C7B2] focus:border-[#D97757] focus:outline-none text-xs font-bold text-[#1F1F1C] cursor-pointer"
-          >
-            <option value="">حالة السداد: الكل</option>
-            <option value="paid">مدفوع (Paid)</option>
-            <option value="unpaid">غير مدفوع (Unpaid)</option>
-            <option value="refunded">مسترد (Refunded)</option>
-          </select>
-
-          {/* Extra Filters Popover */}
-          <div className="relative" ref={extraFilterRef}>
+          {/* 3. Icon-Only Filters Popover Button */}
+          <div className="relative shrink-0" ref={extraFilterRef}>
             <button
               type="button"
               onClick={() => setIsExtraFiltersOpen((prev) => !prev)}
-              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-bold cursor-pointer transition whitespace-nowrap shrink-0 ${
+              title="فلاتر التصفية"
+              aria-label="فلاتر التصفية"
+              className={`relative w-10 h-10 rounded-xl border flex items-center justify-center cursor-pointer transition ${
                 extraActiveCount > 0 || isExtraFiltersOpen
-                  ? 'bg-[#335C67]/10 border-[#335C67] text-[#335C67]'
-                  : 'bg-[#FAF7F2] border-[#D8C7B2] text-[#1F1F1C] hover:bg-[#EFE7DA]'
+                  ? 'bg-[#FAF6EE] border-[#C26D4A] text-[#C26D4A]'
+                  : 'bg-[#FAF6EE] hover:bg-[#F3ECE1] border-[#E5D9C8] text-[#3E2B1C]'
               }`}
             >
-              <SlidersHorizontal className="w-3.5 h-3.5" />
-              <span>فلاتر إضافية</span>
+              <SlidersHorizontal className="w-4 h-4" />
               {extraActiveCount > 0 && (
-                <span className="px-1.5 py-0.2 rounded-md bg-[#335C67] text-white text-[10px] font-mono tabular-nums">
+                <span className="absolute -top-1 -left-1 min-w-[18px] h-[18px] px-1 rounded-full bg-[#C26D4A] text-white text-[10px] font-mono font-bold tabular-nums flex items-center justify-center shadow-xs">
                   {extraActiveCount}
                 </span>
               )}
             </button>
 
             {isExtraFiltersOpen && (
-              <div className="absolute left-0 mt-2 w-80 sm:w-96 bg-[#FFFFFF] rounded-2xl border border-[#D8C7B2] shadow-xl p-4 z-30 space-y-3 text-right">
-                <div className="flex items-center justify-between pb-2 border-b border-[#EFE7DA]">
-                  <span className="text-xs font-extrabold text-[#1F1F1C] flex items-center gap-1.5">
-                    <Filter className="w-3.5 h-3.5 text-[#335C67]" />
-                    <span>فلاتر تصنيف متقدمة</span>
+              <div className="absolute left-0 mt-2 w-80 sm:w-[420px] bg-[#FFFFFF] rounded-2xl border border-[#E5D9C8] shadow-xl p-4 z-40 space-y-3.5 text-right">
+                <div className="flex items-center justify-between pb-2.5 border-b border-[#EFE7DA]">
+                  <span className="text-xs font-extrabold text-[#3E2B1C] flex items-center gap-1.5">
+                    <Filter className="w-3.5 h-3.5 text-[#C26D4A]" />
+                    <span>فلاتر التصفية</span>
                   </span>
-                  <button
-                    type="button"
-                    onClick={resetAllFilters}
-                    className="inline-flex items-center gap-1 text-[11px] font-bold text-[#D97757] hover:underline cursor-pointer"
-                  >
-                    <RotateCcw className="w-3 h-3" />
-                    <span>إعادة ضبط</span>
-                  </button>
+                  {totalActiveFiltersCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={resetAllFilters}
+                      className="inline-flex items-center gap-1 text-[11px] font-bold text-[#C26D4A] hover:underline cursor-pointer"
+                    >
+                      <RotateCcw className="w-3 h-3" />
+                      <span>إعادة ضبط الفلاتر ({totalActiveFiltersCount})</span>
+                    </button>
+                  )}
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {/* Cost Center */}
                   <div>
-                    <label className="block text-[11px] font-bold text-[#1F1F1C]/70 mb-1">
-                      Main Category
+                    <label className="block text-[11px] font-bold text-[#6B5744] mb-1">
+                      مركز التكلفة (Cost center)
+                    </label>
+                    <select
+                      aria-label="مركز التكلفة"
+                      value={filterCostCenter}
+                      onChange={(e) => setFilterCostCenter(e.target.value)}
+                      className="w-full px-2.5 py-2 rounded-xl bg-[#FAF6EE] border border-[#E5D9C8] focus:border-[#C26D4A] focus:outline-none text-xs text-[#3E2B1C]"
+                    >
+                      <option value="">الكل</option>
+                      {lookups.cost_center.map((cc) => (
+                        <option key={cc} value={cc}>
+                          {cc}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  {/* Type */}
+                  <div>
+                    <label className="block text-[11px] font-bold text-[#6B5744] mb-1">
+                      النوع (Type)
+                    </label>
+                    <select
+                      aria-label="النوع"
+                      value={filterEntryType}
+                      onChange={(e) => setFilterEntryType(e.target.value)}
+                      className="w-full px-2.5 py-2 rounded-xl bg-[#FAF6EE] border border-[#E5D9C8] focus:border-[#C26D4A] focus:outline-none text-xs text-[#3E2B1C]"
+                    >
+                      <option value="">الكل</option>
+                      {lookups.entry_type.map((t) => (
+                        <option key={t} value={t}>
+                          {t}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  {/* Payment Status */}
+                  <div>
+                    <label className="block text-[11px] font-bold text-[#6B5744] mb-1">
+                      حالة السداد
+                    </label>
+                    <select
+                      aria-label="حالة السداد"
+                      value={filterPaymentStatus}
+                      onChange={(e) =>
+                        setFilterPaymentStatus(
+                          e.target.value as '' | 'paid' | 'unpaid' | 'refunded'
+                        )
+                      }
+                      className="w-full px-2.5 py-2 rounded-xl bg-[#FAF6EE] border border-[#E5D9C8] focus:border-[#C26D4A] focus:outline-none text-xs text-[#3E2B1C]"
+                    >
+                      <option value="">الكل</option>
+                      <option value="paid">مدفوع (Paid)</option>
+                      <option value="unpaid">غير مدفوع (Unpaid)</option>
+                      <option value="refunded">مسترد (Refunded)</option>
+                    </select>
+                  </div>
+
+                  {/* Main Category */}
+                  <div>
+                    <label className="block text-[11px] font-bold text-[#6B5744] mb-1">
+                      التصنيف الرئيسي (Main Category)
                     </label>
                     <select
                       value={filterMainCategory}
                       onChange={(e) => setFilterMainCategory(e.target.value)}
-                      className="w-full px-2.5 py-1.5 rounded-lg bg-[#FAF7F2] border border-[#D8C7B2] text-xs text-[#1F1F1C]"
+                      className="w-full px-2.5 py-2 rounded-xl bg-[#FAF6EE] border border-[#E5D9C8] focus:border-[#C26D4A] focus:outline-none text-xs text-[#3E2B1C]"
                     >
                       <option value="">الكل</option>
                       {lookups.main_category.map((mc) => (
@@ -2936,14 +3028,15 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                     </select>
                   </div>
 
+                  {/* Sub Category */}
                   <div>
-                    <label className="block text-[11px] font-bold text-[#1F1F1C]/70 mb-1">
-                      Sub Category
+                    <label className="block text-[11px] font-bold text-[#6B5744] mb-1">
+                      التصنيف الفرعي (Sub Category)
                     </label>
                     <select
                       value={filterSubCategory}
                       onChange={(e) => setFilterSubCategory(e.target.value)}
-                      className="w-full px-2.5 py-1.5 rounded-lg bg-[#FAF7F2] border border-[#D8C7B2] text-xs text-[#1F1F1C]"
+                      className="w-full px-2.5 py-2 rounded-xl bg-[#FAF6EE] border border-[#E5D9C8] focus:border-[#C26D4A] focus:outline-none text-xs text-[#3E2B1C]"
                     >
                       <option value="">الكل</option>
                       {lookups.sub_category.map((sc) => (
@@ -2954,14 +3047,15 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                     </select>
                   </div>
 
+                  {/* Receiver / Vendor */}
                   <div>
-                    <label className="block text-[11px] font-bold text-[#1F1F1C]/70 mb-1">
-                      Receiver / Vendor
+                    <label className="block text-[11px] font-bold text-[#6B5744] mb-1">
+                      المورد (Vendor)
                     </label>
                     <select
                       value={filterVendor}
                       onChange={(e) => setFilterVendor(e.target.value)}
-                      className="w-full px-2.5 py-1.5 rounded-lg bg-[#FAF7F2] border border-[#D8C7B2] text-xs text-[#1F1F1C]"
+                      className="w-full px-2.5 py-2 rounded-xl bg-[#FAF6EE] border border-[#E5D9C8] focus:border-[#C26D4A] focus:outline-none text-xs text-[#3E2B1C]"
                     >
                       <option value="">الكل</option>
                       {lookups.receiver_vendor.map((v) => (
@@ -2972,14 +3066,15 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                     </select>
                   </div>
 
+                  {/* Currency */}
                   <div>
-                    <label className="block text-[11px] font-bold text-[#1F1F1C]/70 mb-1">
-                      Currency
+                    <label className="block text-[11px] font-bold text-[#6B5744] mb-1">
+                      العملة (Currency)
                     </label>
                     <select
                       value={filterCurrency}
                       onChange={(e) => setFilterCurrency(e.target.value)}
-                      className="w-full px-2.5 py-1.5 rounded-lg bg-[#FAF7F2] border border-[#D8C7B2] text-xs text-[#1F1F1C]"
+                      className="w-full px-2.5 py-2 rounded-xl bg-[#FAF6EE] border border-[#E5D9C8] focus:border-[#C26D4A] focus:outline-none text-xs text-[#3E2B1C]"
                     >
                       <option value="">الكل</option>
                       {lookups.currency.map((cur) => (
@@ -2990,16 +3085,17 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                     </select>
                   </div>
 
-                  <div className="sm:col-span-2">
-                    <label className="block text-[11px] font-bold text-[#1F1F1C]/70 mb-1">
-                      Documented (التوثيق بالمرفقات)
+                  {/* Documented */}
+                  <div>
+                    <label className="block text-[11px] font-bold text-[#6B5744] mb-1">
+                      التوثيق بالمرفقات
                     </label>
                     <select
                       value={filterDocumented}
                       onChange={(e) =>
                         setFilterDocumented(e.target.value as '' | 'Yes' | 'No')
                       }
-                      className="w-full px-2.5 py-1.5 rounded-lg bg-[#FAF7F2] border border-[#D8C7B2] text-xs text-[#1F1F1C]"
+                      className="w-full px-2.5 py-2 rounded-xl bg-[#FAF6EE] border border-[#E5D9C8] focus:border-[#C26D4A] focus:outline-none text-xs text-[#3E2B1C]"
                     >
                       <option value="">الكل</option>
                       <option value="Yes">موثّق (Yes)</option>
@@ -3011,120 +3107,88 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
             )}
           </div>
 
-          {/* Prominent Emerald Green Excel Export Button */}
+          {/* 4. Icon-Only Excel Export Button (Juthori Heritage Palette) */}
           <button
             type="button"
             data-testid="accounting-export-xlsx-btn"
             onClick={handleExportExcel}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#1B7A56] hover:bg-[#156345] text-white text-xs font-extrabold cursor-pointer transition whitespace-nowrap shrink-0"
+            title="تحميل Excel (.xlsx) حسب الفلاتر الحالية"
+            aria-label="تحميل Excel (.xlsx) حسب الفلاتر الحالية"
+            className="w-10 h-10 rounded-xl bg-[#FAF6EE] hover:bg-[#F3ECE1] border border-[#E5D9C8] hover:border-[#C26D4A] text-[#3E2B1C] hover:text-[#C26D4A] flex items-center justify-center cursor-pointer transition shrink-0"
           >
             <FileSpreadsheet className="w-4 h-4" />
-            <span>تحميل Excel (.xlsx) حسب الفلاتر الحالية</span>
           </button>
-        </div>
-
-        {/* Date Range Strip + Quick Presets + Active Reset */}
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-[#EFE7DA] text-xs">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#1F1F1C]/65">
-              <Calendar className="w-3.5 h-3.5 text-[#335C67]" />
-              <span>الفترة الزمنية:</span>
-            </span>
-            <input
-              type="date"
-              aria-label="من تاريخ"
-              value={filterDateFrom}
-              onChange={(e) => setFilterDateFrom(e.target.value)}
-              className="px-2.5 py-1 rounded-lg bg-[#FAF7F2] border border-[#D8C7B2] text-[11px] font-mono text-[#1F1F1C]"
-            />
-            <span className="text-[11px] text-[#1F1F1C]/50">إلى</span>
-            <input
-              type="date"
-              aria-label="إلى تاريخ"
-              value={filterDateTo}
-              onChange={(e) => setFilterDateTo(e.target.value)}
-              className="px-2.5 py-1 rounded-lg bg-[#FAF7F2] border border-[#D8C7B2] text-[11px] font-mono text-[#1F1F1C]"
-            />
-
-            <div className="flex items-center gap-1.5 mr-1">
-              <button
-                type="button"
-                onClick={() => applyDatePreset('this_month')}
-                className="px-2 py-1 rounded-lg bg-[#F5F1E8] hover:bg-[#EFE7DA] border border-[#D8C7B2] text-[11px] font-bold text-[#1F1F1C] cursor-pointer transition"
-              >
-                هذا الشهر
-              </button>
-              <button
-                type="button"
-                onClick={() => applyDatePreset('this_quarter')}
-                className="px-2 py-1 rounded-lg bg-[#F5F1E8] hover:bg-[#EFE7DA] border border-[#D8C7B2] text-[11px] font-bold text-[#1F1F1C] cursor-pointer transition"
-              >
-                الربع الحالي
-              </button>
-              <button
-                type="button"
-                onClick={() => applyDatePreset('year_2026')}
-                className="px-2 py-1 rounded-lg bg-[#F5F1E8] hover:bg-[#EFE7DA] border border-[#D8C7B2] text-[11px] font-bold text-[#1F1F1C] cursor-pointer transition"
-              >
-                سنة 2026
-              </button>
-            </div>
-          </div>
-
-          {totalActiveFiltersCount > 0 && (
-            <button
-              type="button"
-              onClick={resetAllFilters}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#FDF2EE] hover:bg-[#F9E3DA] border border-[#D97757]/35 text-[11px] font-bold text-[#8A2C12] cursor-pointer transition"
-            >
-              <RotateCcw className="w-3 h-3" />
-              <span>إعادة ضبط الفلاتر ({totalActiveFiltersCount})</span>
-            </button>
-          )}
         </div>
       </div>
 
       {/* =====================================================================
-          5. DUAL VIEW MODE TOGGLE & LEDGER TABLE
+          5. ICON-ONLY VIEW MODE SWITCHER & LEDGER TABLE
          ===================================================================== */}
-      <div className="bg-[#FFFFFF] rounded-2xl border border-[#D8C7B2] overflow-hidden">
+      <div className="bg-[#FFFFFF] rounded-2xl border border-[#E5D9C8] shadow-2xs overflow-hidden">
         {/* Table Toolbar */}
-        <div className="px-4 py-3 bg-[#FBF8F3] border-b border-[#E5DEC9] flex flex-wrap items-center justify-between gap-3">
-          <div className="inline-flex items-center p-1 rounded-xl bg-[#EFE7DA] border border-[#D8C7B2]">
-            <button
-              type="button"
-              data-testid="accounting-view-smart"
-              onClick={() => setViewMode('smart')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-extrabold cursor-pointer transition ${
-                viewMode === 'smart'
-                  ? 'bg-[#FFFFFF] text-[#1F1F1C] shadow-2xs'
-                  : 'text-[#1F1F1C]/65 hover:text-[#1F1F1C]'
-              }`}
-            >
-              <Sparkles className="w-3.5 h-3.5 text-[#D97757]" />
-              <span>العرض الذكي المنظم</span>
-            </button>
-            <button
-              type="button"
-              data-testid="accounting-view-excel"
-              onClick={() => setViewMode('excel_17')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-extrabold cursor-pointer transition ${
-                viewMode === 'excel_17'
-                  ? 'bg-[#FFFFFF] text-[#1F1F1C] shadow-2xs'
-                  : 'text-[#1F1F1C]/65 hover:text-[#1F1F1C]'
-              }`}
-            >
-              <Table2 className="w-3.5 h-3.5 text-[#335C67]" />
-              <span>عرض جدول الإكسل الكامل — 17 عموداً</span>
-            </button>
+        <div className="px-4 py-2.5 bg-[#FAF6EE]/80 border-b border-[#E5D9C8] flex flex-wrap items-center justify-between gap-3">
+          <div
+            role="tablist"
+            aria-label="وضع عرض الجدول"
+            className="p-1 rounded-xl bg-[#EFE7DA] border border-[#DFD2BF] inline-flex items-center gap-1"
+          >
+            <div className="relative group">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={viewMode === 'smart'}
+                aria-label="عرض تلقائي"
+                title="عرض تلقائي"
+                data-testid="accounting-view-smart"
+                onClick={() => setViewMode('smart')}
+                className={`w-8 h-8 rounded-lg inline-flex items-center justify-center cursor-pointer transition-all duration-150 ${
+                  viewMode === 'smart'
+                    ? 'bg-[#FFFFFF] text-[#C26D4A] shadow-xs ring-1 ring-[#E5D9C8]'
+                    : 'text-[#6B5744] hover:text-[#3E2B1C] hover:bg-white/60'
+                }`}
+              >
+                <LayoutList className="w-4 h-4" />
+              </button>
+              <span
+                role="tooltip"
+                className="pointer-events-none opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-150 absolute top-full right-0 mt-1.5 px-2.5 py-1 rounded-lg bg-[#3E2B1C] text-[#FAF6EE] text-[11px] font-medium whitespace-nowrap shadow-md z-40"
+              >
+                عرض تلقائي
+              </span>
+            </div>
+
+            <div className="relative group">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={viewMode === 'excel_17'}
+                aria-label="عرض جدول الإكسل"
+                title="عرض جدول الإكسل"
+                data-testid="accounting-view-excel"
+                onClick={() => setViewMode('excel_17')}
+                className={`w-8 h-8 rounded-lg inline-flex items-center justify-center cursor-pointer transition-all duration-150 ${
+                  viewMode === 'excel_17'
+                    ? 'bg-[#FFFFFF] text-[#C26D4A] shadow-xs ring-1 ring-[#E5D9C8]'
+                    : 'text-[#6B5744] hover:text-[#3E2B1C] hover:bg-white/60'
+                }`}
+              >
+                <Table2 className="w-4 h-4" />
+              </button>
+              <span
+                role="tooltip"
+                className="pointer-events-none opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-150 absolute top-full right-0 mt-1.5 px-2.5 py-1 rounded-lg bg-[#3E2B1C] text-[#FAF6EE] text-[11px] font-medium whitespace-nowrap shadow-md z-40"
+              >
+                عرض جدول الإكسل
+              </span>
+            </div>
           </div>
 
-          <div className="text-[11px] font-semibold text-[#1F1F1C]/65 flex items-center gap-2">
+          <div className="text-[11.5px] font-medium text-[#6B5744] flex items-center gap-2">
             {viewMode === 'excel_17' && (
               <span>انقر نقراً مزدوجاً على أي خلية لتعديلها مباشرةً</span>
             )}
             {isSavingInlineCell && (
-              <span className="inline-flex items-center gap-1 text-[#2D6A4F] font-bold">
+              <span className="inline-flex items-center gap-1 text-[#C26D4A] font-semibold">
                 <Loader2 className="w-3 h-3 animate-spin" />
                 <span>جاري الحفظ...</span>
               </span>
@@ -3210,193 +3274,279 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
           <div className="overflow-x-auto">
             <table className="w-full min-w-[920px] text-right border-collapse">
               <thead>
-                <tr className="bg-[#FAF7F2] border-b border-[#E5DEC9] text-[11px] font-extrabold text-[#1F1F1C]/70">
-                  <th className="py-3 px-4">التاريخ ورقم الفاتورة</th>
-                  <th className="py-3 px-4">مركز التكلفة والتصنيف</th>
-                  <th className="py-3 px-4">البيان والمورد</th>
-                  <th className="py-3 px-4">المدفوع / المستحق والعملة</th>
-                  <th className="py-3 px-4">التوثيق والمرفق</th>
-                  <th className="py-3 px-4 text-center">إجراءات</th>
+                <tr className="bg-stone-50/75 border-b border-stone-200/75 text-[11.5px] font-medium text-stone-500">
+                  <th className="py-3 px-4 font-medium">التاريخ ورقم الفاتورة</th>
+                  <th className="py-3 px-4 font-medium">مركز التكلفة والتصنيف</th>
+                  <th className="py-3 px-4 font-medium">البيان والمورد</th>
+                  <th className="py-3 px-4 font-medium">المدفوع / المستحق والعملة</th>
+                  <th className="py-3 px-4 font-medium">التوثيق والمرفق</th>
+                  <th className="py-3 px-4 text-center font-medium">إجراءات</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#EFE7DA] text-xs">
-                {entries.map((entry) => (
-                  <tr
-                    key={entry.id || `${entry.invoice_no}-${entry.payment_date}`}
-                    className="hover:bg-[#FBF8F3] transition-colors"
-                  >
-                    {/* 1. Date & Invoice No */}
-                    <td className="py-3 px-4 align-top whitespace-nowrap">
-                      <div className="font-mono font-bold text-[#1F1F1C] tabular-nums">
-                        {entry.payment_date || entry.date_of_invoice || '—'}
-                      </div>
-                      {entry.invoice_no && (
-                        <div className="text-[11px] text-[#335C67] font-mono mt-0.5">
-                          #{entry.invoice_no}
-                        </div>
-                      )}
-                      {entry.transaction_id && (
-                        <div
-                          className="text-[10px] text-[#1F1F1C]/50 font-mono truncate max-w-[140px]"
-                          title={entry.transaction_id}
-                        >
-                          TX: {entry.transaction_id}
-                        </div>
-                      )}
-                    </td>
+              <tbody className="divide-y divide-stone-100 text-[13px]">
+                {entries.map((entry) => {
+                  const costCenter = (entry.cost_center || '').trim();
+                  const mainCategory = (entry.main_category || '').trim();
+                  const entryType = (entry.entry_type || '').trim();
+                  const subCategory = (entry.sub_category || '').trim();
+                  const primaryCategory = mainCategory || entryType;
+                  const secondaryParts = mainCategory
+                    ? [entryType, subCategory].filter(Boolean)
+                    : [subCategory].filter(Boolean);
+                  const parsedDesc = formatPremiumDescription(entry);
+                  const hasDescMeta = Boolean(
+                    parsedDesc.dateRange ||
+                      parsedDesc.billingCycle ||
+                      parsedDesc.extraTags.length > 0 ||
+                      entry.requested_by
+                  );
 
-                    {/* 2. Cost Center & Classification */}
-                    <td className="py-3 px-4 align-top">
-                      <div className="flex items-center gap-1.5">
-                        <span className="text-[11px] font-extrabold text-[#335C67]">
-                          {entry.cost_center || '—'}
-                        </span>
-                        {entry.entry_type && (
-                          <>
-                            <span className="text-[#1F1F1C]/30">·</span>
-                            <span className="text-[11px] font-bold text-[#1F1F1C]">
-                              {entry.entry_type}
+                  return (
+                    <tr
+                      key={entry.id || `${entry.invoice_no}-${entry.payment_date}`}
+                      className="hover:bg-stone-50/70 transition-colors duration-150"
+                    >
+                      {/* 1. Date & Invoice No */}
+                      <td className="py-3.5 px-4 align-middle whitespace-nowrap">
+                        <div className="font-mono text-[13px] font-medium text-stone-800 tabular-nums">
+                          {entry.payment_date || entry.date_of_invoice || ''}
+                        </div>
+                        {entry.invoice_no && (
+                          <div className="text-[11.5px] text-stone-400 font-mono tabular-nums mt-0.5">
+                            #{entry.invoice_no}
+                          </div>
+                        )}
+                        {entry.transaction_id && (
+                          <div
+                            className="text-[10.5px] text-stone-400/80 font-mono tabular-nums truncate max-w-[140px]"
+                            title={entry.transaction_id}
+                          >
+                            TX: {entry.transaction_id}
+                          </div>
+                        )}
+                      </td>
+
+                      {/* 2. Cost Center & Classification (Calm hierarchy, zero dashes) */}
+                      <td className="py-3.5 px-4 align-middle">
+                        <div className="flex flex-col items-start gap-1">
+                          {costCenter && (
+                            <span
+                              dir="ltr"
+                              className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-medium bg-amber-50/80 text-amber-900 border border-amber-200/60"
+                            >
+                              {costCenter}
                             </span>
-                          </>
-                        )}
-                      </div>
-                      {(entry.main_category || entry.sub_category) && (
-                        <div className="text-[11px] text-[#1F1F1C]/65 mt-0.5">
-                          {[entry.main_category, entry.sub_category]
-                            .filter(Boolean)
-                            .join(' / ')}
+                          )}
+                          {primaryCategory && (
+                            <div
+                              dir="ltr"
+                              className="text-[13px] font-medium text-stone-700 leading-snug"
+                            >
+                              {primaryCategory}
+                            </div>
+                          )}
+                          {secondaryParts.length > 0 && (
+                            <div
+                              dir="ltr"
+                              className="text-[11.5px] font-normal text-stone-400 leading-snug flex flex-wrap items-center gap-1"
+                            >
+                              {secondaryParts.map((part, partIdx) => (
+                                <React.Fragment key={`${part}-${partIdx}`}>
+                                  {partIdx > 0 && (
+                                    <span
+                                      className="text-stone-300"
+                                      aria-hidden="true"
+                                    >
+                                      ›
+                                    </span>
+                                  )}
+                                  <span>{part}</span>
+                                </React.Fragment>
+                              ))}
+                            </div>
+                          )}
                         </div>
-                      )}
-                    </td>
+                      </td>
 
-                    {/* 3. Description & Vendor */}
-                    <td className="py-3 px-4 align-top max-w-[280px]">
-                      <div className="font-bold text-[#1F1F1C] line-clamp-2">
-                        {entry.description || '—'}
-                      </div>
-                      <div className="flex flex-wrap items-center gap-2 text-[11px] text-[#1F1F1C]/65 mt-0.5">
-                        {entry.receiver_vendor && (
-                          <span className="font-semibold text-[#1F1F1C]/80">
-                            {entry.receiver_vendor}
-                          </span>
-                        )}
-                        {entry.requested_by && (
-                          <span>· طلب: {entry.requested_by}</span>
-                        )}
-                        {entry.approved_by && (
-                          <span>· اعتماد: {entry.approved_by}</span>
-                        )}
-                      </div>
-                      {entry.notes && (
-                        <div
-                          className="text-[10.5px] text-[#1F1F1C]/50 truncate mt-0.5"
-                          title={entry.notes}
-                        >
-                          ملاحظة: {entry.notes}
-                        </div>
-                      )}
-                    </td>
-
-                    {/* 4. Paid / Unpaid / Refunded & Currency + Quick Settle Trigger */}
-                    <td className="py-3 px-4 align-top whitespace-nowrap tabular-nums font-mono">
-                      {entry.settlement_mode === 'REFUNDED' ||
-                      Number(entry.refunded_amount || 0) > 0 ? (
+                      {/* 3. Description & Vendor (Premium Structured Cell) */}
+                      <td className="py-3.5 px-4 align-middle max-w-[360px]">
                         <div className="space-y-1">
-                          <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-indigo-50 border border-indigo-200 text-indigo-800 text-[11px] font-extrabold font-sans">
-                            <span aria-hidden="true">↩️</span>
-                            <span>
-                              مسترد (
-                              <span dir="ltr" className="font-mono">
+                          <div className="flex flex-wrap items-center gap-2">
+                            {parsedDesc.vendor && (
+                              <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-stone-100 text-stone-700 text-[11.5px] font-semibold tracking-tight shrink-0">
+                                {parsedDesc.vendor}
+                              </span>
+                            )}
+                            {parsedDesc.title && (
+                              <span className="text-[13.5px] font-medium text-stone-800 leading-snug">
+                                {parsedDesc.title}
+                              </span>
+                            )}
+                          </div>
+
+                          {hasDescMeta && (
+                            <div className="text-[11.5px] text-stone-400 flex flex-wrap items-center gap-x-2.5 gap-y-1 mt-1 leading-snug">
+                              {parsedDesc.dateRange && (
+                                <span
+                                  dir="ltr"
+                                  className="inline-flex items-center gap-1 tabular-nums"
+                                >
+                                  <Calendar className="w-3 h-3 text-stone-400/80 shrink-0" />
+                                  <span>{parsedDesc.dateRange}</span>
+                                </span>
+                              )}
+                              {parsedDesc.billingCycle && (
+                                <span dir="ltr" className="text-stone-400">
+                                  {parsedDesc.billingCycle}
+                                </span>
+                              )}
+                              {parsedDesc.extraTags.map((tag, tagIdx) => (
+                                <span
+                                  key={`${tag}-${tagIdx}`}
+                                  dir="ltr"
+                                  className="text-stone-400"
+                                >
+                                  {tag}
+                                </span>
+                              ))}
+                              {entry.requested_by && (
+                                <span className="text-stone-400/90 font-normal">
+                                  طلب: {entry.requested_by}
+                                </span>
+                              )}
+                            </div>
+                          )}
+
+                          {entry.notes && (
+                            <div
+                              className="text-[11px] text-stone-400/85 truncate max-w-[320px]"
+                              title={entry.notes}
+                            >
+                              {entry.notes}
+                            </div>
+                          )}
+                        </div>
+                      </td>
+
+                      {/* 4. Paid / Unpaid / Refunded & Currency */}
+                      <td className="py-3.5 px-4 align-middle whitespace-nowrap tabular-nums">
+                        {entry.settlement_mode === 'REFUNDED' ||
+                        Number(entry.refunded_amount || 0) > 0 ? (
+                          <div className="space-y-1">
+                            <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-indigo-50/80 border border-indigo-200/70 text-indigo-800 text-[11.5px] font-medium">
+                              <span aria-hidden="true">↩️</span>
+                              <span>
+                                مسترد (
+                                <span
+                                  dir="ltr"
+                                  className="font-mono font-semibold tabular-nums"
+                                >
+                                  {formatAccountingMoney(
+                                    Number(entry.refunded_amount || 0),
+                                    entry.currency
+                                  )}
+                                </span>
+                                )
+                              </span>
+                            </div>
+                            <div className="text-[11px] font-normal text-stone-400">
+                              صافي المصروف:{' '}
+                              <span
+                                dir="ltr"
+                                className="font-mono font-semibold text-stone-600 tabular-nums"
+                              >
                                 {formatAccountingMoney(
-                                  Number(entry.refunded_amount || 0),
+                                  Number(entry.paid || 0),
                                   entry.currency
                                 )}
                               </span>
-                              )
-                            </span>
-                          </div>
-                          <div className="text-[10.5px] font-sans font-semibold text-slate-500">
-                            صافي المصروف:{' '}
-                            <span dir="ltr" className="font-mono font-bold text-slate-700">
-                              {formatAccountingMoney(
-                                Number(entry.paid || 0),
-                                entry.currency
-                              )}
-                            </span>
-                          </div>
-                        </div>
-                      ) : (
-                        <>
-                          {entry.paid > 0 && (
-                            <div className="text-xs font-extrabold text-[#166534]">
-                              {formatAccountingMoney(entry.paid, entry.currency)}{' '}
-                              <span className="text-[10px] font-sans font-bold text-[#166534]/75">
-                                مدفوع
-                              </span>
                             </div>
-                          )}
-                          {entry.unpaid > 0 && (
-                            <div className="mt-0.5 space-y-1.5">
-                              <div className="text-xs font-extrabold text-[#B45309]">
-                                {formatAccountingMoney(entry.unpaid, entry.currency)}{' '}
-                                <span className="text-[10px] font-sans font-bold text-[#B45309]/80">
+                          </div>
+                        ) : (
+                          <div className="space-y-0.5">
+                            {entry.paid > 0 && (
+                              <div className="flex items-baseline gap-1.5">
+                                <span
+                                  dir="ltr"
+                                  className="font-mono text-[13.5px] font-semibold text-emerald-700 tabular-nums"
+                                >
+                                  {formatAccountingMoney(
+                                    entry.paid,
+                                    entry.currency
+                                  )}
+                                </span>
+                                <span className="text-[11px] font-normal text-emerald-700/70">
+                                  مدفوع
+                                </span>
+                              </div>
+                            )}
+                            {entry.unpaid > 0 && (
+                              <div className="flex items-baseline gap-1.5">
+                                <span
+                                  dir="ltr"
+                                  className="font-mono text-[13.5px] font-semibold text-amber-700 tabular-nums"
+                                >
+                                  {formatAccountingMoney(
+                                    entry.unpaid,
+                                    entry.currency
+                                  )}
+                                </span>
+                                <span className="text-[11px] font-normal text-amber-700/75">
                                   مستحق
                                 </span>
                               </div>
-                              <button
-                                type="button"
-                                data-testid="accounting-quick-settle-btn"
-                                onClick={() => openQuickSettleModal(entry)}
-                                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#EEF6F1] hover:bg-[#DCF0E4] border border-[#2D6A4F]/40 text-[#166534] font-sans text-[10.5px] font-extrabold cursor-pointer transition whitespace-nowrap"
+                            )}
+                            {entry.paid === 0 && entry.unpaid === 0 && (
+                              <div
+                                dir="ltr"
+                                className="font-mono text-[13px] font-medium text-stone-400 tabular-nums"
                               >
-                                <Check className="w-3 h-3" />
-                                <span>تسجيل السداد</span>
-                              </button>
-                            </div>
-                          )}
-                          {entry.paid === 0 && entry.unpaid === 0 && (
-                            <div className="text-xs text-[#1F1F1C]/45">
-                              0 {entry.currency}
-                            </div>
-                          )}
-                        </>
-                      )}
-                    </td>
+                                0 {entry.currency}
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </td>
 
-                    {/* 5. Documentation Precision Badge & Multi-Attachment Preview */}
-                    <td className="py-3 px-4 align-top whitespace-nowrap">
-                      {(() => {
-                        const docStatus = getEntryDocumentationStatus(entry);
-                        const totalItemsCount =
-                          docStatus.attachmentsCount +
-                          (docStatus.hasEmail ? 1 : 0);
-                        return (
-                          <div className="flex flex-col items-start gap-1.5">
-                            <span
-                              className={`inline-flex items-center gap-1 text-[11px] font-extrabold ${
-                                docStatus.level === 'complete'
-                                  ? 'text-[#166534]'
-                                  : docStatus.level === 'partial'
-                                  ? 'text-[#92400E]'
-                                  : 'text-[#1F1F1C]/50'
-                              }`}
-                            >
-                              <span aria-hidden="true">{docStatus.badgeIcon}</span>
-                              <span>{docStatus.label}</span>
-                            </span>
+                      {/* 5. Documentation & Attachments */}
+                      <td className="py-3.5 px-4 align-middle whitespace-nowrap">
+                        {(() => {
+                          const docStatus = getEntryDocumentationStatus(entry);
+                          const totalItemsCount =
+                            docStatus.attachmentsCount +
+                            (docStatus.hasEmail ? 1 : 0);
+                          return (
+                            <div className="flex flex-col items-start gap-1.5">
+                              <span
+                                className={`inline-flex items-center gap-1 text-[11.5px] font-medium ${
+                                  docStatus.level === 'complete'
+                                    ? 'text-emerald-700'
+                                    : docStatus.level === 'partial'
+                                    ? 'text-amber-700'
+                                    : 'text-stone-400'
+                                }`}
+                              >
+                                <span aria-hidden="true">
+                                  {docStatus.badgeIcon}
+                                </span>
+                                <span>{docStatus.label}</span>
+                              </span>
 
-                            <div className="flex items-center gap-1.5">
                               {totalItemsCount > 0 ? (
                                 <button
                                   type="button"
                                   onClick={() =>
                                     openStandaloneAttachmentsModal(entry)
                                   }
-                                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#F4FAF6] hover:bg-[#E4F3E9] border border-[#2D6A4F]/30 text-[#1B4332] text-[11px] font-bold cursor-pointer transition"
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-stone-50 hover:bg-stone-100 border border-stone-200/80 text-stone-700 text-[11.5px] font-medium cursor-pointer transition-colors"
                                 >
-                                  <Paperclip className="w-3 h-3" />
-                                  <span>
-                                    المرفقات ({docStatus.attachmentsCount > 0 ? docStatus.attachmentsCount : totalItemsCount})
+                                  <Paperclip className="w-3 h-3 text-stone-500" />
+                                  <span className="tabular-nums">
+                                    المرفقات (
+                                    {docStatus.attachmentsCount > 0
+                                      ? docStatus.attachmentsCount
+                                      : totalItemsCount}
+                                    )
                                   </span>
                                 </button>
                               ) : (
@@ -3405,54 +3555,55 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                                   onClick={() =>
                                     openStandaloneAttachmentsModal(entry)
                                   }
-                                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#FAF7F2] hover:bg-[#EFE7DA] border border-[#D8C7B2] text-[#1F1F1C]/70 text-[10.5px] font-bold cursor-pointer transition"
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white hover:bg-stone-50 border border-stone-200/80 text-stone-500 hover:text-stone-700 text-[11px] font-medium cursor-pointer transition-colors"
                                 >
                                   <Plus className="w-3 h-3 text-[#D97757]" />
                                   <span>إرفاق مستند</span>
                                 </button>
                               )}
                             </div>
-                          </div>
-                        );
-                      })()}
-                    </td>
+                          );
+                        })()}
+                      </td>
 
-                    {/* 6. Actions */}
-                    <td className="py-3 px-4 align-top whitespace-nowrap text-center">
-                      <div className="inline-flex items-center gap-1.5">
-                        {entry.paid > 0 &&
-                          entry.unpaid === 0 &&
-                          entry.settlement_mode !== 'REFUNDED' && (
+                      {/* 6. Streamlined Actions (Edit, Delete, and compact Settle for Unpaid only) */}
+                      <td className="py-3.5 px-4 align-middle whitespace-nowrap text-center">
+                        <div className="inline-flex items-center justify-center gap-1">
+                          {entry.unpaid > 0 && (
                             <button
                               type="button"
-                              data-testid="accounting-quick-refund-btn"
-                              onClick={() => openRefundRowModal(entry)}
-                              title="تسجيل استرداد Refund"
-                              className="px-2 py-1 rounded-lg bg-indigo-50/80 hover:bg-indigo-100 border border-indigo-200 text-indigo-700 text-xs font-bold cursor-pointer transition leading-none"
+                              data-testid="accounting-quick-settle-btn"
+                              onClick={() => openQuickSettleModal(entry)}
+                              title="تسجيل السداد"
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-emerald-50/80 hover:bg-emerald-100/80 border border-emerald-200/70 text-emerald-700 text-[11px] font-medium cursor-pointer transition-colors whitespace-nowrap"
                             >
-                              ↩️
+                              <Check className="w-3 h-3" />
+                              <span>تسديد</span>
                             </button>
                           )}
-                        <button
-                          type="button"
-                          onClick={() => openEditRowModal(entry)}
-                          title="تعديل الصف بالكامل"
-                          className="p-1.5 rounded-lg bg-[#FAF7F2] hover:bg-[#EFE7DA] border border-[#D8C7B2] text-[#1F1F1C] cursor-pointer transition"
-                        >
-                          <Edit2 className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setPendingDeleteEntry(entry)}
-                          title="حذف القيد"
-                          className="p-1.5 rounded-lg bg-[#FAF7F2] hover:bg-[#FDF2EE] border border-[#D8C7B2] text-[#D97757] cursor-pointer transition"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
+                          <button
+                            type="button"
+                            onClick={() => openEditRowModal(entry)}
+                            title="تعديل الصف"
+                            aria-label="تعديل الصف"
+                            className="p-1.5 rounded-lg text-stone-500 hover:text-stone-900 hover:bg-stone-100 cursor-pointer transition-colors"
+                          >
+                            <Edit2 className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setPendingDeleteEntry(entry)}
+                            title="حذف القيد"
+                            aria-label="حذف القيد"
+                            className="p-1.5 rounded-lg text-stone-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer transition-colors"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -3668,27 +3819,27 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                     })}
 
                     {/* Sticky Actions & Attachment Column */}
-                    <td className="py-2 px-3 whitespace-nowrap text-center sticky left-0 z-10 bg-[#FFFFFF] border-r border-[#D8C7B2] shadow-[2px_0_6px_rgba(31,31,28,0.05)]">
+                    <td className="py-2.5 px-3 whitespace-nowrap text-center sticky left-0 z-10 bg-[#FFFFFF] border-r border-stone-200/80 shadow-[2px_0_6px_rgba(31,31,28,0.04)]">
                       <div className="inline-flex items-center gap-1">
                         {entry.unpaid > 0 && (
                           <button
                             type="button"
                             title="تسجيل السداد الفوري"
                             onClick={() => openQuickSettleModal(entry)}
-                            className="inline-flex items-center gap-0.5 px-1.5 py-1 rounded-lg bg-[#EEF6F1] hover:bg-[#DCF0E4] border border-[#2D6A4F]/40 text-[#166534] text-[10.5px] font-extrabold cursor-pointer"
+                            className="inline-flex items-center gap-0.5 px-2 py-1 rounded-lg bg-emerald-50/80 hover:bg-emerald-100/80 border border-emerald-200/70 text-emerald-700 text-[11px] font-medium cursor-pointer transition-colors"
                           >
                             <Check className="w-3 h-3" />
-                            <span>سداد</span>
+                            <span>تسديد</span>
                           </button>
                         )}
                         <button
                           type="button"
                           title="معاينة أو إرفاق مستندات القيد"
                           onClick={() => openStandaloneAttachmentsModal(entry)}
-                          className={`inline-flex items-center gap-0.5 px-1.5 py-1 rounded-lg border text-[10.5px] font-bold cursor-pointer ${
+                          className={`inline-flex items-center gap-0.5 px-1.5 py-1 rounded-lg border text-[11px] font-medium cursor-pointer transition-colors ${
                             entry.attachments.length > 0 || entry.email_text
-                              ? 'bg-[#F4FAF6] hover:bg-[#E4F3E9] border-[#2D6A4F]/30 text-[#1B4332]'
-                              : 'bg-[#FAF7F2] hover:bg-[#EFE7DA] border-[#D8C7B2] text-[#1F1F1C]/65'
+                              ? 'bg-stone-50 hover:bg-stone-100 border-stone-200/80 text-stone-700'
+                              : 'bg-white hover:bg-stone-50 border-stone-200/70 text-stone-400'
                           }`}
                         >
                           <Paperclip className="w-3 h-3" />
@@ -3696,31 +3847,21 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                             {entry.attachments.length}
                           </span>
                         </button>
-                        {entry.paid > 0 &&
-                          entry.unpaid === 0 &&
-                          entry.settlement_mode !== 'REFUNDED' && (
-                            <button
-                              type="button"
-                              title="تسجيل استرداد Refund"
-                              onClick={() => openRefundRowModal(entry)}
-                              className="px-1.5 py-1 rounded-lg bg-indigo-50/80 hover:bg-indigo-100 border border-indigo-200 text-indigo-700 text-xs font-bold cursor-pointer leading-none"
-                            >
-                              ↩️
-                            </button>
-                          )}
                         <button
                           type="button"
                           title="تعديل الصف"
+                          aria-label="تعديل الصف"
                           onClick={() => openEditRowModal(entry)}
-                          className="p-1.5 rounded-lg bg-[#FAF7F2] hover:bg-[#EFE7DA] border border-[#D8C7B2] text-[#1F1F1C] cursor-pointer"
+                          className="p-1.5 rounded-lg text-stone-500 hover:text-stone-900 hover:bg-stone-100 cursor-pointer transition-colors"
                         >
                           <Edit2 className="w-3.5 h-3.5" />
                         </button>
                         <button
                           type="button"
                           title="حذف القيد"
+                          aria-label="حذف القيد"
                           onClick={() => setPendingDeleteEntry(entry)}
-                          className="p-1.5 rounded-lg bg-[#FAF7F2] hover:bg-[#FDF2EE] border border-[#D8C7B2] text-[#D97757] cursor-pointer"
+                          className="p-1.5 rounded-lg text-stone-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer transition-colors"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
@@ -4028,114 +4169,168 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
             </div>
           </div>
 
-          {/* Calm Single-Row Revenue Filter Bar + Prominent Emerald Excel Export */}
-          <div className="bg-[#FFFFFF] rounded-2xl border border-[#D8C7B2] p-3.5 space-y-3">
-            <div className="flex flex-wrap xl:flex-nowrap items-center gap-2">
-              {/* Instant Search */}
+          {/* Single-Row Minimalist Revenue Filter Bar + Popover + Icon-Only Excel Export */}
+          <div className="bg-[#FFFFFF] rounded-2xl border border-[#E5D9C8] p-3">
+            <div className="flex flex-wrap lg:flex-nowrap items-center gap-2">
+              {/* 1. Instant Search */}
               <div className="relative flex-1 min-w-[220px]">
-                <Search className="w-3.5 h-3.5 text-[#1F1F1C]/45 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <Search className="w-4 h-4 text-[#6B5744]/65 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   type="text"
                   value={revSearchInput}
                   onChange={(e) => setRevSearchInput(e.target.value)}
                   placeholder="اسم المشترك، البريد، اسم العائلة، أو رقم عملية Stripe Session ID..."
-                  className="w-full pr-9 pl-3 py-2 rounded-xl bg-[#FAF7F2] border border-[#D8C7B2] focus:bg-[#FFFFFF] focus:border-[#2D6A4F] focus:outline-none text-xs text-[#1F1F1C]"
+                  className="w-full h-10 pr-9 pl-3 rounded-xl bg-[#FAF6EE] border border-[#E5D9C8] focus:bg-[#FFFFFF] focus:border-[#C26D4A] focus:outline-none text-xs text-[#3E2B1C] placeholder:text-[#6B5744]/60"
                 />
               </div>
 
-              {/* Activation Channel Filter */}
-              <select
-                aria-label="قناة التفعيل"
-                value={revChannelFilter}
-                onChange={(e) =>
-                  setRevChannelFilter(
-                    e.target.value as '' | 'STRIPE' | 'INVITE_CODE'
-                  )
-                }
-                className="px-2.5 py-2 rounded-xl bg-[#FAF7F2] border border-[#D8C7B2] focus:border-[#2D6A4F] focus:outline-none text-xs font-bold text-[#1F1F1C] cursor-pointer"
-              >
-                <option value="">قناة التفعيل: الكل</option>
-                <option value="STRIPE">💳 مدفوع عبر Stripe فقط</option>
-                <option value="INVITE_CODE">🎟️ كود دعوة مجاني فقط</option>
-              </select>
+              {/* 2. Inline Date Range right beside Search */}
+              <div className="inline-flex items-center gap-1.5 h-10 px-2.5 rounded-xl bg-[#FAF6EE] border border-[#E5D9C8] shrink-0">
+                <Calendar className="w-3.5 h-3.5 text-[#C26D4A] shrink-0" />
+                <input
+                  type="date"
+                  aria-label="إيرادات من تاريخ"
+                  title="من تاريخ"
+                  value={revDateFrom}
+                  onChange={(e) => setRevDateFrom(e.target.value)}
+                  className="bg-transparent text-[11.5px] font-mono text-[#3E2B1C] focus:outline-none cursor-pointer w-[118px]"
+                />
+                <span className="text-[11px] text-[#6B5744]/60 select-none">
+                  —
+                </span>
+                <input
+                  type="date"
+                  aria-label="إيرادات إلى تاريخ"
+                  title="إلى تاريخ"
+                  value={revDateTo}
+                  onChange={(e) => setRevDateTo(e.target.value)}
+                  className="bg-transparent text-[11.5px] font-mono text-[#3E2B1C] focus:outline-none cursor-pointer w-[118px]"
+                />
+              </div>
 
-              {/* Plan Filter */}
-              <select
-                aria-label="الباقة"
-                value={revPlanFilter}
-                onChange={(e) => setRevPlanFilter(e.target.value)}
-                className="px-2.5 py-2 rounded-xl bg-[#FAF7F2] border border-[#D8C7B2] focus:border-[#2D6A4F] focus:outline-none text-xs font-bold text-[#1F1F1C] cursor-pointer"
-              >
-                <option value="">الباقة: الكل</option>
-                <option value="basic">الباقة الأساسية (الكل)</option>
-                <option value="basic_monthly">الباقة الأساسية — شهري</option>
-                <option value="basic_yearly">الباقة الأساسية — سنوي</option>
-                <option value="premium">الباقة المميزة (الكل)</option>
-                <option value="premium_monthly">الباقة المميزة — شهري</option>
-                <option value="premium_yearly">الباقة المميزة — سنوي</option>
-              </select>
+              {/* 3. Icon-Only Revenue Filters Popover Button */}
+              <div className="relative shrink-0" ref={revExtraFilterRef}>
+                <button
+                  type="button"
+                  onClick={() => setIsRevExtraFiltersOpen((prev) => !prev)}
+                  title="فلاتر التصفية"
+                  aria-label="فلاتر التصفية"
+                  className={`relative w-10 h-10 rounded-xl border flex items-center justify-center cursor-pointer transition ${
+                    revExtraActiveCount > 0 || isRevExtraFiltersOpen
+                      ? 'bg-[#FAF6EE] border-[#C26D4A] text-[#C26D4A]'
+                      : 'bg-[#FAF6EE] hover:bg-[#F3ECE1] border-[#E5D9C8] text-[#3E2B1C]'
+                  }`}
+                >
+                  <SlidersHorizontal className="w-4 h-4" />
+                  {revExtraActiveCount > 0 && (
+                    <span className="absolute -top-1 -left-1 min-w-[18px] h-[18px] px-1 rounded-full bg-[#C26D4A] text-white text-[10px] font-mono font-bold tabular-nums flex items-center justify-center shadow-xs">
+                      {revExtraActiveCount}
+                    </span>
+                  )}
+                </button>
 
-              {/* Prominent Emerald Green Revenues Excel Export */}
+                {isRevExtraFiltersOpen && (
+                  <div className="absolute left-0 mt-2 w-80 bg-[#FFFFFF] rounded-2xl border border-[#E5D9C8] shadow-xl p-4 z-40 space-y-3 text-right">
+                    <div className="flex items-center justify-between pb-2.5 border-b border-[#EFE7DA]">
+                      <span className="text-xs font-extrabold text-[#3E2B1C] flex items-center gap-1.5">
+                        <Filter className="w-3.5 h-3.5 text-[#C26D4A]" />
+                        <span>فلاتر الإيرادات</span>
+                      </span>
+                      {activeRevenueFiltersCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={resetRevenueFilters}
+                          className="inline-flex items-center gap-1 text-[11px] font-bold text-[#C26D4A] hover:underline cursor-pointer"
+                        >
+                          <RotateCcw className="w-3 h-3" />
+                          <span>
+                            إعادة ضبط ({activeRevenueFiltersCount})
+                          </span>
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="space-y-2.5">
+                      <div>
+                        <label className="block text-[11px] font-bold text-[#6B5744] mb-1">
+                          قناة التفعيل
+                        </label>
+                        <select
+                          aria-label="قناة التفعيل"
+                          value={revChannelFilter}
+                          onChange={(e) =>
+                            setRevChannelFilter(
+                              e.target.value as '' | 'STRIPE' | 'INVITE_CODE'
+                            )
+                          }
+                          className="w-full px-2.5 py-2 rounded-xl bg-[#FAF6EE] border border-[#E5D9C8] focus:border-[#C26D4A] focus:outline-none text-xs text-[#3E2B1C] cursor-pointer"
+                        >
+                          <option value="">الكل</option>
+                          <option value="STRIPE">مدفوع عبر Stripe فقط</option>
+                          <option value="INVITE_CODE">
+                            كود دعوة مجاني فقط
+                          </option>
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-bold text-[#6B5744] mb-1">
+                          الباقة
+                        </label>
+                        <select
+                          aria-label="الباقة"
+                          value={revPlanFilter}
+                          onChange={(e) => setRevPlanFilter(e.target.value)}
+                          className="w-full px-2.5 py-2 rounded-xl bg-[#FAF6EE] border border-[#E5D9C8] focus:border-[#C26D4A] focus:outline-none text-xs text-[#3E2B1C] cursor-pointer"
+                        >
+                          <option value="">الكل</option>
+                          <option value="basic">الباقة الأساسية (الكل)</option>
+                          <option value="basic_monthly">
+                            الباقة الأساسية — شهري
+                          </option>
+                          <option value="basic_yearly">
+                            الباقة الأساسية — سنوي
+                          </option>
+                          <option value="premium">الباقة المميزة (الكل)</option>
+                          <option value="premium_monthly">
+                            الباقة المميزة — شهري
+                          </option>
+                          <option value="premium_yearly">
+                            الباقة المميزة — سنوي
+                          </option>
+                        </select>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* 4. Icon-Only Revenues Excel Export (Juthori Heritage Palette) */}
               <button
                 type="button"
                 data-testid="accounting-revenues-export-xlsx-btn"
                 onClick={handleExportRevenuesExcel}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#1B7A56] hover:bg-[#156345] text-white text-xs font-extrabold cursor-pointer transition whitespace-nowrap shrink-0"
+                title="تحميل سجل الإيرادات Excel (.xlsx)"
+                aria-label="تحميل سجل الإيرادات Excel (.xlsx)"
+                className="w-10 h-10 rounded-xl bg-[#FAF6EE] hover:bg-[#F3ECE1] border border-[#E5D9C8] hover:border-[#C26D4A] text-[#3E2B1C] hover:text-[#C26D4A] flex items-center justify-center cursor-pointer transition shrink-0"
               >
                 <FileSpreadsheet className="w-4 h-4" />
-                <span>تحميل سجل الإيرادات Excel (.xlsx)</span>
               </button>
-            </div>
-
-            {/* Date Range Row + Active Filter Reset */}
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-[#EFE7DA] text-xs">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#1F1F1C]/65">
-                  <Calendar className="w-3.5 h-3.5 text-[#2D6A4F]" />
-                  <span>الفترة الزمنية:</span>
-                </span>
-                <input
-                  type="date"
-                  aria-label="إيرادات من تاريخ"
-                  value={revDateFrom}
-                  onChange={(e) => setRevDateFrom(e.target.value)}
-                  className="px-2.5 py-1 rounded-lg bg-[#FAF7F2] border border-[#D8C7B2] text-[11px] font-mono text-[#1F1F1C]"
-                />
-                <span className="text-[11px] text-[#1F1F1C]/50">إلى</span>
-                <input
-                  type="date"
-                  aria-label="إيرادات إلى تاريخ"
-                  value={revDateTo}
-                  onChange={(e) => setRevDateTo(e.target.value)}
-                  className="px-2.5 py-1 rounded-lg bg-[#FAF7F2] border border-[#D8C7B2] text-[11px] font-mono text-[#1F1F1C]"
-                />
-              </div>
-
-              {activeRevenueFiltersCount > 0 && (
-                <button
-                  type="button"
-                  onClick={resetRevenueFilters}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#FDF2EE] hover:bg-[#F9E3DA] border border-[#D97757]/35 text-[11px] font-bold text-[#8A2C12] cursor-pointer transition"
-                >
-                  <RotateCcw className="w-3 h-3" />
-                  <span>إعادة ضبط الفلاتر ({activeRevenueFiltersCount})</span>
-                </button>
-              )}
             </div>
           </div>
 
           {/* Organized Live Stripe Revenues Table */}
-          <div className="bg-[#FFFFFF] rounded-2xl border border-[#D8C7B2] overflow-hidden">
-            <div className="px-4 py-3 bg-[#FBF8F3] border-b border-[#E5DEC9] flex flex-wrap items-center justify-between gap-2">
-              <div className="text-xs font-extrabold text-[#1F1F1C] flex items-center gap-2">
-                <CreditCard className="w-4 h-4 text-[#2D6A4F]" />
+          <div className="bg-[#FFFFFF] rounded-2xl border border-[#E5D9C8] overflow-hidden">
+            <div className="px-4 py-3 bg-[#FAF6EE]/80 border-b border-[#E5D9C8] flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs font-extrabold text-[#3E2B1C] flex items-center gap-2">
+                <CreditCard className="w-4 h-4 text-[#C26D4A]" />
                 <span>سجل إيرادات الاشتراكات الحية</span>
-                <span className="px-2 py-0.5 rounded-md bg-[#FFFFFF] border border-[#D8C7B2] text-[11px] font-mono tabular-nums text-[#1F1F1C]">
+                <span className="px-2 py-0.5 rounded-md bg-[#FFFFFF] border border-[#E5D9C8] text-[11px] font-mono tabular-nums text-[#6B5744]">
                   {revenueRows.length} سجل
                 </span>
               </div>
               {isLoadingRevenues && (
-                <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#2D6A4F]">
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#C26D4A]">
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
                   <span>جارٍ المزامنة الحية...</span>
                 </span>
