@@ -123,9 +123,9 @@ interface InlineEditCellState {
 interface PremiumDescriptionParts {
   vendor: string;
   title: string;
+  titleIsLatin: boolean;
   dateRange: string | null;
   billingCycle: string | null;
-  extraTags: string[];
 }
 
 function formatPremiumDescription(
@@ -136,15 +136,19 @@ function formatPremiumDescription(
 
   const dateRanges: string[] = [];
   const billingCycles: string[] = [];
-  const extraTags: string[] = [];
 
   const isDateLike = (txt: string): boolean =>
-    /\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec|20\d{2})\b/i.test(
+    /\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+\d{1,2}/i.test(
       txt
-    ) || /\b\d{4}[-/]\d{1,2}[-/]\d{1,2}\b/.test(txt);
+    ) ||
+    /\b\d{1,2}\s+(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b/i.test(
+      txt
+    ) ||
+    /\b\d{4}[-/]\d{1,2}[-/]\d{1,2}\b/.test(txt) ||
+    /\b\d{1,2}[-/]\d{1,2}[-/]\d{2,4}\b/.test(txt);
 
-  const isBillingLike = (txt: string): boolean =>
-    /\b(?:billed|every|monthly|yearly|annual|annually|quarterly|weekly|recurring|per\s+month|per\s+year|subscription|renewal|auto-?renew)\b/i.test(
+  const isExplicitBillingCycle = (txt: string): boolean =>
+    /^billed\s+every\s+(?:month|year|quarter|week|\d+\s+(?:months?|years?))$/i.test(
       txt
     );
 
@@ -165,7 +169,16 @@ function formatPremiumDescription(
   const capitalizeFirst = (txt: string): string =>
     txt ? txt.charAt(0).toUpperCase() + txt.slice(1) : txt;
 
-  const withoutParens = rawDesc
+  const isBareSingleWord = (txt: string): boolean => {
+    const clean = txt.trim();
+    if (!clean || clean.includes('(') || clean.includes(')')) return false;
+    const words = clean.split(/\s+/).filter(Boolean);
+    return words.length === 1 && clean.length <= 18;
+  };
+
+  // Extract ONLY date ranges and explicit billing cycles ("billed every month|year");
+  // keep all descriptive parentheses like "(per subscription)" intact in the service title.
+  const withoutMetaParens = rawDesc
     .replace(/\(([^()]+)\)/g, (fullMatch, inner: string) => {
       const trimmedInner = inner.trim();
       if (!trimmedInner) return '';
@@ -173,12 +186,8 @@ function formatPremiumDescription(
         dateRanges.push(formatDateRangeText(trimmedInner));
         return '';
       }
-      if (isBillingLike(trimmedInner)) {
+      if (isExplicitBillingCycle(trimmedInner)) {
         billingCycles.push(capitalizeFirst(trimmedInner));
-        return '';
-      }
-      if (trimmedInner.length <= 36) {
-        extraTags.push(trimmedInner);
         return '';
       }
       return fullMatch;
@@ -188,21 +197,27 @@ function formatPremiumDescription(
     .trim();
 
   let vendor = explicitVendor;
-  let title = withoutParens;
+  let title = withoutMetaParens;
 
   const dashSplit = title.match(/^([^—–-]{2,40}?)\s+[—–-]\s+(.+)$/);
   if (dashSplit) {
     const candidatePrefix = dashSplit[1].trim();
     const candidateRest = dashSplit[2].trim();
-    if (!vendor) {
-      vendor = candidatePrefix;
-      title = candidateRest;
-    } else if (
+    const prefixMatchesVendor =
+      !vendor ||
       candidatePrefix.toLowerCase() === vendor.toLowerCase() ||
       candidatePrefix.toLowerCase().includes(vendor.toLowerCase()) ||
-      vendor.toLowerCase().includes(candidatePrefix.toLowerCase())
-    ) {
-      title = candidateRest;
+      vendor.toLowerCase().includes(candidatePrefix.toLowerCase());
+
+    if (prefixMatchesVendor) {
+      if (isBareSingleWord(candidateRest)) {
+        // Keep full "Vendor — Word" title so short 1-word plan names never look truncated
+        title = `${candidatePrefix} — ${candidateRest}`;
+        vendor = '';
+      } else {
+        if (!vendor) vendor = candidatePrefix;
+        title = candidateRest;
+      }
     }
   } else if (vendor) {
     const escapedVendor = vendor.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -211,18 +226,27 @@ function formatPremiumDescription(
       'i'
     );
     if (leadingVendorRe.test(title)) {
-      title = title.replace(leadingVendorRe, '').trim();
+      const remainder = title.replace(leadingVendorRe, '').trim();
+      if (isBareSingleWord(remainder)) {
+        title = `${vendor} — ${remainder}`;
+        vendor = '';
+      } else {
+        title = remainder;
+      }
     } else if (title.toLowerCase() === vendor.toLowerCase()) {
       title = '';
     }
   }
 
+  const titleIsLatin =
+    /[A-Za-z]/.test(title) && !/[\u0600-\u06FF]/.test(title);
+
   return {
     vendor,
     title,
+    titleIsLatin,
     dateRange: dateRanges[0] || null,
     billingCycle: billingCycles[0] || null,
-    extraTags,
   };
 }
 
@@ -3276,7 +3300,7 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
               <thead>
                 <tr className="bg-stone-50/75 border-b border-stone-200/75 text-[11.5px] font-medium text-stone-500">
                   <th className="py-3 px-4 font-medium">التاريخ ورقم الفاتورة</th>
-                  <th className="py-3 px-4 font-medium">مركز التكلفة والتصنيف</th>
+                  <th className="py-3 px-4 font-medium">التصنيف</th>
                   <th className="py-3 px-4 font-medium">البيان والمورد</th>
                   <th className="py-3 px-4 font-medium">المدفوع / المستحق والعملة</th>
                   <th className="py-3 px-4 font-medium">التوثيق والمرفق</th>
@@ -3285,7 +3309,6 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
               </thead>
               <tbody className="divide-y divide-stone-100 text-[13px]">
                 {entries.map((entry) => {
-                  const costCenter = (entry.cost_center || '').trim();
                   const mainCategory = (entry.main_category || '').trim();
                   const entryType = (entry.entry_type || '').trim();
                   const subCategory = (entry.sub_category || '').trim();
@@ -3295,10 +3318,7 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                     : [subCategory].filter(Boolean);
                   const parsedDesc = formatPremiumDescription(entry);
                   const hasDescMeta = Boolean(
-                    parsedDesc.dateRange ||
-                      parsedDesc.billingCycle ||
-                      parsedDesc.extraTags.length > 0 ||
-                      entry.requested_by
+                    parsedDesc.dateRange || parsedDesc.billingCycle
                   );
 
                   return (
@@ -3326,17 +3346,9 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                         )}
                       </td>
 
-                      {/* 2. Cost Center & Classification (Calm hierarchy, zero dashes) */}
+                      {/* 2. Classification (Calm hierarchy, no Cost Center badge in auto view) */}
                       <td className="py-3.5 px-4 align-middle">
-                        <div className="flex flex-col items-start gap-1">
-                          {costCenter && (
-                            <span
-                              dir="ltr"
-                              className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-medium bg-amber-50/80 text-amber-900 border border-amber-200/60"
-                            >
-                              {costCenter}
-                            </span>
-                          )}
+                        <div className="flex flex-col items-start gap-0.5">
                           {primaryCategory && (
                             <div
                               dir="ltr"
@@ -3373,12 +3385,23 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                         <div className="space-y-1">
                           <div className="flex flex-wrap items-center gap-2">
                             {parsedDesc.vendor && (
-                              <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-stone-100 text-stone-700 text-[11.5px] font-semibold tracking-tight shrink-0">
+                              <span
+                                dir={
+                                  /[A-Za-z]/.test(parsedDesc.vendor) &&
+                                  !/[\u0600-\u06FF]/.test(parsedDesc.vendor)
+                                    ? 'ltr'
+                                    : undefined
+                                }
+                                className="inline-flex items-center px-2 py-0.5 rounded-md bg-stone-100 text-stone-700 text-[11.5px] font-semibold tracking-tight shrink-0"
+                              >
                                 {parsedDesc.vendor}
                               </span>
                             )}
                             {parsedDesc.title && (
-                              <span className="text-[13.5px] font-medium text-stone-800 leading-snug">
+                              <span
+                                dir={parsedDesc.titleIsLatin ? 'ltr' : undefined}
+                                className="text-[13.5px] font-medium text-stone-800 leading-snug"
+                              >
                                 {parsedDesc.title}
                               </span>
                             )}
@@ -3398,20 +3421,6 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                               {parsedDesc.billingCycle && (
                                 <span dir="ltr" className="text-stone-400">
                                   {parsedDesc.billingCycle}
-                                </span>
-                              )}
-                              {parsedDesc.extraTags.map((tag, tagIdx) => (
-                                <span
-                                  key={`${tag}-${tagIdx}`}
-                                  dir="ltr"
-                                  className="text-stone-400"
-                                >
-                                  {tag}
-                                </span>
-                              ))}
-                              {entry.requested_by && (
-                                <span className="text-stone-400/90 font-normal">
-                                  طلب: {entry.requested_by}
                                 </span>
                               )}
                             </div>
