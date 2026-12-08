@@ -969,32 +969,7 @@ export async function fetchAccountingLookups(): Promise<{
 
     return {
       ok: true,
-      lookups: {
-        cost_center: mergeUniqueStrings(
-          DEFAULT_ACCOUNTING_LOOKUPS.cost_center,
-          raw.cost_center ?? raw.cost_centers
-        ),
-        entry_type: mergeUniqueStrings(
-          DEFAULT_ACCOUNTING_LOOKUPS.entry_type,
-          raw.entry_type ?? raw.entry_types ?? raw.type ?? raw.types
-        ),
-        main_category: mergeUniqueStrings(
-          DEFAULT_ACCOUNTING_LOOKUPS.main_category,
-          raw.main_category ?? raw.main_categories
-        ),
-        sub_category: mergeUniqueStrings(
-          DEFAULT_ACCOUNTING_LOOKUPS.sub_category,
-          raw.sub_category ?? raw.sub_categories
-        ),
-        receiver_vendor: mergeUniqueStrings(
-          DEFAULT_ACCOUNTING_LOOKUPS.receiver_vendor,
-          raw.receiver_vendor ?? raw.receiver_vendors ?? raw.vendors
-        ),
-        currency: mergeUniqueStrings(
-          DEFAULT_ACCOUNTING_LOOKUPS.currency,
-          raw.currency ?? raw.currencies
-        ),
-      },
+      lookups: normalizeAccountingLookups(raw),
     };
   } catch (err) {
     return {
@@ -1003,6 +978,64 @@ export async function fetchAccountingLookups(): Promise<{
       error: err instanceof Error ? err.message : 'تعذر الاتصال بالخادم',
     };
   }
+}
+
+function normalizeAccountingLookups(
+  raw: Record<string, unknown>
+): AccountingLookups {
+  return {
+    cost_center: mergeUniqueStrings(
+      DEFAULT_ACCOUNTING_LOOKUPS.cost_center,
+      raw.cost_center ?? raw.cost_centers
+    ),
+    entry_type: mergeUniqueStrings(
+      DEFAULT_ACCOUNTING_LOOKUPS.entry_type,
+      raw.entry_type ?? raw.entry_types ?? raw.type ?? raw.types
+    ),
+    main_category: mergeUniqueStrings(
+      DEFAULT_ACCOUNTING_LOOKUPS.main_category,
+      raw.main_category ?? raw.main_categories
+    ),
+    sub_category: mergeUniqueStrings(
+      DEFAULT_ACCOUNTING_LOOKUPS.sub_category,
+      raw.sub_category ?? raw.sub_categories
+    ),
+    receiver_vendor: mergeUniqueStrings(
+      DEFAULT_ACCOUNTING_LOOKUPS.receiver_vendor,
+      raw.receiver_vendor ?? raw.receiver_vendors ?? raw.vendors
+    ),
+    currency: mergeUniqueStrings(
+      DEFAULT_ACCOUNTING_LOOKUPS.currency,
+      raw.currency ?? raw.currencies
+    ),
+  };
+}
+
+function extractApiDetailError(
+  data: Record<string, unknown> | null | undefined
+): string | undefined {
+  if (!data) return undefined;
+  const detail = data.detail;
+  if (typeof detail === 'string' && detail.trim()) return detail.trim();
+  if (Array.isArray(detail) && detail.length > 0) {
+    const msgs = detail
+      .map((item) => {
+        if (typeof item === 'string') return item;
+        if (item && typeof item === 'object' && 'msg' in item) {
+          return String((item as { msg?: unknown }).msg || '');
+        }
+        return '';
+      })
+      .filter(Boolean);
+    if (msgs.length > 0) return msgs.join(' — ');
+  }
+  if (typeof data.error === 'string' && data.error.trim()) {
+    return data.error.trim();
+  }
+  if (typeof data.message === 'string' && data.message.trim()) {
+    return data.message.trim();
+  }
+  return undefined;
 }
 
 export async function addAccountingLookupOption(
@@ -1027,10 +1060,8 @@ export async function addAccountingLookupOption(
           Accept: 'application/json',
         },
         body: JSON.stringify({
-          field,
-          lookup_type: field,
-          category: field,
-          value: cleanVal,
+          field_key: field,
+          option_value: cleanVal,
         }),
         timeoutMs: 12000,
       }
@@ -1040,15 +1071,31 @@ export async function addAccountingLookupOption(
       return {
         ok: false,
         error:
-          (parsed.data?.detail as string) ||
-          (parsed.data?.error as string) ||
+          extractApiDetailError(parsed.data) ||
           parsed.error ||
           'تعذر إضافة الخيار الجديد إلى القائمة',
       };
     }
 
-    const refreshed = await fetchAccountingLookups();
-    return { ok: true, lookups: refreshed.lookups };
+    const rawLookups = parsed.data?.lookups;
+    let nextLookups: AccountingLookups;
+    if (rawLookups && typeof rawLookups === 'object' && !Array.isArray(rawLookups)) {
+      nextLookups = normalizeAccountingLookups(
+        rawLookups as Record<string, unknown>
+      );
+    } else {
+      const refreshed = await fetchAccountingLookups();
+      nextLookups = refreshed.lookups;
+    }
+
+    if (!nextLookups[field].includes(cleanVal)) {
+      nextLookups = {
+        ...nextLookups,
+        [field]: [...nextLookups[field], cleanVal],
+      };
+    }
+
+    return { ok: true, lookups: nextLookups };
   } catch (err) {
     return {
       ok: false,

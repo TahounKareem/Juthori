@@ -2064,22 +2064,54 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
     setEditingAttRoleId(null);
   };
 
-  const handleAcceptVendorHint = async () => {
-    const hint = (draftVendorHint || '').trim();
+  const appendLookupOptionLocal = (
+    prev: AccountingLookups,
+    field: AccountingLookupField,
+    val: string
+  ): AccountingLookups => {
+    const existing = prev[field] || [];
+    if (existing.includes(val)) return prev;
+    return {
+      ...prev,
+      [field]: [...existing, val],
+    };
+  };
+
+  const handleAcceptVendorHint = async (e?: React.MouseEvent) => {
+    e?.preventDefault();
+    e?.stopPropagation();
+    const hint = (
+      draftVendorHint ||
+      editingDraft.detected_vendor_hint ||
+      ''
+    ).trim();
     if (!hint) return;
+
+    // Immediate optimistic update so the user sees the vendor selected right away
+    setLookups((prev) => appendLookupOptionLocal(prev, 'receiver_vendor', hint));
+    setEditingDraft((prev) => ({
+      ...prev,
+      receiver_vendor: hint,
+      detected_vendor_hint: '',
+    }));
+    setDraftVendorHint(null);
+
     setIsAddingVendorHint(true);
     const res = await addAccountingLookupOption('receiver_vendor', hint);
     setIsAddingVendorHint(false);
 
-    if (res.ok && res.lookups) {
-      setLookups(res.lookups);
-      setEditingDraft((prev) => ({ ...prev, receiver_vendor: hint }));
-      setDraftVendorHint(null);
-      showToast('success', `تمت إضافة المورد «${hint}» إلى القائمة واختياره.`);
+    if (res.ok) {
+      if (res.lookups) {
+        setLookups(
+          appendLookupOptionLocal(res.lookups, 'receiver_vendor', hint)
+        );
+      }
+      showToast('success', `تمت إضافة المورد «${hint}» إلى القائمة واعتماده.`);
     } else {
       showToast(
         'error',
-        res.error || 'تعذر إضافة المورد المقترح إلى القائمة حالياً.'
+        res.error ||
+          `تم اختيار «${hint}» مؤقتاً في النموذج، لكن تعذر حفظه في قائمة الخادم.`
       );
     }
   };
@@ -2148,26 +2180,42 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
     await loadEntries();
   };
 
-  const handleAddNewLookupValue = async (field: AccountingLookupField) => {
+  const handleAddNewLookupValue = async (
+    field: AccountingLookupField,
+    e?: React.MouseEvent | React.KeyboardEvent
+  ) => {
+    e?.preventDefault();
+    e?.stopPropagation();
     const val = newLookupInput.trim();
     if (!val) return;
+
+    // Immediate optimistic update so the new option appears and is selected right away
+    setLookups((prev) => appendLookupOptionLocal(prev, field, val));
+    setEditingDraft((prev) => ({
+      ...prev,
+      [field]: val,
+      ...(field === 'receiver_vendor' ? { detected_vendor_hint: '' } : {}),
+    }));
+    if (field === 'receiver_vendor') {
+      setDraftVendorHint(null);
+    }
+    setAddingLookupField(null);
+    setNewLookupInput('');
+
     setIsSavingLookup(true);
     const res = await addAccountingLookupOption(field, val);
     setIsSavingLookup(false);
 
-    if (res.ok && res.lookups) {
-      setLookups(res.lookups);
-      setEditingDraft((prev) => ({ ...prev, [field]: val }));
-      if (field === 'receiver_vendor') {
-        setDraftVendorHint(null);
+    if (res.ok) {
+      if (res.lookups) {
+        setLookups(appendLookupOptionLocal(res.lookups, field, val));
       }
-      setAddingLookupField(null);
-      setNewLookupInput('');
       showToast('success', `تمت إضافة «${val}» إلى القائمة وتحديدها تلقائياً.`);
     } else {
       showToast(
         'error',
-        res.error || 'تعذر حفظ القيمة الجديدة في الخادم حالياً.'
+        res.error ||
+          `تم اختيار «${val}» مؤقتاً في النموذج، لكن تعذر حفظها في قائمة الخادم.`
       );
     }
   };
@@ -2262,10 +2310,8 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
     value: string
   ) => {
     const isAddingThis = addingLookupField === field;
-    const normalizedOptions =
-      value && !options.some((o) => o.toLowerCase() === value.toLowerCase())
-        ? [value, ...options]
-        : options;
+    const trimmedValue = (value || '').trim();
+    const hasExactMatch = Boolean(trimmedValue) && options.includes(trimmedValue);
 
     return (
       <div className="space-y-1.5">
@@ -2275,7 +2321,7 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
 
         {!isAddingThis ? (
           <select
-            value={value}
+            value={trimmedValue}
             onChange={(e) => {
               if (e.target.value === '__ADD_NEW__') {
                 setAddingLookupField(field);
@@ -2287,7 +2333,10 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
             className="w-full min-h-[44px] sm:min-h-[38px] px-3 py-2 rounded-xl bg-[#FFFFFF] border border-[#D8C7B2] focus:border-[#D97757] focus:outline-none text-xs font-semibold text-[#1F1F1C]"
           >
             <option value="">— اختر —</option>
-            {normalizedOptions.map((opt) => (
+            {trimmedValue && !hasExactMatch && (
+              <option value={trimmedValue}>{trimmedValue}</option>
+            )}
+            {options.map((opt) => (
               <option key={opt} value={opt}>
                 {opt}
               </option>
@@ -2304,8 +2353,11 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
               onKeyDown={(e) => {
                 if (e.key === 'Enter') {
                   e.preventDefault();
-                  void handleAddNewLookupValue(field);
+                  e.stopPropagation();
+                  void handleAddNewLookupValue(field, e);
                 } else if (e.key === 'Escape') {
+                  e.preventDefault();
+                  e.stopPropagation();
                   setAddingLookupField(null);
                   setNewLookupInput('');
                 }
@@ -2316,7 +2368,7 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
             <button
               type="button"
               disabled={isSavingLookup || !newLookupInput.trim()}
-              onClick={() => void handleAddNewLookupValue(field)}
+              onClick={(e) => void handleAddNewLookupValue(field, e)}
               title="حفظ واختيار"
               className="min-h-[44px] sm:min-h-[38px] px-2.5 py-2 rounded-xl bg-[#2D6A4F] hover:bg-[#23543E] text-white text-xs font-bold cursor-pointer disabled:opacity-50 shrink-0"
             >
@@ -2328,7 +2380,9 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
             </button>
             <button
               type="button"
-              onClick={() => {
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
                 setAddingLookupField(null);
                 setNewLookupInput('');
               }}
@@ -3545,6 +3599,14 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                                 className="w-full px-1.5 py-1 rounded-md bg-[#FFFFFF] border border-[#D97757] text-xs focus:outline-none"
                               >
                                 <option value="">—</option>
+                                {inlineCell.value &&
+                                  !lookups[col.lookupField].includes(
+                                    inlineCell.value
+                                  ) && (
+                                    <option value={inlineCell.value}>
+                                      {inlineCell.value}
+                                    </option>
+                                  )}
                                 {lookups[col.lookupField].map((opt) => (
                                   <option key={opt} value={opt}>
                                     {opt}
@@ -4817,7 +4879,7 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                             <button
                               type="button"
                               disabled={isAddingVendorHint}
-                              onClick={() => void handleAcceptVendorHint()}
+                              onClick={(e) => void handleAcceptVendorHint(e)}
                               className="text-emerald-700 hover:underline font-medium cursor-pointer transition disabled:opacity-50 whitespace-nowrap"
                             >
                               {isAddingVendorHint
@@ -4826,7 +4888,15 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                             </button>
                             <button
                               type="button"
-                              onClick={() => setDraftVendorHint(null)}
+                              onClick={(e) => {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                setDraftVendorHint(null);
+                                setEditingDraft((prev) => ({
+                                  ...prev,
+                                  detected_vendor_hint: '',
+                                }));
+                              }}
                               title="تجاهل"
                               aria-label="تجاهل اقتراح المورد"
                               className="text-stone-400 hover:text-stone-600 px-0.5 cursor-pointer transition leading-none"
