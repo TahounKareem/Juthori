@@ -333,7 +333,7 @@ export const DataLake4MineWorkspace: React.FC<DataLake4MineWorkspaceProps> = ({
       }
       setErrorMessage(null);
 
-      const res = await fetchLake4Clusters(
+      let res = await fetchLake4Clusters(
         {
           q: debouncedQuery,
           status: statusFilter,
@@ -347,6 +347,36 @@ export const DataLake4MineWorkspace: React.FC<DataLake4MineWorkspaceProps> = ({
       );
 
       if (reqId !== clustersReqIdRef.current) return;
+
+      // If READY_PROACTIVE returns 0 clusters on initial open (e.g. server holds 150 clusters across statuses),
+      // automatically widen to 'ALL' so clicking the 150-badge icon never renders an empty queue!
+      if (
+        res.ok &&
+        res.clusters.length === 0 &&
+        statusFilter === 'READY_PROACTIVE' &&
+        !debouncedQuery &&
+        !multiSourceOnly &&
+        !adamLinkedOnly &&
+        !sovereignOnly &&
+        offset === 0
+      ) {
+        const allRes = await fetchLake4Clusters(
+          {
+            status: 'ALL',
+            multi_source_only: false,
+            adam_linked_only: false,
+            sovereign_only: false,
+            limit: PAGE_LIMIT,
+            offset: 0,
+          },
+          controller.signal
+        );
+        if (reqId !== clustersReqIdRef.current) return;
+        if (allRes.ok && allRes.clusters.length > 0) {
+          res = allRes;
+          setStatusFilter('ALL');
+        }
+      }
 
       if (!res.ok) {
         setErrorMessage(res.error || 'تعذر تحميل عناقيد منجم Data Lake 4.');

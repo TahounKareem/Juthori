@@ -4020,16 +4020,43 @@ export function normalizeResearchTicketDocId(rawIdOrKey: string): string {
   );
 }
 
+const STAFF_RESEARCH_TICKETS_CACHE_KEY = 'juthori_staff_research_tickets_cache_v1';
+
+function readCachedStaffResearchTickets(): ResearchTicketData[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(STAFF_RESEARCH_TICKETS_CACHE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as ResearchTicketData[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeCachedStaffResearchTickets(list: ResearchTicketData[]): void {
+  if (typeof window === 'undefined' || list.length === 0) return;
+  try {
+    window.localStorage.setItem(
+      STAFF_RESEARCH_TICKETS_CACHE_KEY,
+      JSON.stringify(list.slice(0, 200))
+    );
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
 export async function fetchAllResearchTicketsForStaff(): Promise<ResearchTicketData[]> {
   if (!isAnyStaffSessionActive()) {
     const storedStaff = readStoredActiveTeamMemberSession();
     if (storedStaff) {
-      await ensureActiveStaffMirrorAuthSession(storedStaff);
+      await ensureActiveStaffMirrorAuthSession(storedStaff).catch(() => false);
     }
   }
-  const [all, rawUsers] = await Promise.all([
-    dualGetCollection<ResearchTicketData>('research_tickets'),
-    dualGetCollection<UserProfileData & { id?: string }>('users'),
+  const [all, rawUsers, rawOrders] = await Promise.all([
+    dualGetCollection<ResearchTicketData>('research_tickets', 8000),
+    dualGetCollection<UserProfileData & { id?: string }>('users', 8000),
+    dualGetCollection<CustomerOrderRecord>('customer_orders', 8000),
   ]);
   const sortedAll = [...all].sort((a, b) =>
     (b.updatedAt || b.openedAt || '').localeCompare(
@@ -4074,10 +4101,9 @@ export async function fetchAllResearchTicketsForStaff(): Promise<ResearchTicketD
     validTickets.push(t);
   }
 
-  // Automatic Idempotent Reconciliation:
+  // Automatic Idempotent Reconciliation (Users):
   // Ensure every registered customer in `/users` who has not yet been issued a research ticket
-  // (e.g. newly created accounts whose order was recorded without a ticket) automatically gets
-  // a real, deterministic `/research_tickets` document and synced order link.
+  // automatically gets a real, deterministic `/research_tickets` document and synced order link.
   for (const u of rawUsers) {
     if (!u) continue;
     const uid = (u.userId || u.id || '').trim();
@@ -4233,9 +4259,149 @@ export async function fetchAllResearchTicketsForStaff(): Promise<ResearchTicketD
     }).catch(() => {});
   }
 
-  return validTickets.sort((a, b) =>
+  // Automatic Idempotent Reconciliation (Customer Orders):
+  // Guarantee every active customer order in `/customer_orders` (e.g. سمالوس، الكاشف، آل مقيت، مستخدم جذوري)
+  // that does not yet have a matching `/research_tickets` doc is immediately surfaced and synced.
+  for (const ord of rawOrders) {
+    if (!ord || ord.id === 'ord_seed_almuqit_01') continue;
+    const emailKey = (ord.email || '').trim().toLowerCase();
+    const uid = (ord.userId || ord.id || '').trim();
+    if (!uid || (emailKey && isCorporateStaffEmail(emailKey))) continue;
+    if (isTeamAccountDocInUsers(uid, ord.email, ord.fullName)) continue;
+    if (
+      existingTicketUserIds.has(uid) ||
+      (emailKey && existingTicketEmails.has(emailKey))
+    ) {
+      continue;
+    }
+
+    const cleanFam = (ord.familyName || ord.fullName || '').trim().slice(0, 80);
+    if (!cleanFam) continue;
+
+    const safeUserSlug = uid.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 28);
+    let famHashNum = 5381;
+    for (let i = 0; i < cleanFam.length; i += 1) {
+      famHashNum = ((famHashNum << 5) + famHashNum + cleanFam.charCodeAt(i)) >>> 0;
+    }
+    const famAsciiHash = famHashNum.toString(36);
+    const docId = `tkt_${safeUserSlug}_${famAsciiHash}`
+      .replace(/[^a-zA-Z0-9_-]/g, '_')
+      .slice(0, 80);
+
+    const existingTicketCode =
+      ord.ticketId && ord.ticketId !== '—' ? ord.ticketId.trim() : '';
+    const normOrdCode = existingTicketCode.replace(/^#/, '').toLowerCase();
+    if (
+      seenTicketKeys.has(docId.toLowerCase()) ||
+      (normOrdCode && seenTicketKeys.has(normOrdCode))
+    ) {
+      continue;
+    }
+
+    const isNeedsReview =
+      ord.matchStatus === 'open_research_ticket' ||
+      String(ord.ticketType || '').includes('P1') ||
+      ord.matchStatus !== 'auto_adam_full';
+    const isAlphaOnly = ord.matchStatus === 'staged_3_nodes';
+
+    const ticketCategory: ResearchTicketData['ticketCategory'] = isAlphaOnly
+      ? 'ALPHA_TO_ADAM_LINK'
+      : isNeedsReview
+      ? 'P1_CUSTOMER_SEARCH'
+      : 'ADAM_NODE_ENRICHMENT';
+
+    const ticketNumber =
+      existingTicketCode ||
+      (ticketCategory === 'P1_CUSTOMER_SEARCH'
+        ? `JTH-P1-${famAsciiHash.toUpperCase()}`
+        : ticketCategory === 'ALPHA_TO_ADAM_LINK'
+        ? `ALP-ADAM-${famAsciiHash.toUpperCase()}`
+        : `JTH-VER-${famAsciiHash.toUpperCase()}`);
+
+    const fullName = (ord.fullName || cleanFam).trim().slice(0, 150);
+    const originCountry = (ord.originCountry || 'السعودية').trim();
+    const originRegion = (ord.originRegion || '').trim();
+    const openedAt = ord.createdAt || new Date().toISOString();
+
+    const studioPayload = {
+      familyName: cleanFam,
+      clientName: fullName,
+      originCountry,
+      originRegion,
+      rootBranchName: '',
+      rootTribeName: '',
+      matched: ord.matchStatus === 'auto_adam_full',
+      isAlphaOnlyBeforeMerge: isAlphaOnly,
+      isAlphaMergedIntoAdam: false,
+      adamNodeId: '',
+      verified_sources: [],
+      corroborating_alpha_evidence_for_researcher: [],
+      sibling_branches_in_record: [],
+      notables_in_record: [],
+      enrichedLocations: [],
+      adamSpineNodesCount: 1,
+      adamSpineNodes: [],
+      full_stitched_lineage_for_researcher: [],
+      verificationChoiceLabel:
+        ord.nodesCountLabel || 'تذكرة تحقيق نسب مشترك متزامنة من سجل الطلبات',
+    };
+
+    const reconciledFromOrder: ResearchTicketData = {
+      id: docId,
+      ticketNumber,
+      userId: uid.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128),
+      userFullName: fullName,
+      userEmail: ord.email || '',
+      userPhone: ord.phone || '',
+      familyName: cleanFam,
+      targetAncestor: cleanFam,
+      tribeName: '',
+      familyBranch: '',
+      originCountry,
+      originRegion,
+      verificationChoiceLabel: studioPayload.verificationChoiceLabel,
+      additionalNotes: `تذكرة تحقيق نسب مشترك (${cleanFam}) — ${originCountry}${originRegion ? ` / ${originRegion}` : ''} — متزامنة تلقائياً من سجل طلبات المشتركين.`,
+      ticketCategory,
+      adamNodeId: '',
+      status: 'OPEN',
+      lifecycleStage: 'OPEN',
+      attachments: [],
+      messages: [],
+      assignedResearcherName: ord.assignedResearcher || 'فريق التحقيق النَّسبي',
+      verifiedSources: '',
+      studioPayloadJson: JSON.stringify(studioPayload),
+      clientNotified: false,
+      openedAt,
+      updatedAt: new Date().toISOString(),
+    };
+
+    seenTicketKeys.add(docId.toLowerCase());
+    seenTicketKeys.add(ticketNumber.replace(/^#/, '').toLowerCase());
+    existingTicketUserIds.add(uid);
+    if (emailKey) existingTicketEmails.add(emailKey);
+    validTickets.push(reconciledFromOrder);
+
+    dualSetDoc(
+      ['research_tickets', docId],
+      reconciledFromOrder as unknown as Record<string, unknown>,
+      6000
+    ).catch(() => {});
+  }
+
+  const finalSorted = validTickets.sort((a, b) =>
     (b.openedAt || '').localeCompare(a.openedAt || '')
   );
+
+  if (finalSorted.length > 0) {
+    writeCachedStaffResearchTickets(finalSorted);
+    return finalSorted;
+  }
+
+  // Non-destructive fallback: if staff auth/network returned empty transiently, recover cached real tickets
+  const cached = readCachedStaffResearchTickets().filter(
+    (t) => !isHardcodedOrDummyTicket(t)
+  );
+  return cached;
 }
 
 export async function resolveResearchTicketByStaff(

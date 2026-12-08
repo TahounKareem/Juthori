@@ -152,13 +152,18 @@ import {
   validateHistoricalNodeOnly,
 } from '../services/adamSovereignFirewallService';
 import { LineageSpineColumn } from './LineageSpineColumn';
+import { onAuthStateChanged } from 'firebase/auth';
+import { auth, staffAuth } from '../services/firebase';
 import {
   CanonicalTicketLifecycleStage,
+  CustomerOrderRecord,
   ResearchTicketAttachmentRef,
+  ResearchTicketData,
   ResearchTicketMessageData,
   ResearchTicketResolutionPayload,
   CandidateTrackSnapshot,
   TeamMemberRecord,
+  fetchAllCustomerOrdersFromFirebase,
   fetchAllResearchTicketsForStaff,
   fetchAllTeamMembersFromFirebase,
   normalizeResearchTicketDocId,
@@ -362,6 +367,173 @@ const OBSERVATORY_TRACK_META: Record<
   },
 };
 
+/**
+ * Canonical internal track keys — strictly decoupled from Arabic UI display labels.
+ * Stored records in Firestore / localStorage may contain either legacy IDs or Arabic labels.
+ */
+export type NormalizedTicketTrackId =
+  | 'P1'
+  | 'P2_CLIENT'
+  | 'P2_ADMIN'
+  | 'P3'
+  | 'P4';
+
+export function normalizeTicketTrack(
+  ticket:
+    | {
+        id?: string;
+        ticketNumber?: string;
+        track?: string;
+        pathway?: string;
+        type?: string;
+        category?: string;
+        ticketCategory?: string;
+        priorityTier?: string;
+        queue?: string;
+        ticketType?: string;
+        title?: string;
+        additionalNotes?: string;
+        userId?: string;
+        familyName?: string;
+        clientName?: string;
+        userFullName?: string;
+      }
+    | null
+    | undefined
+): NormalizedTicketTrackId {
+  if (!ticket) return 'P1';
+
+  const rawTokens = [
+    ticket.track,
+    ticket.pathway,
+    ticket.type,
+    ticket.category,
+    ticket.ticketCategory,
+    ticket.priorityTier,
+    ticket.queue,
+    ticket.ticketType,
+    ticket.ticketNumber,
+    ticket.id,
+  ]
+    .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+    .join(' | ');
+
+  const upper = rawTokens.toUpperCase();
+  const titleAndNotes = `${ticket.title || ''} ${ticket.additionalNotes || ''}`;
+  const combinedAll = `${rawTokens} ${titleAndNotes}`;
+  const combinedUpper = combinedAll.toUpperCase();
+
+  // 1. P4 — Data Lake 4 Automated Extraction Mine
+  if (
+    upper.includes('P4') ||
+    upper.includes('LAKE4') ||
+    upper.includes('LAKE_4') ||
+    combinedAll.includes('منجم') ||
+    combinedAll.includes('حصاد') ||
+    combinedAll.includes('التفريغ الآلي')
+  ) {
+    return 'P4';
+  }
+
+  // 2. P3 — Proactive Adam Tree Enrichment
+  if (
+    upper.includes('P3') ||
+    upper.includes('PROACTIVE') ||
+    combinedAll.includes('استباقي') ||
+    combinedAll.includes('إثراء استباقي')
+  ) {
+    return 'P3';
+  }
+
+  // 3. P2_ADMIN — Manager / Compass Research Directive
+  if (
+    upper.includes('P2_ADMIN') ||
+    upper.includes('ASSIGNED_RESEARCH') ||
+    upper.includes('ASG-') ||
+    combinedAll.includes('تكليفي') ||
+    combinedAll.includes('تكليف بحثي') ||
+    combinedAll.includes('بوصلة')
+  ) {
+    return 'P2_ADMIN';
+  }
+
+  // 4. P2_CLIENT — Subscriber Confirmed Bridge / Alpha-to-Adam / Adam Node Enrichment
+  if (
+    upper.includes('P2_CLIENT') ||
+    upper.includes('P2_CLIENT_ADAM_BRIDGE') ||
+    upper.includes('ALPHA_TO_ADAM_LINK') ||
+    upper.includes('ADAM_NODE_ENRICHMENT') ||
+    upper.includes('ALP-ADAM') ||
+    combinedAll.includes('ربط معتمد') ||
+    combinedAll.includes('ربط مشترك') ||
+    combinedAll.includes('مراجعة ربط') ||
+    combinedAll.includes('إثراء شجرة آدم P2')
+  ) {
+    return 'P2_CLIENT';
+  }
+
+  // 5. P1 — Subscriber Foundational Lineage Investigation (explicit match OR any subscriber/family ticket fallback)
+  if (
+    upper.includes('P1') ||
+    upper.includes('P1_CUSTOMER_SEARCH') ||
+    upper.includes('P1_CLIENT_UNMATCHED') ||
+    combinedUpper.includes('DIRECT_CUSTOMER') ||
+    combinedAll.includes('عميل') ||
+    combinedAll.includes('مشترك') ||
+    combinedAll.includes('تحقيق نسب') ||
+    combinedAll.includes('تأسيسي')
+  ) {
+    return 'P1';
+  }
+
+  const hasCustomerOrFamilyContext = Boolean(
+    (ticket.userId && ticket.userId !== 'system_proactive_miner') ||
+      ticket.familyName ||
+      ticket.clientName ||
+      ticket.userFullName
+  );
+  if (hasCustomerOrFamilyContext) {
+    return 'P1';
+  }
+
+  if (upper.includes('P2')) {
+    return 'P2_CLIENT';
+  }
+
+  return 'P1';
+}
+
+export function mapNormalizedTrackToPriorityTier(
+  track: NormalizedTicketTrackId
+): TicketPriorityTier {
+  switch (track) {
+    case 'P4':
+      return 'P4_LAKE4_MULTI_SOURCE_HARVEST';
+    case 'P3':
+      return 'P3_PROACTIVE_ALPHA_ENRICHMENT';
+    case 'P2_ADMIN':
+      return 'ASSIGNED_RESEARCH';
+    case 'P2_CLIENT':
+      return 'P2_CLIENT_ADAM_BRIDGE';
+    case 'P1':
+    default:
+      return 'P1_CLIENT_UNMATCHED';
+  }
+}
+
+export function isTicketClosedStatus(
+  status?: string | null
+): boolean {
+  const s = String(status || '').trim().toLowerCase();
+  return (
+    s === 'closed_and_enriched' ||
+    s === 'merged_closed' ||
+    s === 'resolved' ||
+    s === 'completed' ||
+    s === 'closed'
+  );
+}
+
 export interface AdamPrimeCompletedBundle {
   taskId: string;
   title: string;
@@ -419,6 +591,9 @@ interface ResearcherStudioProps {
   onOpenSovereignApproval?: () => void;
   initialFocusTicketId?: string | null;
   onClearInitialFocusTicketId?: () => void;
+  initialResearchTickets?: ResearchTicketData[];
+  customerOrders?: CustomerOrderRecord[];
+  onResearchTicketsSynced?: (docs: ResearchTicketData[]) => void;
 }
 
 type ResearcherStudioSubTab =
@@ -503,6 +678,9 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
   onOpenSovereignApproval,
   initialFocusTicketId,
   onClearInitialFocusTicketId,
+  initialResearchTickets,
+  customerOrders,
+  onResearchTicketsSynced,
 }) => {
   // =========================================================================
   // 5 HORIZONTAL SUB-TABS STATE (Synchronized with Top /Team Portal Section)
@@ -1811,325 +1989,560 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
   const [previewCustomerAttachment, setPreviewCustomerAttachment] =
     useState<ResearchTicketAttachmentRef | null>(null);
 
-  const loadRealTicketsFromDatabase = async (showSpinner = false) => {
-    if (showSpinner) setIsRefreshingTickets(true);
-    try {
-      const firestoreDocs = await fetchAllResearchTicketsForStaff();
+  const synthesizeDocsFromOrders = (
+    existingDocs: ResearchTicketData[],
+    ordersSource?: CustomerOrderRecord[]
+  ): ResearchTicketData[] => {
+    const merged: ResearchTicketData[] = [...(existingDocs || [])];
+    if (!ordersSource || ordersSource.length === 0) return merged;
 
-        const hydratedList: ResearcherStudioTicket[] = [];
-        for (const docItem of (firestoreDocs || []) as any[]) {
-          let parsedPayload: Record<string, any> = {};
-          if (
-            typeof docItem.studioPayloadJson === 'string' &&
-            docItem.studioPayloadJson.trim()
-          ) {
-            try {
-              parsedPayload = JSON.parse(docItem.studioPayloadJson);
-            } catch {
-              parsedPayload = {};
-            }
+    const existingUserIds = new Set<string>();
+    const existingEmails = new Set<string>();
+    const existingKeys = new Set<string>();
+
+    for (const d of merged) {
+      if (d?.userId) existingUserIds.add(String(d.userId).trim());
+      if (d?.userEmail) existingEmails.add(String(d.userEmail).trim().toLowerCase());
+      if (d?.id) existingKeys.add(String(d.id).trim().toLowerCase());
+      if (d?.ticketNumber) {
+        existingKeys.add(String(d.ticketNumber).trim().replace(/^#/, '').toLowerCase());
+      }
+    }
+
+    for (const ord of ordersSource) {
+      if (!ord || ord.id === 'ord_seed_almuqit_01') continue;
+      const uid = String(ord.userId || ord.id || '').trim();
+      const emailKey = String(ord.email || '').trim().toLowerCase();
+      if (!uid) continue;
+      if (
+        existingUserIds.has(uid) ||
+        (emailKey && existingEmails.has(emailKey))
+      ) {
+        continue;
+      }
+
+      const cleanFam = String(ord.familyName || ord.fullName || '')
+        .replace(/^عائلة\s+/, '')
+        .trim();
+      if (!cleanFam) continue;
+
+      const safeUserSlug = uid.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 28);
+      let famHashNum = 5381;
+      for (let i = 0; i < cleanFam.length; i += 1) {
+        famHashNum = ((famHashNum << 5) + famHashNum + cleanFam.charCodeAt(i)) >>> 0;
+      }
+      const famAsciiHash = famHashNum.toString(36);
+      const docId = `tkt_${safeUserSlug}_${famAsciiHash}`
+        .replace(/[^a-zA-Z0-9_-]/g, '_')
+        .slice(0, 80);
+
+      const ordTicketCode =
+        ord.ticketId && ord.ticketId !== '—' ? ord.ticketId.trim() : '';
+      const normOrdCode = ordTicketCode.replace(/^#/, '').toLowerCase();
+      if (
+        existingKeys.has(docId.toLowerCase()) ||
+        (normOrdCode && existingKeys.has(normOrdCode))
+      ) {
+        continue;
+      }
+
+      const isAlphaOnly = ord.matchStatus === 'staged_3_nodes';
+      const isNeedsReview =
+        ord.matchStatus === 'open_research_ticket' ||
+        String(ord.ticketType || '').includes('P1') ||
+        ord.matchStatus !== 'auto_adam_full';
+
+      const ticketCategory: ResearchTicketData['ticketCategory'] = isAlphaOnly
+        ? 'ALPHA_TO_ADAM_LINK'
+        : isNeedsReview
+        ? 'P1_CUSTOMER_SEARCH'
+        : 'ADAM_NODE_ENRICHMENT';
+
+      const ticketNumber =
+        ordTicketCode ||
+        (ticketCategory === 'P1_CUSTOMER_SEARCH'
+          ? `JTH-P1-${famAsciiHash.toUpperCase()}`
+          : ticketCategory === 'ALPHA_TO_ADAM_LINK'
+          ? `ALP-ADAM-${famAsciiHash.toUpperCase()}`
+          : `JTH-VER-${famAsciiHash.toUpperCase()}`);
+
+      const synthDoc: ResearchTicketData = {
+        id: docId,
+        ticketNumber,
+        userId: uid,
+        userFullName: (ord.fullName || cleanFam).trim(),
+        userEmail: ord.email || '',
+        userPhone: ord.phone || '',
+        familyName: cleanFam,
+        targetAncestor: cleanFam,
+        tribeName: '',
+        familyBranch: '',
+        originCountry: (ord.originCountry || 'السعودية').trim(),
+        originRegion: (ord.originRegion || '').trim(),
+        verificationChoiceLabel:
+          ord.nodesCountLabel || 'تذكرة تحقيق نسب مشترك متزامنة من سجل الطلبات',
+        additionalNotes: `تذكرة تحقيق نسب مشترك (${cleanFam}) — متزامنة تلقائياً من سجل طلبات المشتركين.`,
+        ticketCategory,
+        adamNodeId: '',
+        status: 'OPEN',
+        lifecycleStage: 'OPEN',
+        attachments: [],
+        messages: [],
+        assignedResearcherName: ord.assignedResearcher || 'فريق التحقيق النَّسبي',
+        verifiedSources: '',
+        studioPayloadJson: JSON.stringify({
+          familyName: cleanFam,
+          clientName: (ord.fullName || cleanFam).trim(),
+          originCountry: (ord.originCountry || 'السعودية').trim(),
+          originRegion: (ord.originRegion || '').trim(),
+          matched: ord.matchStatus === 'auto_adam_full',
+          isAlphaOnlyBeforeMerge: isAlphaOnly,
+        }),
+        clientNotified: false,
+        openedAt: ord.createdAt || new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      };
+
+      existingUserIds.add(uid);
+      if (emailKey) existingEmails.add(emailKey);
+      existingKeys.add(docId.toLowerCase());
+      existingKeys.add(ticketNumber.replace(/^#/, '').toLowerCase());
+      merged.push(synthDoc);
+    }
+
+    return merged;
+  };
+
+  const hydrateDocsIntoStudioTickets = (
+    rawDocs: ResearchTicketData[],
+    fallbackOrders?: CustomerOrderRecord[]
+  ): ResearcherStudioTicket[] => {
+    const combinedDocs = synthesizeDocsFromOrders(rawDocs, fallbackOrders);
+    const hydratedList: ResearcherStudioTicket[] = [];
+
+    for (const docItem of (combinedDocs || []) as any[]) {
+      try {
+        if (!docItem) continue;
+        let parsedPayload: Record<string, any> = {};
+        if (
+          typeof docItem.studioPayloadJson === 'string' &&
+          docItem.studioPayloadJson.trim()
+        ) {
+          try {
+            parsedPayload = JSON.parse(docItem.studioPayloadJson);
+          } catch {
+            parsedPayload = {};
           }
+        }
 
-          const fam = String(
-            docItem.familyName ||
-              parsedPayload.familyName ||
-              docItem.targetAncestor ||
-              ''
-          )
-            .replace(/^عائلة\s+/, '')
-            .trim();
-          if (!fam || fam.startsWith('عشيرة ألفا')) continue;
-
-          const resolvedTribe = String(
-            docItem.tribeName ||
-              parsedPayload.rootTribeName ||
-              docItem.motherTribeName ||
-              ''
-          ).trim();
-          const resolvedBranch = String(
-            docItem.familyBranch ||
-              parsedPayload.rootBranchName ||
-              docItem.subRootName ||
-              ''
-          ).trim();
-          const resolvedCountry = String(
-            docItem.originCountry || parsedPayload.originCountry || ''
-          ).trim();
-          const resolvedRegion = String(
-            docItem.originRegion || parsedPayload.originRegion || ''
-          ).trim();
-
-          const deterministic = resolveDeterministicLineage({
-            firstName:
-              docItem.userFullName ||
-              parsedPayload.clientName ||
-              docItem.userName ||
-              'عميل',
-            fatherName: '—',
-            grandfatherName: '—',
-            familyName: fam,
-            originCountry: resolvedCountry,
-            originRegion: resolvedRegion,
-            tribeName: resolvedTribe,
-            branchName: resolvedBranch,
-          });
-
-          const resolvedEvidence: CorroboratingAlphaEvidence[] =
-            Array.isArray(
-              parsedPayload.corroborating_alpha_evidence_for_researcher
-            ) &&
-            parsedPayload.corroborating_alpha_evidence_for_researcher.length > 0
-              ? parsedPayload.corroborating_alpha_evidence_for_researcher
-              : Array.isArray(docItem.corroboratingEvidence) &&
-                docItem.corroboratingEvidence.length > 0
-              ? docItem.corroboratingEvidence
-              : deterministic.corroborating_alpha_evidence_for_researcher || [];
-
-          const resolvedSources: string[] =
-            Array.isArray(parsedPayload.verified_sources) &&
-            parsedPayload.verified_sources.length > 0
-              ? parsedPayload.verified_sources
-              : typeof docItem.verifiedSources === 'string' &&
-                docItem.verifiedSources.trim()
-              ? docItem.verifiedSources
-                  .split('|')
-                  .map((s: string) => s.trim())
-                  .filter(Boolean)
-              : deterministic.verified_sources || [];
-
-          const resolvedMatched =
-            typeof parsedPayload.matched === 'boolean'
-              ? parsedPayload.matched
-              : docItem.ticketCategory !== 'P1_CUSTOMER_SEARCH'
-              ? true
-              : deterministic.matched;
-
-          const mergedResultForTicket: LineageSearchResult = {
-            ...deterministic,
-            matched: resolvedMatched,
-            familyName: fam,
-            originCountry: resolvedCountry || deterministic.originCountry,
-            originRegion: resolvedRegion || deterministic.originRegion,
-            rootBranchName: resolvedBranch || deterministic.rootBranchName,
-            rootTribeName: resolvedTribe || deterministic.rootTribeName,
-            isAlphaOnlyBeforeMerge:
-              typeof parsedPayload.isAlphaOnlyBeforeMerge === 'boolean'
-                ? parsedPayload.isAlphaOnlyBeforeMerge
-                : deterministic.isAlphaOnlyBeforeMerge,
-            isAlphaMergedIntoAdam:
-              typeof parsedPayload.isAlphaMergedIntoAdam === 'boolean'
-                ? parsedPayload.isAlphaMergedIntoAdam
-                : deterministic.isAlphaMergedIntoAdam,
-            adamNodeId:
-              docItem.adamNodeId ||
-              parsedPayload.adamNodeId ||
-              deterministic.adamNodeId,
-            verified_sources: resolvedSources,
-            secondarySources: resolvedSources,
-            corroborating_alpha_evidence_for_researcher: resolvedEvidence,
-            adamSpineNodes:
-              Array.isArray(parsedPayload.adamSpineNodes) &&
-              parsedPayload.adamSpineNodes.length > 0
-                ? parsedPayload.adamSpineNodes
-                : deterministic.adamSpineNodes,
-            full_stitched_lineage_for_researcher:
-              Array.isArray(
-                parsedPayload.full_stitched_lineage_for_researcher
-              ) &&
-              parsedPayload.full_stitched_lineage_for_researcher.length > 0
-                ? parsedPayload.full_stitched_lineage_for_researcher
-                : deterministic.full_stitched_lineage_for_researcher,
-          };
-
-          const clientDisplayLabel =
+        const fam = String(
+          docItem.familyName ||
+            parsedPayload.familyName ||
+            docItem.targetAncestor ||
             docItem.userFullName ||
             parsedPayload.clientName ||
             docItem.userName ||
-            `عميل (${fam})`;
+            docItem.title ||
+            ''
+        )
+          .replace(/^عائلة\s+/, '')
+          .trim();
+        if (!fam || fam.startsWith('عشيرة ألفا')) continue;
 
-          const built = buildTicketFromLineageResult(
-            mergedResultForTicket,
-            clientDisplayLabel,
-            docItem.ticketNumber ||
-              `#FS-${String(docItem.id || '').slice(0, 6)}`,
-            docItem.id,
-            docItem.userId
-          );
+        const resolvedTribe = String(
+          docItem.tribeName ||
+            parsedPayload.rootTribeName ||
+            docItem.motherTribeName ||
+            ''
+        ).trim();
+        const resolvedBranch = String(
+          docItem.familyBranch ||
+            parsedPayload.rootBranchName ||
+            docItem.subRootName ||
+            ''
+        ).trim();
+        const resolvedCountry = String(
+          docItem.originCountry || parsedPayload.originCountry || ''
+        ).trim();
+        const resolvedRegion = String(
+          docItem.originRegion || parsedPayload.originRegion || ''
+        ).trim();
 
-          built.alphaId =
-            docItem.alphaId ||
-            parsedPayload.alphaId ||
-            resolvedEvidence[0]?.alpha_id;
-          built.assignedResearcherId =
-            docItem.assignedResearcherId ||
-            parsedPayload.assignedResearcherId ||
-            '';
-          built.assignedResearcherName =
-            docItem.assignedResearcherName ||
-            parsedPayload.assignedResearcherName ||
-            '';
-
-          if (Array.isArray(parsedPayload.candidate_tracks)) {
-            built.candidateTracks =
-              parsedPayload.candidate_tracks as CandidateTrackSnapshot[];
-          }
-          if (
-            typeof parsedPayload.search_location === 'string' &&
-            parsedPayload.search_location.trim()
-          ) {
-            built.searchLocation = parsedPayload.search_location.trim();
-            built.locationLabel = parsedPayload.search_location.trim();
-          }
-
-          if (docItem.ticketCategory) {
-            built.ticketCategory = docItem.ticketCategory;
-            if (docItem.ticketCategory === 'P3_PROACTIVE_MINING') {
-              built.priorityTier = 'P3_PROACTIVE_ALPHA_ENRICHMENT';
-              built.queue = 'P3';
-              built.title = `وصل وإثراء (${fam} ← ${built.subRootName} ← ${built.motherTribeName}) بشجرة آدم`;
-              if (parsedPayload.p3StrategicMeta) {
-                built.p3StrategicMeta = parsedPayload.p3StrategicMeta;
-              }
-            } else if (docItem.ticketCategory === 'ASSIGNED_RESEARCH') {
-              built.priorityTier = 'ASSIGNED_RESEARCH';
-              built.queue = 'P2';
-              if (
-                typeof parsedPayload.neutralDirectiveTitle === 'string' &&
-                parsedPayload.neutralDirectiveTitle.trim()
-              ) {
-                built.title = parsedPayload.neutralDirectiveTitle.trim();
-              } else if (built.candidateTracks && built.candidateTracks.length > 0) {
-                const scopePart = built.searchLocation
-                  ? ` — النطاق: ${built.searchLocation}`
-                  : '';
-                built.title = `استقصاء وتحقيق نسبي: (${fam}${scopePart}) [${built.candidateTracks.length} مسارات محتملة]`;
-              } else {
-                built.title = `استقصاء وتحقيق نسبي: (${fam}${
-                  built.searchLocation ? ` — النطاق: ${built.searchLocation}` : ''
-                })`;
-              }
-              if (built.candidateTracks && built.candidateTracks.length > 1) {
-                built.subRootName = '';
-                built.motherTribeName = '';
-                built.fullStitchedLineage = [];
-              }
-            } else if (docItem.ticketCategory === 'P1_CUSTOMER_SEARCH') {
-              built.priorityTier = 'P1_CLIENT_UNMATCHED';
-              built.queue = 'P1';
-            } else {
-              built.priorityTier = 'P2_CLIENT_ADAM_BRIDGE';
-              built.queue = 'P2';
-            }
-          }
-          if (docItem.additionalNotes && !built.researcherNotes) {
-            built.researcherNotes = docItem.additionalNotes;
-          }
-
-          built.firestoreDocId = docItem.id || built.firestoreDocId;
-          built.userId = docItem.userId || built.userId;
-          built.clientEmail = docItem.userEmail || built.clientEmail;
-          built.clientPhone = docItem.userPhone || built.clientPhone;
-          built.lifecycleStage = resolveTicketLifecycleStage(docItem);
-          built.priorityTag = docItem.priorityTag || undefined;
-          built.messages = Array.isArray(docItem.messages)
-            ? docItem.messages
-            : [];
-          built.attachments = Array.isArray(docItem.attachments)
-            ? docItem.attachments
-            : [];
-          built.resolutionPayload = docItem.resolutionPayload || undefined;
-          if (parsedPayload.silentInternalDossier) {
-            built.silentInternalDossier =
-              parsedPayload.silentInternalDossier as SilentInternalResearchTicketDossier;
-          }
-
-          const upperStatus = String(docItem.status || '').toUpperCase();
-          if (
-            docItem.status === 'resolved' ||
-            docItem.status === 'completed' ||
-            docItem.status === 'CLOSED_AND_ENRICHED' ||
-            upperStatus === 'RESOLVED' ||
-            upperStatus === 'CLOSED'
-          ) {
-            built.status = 'CLOSED_AND_ENRICHED';
-          } else if (
-            docItem.status === 'investigating' ||
-            upperStatus === 'IN_REVIEW' ||
-            upperStatus === 'NEEDS_INFO'
-          ) {
-            built.status = 'investigating';
-          } else if (docItem.status === 'exported_adam_prime') {
-            built.status = 'exported_adam_prime';
-          }
-
-          hydratedList.push(built);
-        }
-
-        // Strictly deduplicate hydrated tickets by normalized id so React never encounters duplicate keys
-        const uniqueHydratedList: ResearcherStudioTicket[] = [];
-        const seenHydratedIds = new Set<string>();
-        const seenFirestoreDocIds = new Set<string>();
-        for (const item of hydratedList) {
-          const normKey = String(item.id || '')
-            .trim()
-            .replace(/^#/, '')
-            .toLowerCase();
-          const normDocId = String(
-            item.firestoreDocId || normalizeResearchTicketDocId(item.id)
-          )
-            .trim()
-            .toLowerCase();
-          if (
-            !normKey ||
-            seenHydratedIds.has(normKey) ||
-            (normDocId && seenFirestoreDocIds.has(normDocId))
-          ) {
-            continue;
-          }
-          seenHydratedIds.add(normKey);
-          if (normDocId) seenFirestoreDocIds.add(normDocId);
-          uniqueHydratedList.push(item);
-        }
-
-        setTickets((prev) => {
-          const unsyncedLocal = prev.filter((localItem) => {
-            const normKey = String(localItem.id || '')
-              .trim()
-              .replace(/^#/, '')
-              .toLowerCase();
-            const normDocId = String(
-              localItem.firestoreDocId ||
-                normalizeResearchTicketDocId(localItem.id)
-            )
-              .trim()
-              .toLowerCase();
-            return (
-              Boolean(normKey) &&
-              !seenHydratedIds.has(normKey) &&
-              (!normDocId || !seenFirestoreDocIds.has(normDocId))
-            );
-          });
-          return [...unsyncedLocal, ...uniqueHydratedList];
+        const deterministic = resolveDeterministicLineage({
+          firstName:
+            docItem.userFullName ||
+            parsedPayload.clientName ||
+            docItem.userName ||
+            'مشترك',
+          fatherName: '—',
+          grandfatherName: '—',
+          familyName: fam,
+          originCountry: resolvedCountry,
+          originRegion: resolvedRegion,
+          tribeName: resolvedTribe,
+          branchName: resolvedBranch,
         });
-      } catch (err) {
-        console.warn('Firestore ticket sync warning:', err);
-      } finally {
-        if (showSpinner) setIsRefreshingTickets(false);
+
+        const resolvedEvidence: CorroboratingAlphaEvidence[] =
+          Array.isArray(
+            parsedPayload.corroborating_alpha_evidence_for_researcher
+          ) &&
+          parsedPayload.corroborating_alpha_evidence_for_researcher.length > 0
+            ? parsedPayload.corroborating_alpha_evidence_for_researcher
+            : Array.isArray(docItem.corroboratingEvidence) &&
+              docItem.corroboratingEvidence.length > 0
+            ? docItem.corroboratingEvidence
+            : deterministic.corroborating_alpha_evidence_for_researcher || [];
+
+        const resolvedSources: string[] =
+          Array.isArray(parsedPayload.verified_sources) &&
+          parsedPayload.verified_sources.length > 0
+            ? parsedPayload.verified_sources
+            : typeof docItem.verifiedSources === 'string' &&
+              docItem.verifiedSources.trim()
+            ? docItem.verifiedSources
+                .split('|')
+                .map((s: string) => s.trim())
+                .filter(Boolean)
+            : deterministic.verified_sources || [];
+
+        const normalizedDocTrack = normalizeTicketTrack(docItem);
+
+        const resolvedMatched =
+          typeof parsedPayload.matched === 'boolean'
+            ? parsedPayload.matched
+            : normalizedDocTrack !== 'P1'
+            ? true
+            : deterministic.matched;
+
+        const mergedResultForTicket: LineageSearchResult = {
+          ...deterministic,
+          matched: resolvedMatched,
+          familyName: fam,
+          originCountry: resolvedCountry || deterministic.originCountry,
+          originRegion: resolvedRegion || deterministic.originRegion,
+          rootBranchName: resolvedBranch || deterministic.rootBranchName,
+          rootTribeName: resolvedTribe || deterministic.rootTribeName,
+          isAlphaOnlyBeforeMerge:
+            typeof parsedPayload.isAlphaOnlyBeforeMerge === 'boolean'
+              ? parsedPayload.isAlphaOnlyBeforeMerge
+              : deterministic.isAlphaOnlyBeforeMerge,
+          isAlphaMergedIntoAdam:
+            typeof parsedPayload.isAlphaMergedIntoAdam === 'boolean'
+              ? parsedPayload.isAlphaMergedIntoAdam
+              : deterministic.isAlphaMergedIntoAdam,
+          adamNodeId:
+            docItem.adamNodeId ||
+            parsedPayload.adamNodeId ||
+            deterministic.adamNodeId,
+          verified_sources: resolvedSources,
+          secondarySources: resolvedSources,
+          corroborating_alpha_evidence_for_researcher: resolvedEvidence,
+          adamSpineNodes:
+            Array.isArray(parsedPayload.adamSpineNodes) &&
+            parsedPayload.adamSpineNodes.length > 0
+              ? parsedPayload.adamSpineNodes
+              : deterministic.adamSpineNodes,
+          full_stitched_lineage_for_researcher:
+            Array.isArray(
+              parsedPayload.full_stitched_lineage_for_researcher
+            ) &&
+            parsedPayload.full_stitched_lineage_for_researcher.length > 0
+              ? parsedPayload.full_stitched_lineage_for_researcher
+              : deterministic.full_stitched_lineage_for_researcher,
+        };
+
+        const clientDisplayLabel =
+          docItem.userFullName ||
+          parsedPayload.clientName ||
+          docItem.userName ||
+          `مشترك (${fam})`;
+
+        const built = buildTicketFromLineageResult(
+          mergedResultForTicket,
+          clientDisplayLabel,
+          docItem.ticketNumber ||
+            `#FS-${String(docItem.id || '').slice(0, 6)}`,
+          docItem.id,
+          docItem.userId
+        );
+
+        built.alphaId =
+          docItem.alphaId ||
+          parsedPayload.alphaId ||
+          resolvedEvidence[0]?.alpha_id;
+        built.assignedResearcherId =
+          docItem.assignedResearcherId ||
+          parsedPayload.assignedResearcherId ||
+          '';
+        built.assignedResearcherName =
+          docItem.assignedResearcherName ||
+          parsedPayload.assignedResearcherName ||
+          '';
+
+        if (Array.isArray(parsedPayload.candidate_tracks)) {
+          built.candidateTracks =
+            parsedPayload.candidate_tracks as CandidateTrackSnapshot[];
+        }
+        if (
+          typeof parsedPayload.search_location === 'string' &&
+          parsedPayload.search_location.trim()
+        ) {
+          built.searchLocation = parsedPayload.search_location.trim();
+          built.locationLabel = parsedPayload.search_location.trim();
+        }
+
+        // Apply decoupled normalized track (supports BOTH legacy codes & Arabic display labels)
+        built.priorityTier = mapNormalizedTrackToPriorityTier(normalizedDocTrack);
+        if (normalizedDocTrack === 'P3') {
+          built.ticketCategory = 'P3_PROACTIVE_MINING';
+          built.queue = 'P3';
+          built.title = `وصل وإثراء (${fam} ← ${built.subRootName} ← ${built.motherTribeName}) بشجرة آدم`;
+          if (parsedPayload.p3StrategicMeta) {
+            built.p3StrategicMeta = parsedPayload.p3StrategicMeta;
+          }
+        } else if (normalizedDocTrack === 'P2_ADMIN') {
+          built.ticketCategory = 'ASSIGNED_RESEARCH';
+          built.queue = 'P2';
+          if (
+            typeof parsedPayload.neutralDirectiveTitle === 'string' &&
+            parsedPayload.neutralDirectiveTitle.trim()
+          ) {
+            built.title = parsedPayload.neutralDirectiveTitle.trim();
+          } else if (built.candidateTracks && built.candidateTracks.length > 0) {
+            const scopePart = built.searchLocation
+              ? ` — النطاق: ${built.searchLocation}`
+              : '';
+            built.title = `استقصاء وتحقيق نسبي: (${fam}${scopePart}) [${built.candidateTracks.length} مسارات محتملة]`;
+          } else {
+            built.title = `استقصاء وتحقيق نسبي: (${fam}${
+              built.searchLocation ? ` — النطاق: ${built.searchLocation}` : ''
+            })`;
+          }
+          if (built.candidateTracks && built.candidateTracks.length > 1) {
+            built.subRootName = '';
+            built.motherTribeName = '';
+            built.fullStitchedLineage = [];
+          }
+        } else if (normalizedDocTrack === 'P4') {
+          built.ticketCategory = 'P3_PROACTIVE_MINING';
+          built.queue = 'P3';
+        } else if (normalizedDocTrack === 'P1') {
+          built.ticketCategory = 'P1_CUSTOMER_SEARCH';
+          built.queue = 'P1';
+        } else {
+          built.ticketCategory =
+            docItem.ticketCategory === 'ADAM_NODE_ENRICHMENT'
+              ? 'ADAM_NODE_ENRICHMENT'
+              : 'ALPHA_TO_ADAM_LINK';
+          built.queue = 'P2';
+        }
+
+        if (docItem.additionalNotes && !built.researcherNotes) {
+          built.researcherNotes = docItem.additionalNotes;
+        }
+
+        built.firestoreDocId = docItem.id || built.firestoreDocId;
+        built.userId = docItem.userId || built.userId;
+        built.clientEmail = docItem.userEmail || built.clientEmail;
+        built.clientPhone = docItem.userPhone || built.clientPhone;
+        built.lifecycleStage = resolveTicketLifecycleStage(docItem);
+        built.priorityTag = docItem.priorityTag || undefined;
+        built.messages = Array.isArray(docItem.messages)
+          ? docItem.messages
+          : [];
+        built.attachments = Array.isArray(docItem.attachments)
+          ? docItem.attachments
+          : [];
+        built.resolutionPayload = docItem.resolutionPayload || undefined;
+        if (parsedPayload.silentInternalDossier) {
+          built.silentInternalDossier =
+            parsedPayload.silentInternalDossier as SilentInternalResearchTicketDossier;
+        }
+
+        const upperStatus = String(docItem.status || '').toUpperCase();
+        if (
+          docItem.status === 'resolved' ||
+          docItem.status === 'completed' ||
+          docItem.status === 'CLOSED_AND_ENRICHED' ||
+          upperStatus === 'RESOLVED' ||
+          upperStatus === 'CLOSED'
+        ) {
+          built.status = 'CLOSED_AND_ENRICHED';
+        } else if (
+          docItem.status === 'investigating' ||
+          upperStatus === 'IN_REVIEW' ||
+          upperStatus === 'NEEDS_INFO'
+        ) {
+          built.status = 'investigating';
+        } else if (docItem.status === 'exported_adam_prime') {
+          built.status = 'exported_adam_prime';
+        }
+
+        hydratedList.push(built);
+      } catch (singleDocErr) {
+        console.warn('[ResearcherStudio] Skipped malformed ticket doc:', singleDocErr);
       }
+    }
+
+    // Strictly deduplicate hydrated tickets by normalized id so React never encounters duplicate keys
+    const uniqueHydratedList: ResearcherStudioTicket[] = [];
+    const seenHydratedIds = new Set<string>();
+    const seenFirestoreDocIds = new Set<string>();
+    for (const item of hydratedList) {
+      const normKey = String(item.id || '')
+        .trim()
+        .replace(/^#/, '')
+        .toLowerCase();
+      const normDocId = String(
+        item.firestoreDocId || normalizeResearchTicketDocId(item.id)
+      )
+        .trim()
+        .toLowerCase();
+      if (
+        !normKey ||
+        seenHydratedIds.has(normKey) ||
+        (normDocId && seenFirestoreDocIds.has(normDocId))
+      ) {
+        continue;
+      }
+      seenHydratedIds.add(normKey);
+      if (normDocId) seenFirestoreDocIds.add(normDocId);
+      uniqueHydratedList.push(item);
+    }
+
+    return uniqueHydratedList;
   };
 
-  useEffect(() => {
-    loadRealTicketsFromDatabase(false);
-  }, [currentClientResult]);
+  const mergeHydratedTicketsIntoState = (
+    uniqueHydratedList: ResearcherStudioTicket[]
+  ) => {
+    if (uniqueHydratedList.length === 0) return;
+    const seenHydratedIds = new Set<string>();
+    const seenFirestoreDocIds = new Set<string>();
+    for (const item of uniqueHydratedList) {
+      const normKey = String(item.id || '')
+        .trim()
+        .replace(/^#/, '')
+        .toLowerCase();
+      const normDocId = String(
+        item.firestoreDocId || normalizeResearchTicketDocId(item.id)
+      )
+        .trim()
+        .toLowerCase();
+      if (normKey) seenHydratedIds.add(normKey);
+      if (normDocId) seenFirestoreDocIds.add(normDocId);
+    }
 
+    setTickets((prev) => {
+      const unsyncedLocal = prev.filter((localItem) => {
+        const normKey = String(localItem.id || '')
+          .trim()
+          .replace(/^#/, '')
+          .toLowerCase();
+        const normDocId = String(
+          localItem.firestoreDocId ||
+            normalizeResearchTicketDocId(localItem.id)
+        )
+          .trim()
+          .toLowerCase();
+        return (
+          Boolean(normKey) &&
+          !seenHydratedIds.has(normKey) &&
+          (!normDocId || !seenFirestoreDocIds.has(normDocId))
+        );
+      });
+      return [...unsyncedLocal, ...uniqueHydratedList];
+    });
+  };
+
+  const loadRealTicketsFromDatabase = async (showSpinner = false) => {
+    if (showSpinner) setIsRefreshingTickets(true);
+    try {
+      const [firestoreDocs, fetchedOrders] = await Promise.all([
+        fetchAllResearchTicketsForStaff(),
+        fetchAllCustomerOrdersFromFirebase().catch(() => [] as CustomerOrderRecord[]),
+      ]);
+
+      const mergedOrders =
+        fetchedOrders && fetchedOrders.length > 0
+          ? fetchedOrders
+          : customerOrders || [];
+      const mergedDocs =
+        firestoreDocs && firestoreDocs.length > 0
+          ? firestoreDocs
+          : initialResearchTickets || [];
+
+      if (firestoreDocs && firestoreDocs.length > 0) {
+        onResearchTicketsSynced?.(firestoreDocs);
+      }
+
+      const uniqueHydratedList = hydrateDocsIntoStudioTickets(
+        mergedDocs,
+        mergedOrders
+      );
+      mergeHydratedTicketsIntoState(uniqueHydratedList);
+
+      if (showSpinner) {
+        const lakeRes = await fetchLake4Stats();
+        if (lakeRes.ok) {
+          setLake4ProactiveReadyCount(
+            lakeRes.stats.ready_proactive_tickets ||
+              lakeRes.stats.multi_source_corroborated_clusters ||
+              lakeRes.stats.total_clustered_families ||
+              0
+          );
+        }
+      }
+    } catch (err) {
+      console.warn('Firestore ticket sync warning:', err);
+    } finally {
+      if (showSpinner) setIsRefreshingTickets(false);
+    }
+  };
+
+  // Immediate instant hydration from AdminStaffPortal props (`initialResearchTickets` + `customerOrders`)
   useEffect(() => {
     if (
-      activePortalSection === 'research_studio' ||
-      activeSubTab === 'ticket_inbox'
+      (initialResearchTickets && initialResearchTickets.length > 0) ||
+      (customerOrders && customerOrders.length > 0)
     ) {
-      loadRealTicketsFromDatabase(false);
+      const hydratedFromProps = hydrateDocsIntoStudioTickets(
+        initialResearchTickets || [],
+        customerOrders || []
+      );
+      mergeHydratedTicketsIntoState(hydratedFromProps);
     }
-  }, [activePortalSection, activeSubTab]);
+  }, [initialResearchTickets, customerOrders]);
+
+  // Unconditional mount hydration + re-sync on staff session / section / subtab / client changes
+  useEffect(() => {
+    void loadRealTicketsFromDatabase(false);
+  }, [
+    currentClientResult,
+    activePortalSection,
+    activeSubTab,
+    activeStaffMember?.id,
+  ]);
+
+  // Subscribe to Firebase Auth restoration on both `staffAuth` and `auth` so tickets hydrate
+  // immediately as soon as the authenticated session settles (zero cold-mount race condition).
+  useEffect(() => {
+    const unsubStaff = onAuthStateChanged(staffAuth, (user) => {
+      if (user) {
+        void loadRealTicketsFromDatabase(false);
+      }
+    });
+    const unsubPrimary = onAuthStateChanged(auth, (user) => {
+      if (user) {
+        void loadRealTicketsFromDatabase(false);
+      }
+    });
+    return () => {
+      unsubStaff();
+      unsubPrimary();
+    };
+  }, []);
 
   // =========================================================================
   // PILLAR 2: 5 CLEAR NON-OVERLAPPING OBSERVATORY TRACKS
@@ -2197,45 +2610,21 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
   const resolveTicketPriorityTier = (
     t: ResearcherStudioTicket
   ): TicketPriorityTier => {
-    // 1. Manager / Compass Directive (🟣 P2)
+    const normalized = normalizeTicketTrack(t);
     if (
-      t.ticketCategory === 'ASSIGNED_RESEARCH' ||
-      t.priorityTier === 'ASSIGNED_RESEARCH'
-    ) {
-      return 'ASSIGNED_RESEARCH';
-    }
-    // 2. Data Lake 4 Multi-Source Harvest (🟢 P4)
-    if (t.priorityTier === 'P4_LAKE4_MULTI_SOURCE_HARVEST') {
-      return 'P4_LAKE4_MULTI_SOURCE_HARVEST';
-    }
-    // 3. Alpha / Lake 3 Proactive (🔵 P3)
-    if (
-      t.queue === 'P3' ||
-      t.ticketCategory === 'P3_PROACTIVE_MINING' ||
-      t.priorityTier === 'P3_PROACTIVE_ALPHA_ENRICHMENT'
-    ) {
-      return 'P3_PROACTIVE_ALPHA_ENRICHMENT';
-    }
-    // 4. Client Deep Investigation (🔴 P1): unmatched, unconfirmed, or customer correspondence/attachments
-    if (
-      t.queue === 'P1' ||
-      t.ticketCategory === 'P1_CUSTOMER_SEARCH' ||
-      t.priorityTier === 'P1_CLIENT_UNMATCHED' ||
-      (Boolean(t.userId) &&
-        t.userId !== 'system_proactive_miner' &&
-        hasCustomerCorrespondence(t) &&
-        t.ticketCategory !== 'ADAM_NODE_ENRICHMENT')
+      normalized === 'P2_CLIENT' &&
+      Boolean(t.userId) &&
+      t.userId !== 'system_proactive_miner' &&
+      hasCustomerCorrespondence(t) &&
+      t.ticketCategory !== 'ADAM_NODE_ENRICHMENT'
     ) {
       return 'P1_CLIENT_UNMATCHED';
     }
-    // 5. Client Confirmed Enrichment (🟠 P2)
-    return 'P2_CLIENT_ADAM_BRIDGE';
+    return mapNormalizedTrackToPriorityTier(normalized);
   };
 
   const priorityRankScore = (t: ResearcherStudioTicket): number => {
-    const isClosed =
-      t.status === 'CLOSED_AND_ENRICHED' || t.status === 'merged_closed';
-    if (isClosed) return 99;
+    if (isTicketClosedStatus(t.status)) return 99;
     // Surface tickets with a fresh customer reply first!
     if (hasPendingCustomerReply(t)) return 0;
     const tier = resolveTicketPriorityTier(t);
@@ -2246,7 +2635,7 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
     return 5;
   };
 
-  const filteredInboxTickets = useMemo(() => {
+  const activeVisibleTickets = useMemo(() => {
     const isAssignedToActiveStaff = (t: ResearcherStudioTicket): number => {
       if (!activeStaffMember) return 0;
       if (
@@ -2260,11 +2649,14 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
       return 0;
     };
 
-    const baseList = isSpecialistResearcherOnly
+    const roleScoped = isSpecialistResearcherOnly
       ? tickets.filter((t) => isAssignedToActiveStaff(t) === 1)
       : tickets;
 
-    const sorted = [...baseList].sort((a, b) => {
+    const openOnly = roleScoped.filter((t) => !isTicketClosedStatus(t.status));
+    const effectiveList = openOnly.length > 0 ? openOnly : roleScoped;
+
+    return [...effectiveList].sort((a, b) => {
       const rankDiff = priorityRankScore(a) - priorityRankScore(b);
       if (rankDiff !== 0) return rankDiff;
       const assigneeDiff =
@@ -2275,43 +2667,46 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
         (a.p3StrategicMeta?.strategic_score || 0)
       );
     });
+  }, [tickets, isSpecialistResearcherOnly, activeStaffMember]);
 
+  const filteredInboxTickets = useMemo(() => {
     if (inboxCategoryFilter === 'ALL_PRIORITY_SORTED') {
-      return sorted;
+      // Never exclude any non-closed ticket regardless of legacy track/status format
+      return activeVisibleTickets;
     }
     if (inboxCategoryFilter === 'CUSTOMER_MESSAGES') {
-      return sorted.filter((t) => hasCustomerCorrespondence(t));
+      return activeVisibleTickets.filter((t) => hasCustomerCorrespondence(t));
     }
     if (
       inboxCategoryFilter === 'P1_CLIENT_UNMATCHED' ||
       inboxCategoryFilter === 'DIRECT_CUSTOMER_TICKETS'
     ) {
-      return sorted.filter(
+      return activeVisibleTickets.filter(
         (t) => resolveTicketPriorityTier(t) === 'P1_CLIENT_UNMATCHED'
       );
     }
     if (inboxCategoryFilter === 'ASSIGNED_RESEARCH') {
-      return sorted.filter(
+      return activeVisibleTickets.filter(
         (t) => resolveTicketPriorityTier(t) === 'ASSIGNED_RESEARCH'
       );
     }
     if (inboxCategoryFilter === 'P2_CLIENT_ADAM_BRIDGE') {
-      return sorted.filter(
+      return activeVisibleTickets.filter(
         (t) => resolveTicketPriorityTier(t) === 'P2_CLIENT_ADAM_BRIDGE'
       );
     }
     if (inboxCategoryFilter === 'P3_PROACTIVE_ALPHA_ENRICHMENT') {
-      return sorted.filter(
+      return activeVisibleTickets.filter(
         (t) => resolveTicketPriorityTier(t) === 'P3_PROACTIVE_ALPHA_ENRICHMENT'
       );
     }
-    return sorted.filter(
-      (t) =>
-        resolveTicketPriorityTier(t) === 'ASSIGNED_RESEARCH' ||
-        resolveTicketPriorityTier(t) === 'P2_CLIENT_ADAM_BRIDGE' ||
-        resolveTicketPriorityTier(t) === 'P3_PROACTIVE_ALPHA_ENRICHMENT'
-    );
-  }, [tickets, inboxCategoryFilter, isSpecialistResearcherOnly, activeStaffMember]);
+    if (inboxCategoryFilter === 'P4_LAKE4_MULTI_SOURCE_HARVEST') {
+      return activeVisibleTickets.filter(
+        (t) => resolveTicketPriorityTier(t) === 'P4_LAKE4_MULTI_SOURCE_HARVEST'
+      );
+    }
+    return activeVisibleTickets;
+  }, [activeVisibleTickets, inboxCategoryFilter]);
 
   const [selectedTicketId, setSelectedTicketId] = useState<string>('');
 
@@ -12205,13 +12600,7 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
             <div className="flex items-center gap-2 text-[11.5px] font-semibold text-[#1F1F1C]/70 shrink-0">
               <span>إجمالي التذاكر النشطة:</span>
               <span className="font-mono font-extrabold tabular-nums text-[#D97757]">
-                {
-                  tickets.filter(
-                    (t) =>
-                      t.status !== 'CLOSED_AND_ENRICHED' &&
-                      t.status !== 'merged_closed'
-                  ).length
-                }
+                {activeVisibleTickets.length}
               </span>
             </div>
           </div>
@@ -12224,19 +12613,19 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
         {activeSubTab === 'ticket_inbox' && (
           <div className="space-y-3.5">
             {(() => {
-              const p1Count = tickets.filter(
+              const p1Count = activeVisibleTickets.filter(
                 (t) => resolveTicketPriorityTier(t) === 'P1_CLIENT_UNMATCHED'
               ).length;
-              const p2ClientCount = tickets.filter(
+              const p2ClientCount = activeVisibleTickets.filter(
                 (t) => resolveTicketPriorityTier(t) === 'P2_CLIENT_ADAM_BRIDGE'
               ).length;
-              const customerMsgCount = tickets.filter((t) =>
+              const customerMsgCount = activeVisibleTickets.filter((t) =>
                 hasCustomerCorrespondence(t)
               ).length;
-              const assignedCount = tickets.filter(
+              const assignedCount = activeVisibleTickets.filter(
                 (t) => resolveTicketPriorityTier(t) === 'ASSIGNED_RESEARCH'
               ).length;
-              const p3Count = tickets.filter(
+              const p3Count = activeVisibleTickets.filter(
                 (t) =>
                   resolveTicketPriorityTier(t) ===
                   'P3_PROACTIVE_ALPHA_ENRICHMENT'
@@ -12262,7 +12651,10 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                       label: 'تذاكر منجم التفريغ الآلي',
                       count: lake4ProactiveReadyCount,
                     }
-                  : { label: 'جميع التذاكر النشطة', count: tickets.length };
+                  : {
+                      label: 'جميع التذاكر النشطة',
+                      count: activeVisibleTickets.length,
+                    };
 
               const isDefaultAllFilter =
                 inboxCategoryFilter === 'ALL_PRIORITY_SORTED';
@@ -12357,7 +12749,7 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                                 : 'bg-[#E8DED2] text-[#1F1F1C]'
                             }`}
                           >
-                            {tickets.length}
+                            {activeVisibleTickets.length}
                           </span>
                         </button>
                         {renderDockTooltip(

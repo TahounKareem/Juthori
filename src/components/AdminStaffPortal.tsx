@@ -3427,6 +3427,14 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
                 onClearInitialFocusTicketId={() =>
                   setFocusedResearchTicketId(null)
                 }
+                initialResearchTickets={researchTicketsList}
+                customerOrders={orders}
+                onResearchTicketsSynced={(syncedDocs) => {
+                  if (syncedDocs.length > 0) {
+                    setResearchTicketsList(syncedDocs);
+                    setResearchTicketsCount(syncedDocs.length);
+                  }
+                }}
                 currentFamilyName={currentClientResult.familyName}
                 currentClientResult={currentClientResult}
                 isAlphaAlreadyMerged={isAlphaAlreadyMerged}
