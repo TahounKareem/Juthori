@@ -42,8 +42,12 @@ export interface AccountingLookups {
   currency: string[];
 }
 
+export const DEFAULT_ACCOUNTING_COST_CENTER = 'Juthori';
+export const DEFAULT_ACCOUNTING_REQUESTED_BY = 'Kareem Tahoun';
+export const DEFAULT_ACCOUNTING_APPROVED_BY = 'Hassan Al Amri';
+
 export const DEFAULT_ACCOUNTING_LOOKUPS: AccountingLookups = {
-  cost_center: ['JAM', 'Adam', 'General'],
+  cost_center: ['Juthori', 'JAM', 'Adam', 'General'],
   entry_type: [
     'Vendors & Purchases',
     'Operating Expenses',
@@ -486,16 +490,16 @@ export function isAccountingAuthorizedRole(role?: string | null): boolean {
 }
 
 /**
- * Strict Zero-Guessing Rule: Administrative & classification fields MUST start empty ("")
- * so the Accounting Manager makes deliberate choices — never auto-filling Requested By,
- * Approved By, Cost center ("General"), Type, Sub Category, or Receiver / Vendor ("Other").
+ * Creates a fresh blank entry for new manual or smart-intake records with
+ * standard default ownership fields (Cost Center: Juthori, Requested By: Kareem Tahoun,
+ * Approved By: Hassan Al Amri) while keeping classification & vendor fields empty.
  */
 export function createBlankAccountingEntry(): AccountingEntryRecord {
   return {
     id: '',
     payment_date: '',
     transaction_id: '',
-    cost_center: '',
+    cost_center: DEFAULT_ACCOUNTING_COST_CENTER,
     entry_type: '',
     main_category: '',
     sub_category: '',
@@ -509,8 +513,8 @@ export function createBlankAccountingEntry(): AccountingEntryRecord {
     refund_date: '',
     date_of_invoice: '',
     currency: 'EUR',
-    requested_by: '',
-    approved_by: '',
+    requested_by: DEFAULT_ACCOUNTING_REQUESTED_BY,
+    approved_by: DEFAULT_ACCOUNTING_APPROVED_BY,
     notes: '',
     documented: 'No',
     attachment_id: null,
@@ -1365,9 +1369,15 @@ function mergeServerAndVisionDraft(
   if (!visionDraft) {
     return {
       ...serverDraft,
-      cost_center: '',
-      requested_by: '',
-      approved_by: '',
+      cost_center:
+        (serverDraft.cost_center || '').trim() ||
+        DEFAULT_ACCOUNTING_COST_CENTER,
+      requested_by:
+        (serverDraft.requested_by || '').trim() ||
+        DEFAULT_ACCOUNTING_REQUESTED_BY,
+      approved_by:
+        (serverDraft.approved_by || '').trim() ||
+        DEFAULT_ACCOUNTING_APPROVED_BY,
       receiver_vendor: isForbiddenBillToVendorName(serverDraft.receiver_vendor)
         ? ''
         : serverDraft.receiver_vendor,
@@ -1454,10 +1464,14 @@ function mergeServerAndVisionDraft(
     sub_category: subCategory,
     receiver_vendor: receiverVendor,
     detected_vendor_hint: detectedVendorHint,
-    // Strict Zero-Guessing on administrative ownership fields
-    cost_center: '',
-    requested_by: '',
-    approved_by: '',
+    // Default ownership fields for new entries (preserving explicit server values if provided)
+    cost_center:
+      (serverDraft.cost_center || '').trim() || DEFAULT_ACCOUNTING_COST_CENTER,
+    requested_by:
+      (serverDraft.requested_by || '').trim() ||
+      DEFAULT_ACCOUNTING_REQUESTED_BY,
+    approved_by:
+      (serverDraft.approved_by || '').trim() || DEFAULT_ACCOUNTING_APPROVED_BY,
   };
 }
 

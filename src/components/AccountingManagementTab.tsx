@@ -51,7 +51,10 @@ import {
   AccountingRevenueRow,
   AccountingRevenueSummary,
   AccountingSummary,
+  DEFAULT_ACCOUNTING_APPROVED_BY,
+  DEFAULT_ACCOUNTING_COST_CENTER,
   DEFAULT_ACCOUNTING_LOOKUPS,
+  DEFAULT_ACCOUNTING_REQUESTED_BY,
   MobileScanReceivedFile,
   addAccountingLookupOption,
   buildAccountingAttachmentUrl,
@@ -945,13 +948,17 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
       ...baseBlank,
       ...res.draft,
       id: '',
-      cost_center: res.draft.cost_center || '',
+      cost_center:
+        (res.draft.cost_center || '').trim() || DEFAULT_ACCOUNTING_COST_CENTER,
       entry_type: res.draft.entry_type || '',
       main_category: res.draft.main_category || '',
       sub_category: res.draft.sub_category || '',
       receiver_vendor: resolvedVendor,
-      requested_by: res.draft.requested_by || '',
-      approved_by: res.draft.approved_by || '',
+      requested_by:
+        (res.draft.requested_by || '').trim() ||
+        DEFAULT_ACCOUNTING_REQUESTED_BY,
+      approved_by:
+        (res.draft.approved_by || '').trim() || DEFAULT_ACCOUNTING_APPROVED_BY,
       paid: paidVal,
       unpaid: unpaidVal,
       date_of_invoice: invoiceDate,
