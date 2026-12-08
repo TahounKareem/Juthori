@@ -1943,94 +1943,6 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
     },
   ];
 
-  const HUB_WORKSPACE_GROUPS: Array<{
-    id: string;
-    title: string;
-    icon: React.ComponentType<{ className?: string }>;
-    layoutMode: 'two_col' | 'three_col' | 'single_col' | 'two_plus_three';
-    placement: 'full' | 'split_pair';
-    spineBorderClass: string;
-    iconBoxClass: string;
-    outerBorderClass: string;
-    cardHoverBorderClass: string;
-    isUnderPreparation?: boolean;
-    statusBadgeText?: string;
-    windowIds: Array<Exclude<AdminModuleTab, 'command_hub' | 'billing_subscriptions'>>;
-  }> = [
-    {
-      id: 'sovereign_governance',
-      title: 'القيادة السيادية والحوكمة العليا',
-      icon: Crown,
-      layoutMode: 'two_plus_three',
-      placement: 'full',
-      spineBorderClass: 'border-r-[#335C67]',
-      iconBoxClass: 'bg-[#335C67]/12 border-[#335C67]/30 text-[#335C67]',
-      outerBorderClass: 'border-[#D8CBB8]',
-      cardHoverBorderClass: 'hover:border-[#335C67]',
-      windowIds: [
-        'maestro_sovereign_approval',
-        'direct_search_inspection',
-        'users_rbac',
-        'accounting_management',
-        'executive_reports',
-      ],
-    },
-    {
-      id: 'care_ops',
-      title: 'العناية بالمشتركين والعمليات البحثية',
-      icon: Headset,
-      layoutMode: 'two_col',
-      placement: 'full',
-      spineBorderClass: 'border-r-[#C26D4A]',
-      iconBoxClass: 'bg-[#C26D4A]/12 border-[#C26D4A]/30 text-[#C26D4A]',
-      outerBorderClass: 'border-[#D8CBB8]',
-      cardHoverBorderClass: 'hover:border-[#C26D4A]',
-      windowIds: ['orders_support', 'research_studio'],
-    },
-    {
-      id: 'reference_adam',
-      title: 'البنية المرجعية وشجرة آدم',
-      icon: GitBranch,
-      layoutMode: 'three_col',
-      placement: 'full',
-      spineBorderClass: 'border-r-[#2D6A4F]',
-      iconBoxClass: 'bg-[#2D6A4F]/12 border-[#2D6A4F]/30 text-[#2D6A4F]',
-      outerBorderClass: 'border-[#D8CBB8]',
-      cardHoverBorderClass: 'hover:border-[#2D6A4F]',
-      windowIds: [
-        'central_library',
-        'lake4_harvest_mine',
-        'adam_tree_management',
-      ],
-    },
-    {
-      id: 'editorial_knowledge',
-      title: 'المنبر والتحرير المعرفي',
-      icon: PenTool,
-      layoutMode: 'single_col',
-      placement: 'split_pair',
-      spineBorderClass: 'border-r-[#B07D3B]',
-      iconBoxClass: 'bg-[#B07D3B]/12 border-[#B07D3B]/30 text-[#B07D3B]',
-      outerBorderClass: 'border-[#D8CBB8]',
-      cardHoverBorderClass: 'hover:border-[#B07D3B]',
-      windowIds: ['knowledge_cms'],
-    },
-    {
-      id: 'directed_services',
-      title: 'تطوير الخدمات الموجهة',
-      icon: Sparkles,
-      layoutMode: 'single_col',
-      placement: 'split_pair',
-      spineBorderClass: 'border-r-[#6D597A]',
-      iconBoxClass: 'bg-[#6D597A]/12 border-[#6D597A]/30 text-[#6D597A]',
-      outerBorderClass: 'border-dashed border-[#6D597A]/45',
-      cardHoverBorderClass: 'hover:border-[#6D597A]/70',
-      isUnderPreparation: true,
-      statusBadgeText: '⏳ قيد التجهيز',
-      windowIds: ['kashafi_studio'],
-    },
-  ];
-
   const authorizedHubWindowIds = getAllowedTabsForRole(effectiveHubRole).filter(
     (id): id is Exclude<AdminModuleTab, 'command_hub' | 'billing_subscriptions'> =>
       id !== 'command_hub' && id !== 'billing_subscriptions'
@@ -2040,12 +1952,81 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
     authorizedHubWindowIds.includes(w.id)
   );
 
-  const visibleWorkspaceGroups = HUB_WORKSPACE_GROUPS.map((group) => ({
-    ...group,
-    windows: group.windowIds
-      .map((wid) => visibleWorkspaceWindows.find((w) => w.id === wid))
-      .filter((w): w is (typeof ALL_WORKSPACE_WINDOWS)[number] => Boolean(w)),
-  })).filter((group) => group.windows.length > 0);
+  const findVisibleWindow = (
+    id: Exclude<AdminModuleTab, 'command_hub' | 'billing_subscriptions'>
+  ) => visibleWorkspaceWindows.find((w) => w.id === id);
+
+  // Level 1: Sovereign Governance 2x2 Container (no text header bar)
+  const SOVEREIGN_WINDOW_IDS: Array<
+    Exclude<AdminModuleTab, 'command_hub' | 'billing_subscriptions'>
+  > = [
+    'maestro_sovereign_approval',
+    'direct_search_inspection',
+    'executive_reports',
+    'users_rbac',
+  ];
+  const sovereignWindows = SOVEREIGN_WINDOW_IDS.map(findVisibleWindow).filter(
+    (w): w is (typeof ALL_WORKSPACE_WINDOWS)[number] => Boolean(w)
+  );
+
+  // Level 2: 4 Independent Operational & Financial Standalone Cards
+  const STANDALONE_OPERATIONAL_META: Array<{
+    id: Exclude<AdminModuleTab, 'command_hub' | 'billing_subscriptions'>;
+    accentBorderClass: string;
+    hoverBorderClass: string;
+    iconBoxClass: string;
+    watermarkColorClass: string;
+  }> = [
+    {
+      id: 'orders_support',
+      accentBorderClass: 'border-r-[#C26D4A]',
+      hoverBorderClass: 'hover:border-[#C26D4A]/65',
+      iconBoxClass: 'bg-[#F8EFE8] border-[#E8D5C5] text-[#C26D4A]',
+      watermarkColorClass: 'text-[#C26D4A]',
+    },
+    {
+      id: 'research_studio',
+      accentBorderClass: 'border-r-[#B57B45]',
+      hoverBorderClass: 'hover:border-[#B57B45]/65',
+      iconBoxClass: 'bg-[#F8F1E7] border-[#E7D8C5] text-[#B57B45]',
+      watermarkColorClass: 'text-[#B57B45]',
+    },
+    {
+      id: 'accounting_management',
+      accentBorderClass: 'border-r-[#9E7B46]',
+      hoverBorderClass: 'hover:border-[#9E7B46]/65',
+      iconBoxClass: 'bg-[#F7F1E5] border-[#E4D7BF] text-[#9E7B46]',
+      watermarkColorClass: 'text-[#9E7B46]',
+    },
+    {
+      id: 'knowledge_cms',
+      accentBorderClass: 'border-r-[#6E7A58]',
+      hoverBorderClass: 'hover:border-[#6E7A58]/65',
+      iconBoxClass: 'bg-[#F2F4EC] border-[#D8DEC9] text-[#6E7A58]',
+      watermarkColorClass: 'text-[#6E7A58]',
+    },
+  ];
+  const standaloneOperationalCards = STANDALONE_OPERATIONAL_META.map((meta) => {
+    const win = findVisibleWindow(meta.id);
+    return win ? { ...meta, win } : null;
+  }).filter(
+    (
+      item
+    ): item is (typeof STANDALONE_OPERATIONAL_META)[number] & {
+      win: (typeof ALL_WORKSPACE_WINDOWS)[number];
+    } => Boolean(item)
+  );
+
+  // Level 3: «جذوري برايم» Reference & Adam Tree Container (3-col)
+  const JUTHORI_PRIME_WINDOW_IDS: Array<
+    Exclude<AdminModuleTab, 'command_hub' | 'billing_subscriptions'>
+  > = ['central_library', 'lake4_harvest_mine', 'adam_tree_management'];
+  const juthoriPrimeWindows = JUTHORI_PRIME_WINDOW_IDS.map(
+    findVisibleWindow
+  ).filter((w): w is (typeof ALL_WORKSPACE_WINDOWS)[number] => Boolean(w));
+
+  // Level 4: Standalone Kashafi Directed Services Card (Warm Dashed Heritage, zero purple)
+  const kashafiStudioWindow = findVisibleWindow('kashafi_studio');
 
   const activeStaffCount = staffList.filter((s) => s.status === 'نشط').length;
   const publishedArticlesCount = knowledgeArticles.filter(
@@ -3058,237 +3039,313 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
                 </p>
               </div>
 
-              {/* High-Contrast Architectural Zone Containers (3-Tier Surface Isolation, RBAC-adaptive) */}
+              {/* 4-Tier Symmetric Warm Heritage Architecture (RBAC-Adaptive, Zero Foreign Colors) */}
               {(() => {
-                const renderHubWindowCard = (
+                const renderContainerInnerCard = (
                   win: (typeof ALL_WORKSPACE_WINDOWS)[number],
-                  groupMeta: (typeof visibleWorkspaceGroups)[number]
+                  hoverBorderClass: string,
+                  iconToneClass: string
                 ) => {
                   const IconComp = win.icon;
-                  const isKnowledgeSingleHero =
-                    win.id === 'knowledge_cms' &&
-                    visibleWorkspaceWindows.length === 1;
-                  const isPrepCard = Boolean(groupMeta.isUnderPreparation);
-
                   return (
                     <div
                       key={win.id}
                       data-testid={`launchpad-window-card-${win.id}`}
                       onClick={() => setActiveTab(win.id)}
-                      className={`group h-full bg-[#FFFFFF] rounded-2xl p-4 sm:p-5 transition-all cursor-pointer flex flex-col justify-between gap-4 shadow-[0_2px_10px_-2px_rgba(62,43,28,0.06)] hover:shadow-[0_8px_20px_-6px_rgba(62,43,28,0.11)] ${
-                        isPrepCard
-                          ? 'border border-dashed border-[#6D597A]/40 hover:border-[#6D597A]/75'
-                          : `border border-[#E5DEC9] ${groupMeta.cardHoverBorderClass}`
-                      }`}
+                      className={`group h-full bg-[#FFFFFF] rounded-2xl p-5 border border-[#E5DEC9] ${hoverBorderClass} shadow-[0_2px_10px_-2px_rgba(62,43,28,0.05)] hover:shadow-[0_10px_24px_-8px_rgba(62,43,28,0.11)] hover:-translate-y-0.5 transition-all duration-300 cursor-pointer flex flex-col justify-between gap-4`}
                     >
                       <div className="space-y-2.5">
-                        <div className="flex items-start justify-between gap-2.5">
-                          <div className="flex items-center gap-3 min-w-0">
-                            {win.customLogoUrl ? (
-                              <div className="w-10 h-10 rounded-xl bg-[#FBF8F3] border border-[#E5DEC9] p-1 flex items-center justify-center shrink-0 overflow-hidden">
-                                <img
-                                  src={win.customLogoUrl}
-                                  alt={win.title}
-                                  className="w-full h-full object-cover rounded-lg"
-                                />
-                              </div>
-                            ) : (
-                              <div
-                                className={`w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 ${
-                                  isPrepCard
-                                    ? 'bg-[#F5F2F7] border-[#6D597A]/25 text-[#6D597A]'
-                                    : 'bg-[#FBF8F3] border-[#E5DEC9] text-[#D97757]'
-                                }`}
-                              >
-                                <IconComp className="w-5 h-5" />
-                              </div>
-                            )}
-
-                            <h4
-                              className={`text-sm sm:text-[15px] font-extrabold font-display transition-colors leading-snug ${
-                                isPrepCard
-                                  ? 'text-[#1F1F1C]/85 group-hover:text-[#6D597A]'
-                                  : 'text-[#1F1F1C] group-hover:text-[#D97757]'
-                              }`}
+                        <div className="flex items-center gap-3 min-w-0">
+                          {win.customLogoUrl ? (
+                            <div className="w-10 h-10 rounded-xl bg-[#FAF6EE] border border-[#E5D9C8] p-1 flex items-center justify-center shrink-0 overflow-hidden">
+                              <img
+                                src={win.customLogoUrl}
+                                alt={win.title}
+                                className="w-full h-full object-cover rounded-lg"
+                              />
+                            </div>
+                          ) : (
+                            <div
+                              className={`w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 ${iconToneClass}`}
                             >
-                              {win.title}
-                            </h4>
-                          </div>
-
-                          {isPrepCard && (
-                            <span className="inline-flex items-center px-2 py-0.5 rounded-lg bg-[#FDF6E7] border border-dashed border-[#B07D3B] text-[#8A5A19] text-[10.5px] font-display font-extrabold whitespace-nowrap shrink-0">
-                              ⏳ قيد التجهيز
-                            </span>
+                              <IconComp className="w-5 h-5" />
+                            </div>
                           )}
+                          <h4 className="text-sm sm:text-[15px] font-extrabold font-display text-[#3E2B1C] group-hover:text-[#C26D4A] transition-colors leading-snug">
+                            {win.title}
+                          </h4>
                         </div>
 
-                        <p className="text-xs text-[#1F1F1C]/70 leading-relaxed line-clamp-2 min-h-[2.45rem]">
+                        <p className="text-xs text-[#6B5744] leading-relaxed line-clamp-2 min-h-[2.45rem]">
                           {win.description}
                         </p>
                       </div>
 
-                      <div className="mt-auto space-y-2.5 pt-3 border-t border-[#ECE4D6]">
-                        <div
-                          className={`flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl border ${
-                            isPrepCard
-                              ? 'bg-[#F7F4F9] border-[#E3DCE8]'
-                              : 'bg-[#F8F4EC] border-[#E8DEC9]'
-                          }`}
-                        >
-                          <span className="text-[11px] font-semibold text-[#1F1F1C]/65 truncate">
+                      <div className="mt-auto space-y-2.5 pt-3 border-t border-[#EFE7DA]">
+                        <div className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-[#FAF6EE] border border-[#EAE0D0]">
+                          <span className="text-[11px] font-semibold text-[#7A6653] truncate">
                             {win.liveCounterLabel}
                           </span>
-                          <span className="text-[11px] font-extrabold text-[#1F1F1C] tabular-nums whitespace-nowrap">
+                          <span className="text-[11px] font-extrabold text-[#3E2B1C] tabular-nums whitespace-nowrap">
                             {win.liveCounterValue}
                           </span>
                         </div>
 
-                        <div className="flex items-center gap-2">
-                          {isKnowledgeSingleHero && (
-                            <button
-                              type="button"
-                              data-testid="hero-quick-add-article-btn"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                openNewArticleModal();
-                              }}
-                              className="flex-1 py-2 px-3 rounded-xl bg-[#F5F1E8] hover:bg-[#E8DED2] text-[#D97757] border border-[#D97757]/60 text-xs font-extrabold transition-colors cursor-pointer whitespace-nowrap"
-                            >
-                              + إضافة مادة جديدة
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setActiveTab(win.id);
-                            }}
-                            className={`flex-1 py-2 px-3.5 rounded-xl text-xs font-extrabold transition-colors flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap ${
-                              isPrepCard
-                                ? 'bg-[#F3EFF6] hover:bg-[#E7E0ED] text-[#574662] border border-[#6D597A]/40'
-                                : 'bg-[#D97757] hover:bg-[#C46546] text-[#F5F1E8]'
-                            }`}
-                          >
-                            <span>
-                              {isPrepCard ? 'معاينة مساحة التجهيز' : 'فتح اللوحة'}
-                            </span>
-                            <ChevronLeft className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setActiveTab(win.id);
+                          }}
+                          className="w-full py-2 px-3.5 rounded-xl bg-[#C26D4A] hover:bg-[#AB5C3B] text-[#FAF6EE] text-xs font-extrabold transition-colors flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+                        >
+                          <span>فتح اللوحة</span>
+                          <ChevronLeft className="w-3.5 h-3.5" />
+                        </button>
                       </div>
                     </div>
                   );
                 };
 
-                const getAdaptiveColsClass = (
-                  count: number,
-                  layoutMode:
-                    | 'two_col'
-                    | 'three_col'
-                    | 'single_col'
-                    | 'two_plus_three'
-                ) => {
-                  if (count <= 1 || layoutMode === 'single_col')
-                    return 'grid-cols-1';
-                  if (count === 2 || layoutMode === 'two_col')
-                    return 'grid-cols-1 md:grid-cols-2';
-                  return 'grid-cols-1 md:grid-cols-3';
-                };
+                return (
+                  <div className="space-y-7">
+                    {/* LEVEL 1: Sovereign Governance Container (4 Cards 2×2, No Text Header Bar) */}
+                    {sovereignWindows.length > 0 && (
+                      <section
+                        data-testid="hub-group-sovereign_governance"
+                        aria-label="حوكمة المنصة والقيادة السيادية"
+                        className="border border-[#D9C8B4] border-r-4 border-r-[#4A6358] bg-[#F5EFE6]/80 rounded-3xl p-5 sm:p-6 relative overflow-hidden shadow-[0_8px_24px_-10px_rgba(62,43,28,0.08)]"
+                      >
+                        {/* Whisper-Quiet Sovereign Background Watermark */}
+                        <Crown
+                          aria-hidden="true"
+                          className="w-52 h-52 absolute -bottom-10 -left-10 text-[#3E2B1C] opacity-[0.035] pointer-events-none select-none"
+                        />
 
-                const renderZoneSection = (
-                  group: (typeof visibleWorkspaceGroups)[number]
-                ) => {
-                  const GroupIcon = group.icon;
-                  const useSymmetricTwoPlusThree =
-                    group.layoutMode === 'two_plus_three' &&
-                    group.windows.length === 5;
-
-                  return (
-                    <section
-                      key={group.id}
-                      data-testid={`hub-group-${group.id}`}
-                      className={`h-full rounded-[20px] border-[1.5px] ${group.outerBorderClass} border-r-[5px] ${group.spineBorderClass} [border-right-style:solid] shadow-[0_10px_28px_-8px_rgba(62,43,28,0.08)] overflow-hidden flex flex-col`}
-                    >
-                      {/* Distinct Top Header Band (#FBF8F3) */}
-                      <div className="bg-[#FBF8F3] border-b border-[#DFD3C3] px-[22px] py-[14px] flex flex-wrap items-center justify-between gap-2.5 shrink-0">
-                        <div className="flex items-center gap-2.5 min-w-0">
+                        {/* Silent Minimalist Crown Emblem in Top-Right Corner (No Text Header) */}
+                        <div className="relative z-10 flex items-center justify-start mb-4">
                           <span
-                            className={`w-8 h-8 rounded-xl border flex items-center justify-center shrink-0 ${group.iconBoxClass}`}
+                            aria-hidden="true"
+                            className="w-8 h-8 rounded-xl bg-white/85 border border-[#D9C8B4] text-[#4A6358] flex items-center justify-center shadow-2xs"
                           >
-                            <GroupIcon className="w-4 h-4" />
+                            <Crown className="w-4 h-4" />
                           </span>
-                          <h3 className="text-sm sm:text-[15px] font-extrabold font-display text-[#1F1F1C]">
-                            {group.title}
+                        </div>
+
+                        <div
+                          className={`relative z-10 grid gap-5 items-stretch ${
+                            sovereignWindows.length === 1
+                              ? 'grid-cols-1'
+                              : 'grid-cols-1 md:grid-cols-2'
+                          }`}
+                        >
+                          {sovereignWindows.map((win) =>
+                            renderContainerInnerCard(
+                              win,
+                              'hover:border-[#4A6358]/70',
+                              'bg-[#F4F6F4] border-[#D6DFDA] text-[#4A6358]'
+                            )
+                          )}
+                        </div>
+                      </section>
+                    )}
+
+                    {/* LEVEL 2: Standalone Operational & Financial Cards (Direct on Page, No Outer Box/Header) */}
+                    {standaloneOperationalCards.length > 0 && (
+                      <div
+                        data-testid="hub-standalone-operational-grid"
+                        className={`grid gap-6 items-stretch ${
+                          standaloneOperationalCards.length === 1
+                            ? 'grid-cols-1'
+                            : 'grid-cols-1 md:grid-cols-2'
+                        }`}
+                      >
+                        {standaloneOperationalCards.map((item, idx) => {
+                          const { win } = item;
+                          const IconComp = win.icon;
+                          const isKnowledgeSingleHero =
+                            win.id === 'knowledge_cms' &&
+                            visibleWorkspaceWindows.length === 1;
+                          const spanFullOnOddTail =
+                            standaloneOperationalCards.length === 3 &&
+                            idx === 2;
+
+                          return (
+                            <div
+                              key={win.id}
+                              data-testid={`launchpad-window-card-${win.id}`}
+                              onClick={() => setActiveTab(win.id)}
+                              className={`group h-full rounded-3xl bg-[#FCF9F4] border border-[#E4D6C5] border-r-4 ${item.accentBorderClass} ${item.hoverBorderClass} shadow-sm hover:shadow-md hover:-translate-y-0.5 transition-all duration-300 p-6 relative overflow-hidden cursor-pointer flex flex-col justify-between gap-4 ${
+                                spanFullOnOddTail ? 'md:col-span-2' : ''
+                              }`}
+                            >
+                              {/* Expressive Subtle Card Watermark */}
+                              <IconComp
+                                aria-hidden="true"
+                                className={`w-36 h-36 absolute -bottom-6 -left-6 opacity-[0.045] pointer-events-none select-none transition-transform duration-500 group-hover:scale-105 ${item.watermarkColorClass}`}
+                              />
+
+                              <div className="relative z-10 space-y-2.5">
+                                <div className="flex items-center gap-3 min-w-0">
+                                  <div
+                                    className={`w-11 h-11 rounded-2xl border flex items-center justify-center shrink-0 ${item.iconBoxClass}`}
+                                  >
+                                    <IconComp className="w-5 h-5" />
+                                  </div>
+                                  <h4 className="text-[15px] sm:text-base font-extrabold font-display text-[#3E2B1C] group-hover:text-[#C26D4A] transition-colors leading-snug">
+                                    {win.title}
+                                  </h4>
+                                </div>
+
+                                <p className="text-xs text-[#6B5744] leading-relaxed line-clamp-2 min-h-[2.45rem]">
+                                  {win.description}
+                                </p>
+                              </div>
+
+                              <div className="relative z-10 mt-auto space-y-3 pt-3.5 border-t border-[#EAE0D2]">
+                                <div className="flex items-center justify-between gap-2 px-3.5 py-2 rounded-xl bg-white/85 border border-[#E7DCCB]">
+                                  <span className="text-[11px] font-semibold text-[#7A6653] truncate">
+                                    {win.liveCounterLabel}
+                                  </span>
+                                  <span className="text-[11.5px] font-extrabold text-[#3E2B1C] tabular-nums whitespace-nowrap">
+                                    {win.liveCounterValue}
+                                  </span>
+                                </div>
+
+                                <div className="flex items-center gap-2">
+                                  {isKnowledgeSingleHero && (
+                                    <button
+                                      type="button"
+                                      data-testid="hero-quick-add-article-btn"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        openNewArticleModal();
+                                      }}
+                                      className="flex-1 py-2 px-3 rounded-xl bg-white hover:bg-[#F3ECE1] text-[#C26D4A] border border-[#C26D4A]/50 text-xs font-extrabold transition-colors cursor-pointer whitespace-nowrap"
+                                    >
+                                      + إضافة مادة جديدة
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setActiveTab(win.id);
+                                    }}
+                                    className="flex-1 py-2 px-3.5 rounded-xl bg-[#C26D4A] hover:bg-[#AB5C3B] text-[#FAF6EE] text-xs font-extrabold transition-colors flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+                                  >
+                                    <span>فتح اللوحة</span>
+                                    <ChevronLeft className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    {/* LEVEL 3: «جذوري برايم» Heritage Olive Container (3 Cards) */}
+                    {juthoriPrimeWindows.length > 0 && (
+                      <section
+                        data-testid="hub-group-juthori_prime"
+                        className="border border-[#D8CBB8] border-r-4 border-r-[#4A6B5D] bg-[#F5EFE6]/85 rounded-3xl p-5 sm:p-6 relative overflow-hidden shadow-[0_8px_24px_-10px_rgba(62,43,28,0.08)]"
+                      >
+                        {/* Subtle Tree / Roots Watermark */}
+                        <Trees
+                          aria-hidden="true"
+                          className="w-52 h-52 absolute -bottom-10 -left-10 text-[#4A6B5D] opacity-[0.04] pointer-events-none select-none"
+                        />
+
+                        {/* Clean «جذوري برايم» Header */}
+                        <div className="relative z-10 flex items-center gap-2.5 mb-5">
+                          <span className="w-9 h-9 rounded-xl bg-white/90 border border-[#D8CBB8] text-[#4A6B5D] flex items-center justify-center shadow-2xs shrink-0">
+                            <GitBranch className="w-4 h-4" />
+                          </span>
+                          <h3 className="text-sm sm:text-base font-extrabold font-display text-[#3E2B1C]">
+                            جذوري برايم
                           </h3>
                         </div>
 
-                        {group.statusBadgeText && (
-                          <span className="inline-flex items-center px-2.5 py-1 rounded-lg bg-[#FDF6E7] border border-dashed border-[#B07D3B] text-[#8A5A19] text-[11px] font-display font-extrabold whitespace-nowrap shrink-0">
-                            {group.statusBadgeText}
-                          </span>
-                        )}
-                      </div>
-
-                      {/* Warm Sand Zone Well Surface (#EFE7DA) Elevating Pure-White Cards */}
-                      <div className="bg-[#EFE7DA] p-4 sm:p-5 flex-1 flex flex-col">
-                        {useSymmetricTwoPlusThree ? (
-                          <div className="space-y-4 flex-1 flex flex-col">
-                            {/* Row 1 (50% / 50%): Sovereign Approval & Research Compass */}
-                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-stretch">
-                              {group.windows
-                                .slice(0, 2)
-                                .map((win) => renderHubWindowCard(win, group))}
-                            </div>
-                            {/* Row 2 (33.3% x 3): Users RBAC | Smart Accounting | Executive Reports */}
-                            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-stretch">
-                              {group.windows
-                                .slice(2, 5)
-                                .map((win) => renderHubWindowCard(win, group))}
-                            </div>
-                          </div>
-                        ) : (
-                          <div
-                            className={`grid gap-4 items-stretch flex-1 ${getAdaptiveColsClass(
-                              group.windows.length,
-                              group.layoutMode
-                            )}`}
-                          >
-                            {group.windows.map((win) =>
-                              renderHubWindowCard(win, group)
-                            )}
-                          </div>
-                        )}
-                      </div>
-                    </section>
-                  );
-                };
-
-                const fullWidthZones = visibleWorkspaceGroups.filter(
-                  (g) => g.placement === 'full'
-                );
-                const splitPairZones = visibleWorkspaceGroups.filter(
-                  (g) => g.placement === 'split_pair'
-                );
-
-                return (
-                  <div className="space-y-7">
-                    {/* Zones 1, 2, 3: Full-Width Architectural Zones */}
-                    {fullWidthZones.map((group) => renderZoneSection(group))}
-
-                    {/* Row 4: Two Completely Independent Side-by-Side Zones (Zones 4 & 5) */}
-                    {splitPairZones.length > 0 && (
-                      <div
-                        className={
-                          splitPairZones.length === 2
-                            ? 'grid grid-cols-1 lg:grid-cols-2 gap-7 items-stretch'
-                            : 'grid grid-cols-1'
-                        }
-                      >
-                        {splitPairZones.map((group) =>
-                          renderZoneSection(group)
-                        )}
-                      </div>
+                        <div
+                          className={`relative z-10 grid gap-5 items-stretch ${
+                            juthoriPrimeWindows.length === 1
+                              ? 'grid-cols-1'
+                              : juthoriPrimeWindows.length === 2
+                              ? 'grid-cols-1 md:grid-cols-2'
+                              : 'grid-cols-1 lg:grid-cols-3'
+                          }`}
+                        >
+                          {juthoriPrimeWindows.map((win) =>
+                            renderContainerInnerCard(
+                              win,
+                              'hover:border-[#4A6B5D]/70',
+                              'bg-[#F2F6F4] border-[#D5E1DB] text-[#4A6B5D]'
+                            )
+                          )}
+                        </div>
+                      </section>
                     )}
+
+                    {/* LEVEL 4: Standalone «استوديو كشّافي والخدمات الموجهة» (Warm Dashed Heritage, Zero Purple) */}
+                    {kashafiStudioWindow && (() => {
+                      const KashafiIcon = kashafiStudioWindow.icon;
+                      return (
+                        <div
+                          data-testid={`launchpad-window-card-${kashafiStudioWindow.id}`}
+                          onClick={() => setActiveTab(kashafiStudioWindow.id)}
+                          className="group rounded-3xl border-2 border-dashed border-[#D6C5B0] hover:border-[#B89D7E] bg-[#FAF6EE]/75 hover:bg-[#FAF6EE] p-6 relative overflow-hidden transition-all duration-300 cursor-pointer"
+                        >
+                          {/* Warm Sand-Bronze Background Watermark */}
+                          <KashafiIcon
+                            aria-hidden="true"
+                            className="w-36 h-36 absolute -bottom-6 -left-6 text-[#9C8770] opacity-[0.055] pointer-events-none select-none transition-transform duration-500 group-hover:scale-105"
+                          />
+
+                          <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+                            <div className="space-y-2 min-w-0 flex-1">
+                              <div className="flex flex-wrap items-center gap-3">
+                                <div className="w-11 h-11 rounded-2xl bg-white/90 border border-[#E2D4C0] text-[#9C8770] flex items-center justify-center shrink-0 shadow-2xs">
+                                  <KashafiIcon className="w-5 h-5" />
+                                </div>
+                                <h4 className="text-[15px] sm:text-base font-extrabold font-display text-[#3E2B1C] group-hover:text-[#9C6644] transition-colors leading-snug">
+                                  {kashafiStudioWindow.title}
+                                </h4>
+                                <span className="inline-flex items-center px-2.5 py-0.5 rounded-lg bg-[#F3E9D8] border border-dashed border-[#C7AE8B] text-[#7D5D38] text-[11px] font-display font-extrabold whitespace-nowrap shrink-0">
+                                  ⏳ قيد التجهيز
+                                </span>
+                              </div>
+                              <p className="text-xs text-[#6B5744] leading-relaxed max-w-3xl">
+                                {kashafiStudioWindow.description}
+                              </p>
+                            </div>
+
+                            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 shrink-0">
+                              <div className="flex items-center justify-between sm:justify-start gap-2.5 px-3.5 py-2 rounded-xl bg-white/80 border border-[#E5D9C8]">
+                                <span className="text-[11px] font-semibold text-[#7A6653] whitespace-nowrap">
+                                  {kashafiStudioWindow.liveCounterLabel}
+                                </span>
+                                <span className="text-[11.5px] font-extrabold text-[#3E2B1C] tabular-nums whitespace-nowrap">
+                                  {kashafiStudioWindow.liveCounterValue}
+                                </span>
+                              </div>
+
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setActiveTab(kashafiStudioWindow.id);
+                                }}
+                                className="py-2 px-4 rounded-xl bg-white hover:bg-[#F3ECE1] text-[#5C4736] hover:text-[#3E2B1C] border border-[#D6C5B0] hover:border-[#C26D4A] text-xs font-extrabold transition-colors flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+                              >
+                                <span>معاينة مساحة التجهيز</span>
+                                <ChevronLeft className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })()}
                   </div>
                 );
               })()}
