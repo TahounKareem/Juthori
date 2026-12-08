@@ -169,11 +169,149 @@ function formatPremiumDescription(
   const capitalizeFirst = (txt: string): string =>
     txt ? txt.charAt(0).toUpperCase() + txt.slice(1) : txt;
 
-  const isBareSingleWord = (txt: string): boolean => {
+  const STANDALONE_ACCOUNTING_WORDS = new Set([
+    'subscription',
+    'subscriptions',
+    'hosting',
+    'credits',
+    'credit',
+    'license',
+    'licenses',
+    'licence',
+    'licences',
+    'plan',
+    'plans',
+    'domain',
+    'domains',
+    'renewal',
+    'membership',
+    'server',
+    'servers',
+    'storage',
+    'cloud',
+    'email',
+    'workspace',
+    'invoice',
+    'payment',
+    'service',
+    'services',
+    'support',
+    'maintenance',
+    'consulting',
+    'accommodation',
+    'hotel',
+    'flight',
+    'flights',
+    'travel',
+    'advertising',
+    'ads',
+    'marketing',
+    'software',
+    'tools',
+    'api',
+    'usage',
+    'topup',
+    'top-up',
+    'balance',
+    'deposit',
+    'transfer',
+    'fee',
+    'fees',
+    'tax',
+    'taxes',
+    'insurance',
+    'payroll',
+    'salary',
+    'rent',
+    'utilities',
+    'internet',
+    'telecom',
+    'phone',
+    'esim',
+    'sim',
+    'voip',
+    'sms',
+    'ssl',
+    'cdn',
+    'backup',
+    'security',
+    'analytics',
+    'design',
+    'printing',
+    'shipping',
+    'delivery',
+    'equipment',
+    'hardware',
+    'supplies',
+    'office',
+    'legal',
+    'accounting',
+    'audit',
+    'translation',
+    'training',
+    'course',
+    'conference',
+    'event',
+    'ticket',
+    'tickets',
+    'catering',
+    'hospitality',
+    'meals',
+    'fuel',
+    'parking',
+    'transport',
+    'visa',
+  ]);
+
+  const AMBIGUOUS_BARE_TIER_WORDS = new Set([
+    'creator',
+    'pro',
+    'plus',
+    'starter',
+    'basic',
+    'standard',
+    'premium',
+    'enterprise',
+    'business',
+    'team',
+    'teams',
+    'personal',
+    'individual',
+    'growth',
+    'scale',
+    'ultimate',
+    'max',
+    'ultra',
+    'lite',
+    'mini',
+    'free',
+    'hobby',
+    'professional',
+    'essential',
+    'essentials',
+    'core',
+    'advanced',
+    'studio',
+    'solo',
+    'agency',
+    'vip',
+    'gold',
+    'silver',
+    'bronze',
+    'tier',
+  ]);
+
+  // True only when remainder is a short bare tier/plan label alone (without parentheses),
+  // e.g. "Creator", "Pro", "Plus", "Starter" — NOT self-explanatory words like "Subscription" or "Hosting".
+  const isAmbiguousBareTierWord = (txt: string): boolean => {
     const clean = txt.trim();
     if (!clean || clean.includes('(') || clean.includes(')')) return false;
     const words = clean.split(/\s+/).filter(Boolean);
-    return words.length === 1 && clean.length <= 18;
+    if (words.length !== 1) return false;
+    const lower = clean.toLowerCase();
+    if (STANDALONE_ACCOUNTING_WORDS.has(lower)) return false;
+    if (/[\u0600-\u06FF]/.test(clean)) return false;
+    return AMBIGUOUS_BARE_TIER_WORDS.has(lower);
   };
 
   // Extract ONLY date ranges and explicit billing cycles ("billed every month|year");
@@ -212,14 +350,11 @@ function formatPremiumDescription(
       vendor.toLowerCase().includes(candidatePrefix.toLowerCase());
 
     if (prefixMatchesVendor) {
-      if (isBareSingleWord(candidateRest)) {
-        // Keep full "Vendor — Word" title so short 1-word plan names never look truncated
-        title = `${candidatePrefix} — ${candidateRest}`;
-        vendor = '';
-      } else {
-        if (!vendor) vendor = candidatePrefix;
-        title = candidateRest;
-      }
+      // Always keep the vendor badge visible — never clear `vendor`!
+      if (!vendor) vendor = candidatePrefix;
+      title = isAmbiguousBareTierWord(candidateRest)
+        ? `${candidatePrefix} ${candidateRest}`
+        : candidateRest;
     }
   } else if (vendor) {
     const escapedVendor = vendor.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -229,12 +364,10 @@ function formatPremiumDescription(
     );
     if (leadingVendorRe.test(title)) {
       const remainder = title.replace(leadingVendorRe, '').trim();
-      if (isBareSingleWord(remainder)) {
-        title = `${vendor} — ${remainder}`;
-        vendor = '';
-      } else {
-        title = remainder;
-      }
+      // Always keep the vendor badge visible — never clear `vendor`!
+      title = isAmbiguousBareTierWord(remainder)
+        ? `${vendor} ${remainder}`
+        : remainder;
     } else if (title.toLowerCase() === vendor.toLowerCase()) {
       title = '';
     }
