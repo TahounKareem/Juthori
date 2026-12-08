@@ -177,8 +177,10 @@ function formatPremiumDescription(
   };
 
   // Extract ONLY date ranges and explicit billing cycles ("billed every month|year");
-  // keep all descriptive parentheses like "(per subscription)" intact in the service title.
+  // keep all descriptive parentheses like "(per subscription)" intact in the service title,
+  // and strip any bracketed refund audit notes like "[Refunded: ...]".
   const withoutMetaParens = rawDesc
+    .replace(/\[Refunded:[^\]]*\]/gi, '')
     .replace(/\(([^()]+)\)/g, (fullMatch, inner: string) => {
       const trimmedInner = inner.trim();
       if (!trimmedInner) return '';
@@ -3303,7 +3305,7 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                   <th className="py-3 px-4 font-medium">التصنيف</th>
                   <th className="py-3 px-4 font-medium">البيان والمورد</th>
                   <th className="py-3 px-4 font-medium">المدفوع / المستحق والعملة</th>
-                  <th className="py-3 px-4 font-medium">التوثيق والمرفق</th>
+                  <th className="py-3 px-4 font-medium">المرفقات</th>
                   <th className="py-3 px-4 text-center font-medium">إجراءات</th>
                 </tr>
               </thead>
@@ -3425,15 +3427,6 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                               )}
                             </div>
                           )}
-
-                          {entry.notes && (
-                            <div
-                              className="text-[11px] text-stone-400/85 truncate max-w-[320px]"
-                              title={entry.notes}
-                            >
-                              {entry.notes}
-                            </div>
-                          )}
                         </div>
                       </td>
 
@@ -3441,35 +3434,21 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                       <td className="py-3.5 px-4 align-middle whitespace-nowrap tabular-nums">
                         {entry.settlement_mode === 'REFUNDED' ||
                         Number(entry.refunded_amount || 0) > 0 ? (
-                          <div className="space-y-1">
-                            <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-indigo-50/80 border border-indigo-200/70 text-indigo-800 text-[11.5px] font-medium">
-                              <span aria-hidden="true">↩️</span>
-                              <span>
-                                مسترد (
-                                <span
-                                  dir="ltr"
-                                  className="font-mono font-semibold tabular-nums"
-                                >
-                                  {formatAccountingMoney(
-                                    Number(entry.refunded_amount || 0),
-                                    entry.currency
-                                  )}
-                                </span>
-                                )
-                              </span>
-                            </div>
-                            <div className="text-[11px] font-normal text-stone-400">
-                              صافي المصروف:{' '}
-                              <span
-                                dir="ltr"
-                                className="font-mono font-semibold text-stone-600 tabular-nums"
-                              >
-                                {formatAccountingMoney(
-                                  Number(entry.paid || 0),
-                                  entry.currency
-                                )}
-                              </span>
-                            </div>
+                          <div className="flex items-baseline gap-1.5">
+                            <span
+                              dir="ltr"
+                              className="font-mono text-[13.5px] font-semibold text-stone-500 line-through decoration-stone-300 tabular-nums"
+                            >
+                              {formatAccountingMoney(
+                                Number(
+                                  entry.refunded_amount || entry.paid || 0
+                                ),
+                                entry.currency
+                              )}
+                            </span>
+                            <span className="text-xs font-normal text-stone-400">
+                              مسترد
+                            </span>
                           </div>
                         ) : (
                           <div className="space-y-0.5">
@@ -3517,60 +3496,33 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                         )}
                       </td>
 
-                      {/* 5. Documentation & Attachments */}
+                      {/* 5. Attachments Only (No colored documentation badges) */}
                       <td className="py-3.5 px-4 align-middle whitespace-nowrap">
                         {(() => {
-                          const docStatus = getEntryDocumentationStatus(entry);
-                          const totalItemsCount =
-                            docStatus.attachmentsCount +
-                            (docStatus.hasEmail ? 1 : 0);
-                          return (
-                            <div className="flex flex-col items-start gap-1.5">
-                              <span
-                                className={`inline-flex items-center gap-1 text-[11.5px] font-medium ${
-                                  docStatus.level === 'complete'
-                                    ? 'text-emerald-700'
-                                    : docStatus.level === 'partial'
-                                    ? 'text-amber-700'
-                                    : 'text-stone-400'
-                                }`}
-                              >
-                                <span aria-hidden="true">
-                                  {docStatus.badgeIcon}
-                                </span>
-                                <span>{docStatus.label}</span>
-                              </span>
+                          const attachmentsCount = entry.attachments.length;
+                          const hasEmail = Boolean(entry.email_text?.trim());
+                          const totalCount =
+                            attachmentsCount > 0
+                              ? attachmentsCount
+                              : hasEmail
+                              ? 1
+                              : 0;
 
-                              {totalItemsCount > 0 ? (
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    openStandaloneAttachmentsModal(entry)
-                                  }
-                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-stone-50 hover:bg-stone-100 border border-stone-200/80 text-stone-700 text-[11.5px] font-medium cursor-pointer transition-colors"
-                                >
-                                  <Paperclip className="w-3 h-3 text-stone-500" />
-                                  <span className="tabular-nums">
-                                    المرفقات (
-                                    {docStatus.attachmentsCount > 0
-                                      ? docStatus.attachmentsCount
-                                      : totalItemsCount}
-                                    )
-                                  </span>
-                                </button>
-                              ) : (
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    openStandaloneAttachmentsModal(entry)
-                                  }
-                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white hover:bg-stone-50 border border-stone-200/80 text-stone-500 hover:text-stone-700 text-[11px] font-medium cursor-pointer transition-colors"
-                                >
-                                  <Plus className="w-3 h-3 text-[#D97757]" />
-                                  <span>إرفاق مستند</span>
-                                </button>
-                              )}
-                            </div>
+                          return totalCount > 0 ? (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                openStandaloneAttachmentsModal(entry)
+                              }
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#FAF6EE] hover:bg-[#F3ECE1] border border-[#E5D9C8] text-[#3E2B1C] text-[11.5px] font-medium cursor-pointer transition-colors"
+                            >
+                              <Paperclip className="w-3 h-3 text-[#6B5744]" />
+                              <span className="tabular-nums">
+                                المرفقات ({totalCount})
+                              </span>
+                            </button>
+                          ) : (
+                            <span className="text-stone-300 select-none">—</span>
                           );
                         })()}
                       </td>
