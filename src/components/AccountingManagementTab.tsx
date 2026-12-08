@@ -5,6 +5,7 @@ import {
   ArrowUpRight,
   Building2,
   Calendar,
+  Camera,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -17,17 +18,18 @@ import {
   FileSpreadsheet,
   FileText,
   Filter,
-  Image as ImageIcon,
   Loader2,
   Lock,
   Mail,
   Paperclip,
   Plus,
+  QrCode,
   Receipt,
   RefreshCw,
   RotateCcw,
   Search,
   SlidersHorizontal,
+  Smartphone,
   Sparkles,
   Table2,
   Ticket,
@@ -38,15 +40,21 @@ import {
   X,
 } from 'lucide-react';
 import {
+  ACCOUNTING_DOC_ROLE_OPTIONS,
+  AccountingAttachmentItem,
+  AccountingDocRole,
   AccountingEntryRecord,
   AccountingFilterParams,
   AccountingLookupField,
   AccountingLookups,
+  AccountingReconciliationData,
+  AccountingReconciliationMatch,
   AccountingRevenueFilterParams,
   AccountingRevenueRow,
   AccountingRevenueSummary,
   AccountingSummary,
   DEFAULT_ACCOUNTING_LOOKUPS,
+  MobileScanReceivedFile,
   addAccountingLookupOption,
   buildAccountingAttachmentUrl,
   buildAccountingExportXlsxUrl,
@@ -59,10 +67,19 @@ import {
   fetchAccountingLookups,
   fetchAccountingRevenues,
   formatAccountingMoney,
+  getAccountingDocRoleMeta,
+  getEntryDocumentationStatus,
   isAccountingAuthorizedRole,
   parseAccountingIntake,
+  settleAccountingEntryWithProof,
+  uploadAccountingAttachment,
   upsertAccountingEntry,
 } from '../services/accountingService';
+import {
+  DocumentScanEnhancerModal,
+  MobileQrScanModal,
+} from './AccountingScanModals';
+import { EnhancedScanResult } from '../utils/documentScanEnhancer';
 
 interface AccountingManagementTabProps {
   actorName: string;
@@ -73,11 +90,41 @@ interface AccountingManagementTabProps {
 
 type AccountingMainSection = 'expenses' | 'revenues';
 type TableViewMode = 'smart' | 'excel_17';
+type SettlementMode = 'paid' | 'unpaid' | 'partial';
+type ScanTargetContext =
+  | 'intake'
+  | 'quick_settle'
+  | 'edit_modal'
+  | 'standalone_modal';
+
+interface IntakeQueuedFile {
+  localId: string;
+  filename: string;
+  mime_type: string;
+  size: number;
+  base64: string;
+  dataUrl: string;
+  doc_role: AccountingDocRole;
+}
+
+type PreviewActiveTab =
+  | { kind: 'attachment'; index: number }
+  | { kind: 'email' };
 
 interface InlineEditCellState {
   entryId: string;
   field: keyof AccountingEntryRecord;
   value: string;
+}
+
+function inferSettlementMode(
+  entry: Pick<AccountingEntryRecord, 'paid' | 'unpaid'>
+): SettlementMode {
+  const paid = Number(entry.paid || 0);
+  const unpaid = Number(entry.unpaid || 0);
+  if (paid > 0 && unpaid > 0) return 'partial';
+  if (unpaid > 0 && paid === 0) return 'unpaid';
+  return 'paid';
 }
 
 const FULL_17_COLUMNS: Array<{
@@ -200,17 +247,12 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
   // View Mode
   const [viewMode, setViewMode] = useState<TableViewMode>('smart');
 
-  // Smart Intake Station State
+  // Smart Intake Station State (Multi-File + Doc Role + Already-Paid Toggle)
   const [isIntakeOpen, setIsIntakeOpen] = useState<boolean>(true);
   const [isDragOver, setIsDragOver] = useState<boolean>(false);
-  const [intakeFile, setIntakeFile] = useState<{
-    filename: string;
-    mime_type: string;
-    size: number;
-    base64: string;
-    dataUrl: string;
-  } | null>(null);
+  const [intakeFiles, setIntakeFiles] = useState<IntakeQueuedFile[]>([]);
   const [intakeEmailText, setIntakeEmailText] = useState<string>('');
+  const [intakeAlreadyPaid, setIntakeAlreadyPaid] = useState<boolean>(false);
   const [isParsingIntake, setIsParsingIntake] = useState<boolean>(false);
   const [intakeError, setIntakeError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -218,14 +260,30 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
   // Review & Edit Modal State
   const [isEditModalOpen, setIsEditModalOpen] = useState<boolean>(false);
   const [editingDraft, setEditingDraft] = useState<AccountingEntryRecord>(() =>
-    createBlankAccountingEntry(actorName)
+    createBlankAccountingEntry()
   );
+  const [settlementMode, setSettlementMode] = useState<SettlementMode>('paid');
+  const [draftVendorHint, setDraftVendorHint] = useState<string | null>(null);
+  const [isAddingVendorHint, setIsAddingVendorHint] = useState<boolean>(false);
   const [draftExtractedPreview, setDraftExtractedPreview] = useState<string>('');
-  const [draftLocalPreviewUrl, setDraftLocalPreviewUrl] = useState<string | null>(
+  const [modalPreviewTab, setModalPreviewTab] = useState<PreviewActiveTab>({
+    kind: 'attachment',
+    index: 0,
+  });
+  const [complementaryDocRole, setComplementaryDocRole] =
+    useState<AccountingDocRole>('RECEIPT');
+  const [isUploadingComplementary, setIsUploadingComplementary] =
+    useState<boolean>(false);
+  const [complementaryError, setComplementaryError] = useState<string | null>(
     null
   );
-  const [draftLocalMime, setDraftLocalMime] = useState<string | null>(null);
+  const complementaryFileInputRef = useRef<HTMLInputElement | null>(null);
   const [draftWarnings, setDraftWarnings] = useState<string[]>([]);
+  const [draftReconciliation, setDraftReconciliation] =
+    useState<AccountingReconciliationData | null>(null);
+  const [settlingMatchEntryId, setSettlingMatchEntryId] = useState<
+    string | null
+  >(null);
   const [isSavingEntry, setIsSavingEntry] = useState<boolean>(false);
   const [saveEntryError, setSaveEntryError] = useState<string | null>(null);
 
@@ -239,22 +297,50 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
   const [inlineCell, setInlineCell] = useState<InlineEditCellState | null>(null);
   const [isSavingInlineCell, setIsSavingInlineCell] = useState<boolean>(false);
 
-  // Modals for Attachment Preview, Email Preview, Delete Confirmation
-  const [previewAttachment, setPreviewAttachment] = useState<{
-    attachmentId: string;
-    filename?: string | null;
-    mimeType?: string | null;
-    invoiceNo?: string;
-  } | null>(null);
-  const [previewEmailModal, setPreviewEmailModal] = useState<{
-    emailText: string;
-    vendor?: string;
-    invoiceNo?: string;
-  } | null>(null);
+  // Modals for Multi-Attachment Preview, Quick-Settle, Delete Confirmation
+  const [previewEntryModal, setPreviewEntryModal] =
+    useState<AccountingEntryRecord | null>(null);
+  const [standalonePreviewTab, setStandalonePreviewTab] =
+    useState<PreviewActiveTab>({ kind: 'attachment', index: 0 });
+  const [standaloneUploadRole, setStandaloneUploadRole] =
+    useState<AccountingDocRole>('RECEIPT');
+  const [isUploadingStandaloneAtt, setIsUploadingStandaloneAtt] =
+    useState<boolean>(false);
+  const [standaloneUploadError, setStandaloneUploadError] = useState<
+    string | null
+  >(null);
+  const standaloneFileInputRef = useRef<HTMLInputElement | null>(null);
   const [copiedEmail, setCopiedEmail] = useState<boolean>(false);
+
+  const [quickSettleEntry, setQuickSettleEntry] =
+    useState<AccountingEntryRecord | null>(null);
+  const [quickSettleDate, setQuickSettleDate] = useState<string>('');
+  const [quickSettleTransactionId, setQuickSettleTransactionId] =
+    useState<string>('');
+  const [quickSettleEmailText, setQuickSettleEmailText] = useState<string>('');
+  const [quickSettleReceiptFile, setQuickSettleReceiptFile] =
+    useState<IntakeQueuedFile | null>(null);
+  const [quickSettleDocRole, setQuickSettleDocRole] =
+    useState<AccountingDocRole>('RECEIPT');
+  const [isQuickSettling, setIsQuickSettling] = useState<boolean>(false);
+  const [quickSettleError, setQuickSettleError] = useState<string | null>(null);
+  const quickSettleFileInputRef = useRef<HTMLInputElement | null>(null);
+
   const [pendingDeleteEntry, setPendingDeleteEntry] =
     useState<AccountingEntryRecord | null>(null);
   const [isDeletingEntry, setIsDeletingEntry] = useState<boolean>(false);
+
+  // Camera Scan Enhancer + Desktop Mobile QR Handoff State
+  const cameraCaptureInputRef = useRef<HTMLInputElement | null>(null);
+  const cameraTargetRef = useRef<ScanTargetContext>('intake');
+  const [pendingScanCapture, setPendingScanCapture] = useState<{
+    file: File | Blob;
+    filename: string;
+    target: ScanTargetContext;
+    initialRole: AccountingDocRole;
+  } | null>(null);
+  const [qrScanModalTarget, setQrScanModalTarget] =
+    useState<ScanTargetContext | null>(null);
 
   const showToast = useCallback((type: 'success' | 'error', message: string) => {
     setToastBanner({ type, message });
@@ -552,48 +638,136 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
   const netUsdPosition =
     globalRevenueSummary.net_stripe_revenue_usd - usdPaidExpenses;
 
-  // Intake file handling
-  const handleSelectIntakeFile = useCallback(async (file: File | null) => {
-    if (!file) return;
-    setIntakeError(null);
-    const allowedMimes = [
-      'application/pdf',
-      'image/png',
-      'image/jpeg',
-      'image/jpg',
-      'image/webp',
-    ];
-    const extAllowed = /\.(pdf|png|jpe?g|webp)$/i.test(file.name);
-    if (!allowedMimes.includes(file.type.toLowerCase()) && !extAllowed) {
-      setIntakeError('يرجى رفع ملف بصيغة PDF أو صورة (PNG / JPG / WEBP) فقط.');
-      return;
-    }
-    if (file.size > 15 * 1024 * 1024) {
-      setIntakeError('حجم الملف يتجاوز الحد المسموح (15 ميجابايت).');
-      return;
-    }
-    try {
-      const { base64, dataUrl } = await readFileAsBase64(file);
-      setIntakeFile({
-        filename: file.name,
-        mime_type:
-          file.type ||
-          (file.name.toLowerCase().endsWith('.pdf')
-            ? 'application/pdf'
-            : 'image/png'),
-        size: file.size,
-        base64,
-        dataUrl,
-      });
-    } catch {
-      setIntakeError('تعذر قراءة الملف المختار. يرجى المحاولة مرة أخرى.');
-    }
+  // Intake Multi-File Handling
+  const validateAndReadQueuedFile = useCallback(
+    async (
+      file: File,
+      defaultRole: AccountingDocRole = 'AUTO'
+    ): Promise<{ ok: true; item: IntakeQueuedFile } | { ok: false; error: string }> => {
+      const allowedMimes = [
+        'application/pdf',
+        'image/png',
+        'image/jpeg',
+        'image/jpg',
+        'image/webp',
+      ];
+      const extAllowed = /\.(pdf|png|jpe?g|webp)$/i.test(file.name);
+      if (!allowedMimes.includes(file.type.toLowerCase()) && !extAllowed) {
+        return {
+          ok: false,
+          error: `الملف «${file.name}» غير مدعوم. يرجى رفع PDF أو صورة (PNG / JPG / WEBP) فقط.`,
+        };
+      }
+      if (file.size > 15 * 1024 * 1024) {
+        return {
+          ok: false,
+          error: `حجم الملف «${file.name}» يتجاوز الحد المسموح (15 ميجابايت).`,
+        };
+      }
+      try {
+        const { base64, dataUrl } = await readFileAsBase64(file);
+        return {
+          ok: true,
+          item: {
+            localId: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+            filename: file.name,
+            mime_type:
+              file.type ||
+              (file.name.toLowerCase().endsWith('.pdf')
+                ? 'application/pdf'
+                : 'image/png'),
+            size: file.size,
+            base64,
+            dataUrl,
+            doc_role: defaultRole,
+          },
+        };
+      } catch {
+        return {
+          ok: false,
+          error: `تعذر قراءة الملف «${file.name}». يرجى المحاولة مرة أخرى.`,
+        };
+      }
+    },
+    []
+  );
+
+  const handleSelectIntakeFiles = useCallback(
+    async (fileList: FileList | File[] | null) => {
+      if (!fileList || fileList.length === 0) return;
+      setIntakeError(null);
+      const arr = Array.from(fileList);
+      const nextItems: IntakeQueuedFile[] = [];
+      for (const file of arr) {
+        const res = await validateAndReadQueuedFile(file, 'AUTO');
+        if (!res.ok) {
+          setIntakeError(res.error);
+        } else {
+          nextItems.push(res.item);
+        }
+      }
+      if (nextItems.length > 0) {
+        setIntakeFiles((prev) => [...prev, ...nextItems]);
+      }
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    },
+    [validateAndReadQueuedFile]
+  );
+
+  const handleUpdateIntakeFileRole = (
+    localId: string,
+    role: AccountingDocRole
+  ) => {
+    setIntakeFiles((prev) =>
+      prev.map((f) => (f.localId === localId ? { ...f, doc_role: role } : f))
+    );
+  };
+
+  const handleRemoveIntakeFile = (localId: string) => {
+    setIntakeFiles((prev) => prev.filter((f) => f.localId !== localId));
+  };
+
+  // Smart Settlement Switch Handler (Paid / Unpaid / Partial + Smart Date Sync)
+  const handleSettlementModeChange = useCallback((nextMode: SettlementMode) => {
+    setSettlementMode(nextMode);
+    setEditingDraft((prev) => {
+      const total = Number(
+        (Number(prev.paid || 0) + Number(prev.unpaid || 0)).toFixed(2)
+      );
+
+      if (nextMode === 'paid') {
+        const syncedPaymentDate =
+          prev.payment_date || prev.date_of_invoice || '';
+        const syncedInvoiceDate =
+          prev.date_of_invoice || prev.payment_date || '';
+        return {
+          ...prev,
+          paid: total,
+          unpaid: 0,
+          payment_date: syncedPaymentDate,
+          date_of_invoice: syncedInvoiceDate,
+        };
+      }
+
+      if (nextMode === 'unpaid') {
+        return {
+          ...prev,
+          paid: 0,
+          unpaid: total,
+          payment_date: '',
+        };
+      }
+
+      // Partial: unlock both Paid & Unpaid without discarding values
+      return { ...prev };
+    });
   }, []);
 
-  const handleRunSmartParse = async () => {
-    if (!intakeFile && !intakeEmailText.trim()) {
+  const handleRunSmartParse = async (overrideFiles?: IntakeQueuedFile[]) => {
+    const filesToParse = overrideFiles ?? intakeFiles;
+    if (filesToParse.length === 0 && !intakeEmailText.trim()) {
       setIntakeError(
-        'يرجى رفع ملف فاتورة (PDF أو صورة) أو لصق نص إيميل تأكيد الاشتراك أولاً.'
+        'يرجى رفع ملف فاتورة/إيصال (PDF أو صورة) أو لصق نص إيميل تأكيد الاشتراك أولاً.'
       );
       return;
     }
@@ -601,10 +775,14 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
     setIsParsingIntake(true);
 
     const res = await parseAccountingIntake({
-      filename: intakeFile?.filename || '',
-      mime_type: intakeFile?.mime_type || '',
-      file_base64: intakeFile?.base64 || '',
+      files: filesToParse.map((f) => ({
+        filename: f.filename,
+        mime_type: f.mime_type,
+        file_base64: f.base64,
+        doc_role: f.doc_role,
+      })),
       email_text: intakeEmailText.trim(),
+      is_already_paid: intakeAlreadyPaid,
     });
 
     setIsParsingIntake(false);
@@ -616,61 +794,812 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
       return;
     }
 
-    const baseBlank = createBlankAccountingEntry(actorName);
+    const baseBlank = createBlankAccountingEntry();
+
+    // Merge server attachments with local dataUrl previews for instant crisp rendering
+    const serverAttachments: AccountingAttachmentItem[] =
+      Array.isArray(res.attachments) && res.attachments.length > 0
+        ? res.attachments.map((att, idx) => {
+            const matchedLocal =
+              filesToParse.find(
+                (lf) => lf.filename.toLowerCase() === att.filename.toLowerCase()
+              ) || filesToParse[idx];
+            return {
+              ...att,
+              local_data_url: matchedLocal?.dataUrl || null,
+            };
+          })
+        : res.attachment_id
+        ? [
+            {
+              attachment_id: res.attachment_id,
+              filename:
+                res.attachment_filename ||
+                filesToParse[0]?.filename ||
+                'document.pdf',
+              mime_type:
+                res.attachment_mime_type ||
+                filesToParse[0]?.mime_type ||
+                'application/pdf',
+              doc_role:
+                filesToParse[0]?.doc_role && filesToParse[0].doc_role !== 'AUTO'
+                  ? filesToParse[0].doc_role
+                  : 'INVOICE',
+              local_data_url: filesToParse[0]?.dataUrl || null,
+            },
+          ]
+        : [];
+
     const hasDoc = Boolean(
-      res.attachment_id || intakeFile || intakeEmailText.trim()
+      serverAttachments.length > 0 ||
+        res.attachment_id ||
+        filesToParse.length > 0 ||
+        intakeEmailText.trim()
     );
+
+    // Strict Zero-Guessing Rule on Administrative & Vendor Fields
+    const rawVendor = String(res.draft.receiver_vendor || '').trim();
+    let vendorHint = String(
+      res.detected_vendor_hint || res.draft.detected_vendor_hint || ''
+    ).trim();
+
+    const vendorExistsInLookup = lookups.receiver_vendor.some(
+      (v) => v.toLowerCase() === rawVendor.toLowerCase()
+    );
+
+    let resolvedVendor = rawVendor;
+    if (rawVendor && !vendorExistsInLookup) {
+      // Unlisted vendor: keep dropdown on "- اختر -" and offer non-binding suggestion chip
+      if (!vendorHint) vendorHint = rawVendor;
+      resolvedVendor = '';
+    } else if (rawVendor.toLowerCase() === 'other' && vendorHint) {
+      // Never force "Other" when a specific vendor hint was detected
+      resolvedVendor = '';
+    }
+
+    let paidVal = Number(res.draft.paid || 0);
+    let unpaidVal = Number(res.draft.unpaid || 0);
+    let invoiceDate = res.draft.date_of_invoice || '';
+    let paymentDate = res.draft.payment_date || '';
+
+    // Apply "Already Paid" quick toggle if checked by manager
+    if (intakeAlreadyPaid) {
+      const total = Number((paidVal + unpaidVal).toFixed(2));
+      paidVal = total;
+      unpaidVal = 0;
+      if (!paymentDate && invoiceDate) paymentDate = invoiceDate;
+      if (!invoiceDate && paymentDate) invoiceDate = paymentDate;
+    }
+
+    const inferredMode = inferSettlementMode({
+      paid: paidVal,
+      unpaid: unpaidVal,
+    });
+
+    // Smart Date Sync when Paid
+    if (inferredMode === 'paid') {
+      if (!paymentDate && invoiceDate) paymentDate = invoiceDate;
+      if (!invoiceDate && paymentDate) invoiceDate = paymentDate;
+    } else if (inferredMode === 'unpaid') {
+      paymentDate = '';
+    }
+
+    const emailTextVal =
+      res.draft.email_text ||
+      (intakeEmailText.trim() ? intakeEmailText.trim() : null);
 
     setEditingDraft({
       ...baseBlank,
       ...res.draft,
       id: '',
-      requested_by: res.draft.requested_by || actorName || '',
-      attachment_id: res.attachment_id ?? res.draft.attachment_id ?? null,
-      attachment_filename:
-        res.attachment_filename ??
-        res.draft.attachment_filename ??
-        intakeFile?.filename ??
-        null,
-      attachment_mime_type:
-        res.attachment_mime_type ??
-        res.draft.attachment_mime_type ??
-        intakeFile?.mime_type ??
-        null,
-      email_text:
-        res.draft.email_text ||
-        (intakeEmailText.trim() ? intakeEmailText.trim() : null),
+      cost_center: res.draft.cost_center || '',
+      entry_type: res.draft.entry_type || '',
+      main_category: res.draft.main_category || '',
+      sub_category: res.draft.sub_category || '',
+      receiver_vendor: resolvedVendor,
+      requested_by: res.draft.requested_by || '',
+      approved_by: res.draft.approved_by || '',
+      paid: paidVal,
+      unpaid: unpaidVal,
+      date_of_invoice: invoiceDate,
+      payment_date: paymentDate,
+      attachments: serverAttachments,
+      attachment_id: serverAttachments[0]?.attachment_id ?? null,
+      attachment_filename: serverAttachments[0]?.filename ?? null,
+      attachment_mime_type: serverAttachments[0]?.mime_type ?? null,
+      email_text: emailTextVal,
+      detected_vendor_hint: vendorHint || null,
       documented: hasDoc ? 'Yes' : res.draft.documented || 'No',
     });
+
+    setSettlementMode(inferredMode);
+    setDraftVendorHint(vendorHint || null);
     setDraftExtractedPreview(res.extracted_preview || intakeEmailText.trim());
-    setDraftLocalPreviewUrl(intakeFile?.dataUrl || null);
-    setDraftLocalMime(intakeFile?.mime_type || null);
+    setModalPreviewTab(
+      serverAttachments.length > 0
+        ? { kind: 'attachment', index: 0 }
+        : { kind: 'email' }
+    );
+    setComplementaryError(null);
     setDraftWarnings(res.warnings || []);
+    setDraftReconciliation(res.reconciliation || null);
+    setSettlingMatchEntryId(null);
     setSaveEntryError(null);
     setAddingLookupField(null);
     setIsEditModalOpen(true);
   };
 
   const openManualAddModal = () => {
-    setEditingDraft(createBlankAccountingEntry(actorName));
+    const blank = createBlankAccountingEntry();
+    setEditingDraft(blank);
+    setSettlementMode('paid');
+    setDraftVendorHint(null);
     setDraftExtractedPreview('');
-    setDraftLocalPreviewUrl(null);
-    setDraftLocalMime(null);
+    setModalPreviewTab({ kind: 'attachment', index: 0 });
+    setComplementaryError(null);
     setDraftWarnings([]);
+    setDraftReconciliation(null);
+    setSettlingMatchEntryId(null);
     setSaveEntryError(null);
     setAddingLookupField(null);
     setIsEditModalOpen(true);
   };
 
   const openEditRowModal = (entry: AccountingEntryRecord) => {
-    setEditingDraft({ ...entry });
-    setDraftExtractedPreview(entry.email_text || '');
-    setDraftLocalPreviewUrl(null);
-    setDraftLocalMime(entry.attachment_mime_type || null);
+    const cloned: AccountingEntryRecord = {
+      ...entry,
+      attachments: Array.isArray(entry.attachments) ? [...entry.attachments] : [],
+    };
+    setEditingDraft(cloned);
+    setSettlementMode(inferSettlementMode(cloned));
+    setDraftVendorHint(cloned.detected_vendor_hint || null);
+    setDraftExtractedPreview(cloned.email_text || '');
+    setModalPreviewTab(
+      cloned.attachments.length > 0
+        ? { kind: 'attachment', index: 0 }
+        : { kind: 'email' }
+    );
+    setComplementaryError(null);
     setDraftWarnings([]);
+    setDraftReconciliation(null);
+    setSettlingMatchEntryId(null);
     setSaveEntryError(null);
     setAddingLookupField(null);
     setIsEditModalOpen(true);
+  };
+
+  // 1-Click Reconciliation: Attach proof to existing open Unpaid row & settle in-place
+  const handleSettleMatchedOpenEntry = async (
+    match: AccountingReconciliationMatch
+  ) => {
+    setSettlingMatchEntryId(match.entry_id);
+    setSaveEntryError(null);
+
+    const readyAttachments = (editingDraft.attachments || []).map((a) => ({
+      attachment_id: a.attachment_id,
+      filename: a.filename,
+      mime_type: a.mime_type,
+      doc_role: a.doc_role,
+      uploaded_at: a.uploaded_at || null,
+    }));
+
+    const res = await settleAccountingEntryWithProof(
+      {
+        entry_id: match.entry_id,
+        transaction_id: editingDraft.transaction_id || '',
+        payment_date:
+          editingDraft.payment_date || editingDraft.date_of_invoice || '',
+        ready_attachments: readyAttachments,
+        email_text: editingDraft.email_text || draftExtractedPreview || '',
+      },
+      {
+        name: actorName,
+        email: actorEmail,
+        role: actorRole,
+      }
+    );
+
+    setSettlingMatchEntryId(null);
+
+    if (!res.ok) {
+      setSaveEntryError(
+        res.error || 'تعذر إلحاق المستند بالفاتورة المفتوحة وتسديدها.'
+      );
+      return;
+    }
+
+    setIsEditModalOpen(false);
+    setDraftReconciliation(null);
+    setIntakeFiles([]);
+    setIntakeEmailText('');
+    setIntakeAlreadyPaid(false);
+    if (fileInputRef.current) fileInputRef.current.value = '';
+
+    showToast(
+      'success',
+      `تم إلحاق المستند بالفاتورة المفتوحة (${match.invoice_no || match.description || 'القيد'}) وتسديدها بنجاح دون إنشاء صف مكرر.`
+    );
+    await loadEntries();
+  };
+
+  const openStandaloneAttachmentsModal = (
+    entry: AccountingEntryRecord,
+    initialTab?: PreviewActiveTab
+  ) => {
+    const cloned: AccountingEntryRecord = {
+      ...entry,
+      attachments: Array.isArray(entry.attachments) ? [...entry.attachments] : [],
+    };
+    setPreviewEntryModal(cloned);
+    setStandaloneUploadError(null);
+    setStandaloneUploadRole(
+      cloned.attachments.some((a) => a.doc_role === 'INVOICE')
+        ? 'RECEIPT'
+        : 'INVOICE'
+    );
+    if (initialTab) {
+      setStandalonePreviewTab(initialTab);
+    } else if (cloned.attachments.length > 0) {
+      setStandalonePreviewTab({ kind: 'attachment', index: 0 });
+    } else {
+      setStandalonePreviewTab({ kind: 'email' });
+    }
+  };
+
+  const openQuickSettleModal = (entry: AccountingEntryRecord) => {
+    const todayIso = new Date().toISOString().slice(0, 10);
+    setQuickSettleEntry(entry);
+    setQuickSettleDate(entry.date_of_invoice || todayIso);
+    setQuickSettleTransactionId(entry.transaction_id || '');
+    setQuickSettleEmailText('');
+    setQuickSettleReceiptFile(null);
+    setQuickSettleDocRole('RECEIPT');
+    setQuickSettleError(null);
+  };
+
+  const handleSelectQuickSettleFile = async (file: File | null) => {
+    if (!file) return;
+    setQuickSettleError(null);
+    const res = await validateAndReadQueuedFile(file, quickSettleDocRole);
+    if (!res.ok) {
+      setQuickSettleError(res.error);
+      return;
+    }
+    setQuickSettleReceiptFile(res.item);
+    if (quickSettleFileInputRef.current) {
+      quickSettleFileInputRef.current.value = '';
+    }
+  };
+
+  const handleConfirmQuickSettle = async () => {
+    if (!quickSettleEntry) return;
+    setIsQuickSettling(true);
+    setQuickSettleError(null);
+
+    const todayIso = new Date().toISOString().slice(0, 10);
+    const fallbackPayDate =
+      quickSettleDate || quickSettleEntry.date_of_invoice || todayIso;
+
+    const res = await settleAccountingEntryWithProof(
+      {
+        entry_id: quickSettleEntry.id,
+        payment_date: fallbackPayDate,
+        transaction_id: quickSettleTransactionId.trim(),
+        email_text: quickSettleEmailText.trim(),
+        files: quickSettleReceiptFile
+          ? [
+              {
+                filename: quickSettleReceiptFile.filename,
+                mime_type: quickSettleReceiptFile.mime_type,
+                file_base64: quickSettleReceiptFile.base64,
+                doc_role: quickSettleDocRole,
+              },
+            ]
+          : undefined,
+      },
+      {
+        name: actorName,
+        email: actorEmail,
+        role: actorRole,
+      }
+    );
+    setIsQuickSettling(false);
+
+    if (!res.ok) {
+      setQuickSettleError(res.error || 'تعذر تسجيل السداد في الخادم.');
+      return;
+    }
+
+    const settledAmount = Number(
+      (
+        Number(quickSettleEntry.paid || 0) +
+        Number(quickSettleEntry.unpaid || 0)
+      ).toFixed(2)
+    );
+    const hadProof = Boolean(
+      quickSettleReceiptFile || quickSettleEmailText.trim()
+    );
+
+    setQuickSettleEntry(null);
+    setQuickSettleReceiptFile(null);
+    setQuickSettleEmailText('');
+    setQuickSettleTransactionId('');
+
+    showToast(
+      'success',
+      hadProof
+        ? `تم قراءة الإيصال وإلحاقه وتسديد القيد (${formatAccountingMoney(
+            settledAmount,
+            quickSettleEntry.currency
+          )}) بنجاح${res.extracted_transaction_id ? ` · TX: ${res.extracted_transaction_id}` : ''}.`
+        : `تم تسجيل سداد القيد بالكامل (${formatAccountingMoney(
+            settledAmount,
+            quickSettleEntry.currency
+          )}) بنجاح.`
+    );
+    await loadEntries();
+  };
+
+  // Upload Complementary Attachment inside Edit Modal OR Standalone Preview Modal
+  const handleUploadComplementaryFile = async (
+    file: File | null,
+    target: 'edit_modal' | 'standalone_modal'
+  ) => {
+    if (!file) return;
+    const chosenRole =
+      target === 'edit_modal' ? complementaryDocRole : standaloneUploadRole;
+    const validated = await validateAndReadQueuedFile(file, chosenRole);
+
+    if (!validated.ok) {
+      if (target === 'edit_modal') {
+        setComplementaryError(validated.error);
+      } else {
+        setStandaloneUploadError(validated.error);
+      }
+      return;
+    }
+
+    if (target === 'edit_modal') {
+      setComplementaryError(null);
+      setIsUploadingComplementary(true);
+    } else {
+      setStandaloneUploadError(null);
+      setIsUploadingStandaloneAtt(true);
+    }
+
+    const entryId =
+      target === 'edit_modal'
+        ? editingDraft.id || undefined
+        : previewEntryModal?.id || undefined;
+
+    const uploadRes = await uploadAccountingAttachment({
+      filename: validated.item.filename,
+      mime_type: validated.item.mime_type,
+      file_base64: validated.item.base64,
+      doc_role: chosenRole,
+      entry_id: entryId,
+    });
+
+    if (target === 'edit_modal') {
+      setIsUploadingComplementary(false);
+      if (complementaryFileInputRef.current) {
+        complementaryFileInputRef.current.value = '';
+      }
+    } else {
+      setIsUploadingStandaloneAtt(false);
+      if (standaloneFileInputRef.current) {
+        standaloneFileInputRef.current.value = '';
+      }
+    }
+
+    if (!uploadRes.ok || !uploadRes.attachment) {
+      const msg = uploadRes.error || 'تعذر رفع المستند المكمل.';
+      if (target === 'edit_modal') setComplementaryError(msg);
+      else setStandaloneUploadError(msg);
+      return;
+    }
+
+    const newAtt: AccountingAttachmentItem = {
+      ...uploadRes.attachment,
+      local_data_url: validated.item.dataUrl,
+    };
+
+    if (target === 'edit_modal') {
+      setEditingDraft((prev) => {
+        const nextList = [...(prev.attachments || []), newAtt];
+        const nextIdx = nextList.length - 1;
+        setModalPreviewTab({ kind: 'attachment', index: nextIdx });
+        return {
+          ...prev,
+          attachments: nextList,
+          attachment_id: nextList[0]?.attachment_id ?? prev.attachment_id,
+          attachment_filename:
+            nextList[0]?.filename ?? prev.attachment_filename,
+          attachment_mime_type:
+            nextList[0]?.mime_type ?? prev.attachment_mime_type,
+          documented: 'Yes',
+        };
+      });
+      showToast(
+        'success',
+        `تم إرفاق المستند المكمل (${getAccountingDocRoleMeta(newAtt.doc_role).shortAr}) للقيد.`
+      );
+    } else if (previewEntryModal) {
+      const nextList = [...(previewEntryModal.attachments || []), newAtt];
+      const updatedEntry: AccountingEntryRecord = {
+        ...previewEntryModal,
+        attachments: nextList,
+        attachment_id: nextList[0]?.attachment_id ?? previewEntryModal.attachment_id,
+        attachment_filename:
+          nextList[0]?.filename ?? previewEntryModal.attachment_filename,
+        attachment_mime_type:
+          nextList[0]?.mime_type ?? previewEntryModal.attachment_mime_type,
+        documented: 'Yes',
+      };
+      const saveRes = await upsertAccountingEntry(updatedEntry, {
+        name: actorName,
+        email: actorEmail,
+        role: actorRole,
+      });
+      if (!saveRes.ok) {
+        setStandaloneUploadError(
+          saveRes.error || 'تم رفع الملف ولكن تعذر ربطه بالقيد.'
+        );
+        return;
+      }
+      setPreviewEntryModal(updatedEntry);
+      setStandalonePreviewTab({
+        kind: 'attachment',
+        index: nextList.length - 1,
+      });
+      showToast(
+        'success',
+        `تم إرفاق وحفظ المستند المكمل (${getAccountingDocRoleMeta(newAtt.doc_role).shortAr}) بنجاح.`
+      );
+      await loadEntries();
+    }
+  };
+
+  // Upload one or more scanned / QR-received files as complementary documents
+  const uploadScannedComplementaryBatch = async (
+    items: Array<{
+      filename: string;
+      mime_type: string;
+      base64: string;
+      dataUrl: string;
+      doc_role: AccountingDocRole;
+    }>,
+    target: 'edit_modal' | 'standalone_modal'
+  ) => {
+    if (items.length === 0) return;
+    if (target === 'edit_modal') {
+      setComplementaryError(null);
+      setIsUploadingComplementary(true);
+    } else {
+      setStandaloneUploadError(null);
+      setIsUploadingStandaloneAtt(true);
+    }
+
+    const entryId =
+      target === 'edit_modal'
+        ? editingDraft.id || undefined
+        : previewEntryModal?.id || undefined;
+    const fallbackRole =
+      target === 'edit_modal' ? complementaryDocRole : standaloneUploadRole;
+
+    const uploadedItems: AccountingAttachmentItem[] = [];
+    for (const item of items) {
+      const effectiveRole =
+        item.doc_role && item.doc_role !== 'AUTO'
+          ? item.doc_role
+          : fallbackRole;
+      const uploadRes = await uploadAccountingAttachment({
+        filename: item.filename,
+        mime_type: item.mime_type,
+        file_base64: item.base64,
+        doc_role: effectiveRole,
+        entry_id: entryId,
+      });
+
+      if (!uploadRes.ok || !uploadRes.attachment) {
+        const msg = uploadRes.error || 'تعذر رفع المستند الممسوح إلى الخادم.';
+        if (target === 'edit_modal') setComplementaryError(msg);
+        else setStandaloneUploadError(msg);
+      } else {
+        uploadedItems.push({
+          ...uploadRes.attachment,
+          local_data_url: item.dataUrl,
+        });
+      }
+    }
+
+    if (target === 'edit_modal') {
+      setIsUploadingComplementary(false);
+    } else {
+      setIsUploadingStandaloneAtt(false);
+    }
+
+    if (uploadedItems.length === 0) return;
+
+    if (target === 'edit_modal') {
+      setEditingDraft((prev) => {
+        const nextList = [...(prev.attachments || []), ...uploadedItems];
+        setModalPreviewTab({
+          kind: 'attachment',
+          index: nextList.length - 1,
+        });
+        return {
+          ...prev,
+          attachments: nextList,
+          attachment_id: nextList[0]?.attachment_id ?? prev.attachment_id,
+          attachment_filename:
+            nextList[0]?.filename ?? prev.attachment_filename,
+          attachment_mime_type:
+            nextList[0]?.mime_type ?? prev.attachment_mime_type,
+          documented: 'Yes',
+        };
+      });
+      showToast(
+        'success',
+        `تم إرفاق ${uploadedItems.length} مستند ممسوح للقيد بنجاح.`
+      );
+    } else if (previewEntryModal) {
+      const nextList = [
+        ...(previewEntryModal.attachments || []),
+        ...uploadedItems,
+      ];
+      const updatedEntry: AccountingEntryRecord = {
+        ...previewEntryModal,
+        attachments: nextList,
+        attachment_id:
+          nextList[0]?.attachment_id ?? previewEntryModal.attachment_id,
+        attachment_filename:
+          nextList[0]?.filename ?? previewEntryModal.attachment_filename,
+        attachment_mime_type:
+          nextList[0]?.mime_type ?? previewEntryModal.attachment_mime_type,
+        documented: 'Yes',
+      };
+      const saveRes = await upsertAccountingEntry(updatedEntry, {
+        name: actorName,
+        email: actorEmail,
+        role: actorRole,
+      });
+      if (!saveRes.ok) {
+        setStandaloneUploadError(
+          saveRes.error || 'تم رفع المستند الممسوح ولكن تعذر ربطه بالقيد.'
+        );
+        return;
+      }
+      setPreviewEntryModal(updatedEntry);
+      setStandalonePreviewTab({
+        kind: 'attachment',
+        index: nextList.length - 1,
+      });
+      showToast(
+        'success',
+        `تم مسح وإرفاق ${uploadedItems.length} مستند مكمّل وحفظه بالقيد بنجاح.`
+      );
+      await loadEntries();
+    }
+  };
+
+  // Trigger Native Rear Camera (`capture="environment"`) for any accounting target
+  const triggerNativeCameraScan = (target: ScanTargetContext) => {
+    cameraTargetRef.current = target;
+    if (cameraCaptureInputRef.current) {
+      cameraCaptureInputRef.current.value = '';
+      cameraCaptureInputRef.current.click();
+    }
+  };
+
+  const getInitialDocRoleForTarget = (
+    target: ScanTargetContext
+  ): AccountingDocRole => {
+    if (target === 'quick_settle') return quickSettleDocRole;
+    if (target === 'edit_modal') return complementaryDocRole;
+    if (target === 'standalone_modal') return standaloneUploadRole;
+    return 'AUTO';
+  };
+
+  const handleNativeCameraFileSelected = (file: File | null) => {
+    if (!file) return;
+    const target = cameraTargetRef.current;
+    setPendingScanCapture({
+      file,
+      filename: file.name || `camera-scan-${Date.now()}.jpg`,
+      target,
+      initialRole: getInitialDocRoleForTarget(target),
+    });
+    if (cameraCaptureInputRef.current) {
+      cameraCaptureInputRef.current.value = '';
+    }
+  };
+
+  const buildQueuedItemFromScan = (
+    result: EnhancedScanResult,
+    docRole: AccountingDocRole
+  ): IntakeQueuedFile => ({
+    localId: `scan-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    filename: result.filename,
+    mime_type: result.mime_type,
+    size: result.size,
+    base64: result.base64,
+    dataUrl: result.dataUrl,
+    doc_role: docRole,
+  });
+
+  const handleConfirmEnhancedScan = (
+    result: EnhancedScanResult,
+    docRole: AccountingDocRole,
+    options: { runSmartParse?: boolean }
+  ) => {
+    if (!pendingScanCapture) return;
+    const target = pendingScanCapture.target;
+    setPendingScanCapture(null);
+
+    if (target === 'intake') {
+      const queued = buildQueuedItemFromScan(result, docRole);
+      const nextFiles = [...intakeFiles, queued];
+      setIntakeFiles(nextFiles);
+      setIntakeError(null);
+      if (options.runSmartParse) {
+        void handleRunSmartParse(nextFiles);
+      } else {
+        showToast(
+          'success',
+          'تمت إضافة المستند الممسوح إلى محطة الإدخال الذكي بنجاح.'
+        );
+      }
+      return;
+    }
+
+    if (target === 'quick_settle') {
+      const effectiveRole: AccountingDocRole =
+        docRole === 'BANK_SLIP' ? 'BANK_SLIP' : 'RECEIPT';
+      setQuickSettleDocRole(effectiveRole);
+      setQuickSettleReceiptFile(buildQueuedItemFromScan(result, effectiveRole));
+      setQuickSettleError(null);
+      showToast(
+        'success',
+        'تم تحسين وإرفاق إيصال السداد الممسوح — اضغط تأكيد لقراءته وتسجيل السداد.'
+      );
+      return;
+    }
+
+    void uploadScannedComplementaryBatch(
+      [
+        {
+          filename: result.filename,
+          mime_type: result.mime_type,
+          base64: result.base64,
+          dataUrl: result.dataUrl,
+          doc_role: docRole,
+        },
+      ],
+      target
+    );
+  };
+
+  const handleConfirmScanAndCaptureAnother = (
+    result: EnhancedScanResult,
+    docRole: AccountingDocRole
+  ) => {
+    if (!pendingScanCapture) return;
+    const queued = buildQueuedItemFromScan(result, docRole);
+    setIntakeFiles((prev) => [...prev, queued]);
+    setIntakeError(null);
+    setPendingScanCapture(null);
+    showToast(
+      'success',
+      'تم اعتماد الصفحة الممسوحة — يمكنك الآن تصوير الصفحة أو الإيصال التالي.'
+    );
+    window.setTimeout(() => {
+      triggerNativeCameraScan('intake');
+    }, 120);
+  };
+
+  const handleMobileQrFilesReceived = (files: MobileScanReceivedFile[]) => {
+    const target = qrScanModalTarget;
+    setQrScanModalTarget(null);
+    if (!target || files.length === 0) return;
+
+    if (target === 'intake') {
+      const incomingQueued: IntakeQueuedFile[] = files.map((f, idx) => ({
+        localId: `qr-${Date.now()}-${idx}-${Math.random()
+          .toString(36)
+          .slice(2, 6)}`,
+        filename: f.filename,
+        mime_type: f.mime_type,
+        size: f.size,
+        base64: f.base64,
+        dataUrl: f.dataUrl,
+        doc_role: f.doc_role || 'AUTO',
+      }));
+      const nextFiles = [...intakeFiles, ...incomingQueued];
+      setIntakeFiles(nextFiles);
+      setIntakeError(null);
+      showToast(
+        'success',
+        `تم استلام ${incomingQueued.length} ملف من كاميرا الموبايل — جاري الاستخراج الذكي بالـ OCR...`
+      );
+      void handleRunSmartParse(nextFiles);
+      return;
+    }
+
+    if (target === 'quick_settle') {
+      const first = files[0];
+      const effectiveRole: AccountingDocRole =
+        first.doc_role === 'BANK_SLIP' ? 'BANK_SLIP' : quickSettleDocRole;
+      setQuickSettleDocRole(effectiveRole);
+      setQuickSettleReceiptFile({
+        localId: `qr-settle-${Date.now()}`,
+        filename: first.filename,
+        mime_type: first.mime_type,
+        size: first.size,
+        base64: first.base64,
+        dataUrl: first.dataUrl,
+        doc_role: effectiveRole,
+      });
+      setQuickSettleError(null);
+      showToast(
+        'success',
+        'تم استلام إيصال السداد من كاميرا الموبايل وإلحاقه بنافذة السداد فوراً!'
+      );
+      return;
+    }
+
+    void uploadScannedComplementaryBatch(
+      files.map((f) => ({
+        filename: f.filename,
+        mime_type: f.mime_type,
+        base64: f.base64,
+        dataUrl: f.dataUrl,
+        doc_role: f.doc_role,
+      })),
+      target
+    );
+  };
+
+  const handleRemoveDraftAttachment = (attachmentId: string) => {
+    setEditingDraft((prev) => {
+      const nextList = (prev.attachments || []).filter(
+        (a) => a.attachment_id !== attachmentId
+      );
+      if (nextList.length > 0) {
+        setModalPreviewTab({ kind: 'attachment', index: 0 });
+      } else if (draftExtractedPreview || prev.email_text) {
+        setModalPreviewTab({ kind: 'email' });
+      }
+      return {
+        ...prev,
+        attachments: nextList,
+        attachment_id: nextList[0]?.attachment_id ?? null,
+        attachment_filename: nextList[0]?.filename ?? null,
+        attachment_mime_type: nextList[0]?.mime_type ?? null,
+        documented:
+          nextList.length > 0 || prev.email_text ? 'Yes' : prev.documented,
+      };
+    });
+  };
+
+  const handleAcceptVendorHint = async () => {
+    const hint = (draftVendorHint || '').trim();
+    if (!hint) return;
+    setIsAddingVendorHint(true);
+    const res = await addAccountingLookupOption('receiver_vendor', hint);
+    setIsAddingVendorHint(false);
+
+    if (res.ok && res.lookups) {
+      setLookups(res.lookups);
+      setEditingDraft((prev) => ({ ...prev, receiver_vendor: hint }));
+      setDraftVendorHint(null);
+      showToast('success', `تمت إضافة المورد «${hint}» إلى القائمة واختياره.`);
+    } else {
+      showToast(
+        'error',
+        res.error || 'تعذر إضافة المورد المقترح إلى القائمة حالياً.'
+      );
+    }
   };
 
   const handleSaveEntryModal = async (e: React.FormEvent) => {
@@ -694,8 +1623,9 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
     setIsEditModalOpen(false);
     // Clear smart intake inputs after saving a newly parsed draft
     if (!editingDraft.id) {
-      setIntakeFile(null);
+      setIntakeFiles([]);
       setIntakeEmailText('');
+      setIntakeAlreadyPaid(false);
       if (fileInputRef.current) fileInputRef.current.value = '';
     }
     showToast(
@@ -717,11 +1647,13 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
     if (res.ok && res.lookups) {
       setLookups(res.lookups);
       setEditingDraft((prev) => ({ ...prev, [field]: val }));
+      if (field === 'receiver_vendor') {
+        setDraftVendorHint(null);
+      }
       setAddingLookupField(null);
       setNewLookupInput('');
       showToast('success', `تمت إضافة «${val}» إلى القائمة وتحديدها تلقائياً.`);
     } else {
-      // Optimistically add locally if backend returns non-fatal warning, but still report error
       showToast(
         'error',
         res.error || 'تعذر حفظ القيمة الجديدة في الخادم حالياً.'
@@ -840,7 +1772,7 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
               }
             }}
             title={`إضافة خيار جديد إلى ${label}`}
-            className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-[#EFE7DA] hover:bg-[#D8C7B2]/60 border border-[#D8C7B2] text-[10px] font-extrabold text-[#1F1F1C] cursor-pointer transition"
+            className="inline-flex items-center gap-0.5 px-2 py-1 rounded-md bg-[#EFE7DA] hover:bg-[#D8C7B2]/60 border border-[#D8C7B2] text-[10px] font-extrabold text-[#1F1F1C] cursor-pointer transition"
           >
             <Plus className="w-3 h-3 text-[#D97757]" />
             <span>جديد</span>
@@ -853,7 +1785,7 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
             onChange={(e) =>
               setEditingDraft((prev) => ({ ...prev, [field]: e.target.value }))
             }
-            className="w-full px-3 py-2 rounded-xl bg-[#FFFFFF] border border-[#D8C7B2] focus:border-[#D97757] focus:outline-none text-xs font-semibold text-[#1F1F1C]"
+            className="w-full min-h-[44px] sm:min-h-[38px] px-3 py-2 rounded-xl bg-[#FFFFFF] border border-[#D8C7B2] focus:border-[#D97757] focus:outline-none text-xs font-semibold text-[#1F1F1C]"
           >
             <option value="">— اختر —</option>
             {normalizedOptions.map((opt) => (
@@ -879,7 +1811,7 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                 }
               }}
               placeholder="اكتب القيمة الجديدة..."
-              className="flex-1 px-2.5 py-2 rounded-xl bg-[#FFFFFF] border border-[#D97757] focus:outline-none text-xs text-[#1F1F1C]"
+              className="flex-1 min-h-[44px] sm:min-h-[38px] px-2.5 py-2 rounded-xl bg-[#FFFFFF] border border-[#D97757] focus:outline-none text-xs text-[#1F1F1C]"
             />
             <button
               type="button"
@@ -1192,26 +2124,64 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
         </button>
 
         {isIntakeOpen && (
-          <div className="p-5 space-y-4">
+          <div className="p-3.5 sm:p-5 space-y-4">
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-              {/* Drag & Drop File Zone */}
-              <div className="space-y-1.5">
-                <label className="text-xs font-bold text-[#1F1F1C] flex items-center gap-1.5">
-                  <Upload className="w-3.5 h-3.5 text-[#D97757]" />
-                  <span>رفع ملف الفاتورة (PDF / PNG / JPG / WEBP)</span>
-                </label>
+              {/* Drag & Drop Multi-File Zone + Camera Scan & Desktop QR Handoff */}
+              <div className="space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="text-xs font-bold text-[#1F1F1C] flex items-center gap-1.5">
+                    <Upload className="w-3.5 h-3.5 text-[#D97757]" />
+                    <span>
+                      رفع أو مسح مرفقات القيد (فاتورة + إيصال سداد أو تحويل بنكي)
+                    </span>
+                  </label>
+                  {intakeFiles.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      className="min-h-[36px] inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#EFE7DA] hover:bg-[#E4D8C5] border border-[#D8C7B2] text-[11px] font-extrabold text-[#1F1F1C] cursor-pointer transition whitespace-nowrap shrink-0"
+                    >
+                      <Plus className="w-3 h-3 text-[#D97757]" />
+                      <span>إضافة ملف ({intakeFiles.length})</span>
+                    </button>
+                  )}
+                </div>
+
+                {/* Instant Camera Scan & Desktop Mobile QR Action Strip */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    data-testid="intake-camera-scan-btn"
+                    onClick={() => triggerNativeCameraScan('intake')}
+                    className="min-h-[44px] px-3.5 py-2 rounded-xl bg-[#335C67] hover:bg-[#274851] text-[#FAF7F2] text-xs font-extrabold cursor-pointer transition inline-flex items-center justify-center gap-2 whitespace-nowrap shadow-2xs"
+                  >
+                    <Camera className="w-4 h-4 shrink-0" />
+                    <span>📷 تصوير / مسح بالكاميرا</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    data-testid="intake-qr-scan-btn"
+                    onClick={() => setQrScanModalTarget('intake')}
+                    className="min-h-[44px] px-3.5 py-2 rounded-xl bg-[#FAF7F2] hover:bg-[#EFE7DA] border border-[#335C67]/40 text-[#335C67] text-xs font-extrabold cursor-pointer transition inline-flex items-center justify-center gap-2 whitespace-nowrap"
+                  >
+                    <QrCode className="w-4 h-4 shrink-0" />
+                    <span>📱 مسح بكاميرا الموبايل</span>
+                  </button>
+                </div>
 
                 <input
                   ref={fileInputRef}
                   type="file"
+                  multiple
                   accept="application/pdf,image/png,image/jpeg,image/webp"
                   onChange={(e) =>
-                    void handleSelectIntakeFile(e.target.files?.[0] || null)
+                    void handleSelectIntakeFiles(e.target.files)
                   }
                   className="hidden"
                 />
 
-                {!intakeFile ? (
+                {intakeFiles.length === 0 ? (
                   <div
                     onDragOver={(e) => {
                       e.preventDefault();
@@ -1221,11 +2191,10 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                     onDrop={(e) => {
                       e.preventDefault();
                       setIsDragOver(false);
-                      const dropped = e.dataTransfer.files?.[0] || null;
-                      void handleSelectIntakeFile(dropped);
+                      void handleSelectIntakeFiles(e.dataTransfer.files);
                     }}
                     onClick={() => fileInputRef.current?.click()}
-                    className={`min-h-[126px] rounded-xl border-2 border-dashed p-4 flex flex-col items-center justify-center gap-2 text-center cursor-pointer transition ${
+                    className={`min-h-[112px] rounded-xl border-2 border-dashed p-4 flex flex-col items-center justify-center gap-2 text-center cursor-pointer transition ${
                       isDragOver
                         ? 'border-[#D97757] bg-[#FDF5F1]'
                         : 'border-[#D8C7B2] bg-[#FAF7F2] hover:border-[#D97757]/70 hover:bg-[#F5F1E8]'
@@ -1235,59 +2204,97 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                       <Upload className="w-4 h-4" />
                     </div>
                     <div className="text-xs font-bold text-[#1F1F1C]">
-                      اسحب وأفلت الفاتورة هنا أو انقر لاختيار ملف
+                      اسحب وأفلت ملفاً أو أكثر هنا (PDF / صورة) أو انقر للاختيار من الجهاز
                     </div>
                     <div className="text-[11px] text-[#1F1F1C]/55">
-                      يدعم PDF وملفات الصور حتى 15 ميجابايت
+                      يدعم تعدد الملفات حتى 15 ميجابايت مع تحسين تلقائي لوضوح المستندات الممسوحة
                     </div>
                   </div>
                 ) : (
-                  <div className="min-h-[126px] rounded-xl border border-[#2D6A4F]/40 bg-[#F4FAF6] p-3.5 flex items-center justify-between gap-3">
-                    <div className="flex items-center gap-3 min-w-0">
-                      {isImageMimeOrName(
-                        intakeFile.mime_type,
-                        intakeFile.filename
-                      ) ? (
-                        <img
-                          src={intakeFile.dataUrl}
-                          alt={intakeFile.filename}
-                          className="w-14 h-14 rounded-lg object-cover border border-[#D8C7B2] shrink-0"
-                        />
-                      ) : (
-                        <div className="w-14 h-14 rounded-lg bg-[#FFFFFF] border border-[#D8C7B2] text-[#D97757] flex items-center justify-center shrink-0">
-                          <FileText className="w-6 h-6" />
+                  <div
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      setIsDragOver(true);
+                    }}
+                    onDragLeave={() => setIsDragOver(false)}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      setIsDragOver(false);
+                      void handleSelectIntakeFiles(e.dataTransfer.files);
+                    }}
+                    className={`min-h-[112px] rounded-xl border p-2.5 space-y-2 transition ${
+                      isDragOver
+                        ? 'border-[#D97757] bg-[#FDF5F1]'
+                        : 'border-[#2D6A4F]/35 bg-[#F4FAF6]'
+                    }`}
+                  >
+                    {intakeFiles.map((qf) => (
+                      <div
+                        key={qf.localId}
+                        className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-[#FFFFFF] rounded-lg border border-[#D8C7B2]/80 px-2.5 py-2"
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                          {isImageMimeOrName(qf.mime_type, qf.filename) ? (
+                            <img
+                              src={qf.dataUrl}
+                              alt={qf.filename}
+                              className="w-10 h-10 rounded-md object-cover border border-[#D8C7B2] shrink-0"
+                            />
+                          ) : (
+                            <div className="w-10 h-10 rounded-md bg-[#FAF7F2] border border-[#D8C7B2] text-[#D97757] flex items-center justify-center shrink-0">
+                              <FileText className="w-4 h-4" />
+                            </div>
+                          )}
+                          <div className="min-w-0 flex-1">
+                            <div
+                              className="text-xs font-extrabold text-[#1F1F1C] truncate"
+                              dir="ltr"
+                              title={qf.filename}
+                            >
+                              {qf.filename}
+                            </div>
+                            <div className="text-[10.5px] text-[#2D6A4F] font-semibold tabular-nums">
+                              {formatFileSizeKb(qf.size)}
+                            </div>
+                          </div>
                         </div>
-                      )}
-                      <div className="min-w-0">
-                        <div
-                          className="text-xs font-extrabold text-[#1F1F1C] truncate"
-                          dir="ltr"
-                        >
-                          {intakeFile.filename}
-                        </div>
-                        <div className="text-[11px] text-[#2D6A4F] font-semibold mt-0.5 tabular-nums">
-                          جاهز للاستخراج · {formatFileSizeKb(intakeFile.size)}
+
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <select
+                            aria-label={`نوع المستند لـ ${qf.filename}`}
+                            value={qf.doc_role}
+                            onChange={(e) =>
+                              handleUpdateIntakeFileRole(
+                                qf.localId,
+                                e.target.value as AccountingDocRole
+                              )
+                            }
+                            className="flex-1 sm:flex-initial min-h-[40px] sm:min-h-[34px] px-2 py-1 rounded-lg bg-[#FAF7F2] border border-[#D8C7B2] focus:border-[#335C67] focus:outline-none text-[11px] font-bold text-[#1F1F1C] cursor-pointer sm:max-w-[195px]"
+                          >
+                            {ACCOUNTING_DOC_ROLE_OPTIONS.map((opt) => (
+                              <option key={opt.value} value={opt.value}>
+                                {opt.icon} {opt.labelAr}
+                              </option>
+                            ))}
+                          </select>
+
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveIntakeFile(qf.localId)}
+                            className="min-h-[40px] min-w-[40px] sm:min-h-[34px] sm:min-w-[34px] flex items-center justify-center rounded-lg hover:bg-[#FDF2EE] text-[#1F1F1C]/60 hover:text-[#D97757] cursor-pointer shrink-0"
+                            title="إزالة الملف"
+                          >
+                            <X className="w-4 h-4" />
+                          </button>
                         </div>
                       </div>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setIntakeFile(null);
-                        if (fileInputRef.current) fileInputRef.current.value = '';
-                      }}
-                      className="p-1.5 rounded-lg bg-[#FFFFFF] hover:bg-[#FDF2EE] border border-[#D8C7B2] text-[#1F1F1C]/70 hover:text-[#D97757] cursor-pointer shrink-0"
-                      title="إزالة الملف"
-                    >
-                      <X className="w-4 h-4" />
-                    </button>
+                    ))}
                   </div>
                 )}
               </div>
 
               {/* Paste Confirmation Email Textarea */}
-              <div className="space-y-1.5">
+              <div className="space-y-1.5 flex flex-col">
                 <label className="text-xs font-bold text-[#1F1F1C] flex items-center justify-between">
                   <span className="flex items-center gap-1.5">
                     <Mail className="w-3.5 h-3.5 text-[#335C67]" />
@@ -1309,7 +2316,7 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                   onChange={(e) => setIntakeEmailText(e.target.value)}
                   rows={5}
                   placeholder="الصق هنا نص إيميل الفاتورة أو إيصال Stripe / AWS / Hostinger / Google Workspace ليتم استخراج المبلغ، العملة، التاريخ، ورقم الفاتورة آلياً..."
-                  className="w-full min-h-[126px] px-3.5 py-2.5 rounded-xl bg-[#FAF7F2] border border-[#D8C7B2] focus:bg-[#FFFFFF] focus:border-[#D97757] focus:outline-none text-xs text-[#1F1F1C] leading-relaxed resize-y"
+                  className="w-full flex-1 min-h-[146px] px-3.5 py-2.5 rounded-xl bg-[#FAF7F2] border border-[#D8C7B2] focus:bg-[#FFFFFF] focus:border-[#D97757] focus:outline-none text-xs text-[#1F1F1C] leading-relaxed resize-y"
                 />
               </div>
             </div>
@@ -1321,17 +2328,36 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
               </div>
             )}
 
-            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-              <div className="text-[11px] text-[#1F1F1C]/60">
-                يتم فتح نافذة مراجعة وتدقيق كاملة قبل اعتماد وحفظ أي صف في السجل المحاسبي.
-              </div>
+            <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center justify-between gap-3 pt-1">
+              {/* Quick "Already Paid" Toggle Pill */}
+              <label
+                data-testid="accounting-already-paid-toggle"
+                className={`min-h-[44px] inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border text-xs font-bold cursor-pointer transition select-none ${
+                  intakeAlreadyPaid
+                    ? 'bg-[#EEF6F1] border-[#2D6A4F]/50 text-[#166534]'
+                    : 'bg-[#FAF7F2] border-[#D8C7B2] text-[#1F1F1C]/80 hover:bg-[#EFE7DA]'
+                }`}
+              >
+                <input
+                  type="checkbox"
+                  checked={intakeAlreadyPaid}
+                  onChange={(e) => setIntakeAlreadyPaid(e.target.checked)}
+                  className="w-4 h-4 accent-[#2D6A4F] rounded cursor-pointer shrink-0"
+                />
+                <span>
+                  ✅ تم سداد هذه الفاتورة فعلياً (تطابق تاريخ السداد مع الفاتورة تلقائياً إن لم يتوفر إيصال مستقل)
+                </span>
+              </label>
 
               <button
                 type="button"
                 data-testid="accounting-smart-parse-btn"
-                disabled={isParsingIntake || (!intakeFile && !intakeEmailText.trim())}
+                disabled={
+                  isParsingIntake ||
+                  (intakeFiles.length === 0 && !intakeEmailText.trim())
+                }
                 onClick={() => void handleRunSmartParse()}
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#335C67] hover:bg-[#274851] text-[#FAF7F2] text-xs font-extrabold cursor-pointer transition whitespace-nowrap shrink-0 disabled:opacity-50"
+                className="min-h-[44px] w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-[#335C67] hover:bg-[#274851] text-[#FAF7F2] text-xs font-extrabold cursor-pointer transition whitespace-nowrap shrink-0 disabled:opacity-50"
               >
                 {isParsingIntake ? (
                   <>
@@ -1906,7 +2932,7 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                     <td className="py-3 px-4 align-top">
                       <div className="flex items-center gap-1.5">
                         <span className="text-[11px] font-extrabold text-[#335C67]">
-                          {entry.cost_center || 'General'}
+                          {entry.cost_center || '—'}
                         </span>
                         {entry.entry_type && (
                           <>
@@ -1954,7 +2980,7 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                       )}
                     </td>
 
-                    {/* 4. Paid / Unpaid & Currency */}
+                    {/* 4. Paid / Unpaid & Currency + Quick Settle Trigger */}
                     <td className="py-3 px-4 align-top whitespace-nowrap tabular-nums font-mono">
                       {entry.paid > 0 && (
                         <div className="text-xs font-extrabold text-[#166534]">
@@ -1965,11 +2991,22 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                         </div>
                       )}
                       {entry.unpaid > 0 && (
-                        <div className="text-xs font-extrabold text-[#B45309] mt-0.5">
-                          {formatAccountingMoney(entry.unpaid, entry.currency)}{' '}
-                          <span className="text-[10px] font-sans font-bold text-[#B45309]/80">
-                            مستحق
-                          </span>
+                        <div className="mt-0.5 space-y-1.5">
+                          <div className="text-xs font-extrabold text-[#B45309]">
+                            {formatAccountingMoney(entry.unpaid, entry.currency)}{' '}
+                            <span className="text-[10px] font-sans font-bold text-[#B45309]/80">
+                              مستحق
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            data-testid="accounting-quick-settle-btn"
+                            onClick={() => openQuickSettleModal(entry)}
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#EEF6F1] hover:bg-[#DCF0E4] border border-[#2D6A4F]/40 text-[#166534] font-sans text-[10.5px] font-extrabold cursor-pointer transition whitespace-nowrap"
+                          >
+                            <Check className="w-3 h-3" />
+                            <span>تسجيل السداد</span>
+                          </button>
                         </div>
                       )}
                       {entry.paid === 0 && entry.unpaid === 0 && (
@@ -1979,66 +3016,58 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                       )}
                     </td>
 
-                    {/* 5. Documentation & Attachment / Email */}
+                    {/* 5. Documentation Precision Badge & Multi-Attachment Preview */}
                     <td className="py-3 px-4 align-top whitespace-nowrap">
-                      <div className="flex flex-col items-start gap-1.5">
-                        <span
-                          className={`inline-flex items-center gap-1 text-[11px] font-extrabold ${
-                            entry.documented === 'Yes'
-                              ? 'text-[#2D6A4F]'
-                              : 'text-[#1F1F1C]/50'
-                          }`}
-                        >
-                          <span
-                            className={`w-1.5 h-1.5 rounded-full ${
-                              entry.documented === 'Yes'
-                                ? 'bg-[#16A34A]'
-                                : 'bg-[#D8C7B2]'
-                            }`}
-                          />
-                          <span>
-                            {entry.documented === 'Yes' ? 'موثّق (Yes)' : 'غير موثّق (No)'}
-                          </span>
-                        </span>
-
-                        <div className="flex items-center gap-1.5">
-                          {entry.attachment_id && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setPreviewAttachment({
-                                  attachmentId: entry.attachment_id!,
-                                  filename: entry.attachment_filename,
-                                  mimeType: entry.attachment_mime_type,
-                                  invoiceNo: entry.invoice_no,
-                                })
-                              }
-                              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#F4FAF6] hover:bg-[#E4F3E9] border border-[#2D6A4F]/30 text-[#1B4332] text-[11px] font-bold cursor-pointer transition"
+                      {(() => {
+                        const docStatus = getEntryDocumentationStatus(entry);
+                        const totalItemsCount =
+                          docStatus.attachmentsCount +
+                          (docStatus.hasEmail ? 1 : 0);
+                        return (
+                          <div className="flex flex-col items-start gap-1.5">
+                            <span
+                              className={`inline-flex items-center gap-1 text-[11px] font-extrabold ${
+                                docStatus.level === 'complete'
+                                  ? 'text-[#166534]'
+                                  : docStatus.level === 'partial'
+                                  ? 'text-[#92400E]'
+                                  : 'text-[#1F1F1C]/50'
+                              }`}
                             >
-                              <Paperclip className="w-3 h-3" />
-                              <span>معاينة الفاتورة</span>
-                            </button>
-                          )}
+                              <span aria-hidden="true">{docStatus.badgeIcon}</span>
+                              <span>{docStatus.label}</span>
+                            </span>
 
-                          {entry.email_text && (
-                            <button
-                              type="button"
-                              title="معاينة إيميل التأكيد المرفق"
-                              onClick={() =>
-                                setPreviewEmailModal({
-                                  emailText: entry.email_text!,
-                                  vendor: entry.receiver_vendor,
-                                  invoiceNo: entry.invoice_no,
-                                })
-                              }
-                              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#FAF7F2] hover:bg-[#EFE7DA] border border-[#D8C7B2] text-[#335C67] text-[11px] font-bold cursor-pointer transition"
-                            >
-                              <Mail className="w-3 h-3" />
-                              <span>إيميل</span>
-                            </button>
-                          )}
-                        </div>
-                      </div>
+                            <div className="flex items-center gap-1.5">
+                              {totalItemsCount > 0 ? (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    openStandaloneAttachmentsModal(entry)
+                                  }
+                                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#F4FAF6] hover:bg-[#E4F3E9] border border-[#2D6A4F]/30 text-[#1B4332] text-[11px] font-bold cursor-pointer transition"
+                                >
+                                  <Paperclip className="w-3 h-3" />
+                                  <span>
+                                    المرفقات ({docStatus.attachmentsCount > 0 ? docStatus.attachmentsCount : totalItemsCount})
+                                  </span>
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    openStandaloneAttachmentsModal(entry)
+                                  }
+                                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#FAF7F2] hover:bg-[#EFE7DA] border border-[#D8C7B2] text-[#1F1F1C]/70 text-[10.5px] font-bold cursor-pointer transition"
+                                >
+                                  <Plus className="w-3 h-3 text-[#D97757]" />
+                                  <span>إرفاق مستند</span>
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })()}
                     </td>
 
                     {/* 6. Actions */}
@@ -2229,39 +3258,32 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                     {/* Sticky Actions & Attachment Column */}
                     <td className="py-2 px-3 whitespace-nowrap text-center sticky left-0 z-10 bg-[#FFFFFF] border-r border-[#D8C7B2] shadow-[2px_0_6px_rgba(31,31,28,0.05)]">
                       <div className="inline-flex items-center gap-1">
-                        {entry.attachment_id && (
+                        {entry.unpaid > 0 && (
                           <button
                             type="button"
-                            title="معاينة الفاتورة المرفقة"
-                            onClick={() =>
-                              setPreviewAttachment({
-                                attachmentId: entry.attachment_id!,
-                                filename: entry.attachment_filename,
-                                mimeType: entry.attachment_mime_type,
-                                invoiceNo: entry.invoice_no,
-                              })
-                            }
-                            className="p-1.5 rounded-lg bg-[#F4FAF6] hover:bg-[#E4F3E9] border border-[#2D6A4F]/30 text-[#1B4332] cursor-pointer"
+                            title="تسجيل السداد الفوري"
+                            onClick={() => openQuickSettleModal(entry)}
+                            className="inline-flex items-center gap-0.5 px-1.5 py-1 rounded-lg bg-[#EEF6F1] hover:bg-[#DCF0E4] border border-[#2D6A4F]/40 text-[#166534] text-[10.5px] font-extrabold cursor-pointer"
                           >
-                            <Paperclip className="w-3.5 h-3.5" />
+                            <Check className="w-3 h-3" />
+                            <span>سداد</span>
                           </button>
                         )}
-                        {entry.email_text && (
-                          <button
-                            type="button"
-                            title="معاينة نص إيميل التأكيد"
-                            onClick={() =>
-                              setPreviewEmailModal({
-                                emailText: entry.email_text!,
-                                vendor: entry.receiver_vendor,
-                                invoiceNo: entry.invoice_no,
-                              })
-                            }
-                            className="p-1.5 rounded-lg bg-[#FAF7F2] hover:bg-[#EFE7DA] border border-[#D8C7B2] text-[#335C67] cursor-pointer"
-                          >
-                            <Mail className="w-3.5 h-3.5" />
-                          </button>
-                        )}
+                        <button
+                          type="button"
+                          title="معاينة أو إرفاق مستندات القيد"
+                          onClick={() => openStandaloneAttachmentsModal(entry)}
+                          className={`inline-flex items-center gap-0.5 px-1.5 py-1 rounded-lg border text-[10.5px] font-bold cursor-pointer ${
+                            entry.attachments.length > 0 || entry.email_text
+                              ? 'bg-[#F4FAF6] hover:bg-[#E4F3E9] border-[#2D6A4F]/30 text-[#1B4332]'
+                              : 'bg-[#FAF7F2] hover:bg-[#EFE7DA] border-[#D8C7B2] text-[#1F1F1C]/65'
+                          }`}
+                        >
+                          <Paperclip className="w-3 h-3" />
+                          <span className="font-mono tabular-nums">
+                            {entry.attachments.length}
+                          </span>
+                        </button>
                         <button
                           type="button"
                           title="تعديل الصف"
@@ -2727,7 +3749,7 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
       )}
 
       {/* =====================================================================
-          MODAL 1: 4-SECTION REVIEW & EDIT MODAL (ALL 17 FIELDS + SIDE PREVIEW)
+          MODAL 1: REVIEW & EDIT MODAL (SMART SETTLEMENT + ZERO-GUESSING + MULTI-ATTACHMENT)
          ===================================================================== */}
       {isEditModalOpen && (
         <div
@@ -2736,30 +3758,26 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
           onClick={() => {
             if (!isSavingEntry) setIsEditModalOpen(false);
           }}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-[#1F1F1C]/55 backdrop-blur-[2px] p-3 sm:p-5 overflow-y-auto"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#1F1F1C]/55 backdrop-blur-[2px] p-2 sm:p-5 overflow-y-auto"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className={`w-full ${
-              draftExtractedPreview || draftLocalPreviewUrl || editingDraft.attachment_id
-                ? 'max-w-6xl'
-                : 'max-w-4xl'
-            } max-h-[92dvh] bg-[#FAF7F2] rounded-2xl border border-[#D8C7B2] shadow-2xl flex flex-col overflow-hidden text-right my-auto`}
+            className="w-full max-w-6xl max-h-[94dvh] bg-[#FAF7F2] rounded-2xl border border-[#D8C7B2] shadow-2xl flex flex-col overflow-hidden text-right my-auto"
           >
             {/* Modal Header */}
-            <div className="px-5 py-4 bg-[#FFFFFF] border-b border-[#D8C7B2] flex items-center justify-between gap-3 shrink-0">
-              <div className="flex items-center gap-2.5">
-                <span className="w-9 h-9 rounded-xl bg-[#335C67]/12 border border-[#335C67]/25 text-[#335C67] flex items-center justify-center">
+            <div className="px-4 sm:px-5 py-3.5 sm:py-4 bg-[#FFFFFF] border-b border-[#D8C7B2] flex items-center justify-between gap-3 shrink-0">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="w-9 h-9 rounded-xl bg-[#335C67]/12 border border-[#335C67]/25 text-[#335C67] flex items-center justify-center shrink-0">
                   <Receipt className="w-4 h-4" />
                 </span>
-                <div>
-                  <h3 className="text-sm sm:text-base font-extrabold font-display text-[#1F1F1C]">
+                <div className="min-w-0">
+                  <h3 className="text-sm sm:text-base font-extrabold font-display text-[#1F1F1C] truncate">
                     {editingDraft.id
                       ? 'تعديل القيد المحاسبي (17 حقلاً)'
                       : 'مراجعة واعتماد القيد المحاسبي قبل الحفظ'}
                   </h3>
-                  <p className="text-[11px] text-[#1F1F1C]/60">
-                    جميع الأعمدة مطابقة لهيكل جدول Google Sheets الرسمي — يمكنك إضافة خيارات جديدة للقوائم عبر زر (+)
+                  <p className="text-[11px] text-[#1F1F1C]/60 truncate">
+                    مطابق لهيكل جدول Google Sheets الرسمي · بدون تخمين تلقائي للحقول الإدارية مع دعم تعدد المرفقات وحسم السداد
                   </p>
                 </div>
               </div>
@@ -2767,7 +3785,7 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                 type="button"
                 disabled={isSavingEntry}
                 onClick={() => setIsEditModalOpen(false)}
-                className="p-1.5 rounded-lg hover:bg-[#EFE7DA] text-[#1F1F1C]/70 cursor-pointer"
+                className="min-h-[44px] min-w-[44px] sm:min-h-[36px] sm:min-w-[36px] flex items-center justify-center rounded-xl hover:bg-[#EFE7DA] text-[#1F1F1C]/70 cursor-pointer shrink-0"
                 aria-label="إغلاق"
               >
                 <X className="w-4 h-4" />
@@ -2777,8 +3795,93 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
             {/* Modal Body */}
             <form
               onSubmit={handleSaveEntryModal}
-              className="flex-1 overflow-y-auto p-5 space-y-4"
+              className="flex-1 overflow-y-auto p-3.5 sm:p-5 space-y-4"
             >
+              {/* Reconciliation & Duplicate Guard Banners (Top of Review Modal) */}
+              {draftReconciliation &&
+                draftReconciliation.open_unpaid_matches.length > 0 && (
+                  <div
+                    data-testid="reconciliation-open-unpaid-banner"
+                    className="rounded-xl bg-[#EEF6F4] border border-[#2D6A4F]/40 p-3.5 space-y-2.5 text-xs text-[#1B4332]"
+                  >
+                    {draftReconciliation.open_unpaid_matches.map((match) => (
+                      <div
+                        key={match.entry_id}
+                        className="flex flex-wrap items-center justify-between gap-3"
+                      >
+                        <div className="space-y-0.5 flex-1 min-w-[240px]">
+                          <div className="font-extrabold leading-relaxed">
+                            🔗 تم رصد فاتورة مستحقة مفتوحة مطابقة في السجل (
+                            {match.description ||
+                              match.receiver_vendor ||
+                              'قيد مستحق'}{' '}
+                            —{' '}
+                            <span className="font-mono tabular-nums">
+                              {formatAccountingMoney(
+                                match.unpaid,
+                                match.currency
+                              )}
+                            </span>{' '}
+                            — فاتورة: {match.invoice_no || 'بدون رقم'})
+                          </div>
+                          {match.reason && (
+                            <div className="text-[11px] text-[#1B4332]/75">
+                              {match.reason}
+                            </div>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          data-testid="reconciliation-settle-match-btn"
+                          disabled={
+                            Boolean(settlingMatchEntryId) || isSavingEntry
+                          }
+                          onClick={() =>
+                            void handleSettleMatchedOpenEntry(match)
+                          }
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#2D6A4F] hover:bg-[#23543E] text-white text-xs font-extrabold cursor-pointer transition whitespace-nowrap shrink-0 disabled:opacity-50"
+                        >
+                          {settlingMatchEntryId === match.entry_id ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <Check className="w-3.5 h-3.5" />
+                          )}
+                          <span>
+                            {settlingMatchEntryId === match.entry_id
+                              ? 'جاري إلحاق المستند والتسديد...'
+                              : '✓ إلحاق المستند بها وتسديدها الآن (بدلاً من إنشاء صف مكرر)'}
+                          </span>
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+              {draftReconciliation &&
+                draftReconciliation.exact_duplicates.length > 0 && (
+                  <div
+                    data-testid="reconciliation-duplicate-warning-banner"
+                    className="rounded-xl bg-[#FEF9EC] border border-[#D97706]/45 px-4 py-3 space-y-1.5 text-xs text-[#92400E]"
+                  >
+                    {draftReconciliation.exact_duplicates.map((dup, idx) => (
+                      <div
+                        key={`${dup.entry.entry_id || idx}`}
+                        className="font-bold leading-relaxed"
+                      >
+                        ⚠️ تنبيه تكرار محتمل: {dup.reason} في قيد سابق بتاريخ{' '}
+                        <span className="font-mono font-extrabold tabular-nums">
+                          {dup.entry.payment_date ||
+                            dup.entry.date_of_invoice ||
+                            '—'}
+                        </span>
+                        {dup.entry.invoice_no
+                          ? ` (فاتورة #${dup.entry.invoice_no})`
+                          : ''}
+                      </div>
+                    ))}
+                  </div>
+                )}
+
               {draftWarnings.length > 0 && (
                 <div className="px-4 py-2.5 rounded-xl bg-[#FEF9EC] border border-[#D97706]/35 text-xs text-[#92400E] space-y-0.5">
                   <div className="font-extrabold">ملاحظات محرك الاستخراج:</div>
@@ -2788,48 +3891,149 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                 </div>
               )}
 
-              <div
-                className={
-                  draftExtractedPreview ||
-                  draftLocalPreviewUrl ||
-                  editingDraft.attachment_id
-                    ? 'grid grid-cols-1 lg:grid-cols-12 gap-5 items-start'
-                    : 'space-y-4'
-                }
-              >
-                {/* Form 4 Sections */}
-                <div
-                  className={
-                    draftExtractedPreview ||
-                    draftLocalPreviewUrl ||
-                    editingDraft.attachment_id
-                      ? 'lg:col-span-8 space-y-4'
-                      : 'space-y-4'
-                  }
-                >
-                  {/* Section 1: Identity & Dates */}
-                  <div className="bg-[#FFFFFF] rounded-xl border border-[#D8C7B2] p-4 space-y-3">
-                    <h4 className="text-xs font-extrabold text-[#335C67] pb-2 border-b border-[#EFE7DA]">
-                      1. التواريخ والمرجعيات (Dates & References)
-                    </h4>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                      <div className="space-y-1">
-                        <label className="block text-[11px] font-bold text-[#1F1F1C]/80">
-                          Payment date
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5 items-start">
+                {/* Form 4 Sections (8 cols — stacks cleanly BELOW document preview on mobile/tablet) */}
+                <div className="order-2 lg:order-1 lg:col-span-8 space-y-4">
+                  {/* Section 1: Smart Settlement Switch + Amounts & Dates */}
+                  <div className="bg-[#FFFFFF] rounded-xl border border-[#D8C7B2] p-3.5 sm:p-4 space-y-3.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#EFE7DA]">
+                      <h4 className="text-xs font-extrabold text-[#335C67]">
+                        1. حسم السداد والمبالغ والتواريخ (Settlement, Amounts & Dates)
+                      </h4>
+                      <span className="text-[10.5px] font-semibold text-[#1F1F1C]/55">
+                        يمنع الازدواجية بين المدفوع والمستحق ويُزامن التواريخ ذكياً
+                      </span>
+                    </div>
+
+                    {/* Smart Settlement 3-Way Switch */}
+                    <div
+                      data-testid="smart-settlement-switch"
+                      role="radiogroup"
+                      aria-label="حالة السداد"
+                      className="grid grid-cols-1 sm:grid-cols-3 gap-2 p-1.5 rounded-xl bg-[#FAF7F2] border border-[#D8C7B2]"
+                    >
+                      <button
+                        type="button"
+                        role="radio"
+                        aria-checked={settlementMode === 'paid'}
+                        onClick={() => handleSettlementModeChange('paid')}
+                        className={`min-h-[44px] sm:min-h-[38px] px-3 py-2 rounded-lg text-xs font-extrabold transition cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap ${
+                          settlementMode === 'paid'
+                            ? 'bg-[#2D6A4F] text-white shadow-2xs'
+                            : 'bg-transparent text-[#1F1F1C]/75 hover:bg-[#EFE7DA]'
+                        }`}
+                      >
+                        <span aria-hidden="true">✅</span>
+                        <span>مسدد بالكامل (Paid)</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        role="radio"
+                        aria-checked={settlementMode === 'unpaid'}
+                        onClick={() => handleSettlementModeChange('unpaid')}
+                        className={`min-h-[44px] sm:min-h-[38px] px-3 py-2 rounded-lg text-xs font-extrabold transition cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap ${
+                          settlementMode === 'unpaid'
+                            ? 'bg-[#B45309] text-white shadow-2xs'
+                            : 'bg-transparent text-[#1F1F1C]/75 hover:bg-[#EFE7DA]'
+                        }`}
+                      >
+                        <span aria-hidden="true">⏳</span>
+                        <span>مستحق لم يُسدد (Unpaid)</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        role="radio"
+                        aria-checked={settlementMode === 'partial'}
+                        onClick={() => handleSettlementModeChange('partial')}
+                        className={`min-h-[44px] sm:min-h-[38px] px-3 py-2 rounded-lg text-xs font-extrabold transition cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap ${
+                          settlementMode === 'partial'
+                            ? 'bg-[#335C67] text-white shadow-2xs'
+                            : 'bg-transparent text-[#1F1F1C]/75 hover:bg-[#EFE7DA]'
+                        }`}
+                      >
+                        <span aria-hidden="true">⚖️</span>
+                        <span>سداد جزئي (Partial)</span>
+                      </button>
+                    </div>
+
+                    {/* Paid / Unpaid / Currency */}
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div className="space-y-1.5">
+                        <label className="flex items-center justify-between text-[11px] font-bold text-[#166534]">
+                          <span>Paid (المدفوع)</span>
+                          {settlementMode === 'unpaid' && (
+                            <span className="inline-flex items-center gap-0.5 text-[10px] text-[#1F1F1C]/50">
+                              <Lock className="w-2.5 h-2.5" />
+                              <span>مقفل (0.00)</span>
+                            </span>
+                          )}
                         </label>
                         <input
-                          type="date"
-                          value={editingDraft.payment_date}
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          disabled={settlementMode === 'unpaid'}
+                          value={editingDraft.paid}
                           onChange={(e) =>
                             setEditingDraft((p) => ({
                               ...p,
-                              payment_date: e.target.value,
+                              paid: Number(e.target.value || 0),
+                              unpaid: settlementMode === 'paid' ? 0 : p.unpaid,
                             }))
                           }
-                          className="w-full px-3 py-2 rounded-xl bg-[#FAF7F2] border border-[#D8C7B2] focus:bg-[#FFFFFF] focus:border-[#D97757] focus:outline-none text-xs font-mono text-[#1F1F1C]"
+                          className={`w-full min-h-[44px] sm:min-h-[38px] px-3 py-2 rounded-xl border text-xs font-mono font-bold tabular-nums focus:outline-none ${
+                            settlementMode === 'unpaid'
+                              ? 'bg-[#EFE7DA]/55 border-[#D8C7B2] text-[#1F1F1C]/40 cursor-not-allowed'
+                              : 'bg-[#F4FAF6] border-[#2D6A4F]/40 focus:bg-[#FFFFFF] focus:border-[#2D6A4F] text-[#166534]'
+                          }`}
                         />
                       </div>
 
+                      <div className="space-y-1.5">
+                        <label className="flex items-center justify-between text-[11px] font-bold text-[#B45309]">
+                          <span>Unpaid (المستحق)</span>
+                          {settlementMode === 'paid' && (
+                            <span className="inline-flex items-center gap-0.5 text-[10px] text-[#1F1F1C]/50">
+                              <Lock className="w-2.5 h-2.5" />
+                              <span>مقفل (0.00)</span>
+                            </span>
+                          )}
+                        </label>
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          disabled={settlementMode === 'paid'}
+                          value={editingDraft.unpaid}
+                          onChange={(e) =>
+                            setEditingDraft((p) => ({
+                              ...p,
+                              unpaid: Number(e.target.value || 0),
+                              paid: settlementMode === 'unpaid' ? 0 : p.paid,
+                            }))
+                          }
+                          className={`w-full min-h-[44px] sm:min-h-[38px] px-3 py-2 rounded-xl border text-xs font-mono font-bold tabular-nums focus:outline-none ${
+                            settlementMode === 'paid'
+                              ? 'bg-[#EFE7DA]/55 border-[#D8C7B2] text-[#1F1F1C]/40 cursor-not-allowed'
+                              : 'bg-[#FEF9EC] border-[#D97706]/40 focus:bg-[#FFFFFF] focus:border-[#D97706] text-[#B45309]'
+                          }`}
+                        />
+                      </div>
+
+                      <div>
+                        {renderLookupSelectWithAdd(
+                          'Currency',
+                          'currency',
+                          lookups.currency,
+                          editingDraft.currency
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Dates & References */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-1">
                       <div className="space-y-1">
                         <label className="block text-[11px] font-bold text-[#1F1F1C]/80">
                           Date of invoice
@@ -2837,13 +4041,50 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                         <input
                           type="date"
                           value={editingDraft.date_of_invoice}
-                          onChange={(e) =>
+                          onChange={(e) => {
+                            const val = e.target.value;
                             setEditingDraft((p) => ({
                               ...p,
-                              date_of_invoice: e.target.value,
-                            }))
-                          }
-                          className="w-full px-3 py-2 rounded-xl bg-[#FAF7F2] border border-[#D8C7B2] focus:bg-[#FFFFFF] focus:border-[#D97757] focus:outline-none text-xs font-mono text-[#1F1F1C]"
+                              date_of_invoice: val,
+                              payment_date:
+                                settlementMode === 'paid' && !p.payment_date
+                                  ? val
+                                  : p.payment_date,
+                            }));
+                          }}
+                          className="w-full min-h-[44px] sm:min-h-[38px] px-3 py-2 rounded-xl bg-[#FAF7F2] border border-[#D8C7B2] focus:bg-[#FFFFFF] focus:border-[#D97757] focus:outline-none text-xs font-mono text-[#1F1F1C]"
+                        />
+                      </div>
+
+                      <div className="space-y-1">
+                        <label className="flex items-center justify-between text-[11px] font-bold text-[#1F1F1C]/80">
+                          <span>Payment date</span>
+                          {settlementMode === 'unpaid' && (
+                            <span className="text-[10px] text-[#B45309] font-semibold">
+                              عند السداد
+                            </span>
+                          )}
+                        </label>
+                        <input
+                          type="date"
+                          disabled={settlementMode === 'unpaid'}
+                          value={editingDraft.payment_date}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setEditingDraft((p) => ({
+                              ...p,
+                              payment_date: val,
+                              date_of_invoice:
+                                settlementMode === 'paid' && !p.date_of_invoice
+                                  ? val
+                                  : p.date_of_invoice,
+                            }));
+                          }}
+                          className={`w-full min-h-[44px] sm:min-h-[38px] px-3 py-2 rounded-xl border text-xs font-mono focus:outline-none ${
+                            settlementMode === 'unpaid'
+                              ? 'bg-[#EFE7DA]/55 border-[#D8C7B2] text-[#1F1F1C]/40 cursor-not-allowed'
+                              : 'bg-[#FAF7F2] border-[#D8C7B2] focus:bg-[#FFFFFF] focus:border-[#D97757] text-[#1F1F1C]'
+                          }`}
                         />
                       </div>
 
@@ -2861,7 +4102,7 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                             }))
                           }
                           placeholder="INV-2026-001"
-                          className="w-full px-3 py-2 rounded-xl bg-[#FAF7F2] border border-[#D8C7B2] focus:bg-[#FFFFFF] focus:border-[#D97757] focus:outline-none text-xs font-mono text-[#1F1F1C]"
+                          className="w-full min-h-[44px] sm:min-h-[38px] px-3 py-2 rounded-xl bg-[#FAF7F2] border border-[#D8C7B2] focus:bg-[#FFFFFF] focus:border-[#D97757] focus:outline-none text-xs font-mono text-[#1F1F1C]"
                         />
                       </div>
 
@@ -2879,13 +4120,13 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                             }))
                           }
                           placeholder="TXN / Stripe ID"
-                          className="w-full px-3 py-2 rounded-xl bg-[#FAF7F2] border border-[#D8C7B2] focus:bg-[#FFFFFF] focus:border-[#D97757] focus:outline-none text-xs font-mono text-[#1F1F1C]"
+                          className="w-full min-h-[44px] sm:min-h-[38px] px-3 py-2 rounded-xl bg-[#FAF7F2] border border-[#D8C7B2] focus:bg-[#FFFFFF] focus:border-[#D97757] focus:outline-none text-xs font-mono text-[#1F1F1C]"
                         />
                       </div>
                     </div>
                   </div>
 
-                  {/* Section 2: Cost Center & Categorization */}
+                  {/* Section 2: Cost Center & Categorization (Strict Zero-Guessing) */}
                   <div className="bg-[#FFFFFF] rounded-xl border border-[#D8C7B2] p-4 space-y-3">
                     <h4 className="text-xs font-extrabold text-[#335C67] pb-2 border-b border-[#EFE7DA]">
                       2. مركز التكلفة والتصنيف المحاسبي (Cost Center & Categories)
@@ -2918,13 +4159,13 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                     </div>
                   </div>
 
-                  {/* Section 3: Description, Vendor & Financial Amounts */}
+                  {/* Section 3: Description & Vendor (with Smart Non-Binding Vendor Hint) */}
                   <div className="bg-[#FFFFFF] rounded-xl border border-[#D8C7B2] p-4 space-y-3">
                     <h4 className="text-xs font-extrabold text-[#335C67] pb-2 border-b border-[#EFE7DA]">
-                      3. البيان والمورد والمبالغ المالية (Vendor & Amounts)
+                      3. البيان والمورد (Description & Receiver / Vendor)
                     </h4>
-                    <div className="space-y-3">
-                      <div className="space-y-1">
+                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-start">
+                      <div className="sm:col-span-7 space-y-1.5">
                         <label className="block text-[11px] font-bold text-[#1F1F1C]/80">
                           Decription
                         </label>
@@ -2938,72 +4179,63 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                             }))
                           }
                           placeholder="وصف واضح للمصروف أو الفاتورة..."
-                          className="w-full px-3 py-2 rounded-xl bg-[#FAF7F2] border border-[#D8C7B2] focus:bg-[#FFFFFF] focus:border-[#D97757] focus:outline-none text-xs text-[#1F1F1C]"
+                          className="w-full min-h-[44px] sm:min-h-[38px] px-3 py-2 rounded-xl bg-[#FAF7F2] border border-[#D8C7B2] focus:bg-[#FFFFFF] focus:border-[#D97757] focus:outline-none text-xs text-[#1F1F1C]"
                         />
                       </div>
 
-                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                        <div className="sm:col-span-2 lg:col-span-1">
-                          {renderLookupSelectWithAdd(
-                            'Receiver / Vendor',
-                            'receiver_vendor',
-                            lookups.receiver_vendor,
-                            editingDraft.receiver_vendor
+                      <div className="sm:col-span-5 space-y-2">
+                        {renderLookupSelectWithAdd(
+                          'Receiver / Vendor',
+                          'receiver_vendor',
+                          lookups.receiver_vendor,
+                          editingDraft.receiver_vendor
+                        )}
+
+                        {/* Smart Non-Binding Vendor Suggestion Chip */}
+                        {draftVendorHint &&
+                          editingDraft.receiver_vendor.toLowerCase() !==
+                            draftVendorHint.toLowerCase() && (
+                            <div
+                              data-testid="accounting-vendor-hint-chip"
+                              className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#FEF9EC] border border-[#D97706]/40 text-[11px] text-[#92400E]"
+                            >
+                              <span className="font-bold">
+                                💡 المورد المرصود في المستند:{' '}
+                                <strong className="font-extrabold text-[#1F1F1C]">
+                                  {draftVendorHint}
+                                </strong>
+                              </span>
+                              <div className="flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  disabled={isAddingVendorHint}
+                                  onClick={() => void handleAcceptVendorHint()}
+                                  className="min-h-[36px] inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#2D6A4F] hover:bg-[#23543E] text-white text-[10.5px] font-extrabold cursor-pointer transition disabled:opacity-50"
+                                >
+                                  {isAddingVendorHint ? (
+                                    <Loader2 className="w-3 h-3 animate-spin" />
+                                  ) : (
+                                    <Plus className="w-3 h-3" />
+                                  )}
+                                  <span>إضافته للقائمة واختياره</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setDraftVendorHint(null)}
+                                  title="تجاهل الاقتراح"
+                                  className="p-1.5 rounded-lg hover:bg-black/5 text-[#92400E]/70 cursor-pointer"
+                                >
+                                  <X className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            </div>
                           )}
-                        </div>
-
-                        <div>
-                          {renderLookupSelectWithAdd(
-                            'Currency',
-                            'currency',
-                            lookups.currency,
-                            editingDraft.currency
-                          )}
-                        </div>
-
-                        <div className="space-y-1.5">
-                          <label className="block text-[11px] font-bold text-[#166534]">
-                            Paid
-                          </label>
-                          <input
-                            type="number"
-                            step="0.01"
-                            min="0"
-                            value={editingDraft.paid}
-                            onChange={(e) =>
-                              setEditingDraft((p) => ({
-                                ...p,
-                                paid: Number(e.target.value || 0),
-                              }))
-                            }
-                            className="w-full px-3 py-2 rounded-xl bg-[#F4FAF6] border border-[#2D6A4F]/40 focus:bg-[#FFFFFF] focus:border-[#2D6A4F] focus:outline-none text-xs font-mono font-bold text-[#166534] tabular-nums"
-                          />
-                        </div>
-
-                        <div className="space-y-1.5">
-                          <label className="block text-[11px] font-bold text-[#B45309]">
-                            Unpaid
-                          </label>
-                          <input
-                            type="number"
-                            step="0.01"
-                            min="0"
-                            value={editingDraft.unpaid}
-                            onChange={(e) =>
-                              setEditingDraft((p) => ({
-                                ...p,
-                                unpaid: Number(e.target.value || 0),
-                              }))
-                            }
-                            className="w-full px-3 py-2 rounded-xl bg-[#FEF9EC] border border-[#D97706]/40 focus:bg-[#FFFFFF] focus:border-[#D97706] focus:outline-none text-xs font-mono font-bold text-[#B45309] tabular-nums"
-                          />
-                        </div>
                       </div>
                     </div>
                   </div>
 
-                  {/* Section 4: Governance, Notes & Documentation */}
-                  <div className="bg-[#FFFFFF] rounded-xl border border-[#D8C7B2] p-4 space-y-3">
+                  {/* Section 4: Governance, Notes & Documentation (Zero Auto-Fill) */}
+                  <div className="bg-[#FFFFFF] rounded-xl border border-[#D8C7B2] p-3.5 sm:p-4 space-y-3">
                     <h4 className="text-xs font-extrabold text-[#335C67] pb-2 border-b border-[#EFE7DA]">
                       4. الاعتماد والملاحظات والتوثيق (Approvals & Documentation)
                     </h4>
@@ -3021,8 +4253,8 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                               requested_by: e.target.value,
                             }))
                           }
-                          placeholder="اسم مقدم الطلب"
-                          className="w-full px-3 py-2 rounded-xl bg-[#FAF7F2] border border-[#D8C7B2] focus:bg-[#FFFFFF] focus:border-[#D97757] focus:outline-none text-xs text-[#1F1F1C]"
+                          placeholder="اتركه فارغاً أو أدخل مقدم الطلب"
+                          className="w-full min-h-[44px] sm:min-h-[38px] px-3 py-2 rounded-xl bg-[#FAF7F2] border border-[#D8C7B2] focus:bg-[#FFFFFF] focus:border-[#D97757] focus:outline-none text-xs text-[#1F1F1C]"
                         />
                       </div>
 
@@ -3039,8 +4271,8 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                               approved_by: e.target.value,
                             }))
                           }
-                          placeholder="اسم المعتمد"
-                          className="w-full px-3 py-2 rounded-xl bg-[#FAF7F2] border border-[#D8C7B2] focus:bg-[#FFFFFF] focus:border-[#D97757] focus:outline-none text-xs text-[#1F1F1C]"
+                          placeholder="اتركه فارغاً أو أدخل المعتمد"
+                          className="w-full min-h-[44px] sm:min-h-[38px] px-3 py-2 rounded-xl bg-[#FAF7F2] border border-[#D8C7B2] focus:bg-[#FFFFFF] focus:border-[#D97757] focus:outline-none text-xs text-[#1F1F1C]"
                         />
                       </div>
 
@@ -3056,7 +4288,7 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                               documented: e.target.value === 'Yes' ? 'Yes' : 'No',
                             }))
                           }
-                          className="w-full px-3 py-2 rounded-xl bg-[#FAF7F2] border border-[#D8C7B2] focus:bg-[#FFFFFF] focus:border-[#D97757] focus:outline-none text-xs font-bold text-[#1F1F1C]"
+                          className="w-full min-h-[44px] sm:min-h-[38px] px-3 py-2 rounded-xl bg-[#FAF7F2] border border-[#D8C7B2] focus:bg-[#FFFFFF] focus:border-[#D97757] focus:outline-none text-xs font-bold text-[#1F1F1C]"
                         >
                           <option value="Yes">Yes (موثّق)</option>
                           <option value="No">No (غير موثّق)</option>
@@ -3084,62 +4316,264 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                   </div>
                 </div>
 
-                {/* Side Extracted Preview & Attachment Panel */}
-                {(draftExtractedPreview ||
-                  draftLocalPreviewUrl ||
-                  editingDraft.attachment_id) && (
-                  <div className="lg:col-span-4 bg-[#FFFFFF] rounded-xl border border-[#D8C7B2] p-4 space-y-3 lg:sticky lg:top-0">
-                    <h4 className="text-xs font-extrabold text-[#1F1F1C] flex items-center gap-1.5 pb-2 border-b border-[#EFE7DA]">
+                {/* Side Sleek Multi-Attachment Switcher & Preview Panel (4 cols — stacks ABOVE form fields on mobile/tablet) */}
+                <div className="order-1 lg:order-2 lg:col-span-4 bg-[#FFFFFF] rounded-xl border border-[#D8C7B2] p-3.5 sm:p-4 space-y-3 lg:sticky lg:top-0">
+                  <div className="flex items-center justify-between gap-2 pb-2 border-b border-[#EFE7DA]">
+                    <h4 className="text-xs font-extrabold text-[#1F1F1C] flex items-center gap-1.5">
                       <Paperclip className="w-3.5 h-3.5 text-[#D97757]" />
-                      <span>معاينة المرفق والنص المستخرج</span>
+                      <span>
+                        مرفقات القيد والمعاينة ({editingDraft.attachments.length})
+                      </span>
                     </h4>
+                    {(() => {
+                      const ds = getEntryDocumentationStatus(editingDraft);
+                      return (
+                        <span className="text-[10.5px] font-bold text-[#1F1F1C]/70">
+                          {ds.badgeIcon} {ds.label}
+                        </span>
+                      );
+                    })()}
+                  </div>
 
-                    {(draftLocalPreviewUrl || editingDraft.attachment_id) && (
-                      <div className="rounded-xl border border-[#EFE7DA] overflow-hidden bg-[#FAF7F2]">
-                        {isImageMimeOrName(
-                          draftLocalMime || editingDraft.attachment_mime_type,
-                          editingDraft.attachment_filename
-                        ) ? (
-                          <img
-                            src={
-                              draftLocalPreviewUrl ||
-                              buildAccountingAttachmentUrl(
-                                editingDraft.attachment_id!
-                              )
-                            }
-                            alt="معاينة الفاتورة"
-                            className="w-full max-h-64 object-contain bg-white"
-                          />
-                        ) : (
-                          <iframe
-                            title="معاينة PDF"
-                            src={
-                              draftLocalPreviewUrl ||
-                              buildAccountingAttachmentUrl(
-                                editingDraft.attachment_id!
-                              )
-                            }
-                            className="w-full h-64 bg-white"
-                          />
-                        )}
-                      </div>
-                    )}
-
-                    {draftExtractedPreview && (
-                      <div className="space-y-1">
-                        <div className="text-[11px] font-bold text-[#1F1F1C]/65">
-                          النص المستخرج / إيميل التأكيد:
-                        </div>
-                        <pre
-                          dir="auto"
-                          className="p-3 rounded-xl bg-[#FAF7F2] border border-[#EFE7DA] text-[11px] text-[#1F1F1C]/85 whitespace-pre-wrap break-words max-h-72 overflow-y-auto font-sans leading-relaxed"
+                  {/* Segmented File Pills Strip */}
+                  <div
+                    data-testid="modal-attachment-pills"
+                    className="flex flex-wrap items-center gap-1.5"
+                  >
+                    {editingDraft.attachments.map((att, idx) => {
+                      const meta = getAccountingDocRoleMeta(att.doc_role);
+                      const isActive =
+                        modalPreviewTab.kind === 'attachment' &&
+                        modalPreviewTab.index === idx;
+                      return (
+                        <div
+                          key={`${att.attachment_id}-${idx}`}
+                          className={`inline-flex items-center gap-1 rounded-lg border text-[11px] font-bold transition max-w-full ${
+                            isActive
+                              ? 'bg-[#335C67] text-white border-[#335C67]'
+                              : 'bg-[#FAF7F2] text-[#1F1F1C] border-[#D8C7B2] hover:bg-[#EFE7DA]'
+                          }`}
                         >
-                          {draftExtractedPreview}
-                        </pre>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setModalPreviewTab({
+                                kind: 'attachment',
+                                index: idx,
+                              })
+                            }
+                            className="inline-flex items-center gap-1 px-2 py-1.5 cursor-pointer truncate max-w-[180px]"
+                            title={`${meta.labelAr}: ${att.filename}`}
+                          >
+                            <span aria-hidden="true">{meta.icon}</span>
+                            <span className="shrink-0">{meta.shortAr}:</span>
+                            <span dir="ltr" className="truncate font-mono text-[10.5px]">
+                              {att.filename}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleRemoveDraftAttachment(att.attachment_id)
+                            }
+                            title="إزالة هذا المرفق"
+                            className={`pl-1.5 pr-1 py-1.5 cursor-pointer ${
+                              isActive
+                                ? 'text-white/75 hover:text-white'
+                                : 'text-[#1F1F1C]/45 hover:text-[#D97757]'
+                            }`}
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        </div>
+                      );
+                    })}
+
+                    {(draftExtractedPreview || editingDraft.email_text) && (
+                      <button
+                        type="button"
+                        onClick={() => setModalPreviewTab({ kind: 'email' })}
+                        className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-[11px] font-bold cursor-pointer transition whitespace-nowrap ${
+                          modalPreviewTab.kind === 'email'
+                            ? 'bg-[#335C67] text-white border-[#335C67]'
+                            : 'bg-[#FAF7F2] text-[#1F1F1C] border-[#D8C7B2] hover:bg-[#EFE7DA]'
+                        }`}
+                      >
+                        <span aria-hidden="true">✉️</span>
+                        <span>نص الإيميل</span>
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Attach Complementary Document Mini-Bar (Upload + Camera Scan + Mobile QR) */}
+                  <div className="p-2.5 rounded-xl bg-[#FAF7F2] border border-[#E5DEC9] space-y-2">
+                    <div className="flex items-center gap-1.5">
+                      <select
+                        aria-label="نوع المستند المكمل"
+                        value={complementaryDocRole}
+                        onChange={(e) =>
+                          setComplementaryDocRole(
+                            e.target.value as AccountingDocRole
+                          )
+                        }
+                        className="flex-1 min-w-0 min-h-[40px] sm:min-h-[36px] px-2 py-1.5 rounded-lg bg-[#FFFFFF] border border-[#D8C7B2] text-[11px] font-bold text-[#1F1F1C] focus:outline-none"
+                      >
+                        {ACCOUNTING_DOC_ROLE_OPTIONS.filter(
+                          (o) => o.value !== 'AUTO'
+                        ).map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.icon} {opt.shortAr}
+                          </option>
+                        ))}
+                      </select>
+
+                      <input
+                        ref={complementaryFileInputRef}
+                        type="file"
+                        accept="application/pdf,image/png,image/jpeg,image/webp"
+                        onChange={(e) =>
+                          void handleUploadComplementaryFile(
+                            e.target.files?.[0] || null,
+                            'edit_modal'
+                          )
+                        }
+                        className="hidden"
+                      />
+
+                      <button
+                        type="button"
+                        data-testid="modal-upload-complementary-btn"
+                        disabled={isUploadingComplementary}
+                        onClick={() =>
+                          complementaryFileInputRef.current?.click()
+                        }
+                        className="min-h-[40px] sm:min-h-[36px] inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#2D6A4F] hover:bg-[#23543E] text-white text-[11px] font-extrabold cursor-pointer transition whitespace-nowrap shrink-0 disabled:opacity-50"
+                      >
+                        {isUploadingComplementary ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Plus className="w-3.5 h-3.5" />
+                        )}
+                        <span>إرفاق ملف</span>
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <button
+                        type="button"
+                        data-testid="edit-modal-camera-scan-btn"
+                        disabled={isUploadingComplementary}
+                        onClick={() => triggerNativeCameraScan('edit_modal')}
+                        className="min-h-[40px] sm:min-h-[34px] inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg bg-[#335C67] hover:bg-[#274851] text-white text-[11px] font-extrabold cursor-pointer transition whitespace-nowrap disabled:opacity-50"
+                      >
+                        <Camera className="w-3.5 h-3.5 shrink-0" />
+                        <span>📷 مسح بالكاميرا</span>
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="edit-modal-qr-scan-btn"
+                        disabled={isUploadingComplementary}
+                        onClick={() => setQrScanModalTarget('edit_modal')}
+                        className="min-h-[40px] sm:min-h-[34px] inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg bg-[#FFFFFF] hover:bg-[#EFE7DA] border border-[#335C67]/40 text-[#335C67] text-[11px] font-extrabold cursor-pointer transition whitespace-nowrap disabled:opacity-50"
+                      >
+                        <Smartphone className="w-3.5 h-3.5 shrink-0" />
+                        <span>📱 مسح بالموبايل</span>
+                      </button>
+                    </div>
+
+                    {complementaryError && (
+                      <div className="text-[11px] font-bold text-[#8A2C12]">
+                        {complementaryError}
                       </div>
                     )}
                   </div>
-                )}
+
+                  {/* Unified Single-Frame Preview Viewport */}
+                  {(() => {
+                    const activeAtt =
+                      modalPreviewTab.kind === 'attachment'
+                        ? editingDraft.attachments[modalPreviewTab.index] ||
+                          editingDraft.attachments[0] ||
+                          null
+                        : null;
+                    const emailContent =
+                      draftExtractedPreview || editingDraft.email_text || '';
+
+                    if (modalPreviewTab.kind === 'email' && emailContent) {
+                      return (
+                        <div className="space-y-1.5">
+                          <div className="text-[11px] font-bold text-[#1F1F1C]/65">
+                            النص المستخرج / إيميل التأكيد:
+                          </div>
+                          <pre
+                            dir="auto"
+                            className="p-3 rounded-xl bg-[#FAF7F2] border border-[#EFE7DA] text-[11px] text-[#1F1F1C]/85 whitespace-pre-wrap break-words max-h-80 overflow-y-auto font-sans leading-relaxed"
+                          >
+                            {emailContent}
+                          </pre>
+                        </div>
+                      );
+                    }
+
+                    if (activeAtt) {
+                      const srcUrl =
+                        activeAtt.local_data_url ||
+                        buildAccountingAttachmentUrl(activeAtt.attachment_id);
+                      return (
+                        <div className="space-y-2">
+                          <div className="rounded-xl border border-[#EFE7DA] overflow-hidden bg-[#FAF7F2]">
+                            {isImageMimeOrName(
+                              activeAtt.mime_type,
+                              activeAtt.filename
+                            ) ? (
+                              <img
+                                src={srcUrl}
+                                alt={activeAtt.filename}
+                                className="w-full max-h-72 object-contain bg-white"
+                              />
+                            ) : (
+                              <iframe
+                                title={`معاينة ${activeAtt.filename}`}
+                                src={srcUrl}
+                                className="w-full h-72 bg-white"
+                              />
+                            )}
+                          </div>
+                          <div className="flex items-center justify-between gap-2 text-[11px]">
+                            <span
+                              dir="ltr"
+                              className="font-mono text-[#1F1F1C]/65 truncate"
+                            >
+                              {activeAtt.filename}
+                            </span>
+                            <a
+                              href={buildAccountingAttachmentUrl(
+                                activeAtt.attachment_id
+                              )}
+                              download={activeAtt.filename}
+                              className="inline-flex items-center gap-1 text-[#2D6A4F] hover:underline font-bold shrink-0"
+                            >
+                              <Download className="w-3 h-3" />
+                              <span>تحميل</span>
+                            </a>
+                          </div>
+                        </div>
+                      );
+                    }
+
+                    return (
+                      <div className="rounded-xl border border-dashed border-[#D8C7B2] bg-[#FAF7F2] p-6 text-center space-y-1.5">
+                        <Paperclip className="w-5 h-5 text-[#1F1F1C]/35 mx-auto" />
+                        <div className="text-xs font-bold text-[#1F1F1C]/65">
+                          لا توجد مرفقات لهذا القيد بعد
+                        </div>
+                        <p className="text-[11px] text-[#1F1F1C]/50">
+                          يمكنك إرفاق فاتورة أو إيصال سداد أو إشعار تحويل بنكي مباشرة من الزر أعلاه.
+                        </p>
+                      </div>
+                    );
+                  })()}
+                </div>
               </div>
 
               {saveEntryError && (
@@ -3149,13 +4583,13 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                 </div>
               )}
 
-              {/* Modal Footer */}
-              <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-[#D8C7B2]">
+              {/* Modal Footer (Mobile-First Touch Targets) */}
+              <div className="grid grid-cols-2 sm:flex sm:items-center sm:justify-end gap-2.5 pt-3 border-t border-[#D8C7B2]">
                 <button
                   type="button"
                   disabled={isSavingEntry}
                   onClick={() => setIsEditModalOpen(false)}
-                  className="px-4 py-2.5 rounded-xl bg-[#EFE7DA] hover:bg-[#E3D7C5] text-xs font-bold text-[#1F1F1C] cursor-pointer disabled:opacity-50"
+                  className="min-h-[44px] px-4 py-2.5 rounded-xl bg-[#EFE7DA] hover:bg-[#E3D7C5] text-xs font-bold text-[#1F1F1C] cursor-pointer disabled:opacity-50"
                 >
                   إلغاء
                 </button>
@@ -3163,7 +4597,7 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                   type="submit"
                   data-testid="accounting-save-entry-btn"
                   disabled={isSavingEntry}
-                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#2D6A4F] hover:bg-[#23543E] text-white text-xs font-extrabold cursor-pointer transition disabled:opacity-50"
+                  className="min-h-[44px] inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-[#2D6A4F] hover:bg-[#23543E] text-white text-xs font-extrabold cursor-pointer transition disabled:opacity-50"
                 >
                   {isSavingEntry ? (
                     <>
@@ -3184,152 +4618,99 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
       )}
 
       {/* =====================================================================
-          MODAL 2: ATTACHMENT PREVIEW MODAL (PDF IFRAME / IMAGE + DOWNLOAD)
+          MODAL 2: SLEEK MULTI-ATTACHMENT SWITCHER & COMPLEMENTARY UPLOAD MODAL
          ===================================================================== */}
-      {previewAttachment && (
+      {previewEntryModal && (
         <div
           role="dialog"
           aria-modal="true"
-          onClick={() => setPreviewAttachment(null)}
+          onClick={() => {
+            if (!isUploadingStandaloneAtt) {
+              setPreviewEntryModal(null);
+              setCopiedEmail(false);
+            }
+          }}
           className="fixed inset-0 z-50 flex items-center justify-center bg-[#1F1F1C]/60 backdrop-blur-[2px] p-4"
         >
           <div
             onClick={(e) => e.stopPropagation()}
             className="w-full max-w-4xl h-[86dvh] bg-[#FAF7F2] rounded-2xl border border-[#D8C7B2] shadow-2xl flex flex-col overflow-hidden text-right"
           >
-            <div className="px-5 py-3.5 bg-[#FFFFFF] border-b border-[#D8C7B2] flex items-center justify-between gap-3">
+            {/* Header */}
+            <div className="px-5 py-3.5 bg-[#FFFFFF] border-b border-[#D8C7B2] flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-2.5 min-w-0">
-                {isImageMimeOrName(
-                  previewAttachment.mimeType,
-                  previewAttachment.filename
-                ) ? (
-                  <ImageIcon className="w-4 h-4 text-[#2D6A4F] shrink-0" />
-                ) : (
-                  <FileText className="w-4 h-4 text-[#D97757] shrink-0" />
-                )}
+                <Paperclip className="w-4 h-4 text-[#D97757] shrink-0" />
                 <div className="min-w-0">
                   <div className="text-sm font-extrabold text-[#1F1F1C] truncate">
-                    معاينة الفاتورة المرفقة{' '}
-                    {previewAttachment.invoiceNo
-                      ? `(#${previewAttachment.invoiceNo})`
+                    مستندات ومرفقات القيد{' '}
+                    {previewEntryModal.invoice_no
+                      ? `(#${previewEntryModal.invoice_no})`
                       : ''}
                   </div>
-                  {previewAttachment.filename && (
-                    <div
-                      className="text-[11px] text-[#1F1F1C]/60 font-mono truncate"
-                      dir="ltr"
-                    >
-                      {previewAttachment.filename}
-                    </div>
-                  )}
+                  <div className="text-[11px] text-[#1F1F1C]/60 truncate">
+                    {previewEntryModal.receiver_vendor ||
+                      previewEntryModal.description ||
+                      'قيد محاسبي'}{' '}
+                    ·{' '}
+                    {(() => {
+                      const ds = getEntryDocumentationStatus(previewEntryModal);
+                      return `${ds.badgeIcon} ${ds.label}`;
+                    })()}
+                  </div>
                 </div>
               </div>
 
               <div className="flex items-center gap-2 shrink-0">
-                <a
-                  href={buildAccountingAttachmentUrl(
-                    previewAttachment.attachmentId
+                {standalonePreviewTab.kind === 'attachment' &&
+                  previewEntryModal.attachments[standalonePreviewTab.index] && (
+                    <a
+                      href={buildAccountingAttachmentUrl(
+                        previewEntryModal.attachments[
+                          standalonePreviewTab.index
+                        ].attachment_id
+                      )}
+                      download={
+                        previewEntryModal.attachments[
+                          standalonePreviewTab.index
+                        ].filename
+                      }
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#2D6A4F] hover:bg-[#23543E] text-white text-xs font-bold transition"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>تحميل المرفق</span>
+                    </a>
                   )}
-                  download={
-                    previewAttachment.filename ||
-                    `invoice-${previewAttachment.attachmentId}`
-                  }
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#2D6A4F] hover:bg-[#23543E] text-white text-xs font-bold transition"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  <span>تحميل المرفق</span>
-                </a>
+                {standalonePreviewTab.kind === 'email' &&
+                  previewEntryModal.email_text && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void navigator.clipboard?.writeText(
+                          previewEntryModal.email_text!
+                        );
+                        setCopiedEmail(true);
+                        setTimeout(() => setCopiedEmail(false), 2000);
+                      }}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[#FAF7F2] hover:bg-[#EFE7DA] border border-[#D8C7B2] text-xs font-bold text-[#1F1F1C] cursor-pointer"
+                    >
+                      {copiedEmail ? (
+                        <>
+                          <Check className="w-3.5 h-3.5 text-[#2D6A4F]" />
+                          <span>تم النسخ</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-3.5 h-3.5" />
+                          <span>نسخ الإيميل</span>
+                        </>
+                      )}
+                    </button>
+                  )}
                 <button
                   type="button"
-                  onClick={() => setPreviewAttachment(null)}
-                  className="p-1.5 rounded-lg hover:bg-[#EFE7DA] text-[#1F1F1C]/70 cursor-pointer"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-            </div>
-
-            <div className="flex-1 bg-[#EFE7DA]/60 p-4 overflow-auto flex items-center justify-center">
-              {isImageMimeOrName(
-                previewAttachment.mimeType,
-                previewAttachment.filename
-              ) ? (
-                <img
-                  src={buildAccountingAttachmentUrl(
-                    previewAttachment.attachmentId
-                  )}
-                  alt={previewAttachment.filename || 'الفاتورة المرفقة'}
-                  className="max-w-full max-h-full object-contain rounded-xl border border-[#D8C7B2] bg-white shadow-sm"
-                />
-              ) : (
-                <iframe
-                  title="معاينة الفاتورة PDF"
-                  src={buildAccountingAttachmentUrl(
-                    previewAttachment.attachmentId
-                  )}
-                  className="w-full h-full rounded-xl border border-[#D8C7B2] bg-white"
-                />
-              )}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* =====================================================================
-          MODAL 3: EMAIL CONFIRMATION PREVIEW MODAL
-         ===================================================================== */}
-      {previewEmailModal && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          onClick={() => {
-            setPreviewEmailModal(null);
-            setCopiedEmail(false);
-          }}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-[#1F1F1C]/55 backdrop-blur-[2px] p-4"
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-2xl max-h-[82dvh] bg-[#FAF7F2] rounded-2xl border border-[#D8C7B2] shadow-2xl flex flex-col overflow-hidden text-right"
-          >
-            <div className="px-5 py-3.5 bg-[#FFFFFF] border-b border-[#D8C7B2] flex items-center justify-between gap-3">
-              <div className="flex items-center gap-2">
-                <Mail className="w-4 h-4 text-[#335C67]" />
-                <span className="text-sm font-extrabold text-[#1F1F1C]">
-                  إيميل التأكيد المرفق
-                  {previewEmailModal.vendor
-                    ? ` — ${previewEmailModal.vendor}`
-                    : ''}
-                </span>
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
+                  disabled={isUploadingStandaloneAtt}
                   onClick={() => {
-                    void navigator.clipboard?.writeText(
-                      previewEmailModal.emailText
-                    );
-                    setCopiedEmail(true);
-                    setTimeout(() => setCopiedEmail(false), 2000);
-                  }}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#FAF7F2] hover:bg-[#EFE7DA] border border-[#D8C7B2] text-xs font-bold text-[#1F1F1C] cursor-pointer"
-                >
-                  {copiedEmail ? (
-                    <>
-                      <Check className="w-3.5 h-3.5 text-[#2D6A4F]" />
-                      <span>تم النسخ</span>
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="w-3.5 h-3.5" />
-                      <span>نسخ النص</span>
-                    </>
-                  )}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPreviewEmailModal(null);
+                    setPreviewEntryModal(null);
                     setCopiedEmail(false);
                   }}
                   className="p-1.5 rounded-lg hover:bg-[#EFE7DA] text-[#1F1F1C]/70 cursor-pointer"
@@ -3339,13 +4720,463 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
               </div>
             </div>
 
-            <div className="flex-1 overflow-y-auto p-5">
-              <pre
-                dir="auto"
-                className="p-4 rounded-xl bg-[#FFFFFF] border border-[#D8C7B2] text-xs text-[#1F1F1C] whitespace-pre-wrap break-words font-sans leading-relaxed"
+            {/* Segmented File Pills Switcher + Complementary Upload Strip */}
+            <div className="px-5 py-2.5 bg-[#FBF8F3] border-b border-[#E5DEC9] flex flex-wrap items-center justify-between gap-2.5">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {previewEntryModal.attachments.map((att, idx) => {
+                  const meta = getAccountingDocRoleMeta(att.doc_role);
+                  const isActive =
+                    standalonePreviewTab.kind === 'attachment' &&
+                    standalonePreviewTab.index === idx;
+                  return (
+                    <button
+                      key={`${att.attachment_id}-${idx}`}
+                      type="button"
+                      onClick={() =>
+                        setStandalonePreviewTab({
+                          kind: 'attachment',
+                          index: idx,
+                        })
+                      }
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-bold cursor-pointer transition max-w-[240px] ${
+                        isActive
+                          ? 'bg-[#335C67] text-white border-[#335C67]'
+                          : 'bg-[#FFFFFF] text-[#1F1F1C] border-[#D8C7B2] hover:bg-[#EFE7DA]'
+                      }`}
+                    >
+                      <span aria-hidden="true">{meta.icon}</span>
+                      <span className="shrink-0">{meta.shortAr}:</span>
+                      <span dir="ltr" className="truncate font-mono text-[11px]">
+                        {att.filename}
+                      </span>
+                    </button>
+                  );
+                })}
+
+                {previewEntryModal.email_text && (
+                  <button
+                    type="button"
+                    onClick={() => setStandalonePreviewTab({ kind: 'email' })}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-bold cursor-pointer transition ${
+                      standalonePreviewTab.kind === 'email'
+                        ? 'bg-[#335C67] text-white border-[#335C67]'
+                        : 'bg-[#FFFFFF] text-[#1F1F1C] border-[#D8C7B2] hover:bg-[#EFE7DA]'
+                    }`}
+                  >
+                    <span aria-hidden="true">✉️</span>
+                    <span>نص الإيميل</span>
+                  </button>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                <select
+                  aria-label="نوع المستند المكمل للرفع"
+                  value={standaloneUploadRole}
+                  onChange={(e) =>
+                    setStandaloneUploadRole(e.target.value as AccountingDocRole)
+                  }
+                  className="min-h-[38px] px-2 py-1.5 rounded-lg bg-[#FFFFFF] border border-[#D8C7B2] text-[11px] font-bold text-[#1F1F1C] focus:outline-none"
+                >
+                  {ACCOUNTING_DOC_ROLE_OPTIONS.filter(
+                    (o) => o.value !== 'AUTO'
+                  ).map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.icon} {opt.shortAr}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  ref={standaloneFileInputRef}
+                  type="file"
+                  accept="application/pdf,image/png,image/jpeg,image/webp"
+                  onChange={(e) =>
+                    void handleUploadComplementaryFile(
+                      e.target.files?.[0] || null,
+                      'standalone_modal'
+                    )
+                  }
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  disabled={isUploadingStandaloneAtt}
+                  onClick={() => standaloneFileInputRef.current?.click()}
+                  className="min-h-[38px] inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#D97757] hover:bg-[#C46546] text-white text-[11px] font-extrabold cursor-pointer transition whitespace-nowrap disabled:opacity-50"
+                >
+                  {isUploadingStandaloneAtt ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Plus className="w-3.5 h-3.5" />
+                  )}
+                  <span>إرفاق ملف</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="standalone-modal-camera-scan-btn"
+                  disabled={isUploadingStandaloneAtt}
+                  onClick={() => triggerNativeCameraScan('standalone_modal')}
+                  className="min-h-[38px] inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#335C67] hover:bg-[#274851] text-white text-[11px] font-extrabold cursor-pointer transition whitespace-nowrap disabled:opacity-50"
+                >
+                  <Camera className="w-3.5 h-3.5" />
+                  <span>📷 مسح بالكاميرا</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="standalone-modal-qr-scan-btn"
+                  disabled={isUploadingStandaloneAtt}
+                  onClick={() => setQrScanModalTarget('standalone_modal')}
+                  className="min-h-[38px] inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#FFFFFF] hover:bg-[#EFE7DA] border border-[#335C67]/40 text-[#335C67] text-[11px] font-extrabold cursor-pointer transition whitespace-nowrap disabled:opacity-50"
+                >
+                  <QrCode className="w-3.5 h-3.5" />
+                  <span>📱 مسح بالموبايل</span>
+                </button>
+              </div>
+            </div>
+
+            {standaloneUploadError && (
+              <div className="mx-5 mt-3 px-3 py-2 rounded-xl bg-[#FDF2EE] border border-[#D97757]/40 text-xs font-bold text-[#8A2C12]">
+                {standaloneUploadError}
+              </div>
+            )}
+
+            {/* Single Unified Preview Frame */}
+            <div className="flex-1 bg-[#EFE7DA]/60 p-4 overflow-auto flex items-center justify-center">
+              {standalonePreviewTab.kind === 'email' &&
+              previewEntryModal.email_text ? (
+                <pre
+                  dir="auto"
+                  className="w-full h-full p-5 rounded-xl bg-[#FFFFFF] border border-[#D8C7B2] text-xs text-[#1F1F1C] whitespace-pre-wrap break-words overflow-y-auto font-sans leading-relaxed"
+                >
+                  {previewEntryModal.email_text}
+                </pre>
+              ) : standalonePreviewTab.kind === 'attachment' &&
+                previewEntryModal.attachments[standalonePreviewTab.index] ? (
+                (() => {
+                  const att =
+                    previewEntryModal.attachments[standalonePreviewTab.index];
+                  const url =
+                    att.local_data_url ||
+                    buildAccountingAttachmentUrl(att.attachment_id);
+                  return isImageMimeOrName(att.mime_type, att.filename) ? (
+                    <img
+                      src={url}
+                      alt={att.filename}
+                      className="max-w-full max-h-full object-contain rounded-xl border border-[#D8C7B2] bg-white shadow-sm"
+                    />
+                  ) : (
+                    <iframe
+                      title={`معاينة ${att.filename}`}
+                      src={url}
+                      className="w-full h-full rounded-xl border border-[#D8C7B2] bg-white"
+                    />
+                  );
+                })()
+              ) : (
+                <div className="text-center space-y-2 max-w-sm">
+                  <Paperclip className="w-8 h-8 text-[#1F1F1C]/35 mx-auto" />
+                  <div className="text-sm font-extrabold text-[#1F1F1C]">
+                    لا توجد مرفقات محفوظة لهذا القيد
+                  </div>
+                  <p className="text-xs text-[#1F1F1C]/60">
+                    اختر نوع المستند (فاتورة أو إيصال سداد) ثم اضغط «+ إرفاق مستند مكمل» لربطه فوراً بالقيد.
+                  </p>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* =====================================================================
+          MODAL 3: SMART SETTLE MODAL FOR UNPAID ENTRIES (OCR PROOF OR DIRECT SETTLE)
+         ===================================================================== */}
+      {quickSettleEntry && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          onClick={() => {
+            if (!isQuickSettling) setQuickSettleEntry(null);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#1F1F1C]/55 backdrop-blur-[2px] p-4 overflow-y-auto"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-lg max-h-[90dvh] overflow-y-auto bg-[#FAF7F2] rounded-2xl border border-[#D8C7B2] shadow-2xl p-5 space-y-4 text-right my-auto"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-start gap-2.5">
+                <div className="w-10 h-10 rounded-xl bg-[#EEF6F1] border border-[#2D6A4F]/35 text-[#2D6A4F] flex items-center justify-center shrink-0">
+                  <CheckCircle2 className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-extrabold text-[#1F1F1C]">
+                    تسجيل السداد الذكي للقيد المستحق
+                  </h3>
+                  <p className="text-[11px] text-[#1F1F1C]/65">
+                    يُحوّل نفس الصف من Unpaid إلى Paid دون المساس بتاريخ الفاتورة أو البيان أو مركز التكلفة
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={isQuickSettling}
+                onClick={() => setQuickSettleEntry(null)}
+                className="p-1 rounded-lg hover:bg-[#EFE7DA] text-[#1F1F1C]/65 cursor-pointer"
               >
-                {previewEmailModal.emailText}
-              </pre>
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Summary Box */}
+            <div className="p-3 rounded-xl bg-[#FFFFFF] border border-[#D8C7B2] space-y-1 text-xs">
+              <div className="font-extrabold text-[#1F1F1C]">
+                {quickSettleEntry.receiver_vendor ||
+                  quickSettleEntry.description ||
+                  'قيد محاسبي'}
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#1F1F1C]/65">
+                <span>
+                  {quickSettleEntry.invoice_no
+                    ? `فاتورة #${quickSettleEntry.invoice_no}`
+                    : 'بدون رقم فاتورة'}
+                  {quickSettleEntry.date_of_invoice
+                    ? ` · تاريخ الفاتورة: ${quickSettleEntry.date_of_invoice}`
+                    : ''}
+                </span>
+                <span className="font-mono font-extrabold text-[#166534] tabular-nums">
+                  المبلغ للسداد:{' '}
+                  {formatAccountingMoney(
+                    Number(quickSettleEntry.paid || 0) +
+                      Number(quickSettleEntry.unpaid || 0),
+                    quickSettleEntry.currency
+                  )}
+                </span>
+              </div>
+            </div>
+
+            {/* Option 1: Optional Smart OCR Receipt File / Payment Email */}
+            <div className="space-y-2.5 p-3.5 rounded-xl bg-[#FFFFFF] border border-[#D8C7B2]">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="space-y-0.5">
+                  <div className="text-xs font-extrabold text-[#1F1F1C] flex items-center gap-1.5">
+                    <Sparkles className="w-3.5 h-3.5 text-[#335C67]" />
+                    <span>إرفاق إيصال السداد أو إيميل الدفع (اختياري)</span>
+                  </div>
+                  <p className="text-[10.5px] text-[#1F1F1C]/60">
+                    يقرأ السيرفر الإيصال آلياً لاستخراج Transaction ID وتاريخ الدفع الفعلي ويُلحقه بالقيد ليصبح 🟢 فاتورة + إيصال
+                  </p>
+                </div>
+
+                <div className="inline-flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setQuickSettleDocRole('RECEIPT')}
+                    className={`px-2 py-1 rounded-lg text-[10.5px] font-bold cursor-pointer transition ${
+                      quickSettleDocRole === 'RECEIPT'
+                        ? 'bg-[#335C67] text-white'
+                        : 'bg-[#FAF7F2] text-[#1F1F1C]/70 border border-[#D8C7B2]'
+                    }`}
+                  >
+                    🧾 إيصال سداد
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setQuickSettleDocRole('BANK_SLIP')}
+                    className={`px-2 py-1 rounded-lg text-[10.5px] font-bold cursor-pointer transition ${
+                      quickSettleDocRole === 'BANK_SLIP'
+                        ? 'bg-[#335C67] text-white'
+                        : 'bg-[#FAF7F2] text-[#1F1F1C]/70 border border-[#D8C7B2]'
+                    }`}
+                  >
+                    🏦 تحويل بنكي
+                  </button>
+                </div>
+              </div>
+
+              <input
+                ref={quickSettleFileInputRef}
+                type="file"
+                accept="application/pdf,image/png,image/jpeg,image/webp"
+                onChange={(e) =>
+                  void handleSelectQuickSettleFile(e.target.files?.[0] || null)
+                }
+                className="hidden"
+              />
+
+              {!quickSettleReceiptFile ? (
+                <div className="space-y-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      data-testid="quick-settle-camera-scan-btn"
+                      onClick={() => triggerNativeCameraScan('quick_settle')}
+                      className="min-h-[44px] px-3 py-2 rounded-xl bg-[#335C67] hover:bg-[#274851] text-white text-xs font-extrabold cursor-pointer flex items-center justify-center gap-1.5 transition whitespace-nowrap"
+                    >
+                      <Camera className="w-4 h-4 shrink-0" />
+                      <span>📷 تصوير / مسح بالكاميرا</span>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="quick-settle-qr-scan-btn"
+                      onClick={() => setQrScanModalTarget('quick_settle')}
+                      className="min-h-[44px] px-3 py-2 rounded-xl bg-[#FAF7F2] hover:bg-[#EFE7DA] border border-[#335C67]/40 text-[#335C67] text-xs font-extrabold cursor-pointer flex items-center justify-center gap-1.5 transition whitespace-nowrap"
+                    >
+                      <QrCode className="w-4 h-4 shrink-0" />
+                      <span>📱 مسح بكاميرا الموبايل</span>
+                    </button>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => quickSettleFileInputRef.current?.click()}
+                    className="w-full min-h-[44px] py-2 px-3 rounded-xl border border-dashed border-[#D8C7B2] hover:border-[#2D6A4F] bg-[#FAF7F2] text-[11px] font-bold text-[#1F1F1C]/75 cursor-pointer flex items-center justify-center gap-1.5 transition"
+                  >
+                    <Upload className="w-3.5 h-3.5 text-[#2D6A4F]" />
+                    <span>أو رفع إيصال السداد (PDF أو صورة) من الجهاز للقراءة الآلية</span>
+                  </button>
+                </div>
+              ) : (
+                <div className="flex items-center justify-between gap-2.5 px-3 py-2 rounded-xl bg-[#F4FAF6] border border-[#2D6A4F]/40 text-[11px]">
+                  <div className="flex items-center gap-2 min-w-0 flex-1">
+                    {isImageMimeOrName(
+                      quickSettleReceiptFile.mime_type,
+                      quickSettleReceiptFile.filename
+                    ) && (
+                      <img
+                        src={quickSettleReceiptFile.dataUrl}
+                        alt={quickSettleReceiptFile.filename}
+                        className="w-10 h-10 rounded-lg object-cover border border-[#2D6A4F]/30 shrink-0"
+                      />
+                    )}
+                    <div className="min-w-0 flex-1">
+                      <div
+                        dir="ltr"
+                        className="font-mono font-bold text-[#166534] truncate"
+                      >
+                        {quickSettleReceiptFile.filename}
+                      </div>
+                      <div className="text-[10.5px] text-[#2D6A4F] font-semibold tabular-nums">
+                        {formatFileSizeKb(quickSettleReceiptFile.size)}
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setQuickSettleReceiptFile(null)}
+                    className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg hover:bg-black/5 text-[#1F1F1C]/60 cursor-pointer shrink-0"
+                    title="إزالة الإيصال"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              )}
+
+              <textarea
+                rows={2}
+                value={quickSettleEmailText}
+                onChange={(e) => setQuickSettleEmailText(e.target.value)}
+                placeholder="أو الصق هنا نص إيميل تأكيد السداد (اختياري) ليستخرج الخادم تاريخ الدفع ورقم العملية..."
+                className="w-full px-3 py-2 rounded-xl bg-[#FAF7F2] border border-[#D8C7B2] focus:bg-[#FFFFFF] focus:border-[#2D6A4F] focus:outline-none text-[11px] text-[#1F1F1C] resize-y"
+              />
+            </div>
+
+            {/* Option 2: Direct Settlement Confirmation (Payment Date + Optional Transaction ID) */}
+            <div className="space-y-3 p-3.5 rounded-xl bg-[#FFFFFF] border border-[#D8C7B2]">
+              <div className="text-xs font-extrabold text-[#1F1F1C]">
+                بيانات السداد المباشر (تُستخدم مباشرةً أو كمرجع احتياطي)
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <label className="block text-[11px] font-bold text-[#1F1F1C]/80">
+                    Payment date (تاريخ السداد)
+                  </label>
+                  <input
+                    type="date"
+                    value={quickSettleDate}
+                    onChange={(e) => setQuickSettleDate(e.target.value)}
+                    className="w-full min-h-[44px] sm:min-h-[38px] px-3 py-2 rounded-xl bg-[#FAF7F2] border border-[#D8C7B2] focus:bg-[#FFFFFF] focus:border-[#2D6A4F] focus:outline-none text-xs font-mono text-[#1F1F1C]"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="block text-[11px] font-bold text-[#1F1F1C]/80">
+                    Transaction ID (اختياري)
+                  </label>
+                  <input
+                    type="text"
+                    value={quickSettleTransactionId}
+                    onChange={(e) =>
+                      setQuickSettleTransactionId(e.target.value)
+                    }
+                    placeholder="يُستخرج آلياً من الإيصال أو أدخله يدوياً"
+                    className="w-full min-h-[44px] sm:min-h-[38px] px-3 py-2 rounded-xl bg-[#FAF7F2] border border-[#D8C7B2] focus:bg-[#FFFFFF] focus:border-[#2D6A4F] focus:outline-none text-xs font-mono text-[#1F1F1C]"
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                {quickSettleEntry.date_of_invoice && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setQuickSettleDate(quickSettleEntry.date_of_invoice)
+                    }
+                    className="min-h-[36px] px-2.5 py-1 rounded-lg bg-[#EFE7DA] hover:bg-[#E4D8C5] text-[11px] font-bold text-[#1F1F1C] cursor-pointer"
+                  >
+                    نفس تاريخ الفاتورة ({quickSettleEntry.date_of_invoice})
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() =>
+                    setQuickSettleDate(new Date().toISOString().slice(0, 10))
+                  }
+                  className="min-h-[36px] px-2.5 py-1 rounded-lg bg-[#EFE7DA] hover:bg-[#E4D8C5] text-[11px] font-bold text-[#1F1F1C] cursor-pointer"
+                >
+                  تاريخ اليوم ({new Date().toISOString().slice(0, 10)})
+                </button>
+              </div>
+            </div>
+
+            {quickSettleError && (
+              <div className="px-3 py-2 rounded-xl bg-[#FDF2EE] border border-[#D97757]/40 text-xs font-bold text-[#8A2C12]">
+                {quickSettleError}
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:flex sm:items-center sm:justify-end gap-2 pt-2 border-t border-[#D8C7B2]">
+              <button
+                type="button"
+                disabled={isQuickSettling}
+                onClick={() => setQuickSettleEntry(null)}
+                className="min-h-[44px] px-4 py-2 rounded-xl bg-[#EFE7DA] hover:bg-[#E3D7C5] text-xs font-bold text-[#1F1F1C] cursor-pointer disabled:opacity-50 order-2 sm:order-1"
+              >
+                إلغاء
+              </button>
+              <button
+                type="button"
+                data-testid="confirm-quick-settle-btn"
+                disabled={isQuickSettling}
+                onClick={() => void handleConfirmQuickSettle()}
+                className="min-h-[44px] inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-[#2D6A4F] hover:bg-[#23543E] text-white text-xs font-extrabold cursor-pointer disabled:opacity-50 order-1 sm:order-2"
+              >
+                {isQuickSettling ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Check className="w-3.5 h-3.5" />
+                )}
+                <span>
+                  {isQuickSettling
+                    ? quickSettleReceiptFile || quickSettleEmailText.trim()
+                      ? 'جاري قراءة الإيصال وتسجيل السداد...'
+                      : 'جاري تسجيل السداد...'
+                    : quickSettleReceiptFile || quickSettleEmailText.trim()
+                    ? '✓ قراءة الإيصال وإلحاقه وتسجيل السداد'
+                    : '✓ تأكيد تسجيل السداد بالكامل'}
+                </span>
+              </button>
             </div>
           </div>
         </div>
@@ -3429,6 +5260,74 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
           </div>
         </div>
       )}
+
+      {/* Hidden Native Rear Camera Input (`capture="environment"`) shared by all Scan triggers */}
+      <input
+        ref={cameraCaptureInputRef}
+        type="file"
+        accept="image/*"
+        capture="environment"
+        onChange={(e) =>
+          handleNativeCameraFileSelected(e.target.files?.[0] || null)
+        }
+        className="hidden"
+      />
+
+      {/* MODAL 5: CLIENT-SIDE DOCUMENT SCAN ENHANCER (Scan Contrast / Color Original / Rotate 90°) */}
+      <DocumentScanEnhancerModal
+        sourceFile={pendingScanCapture?.file || null}
+        sourceFilename={pendingScanCapture?.filename}
+        initialDocRole={pendingScanCapture?.initialRole || 'AUTO'}
+        allowAutoRoleOption={pendingScanCapture?.target === 'intake'}
+        allowCaptureAnother={pendingScanCapture?.target === 'intake'}
+        showAutoParseToggle={pendingScanCapture?.target === 'intake'}
+        capturedCountSoFar={
+          pendingScanCapture?.target === 'intake' ? intakeFiles.length : 0
+        }
+        onCancel={() => setPendingScanCapture(null)}
+        onConfirmScan={handleConfirmEnhancedScan}
+        onConfirmAndCaptureAnother={handleConfirmScanAndCaptureAnother}
+      />
+
+      {/* MODAL 6: DESKTOP INSTANT MOBILE QR SCAN HANDOFF (+ Live Polling + Webcam Fallback) */}
+      <MobileQrScanModal
+        isOpen={Boolean(qrScanModalTarget)}
+        purpose={
+          qrScanModalTarget === 'quick_settle'
+            ? 'quick_settle'
+            : qrScanModalTarget === 'edit_modal' ||
+              qrScanModalTarget === 'standalone_modal'
+            ? 'complementary'
+            : 'intake'
+        }
+        entryId={
+          qrScanModalTarget === 'quick_settle'
+            ? quickSettleEntry?.id
+            : qrScanModalTarget === 'edit_modal'
+            ? editingDraft.id || undefined
+            : qrScanModalTarget === 'standalone_modal'
+            ? previewEntryModal?.id
+            : undefined
+        }
+        defaultDocRole={
+          qrScanModalTarget
+            ? getInitialDocRoleForTarget(qrScanModalTarget)
+            : 'AUTO'
+        }
+        actorName={actorName}
+        actorEmail={actorEmail}
+        onClose={() => setQrScanModalTarget(null)}
+        onFilesReceived={handleMobileQrFilesReceived}
+        onLocalWebcamCaptured={(blob, filename) => {
+          const target = qrScanModalTarget || 'intake';
+          setPendingScanCapture({
+            file: blob,
+            filename,
+            target,
+            initialRole: getInitialDocRoleForTarget(target),
+          });
+        }}
+      />
     </div>
   );
 };

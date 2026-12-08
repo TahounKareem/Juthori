@@ -5,9 +5,13 @@ import {
   JUTHORI_ACCOUNTING_EXPORT_XLSX_URL,
   JUTHORI_ACCOUNTING_LOOKUPS_ADD_URL,
   JUTHORI_ACCOUNTING_LOOKUPS_URL,
+  JUTHORI_ACCOUNTING_MOBILE_SCAN_BASE_URL,
+  JUTHORI_ACCOUNTING_MOBILE_SCAN_CREATE_URL,
   JUTHORI_ACCOUNTING_PARSE_INTAKE_URL,
   JUTHORI_ACCOUNTING_REVENUES_EXPORT_XLSX_URL,
   JUTHORI_ACCOUNTING_REVENUES_URL,
+  JUTHORI_ACCOUNTING_SETTLE_WITH_PROOF_URL,
+  JUTHORI_ACCOUNTING_UPLOAD_ATTACHMENT_URL,
   fetchJuthoriWithTimeout,
   safeParseJsonResponse,
 } from '../config/juthoriApiConfig';
@@ -103,6 +107,113 @@ export const DEFAULT_ACCOUNTING_LOOKUPS: AccountingLookups = {
   currency: ['EUR', 'USD', 'GBP', 'SAR', 'AED', 'EGP'],
 };
 
+export type AccountingDocRole =
+  | 'AUTO'
+  | 'INVOICE'
+  | 'RECEIPT'
+  | 'BANK_SLIP'
+  | 'PO_CONTRACT'
+  | 'CREDIT_NOTE'
+  | 'STATEMENT';
+
+export interface AccountingDocRoleOption {
+  value: AccountingDocRole;
+  labelAr: string;
+  shortAr: string;
+  labelEn: string;
+  icon: string;
+}
+
+export const ACCOUNTING_DOC_ROLE_OPTIONS: AccountingDocRoleOption[] = [
+  {
+    value: 'AUTO',
+    labelAr: 'كشف تلقائي (AUTO)',
+    shortAr: 'تلقائي',
+    labelEn: 'Auto Detect',
+    icon: '✨',
+  },
+  {
+    value: 'INVOICE',
+    labelAr: 'فاتورة (Invoice)',
+    shortAr: 'فاتورة',
+    labelEn: 'Invoice',
+    icon: '📄',
+  },
+  {
+    value: 'RECEIPT',
+    labelAr: 'إيصال سداد إلكتروني (Payment Receipt)',
+    shortAr: 'إيصال سداد',
+    labelEn: 'Payment Receipt',
+    icon: '🧾',
+  },
+  {
+    value: 'BANK_SLIP',
+    labelAr: 'إشعار تحويل بنكي (Bank Transfer Slip)',
+    shortAr: 'تحويل بنكي',
+    labelEn: 'Bank Transfer Slip',
+    icon: '🏦',
+  },
+  {
+    value: 'PO_CONTRACT',
+    labelAr: 'عرض سعر / أمر شراء / عقد',
+    shortAr: 'عقد / أمر شراء',
+    labelEn: 'Quote / PO / Contract',
+    icon: '📑',
+  },
+  {
+    value: 'CREDIT_NOTE',
+    labelAr: 'إشعار دائن / استرداد (Credit Note)',
+    shortAr: 'إشعار دائن',
+    labelEn: 'Credit Note / Refund',
+    icon: '↩️',
+  },
+  {
+    value: 'STATEMENT',
+    labelAr: 'كشف حساب / تسوية عهدة',
+    shortAr: 'كشف حساب',
+    labelEn: 'Statement / Expense Claim',
+    icon: '📊',
+  },
+];
+
+export function normalizeDocRole(raw?: unknown): AccountingDocRole {
+  const s = String(raw || '').trim().toUpperCase();
+  const valid: AccountingDocRole[] = [
+    'AUTO',
+    'INVOICE',
+    'RECEIPT',
+    'BANK_SLIP',
+    'PO_CONTRACT',
+    'CREDIT_NOTE',
+    'STATEMENT',
+  ];
+  if (valid.includes(s as AccountingDocRole)) {
+    return s as AccountingDocRole;
+  }
+  if (s.includes('RECEIPT') || s.includes('PAY')) return 'RECEIPT';
+  if (s.includes('BANK') || s.includes('WIRE') || s.includes('TRANSFER')) return 'BANK_SLIP';
+  if (s.includes('CONTRACT') || s.includes('QUOTE') || s.includes('PO')) return 'PO_CONTRACT';
+  if (s.includes('CREDIT') || s.includes('REFUND')) return 'CREDIT_NOTE';
+  if (s.includes('STATEMENT') || s.includes('CLAIM')) return 'STATEMENT';
+  if (s.includes('INV')) return 'INVOICE';
+  return 'INVOICE';
+}
+
+export function getAccountingDocRoleMeta(role?: unknown): AccountingDocRoleOption {
+  const normalized = String(role || '').trim().toUpperCase();
+  const exact = ACCOUNTING_DOC_ROLE_OPTIONS.find((o) => o.value === normalized);
+  return exact || ACCOUNTING_DOC_ROLE_OPTIONS[1];
+}
+
+export interface AccountingAttachmentItem {
+  attachment_id: string;
+  filename: string;
+  mime_type: string;
+  doc_role: AccountingDocRole;
+  uploaded_at?: string | null;
+  local_data_url?: string | null;
+}
+
 export interface AccountingEntryRecord {
   id: string;
   entry_id?: string;
@@ -126,11 +237,109 @@ export interface AccountingEntryRecord {
   attachment_id?: string | null;
   attachment_filename?: string | null;
   attachment_mime_type?: string | null;
+  attachments: AccountingAttachmentItem[];
   email_text?: string | null;
+  detected_vendor_hint?: string | null;
   created_at?: string | null;
   updated_at?: string | null;
   created_by?: string | null;
   updated_by?: string | null;
+}
+
+export interface EntryDocumentationStatus {
+  level: 'complete' | 'partial' | 'none';
+  badgeIcon: '🟢' | '🟡' | '⚪';
+  label: string;
+  attachmentsCount: number;
+  hasInvoice: boolean;
+  hasPaymentProof: boolean;
+  hasEmail: boolean;
+}
+
+export function getEntryDocumentationStatus(
+  entry: Pick<AccountingEntryRecord, 'attachments' | 'attachment_id' | 'email_text'>
+): EntryDocumentationStatus {
+  const list = Array.isArray(entry.attachments) ? entry.attachments : [];
+  const hasLegacy = Boolean(entry.attachment_id && list.length === 0);
+  const effectiveCount = list.length + (hasLegacy ? 1 : 0);
+  const hasEmail = Boolean(entry.email_text && entry.email_text.trim());
+
+  const hasInvoice =
+    hasLegacy ||
+    list.some((a) => a.doc_role === 'INVOICE' || a.doc_role === 'AUTO');
+  const hasPaymentProof = list.some(
+    (a) =>
+      a.doc_role === 'RECEIPT' ||
+      a.doc_role === 'BANK_SLIP' ||
+      a.doc_role === 'CREDIT_NOTE'
+  );
+
+  if (hasInvoice && hasPaymentProof) {
+    return {
+      level: 'complete',
+      badgeIcon: '🟢',
+      label: 'فاتورة + إيصال',
+      attachmentsCount: effectiveCount,
+      hasInvoice,
+      hasPaymentProof,
+      hasEmail,
+    };
+  }
+  if (hasInvoice) {
+    return {
+      level: 'partial',
+      badgeIcon: '🟡',
+      label: 'فاتورة فقط',
+      attachmentsCount: effectiveCount,
+      hasInvoice,
+      hasPaymentProof,
+      hasEmail,
+    };
+  }
+  if (hasPaymentProof) {
+    return {
+      level: 'partial',
+      badgeIcon: '🟡',
+      label: 'إيصال فقط',
+      attachmentsCount: effectiveCount,
+      hasInvoice,
+      hasPaymentProof,
+      hasEmail,
+    };
+  }
+  if (effectiveCount > 0) {
+    const firstMeta = getAccountingDocRoleMeta(list[0]?.doc_role);
+    return {
+      level: 'partial',
+      badgeIcon: '🟡',
+      label: `${firstMeta.shortAr} فقط`,
+      attachmentsCount: effectiveCount,
+      hasInvoice,
+      hasPaymentProof,
+      hasEmail,
+    };
+  }
+  if (hasEmail) {
+    return {
+      level: 'partial',
+      badgeIcon: '🟡',
+      label: 'إيميل فقط',
+      attachmentsCount: 0,
+      hasInvoice,
+      hasPaymentProof,
+      hasEmail,
+    };
+  }
+
+  return {
+    level: 'none',
+    badgeIcon: '⚪',
+    label: 'غير موثق',
+    attachmentsCount: 0,
+    hasInvoice: false,
+    hasPaymentProof: false,
+    hasEmail: false,
+  };
 }
 
 export interface AccountingCurrencyTotals {
@@ -164,11 +373,54 @@ export interface AccountingFilterParams {
   date_to?: string;
 }
 
+export interface AccountingParseIntakeFileItem {
+  filename: string;
+  mime_type: string;
+  file_base64: string;
+  doc_role: AccountingDocRole;
+}
+
 export interface AccountingParseIntakePayload {
+  files?: AccountingParseIntakeFileItem[];
   filename?: string;
   mime_type?: string;
   file_base64?: string;
   email_text?: string;
+  is_already_paid?: boolean;
+}
+
+export interface AccountingReconciliationMatch {
+  entry_id: string;
+  description: string;
+  unpaid: number;
+  paid: number;
+  currency: string;
+  invoice_no: string;
+  receiver_vendor?: string;
+  date_of_invoice?: string;
+  payment_date?: string;
+  reason?: string;
+  score?: number;
+}
+
+export interface AccountingReconciliationDuplicate {
+  reason: string;
+  entry: {
+    entry_id: string;
+    description?: string;
+    invoice_no?: string;
+    payment_date?: string;
+    date_of_invoice?: string;
+    paid?: number;
+    unpaid?: number;
+    currency?: string;
+    receiver_vendor?: string;
+  };
+}
+
+export interface AccountingReconciliationData {
+  open_unpaid_matches: AccountingReconciliationMatch[];
+  exact_duplicates: AccountingReconciliationDuplicate[];
 }
 
 export interface AccountingParseIntakeResult {
@@ -178,9 +430,31 @@ export interface AccountingParseIntakeResult {
   attachment_id?: string | null;
   attachment_filename?: string | null;
   attachment_mime_type?: string | null;
+  attachments?: AccountingAttachmentItem[];
+  detected_vendor_hint?: string | null;
+  reconciliation?: AccountingReconciliationData;
   confidence?: number | null;
   warnings?: string[];
   error?: string;
+}
+
+export interface SettleWithProofPayload {
+  entry_id: string;
+  transaction_id?: string;
+  payment_date?: string;
+  ready_attachments?: Array<{
+    attachment_id: string;
+    filename: string;
+    mime_type: string;
+    doc_role: AccountingDocRole;
+    uploaded_at?: string | null;
+  }>;
+  files?: AccountingParseIntakeFileItem[];
+  filename?: string;
+  mime_type?: string;
+  file_base64?: string;
+  doc_role?: AccountingDocRole;
+  email_text?: string;
 }
 
 /**
@@ -198,16 +472,18 @@ export function isAccountingAuthorizedRole(role?: string | null): boolean {
   );
 }
 
-export function createBlankAccountingEntry(
-  actorName = ''
-): AccountingEntryRecord {
-  const todayIso = new Date().toISOString().slice(0, 10);
+/**
+ * Strict Zero-Guessing Rule: Administrative & classification fields MUST start empty ("")
+ * so the Accounting Manager makes deliberate choices — never auto-filling Requested By,
+ * Approved By, Cost center ("General"), Type, Sub Category, or Receiver / Vendor ("Other").
+ */
+export function createBlankAccountingEntry(): AccountingEntryRecord {
   return {
     id: '',
-    payment_date: todayIso,
+    payment_date: '',
     transaction_id: '',
-    cost_center: 'General',
-    entry_type: 'Operating Expenses',
+    cost_center: '',
+    entry_type: '',
     main_category: '',
     sub_category: '',
     description: '',
@@ -215,16 +491,18 @@ export function createBlankAccountingEntry(
     receiver_vendor: '',
     paid: 0,
     unpaid: 0,
-    date_of_invoice: todayIso,
+    date_of_invoice: '',
     currency: 'EUR',
-    requested_by: actorName || '',
+    requested_by: '',
     approved_by: '',
     notes: '',
     documented: 'No',
     attachment_id: null,
     attachment_filename: null,
     attachment_mime_type: null,
+    attachments: [],
     email_text: null,
+    detected_vendor_hint: null,
   };
 }
 
@@ -261,16 +539,78 @@ function normalizeDocumentedFlag(
   return hasAttachmentOrEmail ? 'Yes' : 'No';
 }
 
+function normalizeAttachmentsList(
+  rawList: unknown,
+  legacyId?: string | null,
+  legacyFilename?: string | null,
+  legacyMime?: string | null
+): AccountingAttachmentItem[] {
+  const out: AccountingAttachmentItem[] = [];
+  const seen = new Set<string>();
+
+  if (Array.isArray(rawList)) {
+    for (const item of rawList) {
+      if (!item || typeof item !== 'object') continue;
+      const obj = item as Record<string, unknown>;
+      const attId = String(obj.attachment_id ?? obj.id ?? '').trim();
+      if (!attId || seen.has(attId)) continue;
+      seen.add(attId);
+      out.push({
+        attachment_id: attId,
+        filename:
+          String(obj.filename ?? obj.original_filename ?? 'document').trim() ||
+          'document',
+        mime_type:
+          String(obj.mime_type ?? obj.content_type ?? 'application/pdf').trim() ||
+          'application/pdf',
+        doc_role: normalizeDocRole(obj.doc_role ?? obj.role ?? obj.type ?? 'INVOICE'),
+        uploaded_at: obj.uploaded_at ? String(obj.uploaded_at) : null,
+        local_data_url: obj.local_data_url ? String(obj.local_data_url) : null,
+      });
+    }
+  }
+
+  if (legacyId && !seen.has(legacyId)) {
+    seen.add(legacyId);
+    out.unshift({
+      attachment_id: legacyId,
+      filename: legacyFilename || 'document.pdf',
+      mime_type: legacyMime || 'application/pdf',
+      doc_role: 'INVOICE',
+      uploaded_at: null,
+      local_data_url: null,
+    });
+  }
+
+  return out;
+}
+
 export function normalizeAccountingEntry(
   rawObj: Record<string, unknown>
 ): AccountingEntryRecord {
   const id = String(
     rawObj.id ?? rawObj.entry_id ?? rawObj._id ?? ''
   ).trim();
-  const attachmentId =
+  const legacyAttachmentId =
     rawObj.attachment_id != null && String(rawObj.attachment_id).trim()
       ? String(rawObj.attachment_id).trim()
       : null;
+  const legacyFilename = rawObj.attachment_filename
+    ? String(rawObj.attachment_filename)
+    : null;
+  const legacyMime = rawObj.attachment_mime_type
+    ? String(rawObj.attachment_mime_type)
+    : null;
+
+  const attachments = normalizeAttachmentsList(
+    rawObj.attachments,
+    legacyAttachmentId,
+    legacyFilename,
+    legacyMime
+  );
+  const primaryAtt = attachments[0] || null;
+  const attachmentId = primaryAtt?.attachment_id ?? legacyAttachmentId;
+
   const emailText =
     rawObj.email_text != null && String(rawObj.email_text).trim()
       ? String(rawObj.email_text)
@@ -281,7 +621,12 @@ export function normalizeAccountingEntry(
       ? String(rawObj.source_email_text)
       : null;
 
-  const hasDoc = Boolean(attachmentId || emailText);
+  const hasDoc = Boolean(attachments.length > 0 || attachmentId || emailText);
+  const detectedVendorHint =
+    rawObj.detected_vendor_hint != null &&
+    String(rawObj.detected_vendor_hint).trim()
+      ? String(rawObj.detected_vendor_hint).trim()
+      : null;
 
   return {
     id,
@@ -293,7 +638,7 @@ export function normalizeAccountingEntry(
       rawObj.transaction_id ?? rawObj['Transaction ID'] ?? ''
     ).trim(),
     cost_center: String(
-      rawObj.cost_center ?? rawObj['Cost center'] ?? 'General'
+      rawObj.cost_center ?? rawObj['Cost center'] ?? ''
     ).trim(),
     entry_type: String(
       rawObj.entry_type ?? rawObj.type ?? rawObj['Type'] ?? ''
@@ -338,13 +683,11 @@ export function normalizeAccountingEntry(
       hasDoc
     ),
     attachment_id: attachmentId,
-    attachment_filename: rawObj.attachment_filename
-      ? String(rawObj.attachment_filename)
-      : null,
-    attachment_mime_type: rawObj.attachment_mime_type
-      ? String(rawObj.attachment_mime_type)
-      : null,
+    attachment_filename: primaryAtt?.filename ?? legacyFilename,
+    attachment_mime_type: primaryAtt?.mime_type ?? legacyMime,
+    attachments,
     email_text: emailText,
+    detected_vendor_hint: detectedVendorHint,
     created_at: rawObj.created_at ? String(rawObj.created_at) : null,
     updated_at: rawObj.updated_at ? String(rawObj.updated_at) : null,
     created_by: rawObj.created_by ? String(rawObj.created_by) : null,
@@ -700,6 +1043,22 @@ export async function parseAccountingIntake(
   payload: AccountingParseIntakePayload
 ): Promise<AccountingParseIntakeResult> {
   try {
+    const normalizedFiles: AccountingParseIntakeFileItem[] =
+      Array.isArray(payload.files) && payload.files.length > 0
+        ? payload.files
+        : payload.file_base64
+        ? [
+            {
+              filename: payload.filename || 'invoice.pdf',
+              mime_type: payload.mime_type || 'application/pdf',
+              file_base64: payload.file_base64,
+              doc_role: 'AUTO',
+            },
+          ]
+        : [];
+
+    const firstFile = normalizedFiles[0];
+
     const resp = await fetchJuthoriWithTimeout(
       JUTHORI_ACCOUNTING_PARSE_INTAKE_URL,
       {
@@ -709,12 +1068,14 @@ export async function parseAccountingIntake(
           Accept: 'application/json',
         },
         body: JSON.stringify({
-          filename: payload.filename || '',
-          mime_type: payload.mime_type || '',
-          file_base64: payload.file_base64 || '',
+          files: normalizedFiles,
+          filename: firstFile?.filename || payload.filename || '',
+          mime_type: firstFile?.mime_type || payload.mime_type || '',
+          file_base64: firstFile?.file_base64 || payload.file_base64 || '',
           email_text: payload.email_text || '',
+          is_already_paid: Boolean(payload.is_already_paid),
         }),
-        timeoutMs: 45000,
+        timeoutMs: 60000,
       }
     );
 
@@ -742,26 +1103,44 @@ export async function parseAccountingIntake(
       (rawDraft.attachment_id as string | undefined) ||
       null;
 
+    const rawAttachments = Array.isArray(parsed.data.attachments)
+      ? parsed.data.attachments
+      : Array.isArray(rawDraft.attachments)
+      ? rawDraft.attachments
+      : [];
+
+    const detectedVendorHint =
+      (rawDraft.detected_vendor_hint as string | undefined) ||
+      (parsed.data.detected_vendor_hint as string | undefined) ||
+      null;
+
     const normalizedDraft = normalizeAccountingEntry({
       ...rawDraft,
+      attachments: rawAttachments,
       attachment_id: attachmentId ?? rawDraft.attachment_id,
       attachment_filename:
         parsed.data.attachment_filename ??
         rawDraft.attachment_filename ??
+        firstFile?.filename ??
         payload.filename ??
         null,
       attachment_mime_type:
         parsed.data.attachment_mime_type ??
         rawDraft.attachment_mime_type ??
+        firstFile?.mime_type ??
         payload.mime_type ??
         null,
       email_text:
         rawDraft.email_text ??
         parsed.data.email_text ??
         (payload.email_text?.trim() ? payload.email_text : null),
+      detected_vendor_hint: detectedVendorHint,
       documented:
         rawDraft.documented ??
-        (attachmentId || payload.file_base64 || payload.email_text?.trim()
+        (rawAttachments.length > 0 ||
+        attachmentId ||
+        normalizedFiles.length > 0 ||
+        payload.email_text?.trim()
           ? 'Yes'
           : 'No'),
     });
@@ -774,19 +1153,103 @@ export async function parseAccountingIntake(
         ''
     );
 
+    // Normalize Reconciliation & Duplicate Guard payload
+    const rawRec =
+      (parsed.data.reconciliation as Record<string, unknown> | undefined) ||
+      (rawDraft.reconciliation as Record<string, unknown> | undefined) ||
+      null;
+
+    const openUnpaidMatches: AccountingReconciliationMatch[] = [];
+    if (rawRec && Array.isArray(rawRec.open_unpaid_matches)) {
+      for (const item of rawRec.open_unpaid_matches) {
+        if (!item || typeof item !== 'object') continue;
+        const obj = item as Record<string, unknown>;
+        const nested =
+          obj.entry && typeof obj.entry === 'object'
+            ? (obj.entry as Record<string, unknown>)
+            : obj;
+        const matchId = String(
+          obj.entry_id ?? obj.id ?? nested.entry_id ?? nested.id ?? ''
+        ).trim();
+        if (!matchId) continue;
+        openUnpaidMatches.push({
+          entry_id: matchId,
+          description: String(
+            obj.description ?? nested.description ?? ''
+          ).trim(),
+          unpaid: parseNumericAmount(obj.unpaid ?? nested.unpaid),
+          paid: parseNumericAmount(obj.paid ?? nested.paid),
+          currency: String(
+            obj.currency ?? nested.currency ?? 'EUR'
+          )
+            .trim()
+            .toUpperCase(),
+          invoice_no: String(
+            obj.invoice_no ?? nested.invoice_no ?? ''
+          ).trim(),
+          receiver_vendor: String(
+            obj.receiver_vendor ?? nested.receiver_vendor ?? ''
+          ).trim(),
+          date_of_invoice: normalizeDateIso(
+            obj.date_of_invoice ?? nested.date_of_invoice ?? ''
+          ),
+          payment_date: normalizeDateIso(
+            obj.payment_date ?? nested.payment_date ?? ''
+          ),
+          reason: obj.reason ? String(obj.reason).trim() : undefined,
+          score: typeof obj.score === 'number' ? obj.score : undefined,
+        });
+      }
+    }
+
+    const exactDuplicates: AccountingReconciliationDuplicate[] = [];
+    if (rawRec && Array.isArray(rawRec.exact_duplicates)) {
+      for (const item of rawRec.exact_duplicates) {
+        if (!item || typeof item !== 'object') continue;
+        const obj = item as Record<string, unknown>;
+        const nested =
+          obj.entry && typeof obj.entry === 'object'
+            ? (obj.entry as Record<string, unknown>)
+            : obj;
+        exactDuplicates.push({
+          reason:
+            String(obj.reason ?? 'تطابق بيانات مع قيد سابق').trim() ||
+            'تطابق بيانات مع قيد سابق',
+          entry: {
+            entry_id: String(
+              nested.entry_id ?? nested.id ?? obj.entry_id ?? ''
+            ).trim(),
+            description: String(nested.description ?? '').trim() || undefined,
+            invoice_no: String(nested.invoice_no ?? '').trim() || undefined,
+            payment_date: normalizeDateIso(nested.payment_date ?? ''),
+            date_of_invoice: normalizeDateIso(nested.date_of_invoice ?? ''),
+            paid: parseNumericAmount(nested.paid),
+            unpaid: parseNumericAmount(nested.unpaid),
+            currency: String(nested.currency ?? '').trim().toUpperCase() || undefined,
+            receiver_vendor:
+              String(nested.receiver_vendor ?? '').trim() || undefined,
+          },
+        });
+      }
+    }
+
+    const reconciliation: AccountingReconciliationData = {
+      open_unpaid_matches: openUnpaidMatches,
+      exact_duplicates: exactDuplicates,
+    };
+
     return {
       ok: true,
       draft: normalizedDraft,
       extracted_preview: extractedPreview,
-      attachment_id: attachmentId,
-      attachment_filename:
-        (parsed.data.attachment_filename as string | undefined) ||
-        payload.filename ||
-        null,
-      attachment_mime_type:
-        (parsed.data.attachment_mime_type as string | undefined) ||
-        payload.mime_type ||
-        null,
+      attachment_id: normalizedDraft.attachment_id,
+      attachment_filename: normalizedDraft.attachment_filename,
+      attachment_mime_type: normalizedDraft.attachment_mime_type,
+      attachments: normalizedDraft.attachments,
+      detected_vendor_hint: detectedVendorHint
+        ? String(detectedVendorHint).trim()
+        : null,
+      reconciliation,
       confidence:
         typeof parsed.data.confidence === 'number'
           ? parsed.data.confidence
@@ -808,6 +1271,193 @@ export async function parseAccountingIntake(
   }
 }
 
+/**
+ * Settles an existing Unpaid entry in-place (`One Economic Event = One Row + Document Folder`),
+ * optionally running server-side OCR on an attached payment receipt / confirmation email
+ * to extract Transaction ID and Payment date without altering invoice date or metadata.
+ */
+export async function settleAccountingEntryWithProof(
+  payload: SettleWithProofPayload,
+  actor?: { name?: string; email?: string; role?: string }
+): Promise<{
+  ok: boolean;
+  entry?: AccountingEntryRecord;
+  extracted_payment_date?: string;
+  extracted_transaction_id?: string;
+  error?: string;
+}> {
+  const cleanEntryId = String(payload.entry_id || '').trim();
+  if (!cleanEntryId) {
+    return { ok: false, error: 'معرّف القيد المفتوح غير صالح.' };
+  }
+
+  try {
+    const bodyPayload: Record<string, unknown> = {
+      entry_id: cleanEntryId,
+      transaction_id: payload.transaction_id || '',
+      payment_date: payload.payment_date || '',
+      email_text: payload.email_text || '',
+      actor_name: actor?.name || '',
+      actor_email: actor?.email || '',
+      actor_role: actor?.role || '',
+    };
+
+    if (Array.isArray(payload.ready_attachments) && payload.ready_attachments.length > 0) {
+      bodyPayload.ready_attachments = payload.ready_attachments;
+    }
+
+    if (Array.isArray(payload.files) && payload.files.length > 0) {
+      bodyPayload.files = payload.files;
+      bodyPayload.filename = payload.files[0].filename;
+      bodyPayload.mime_type = payload.files[0].mime_type;
+      bodyPayload.file_base64 = payload.files[0].file_base64;
+      bodyPayload.doc_role = payload.files[0].doc_role;
+    } else if (payload.file_base64) {
+      bodyPayload.filename = payload.filename || 'receipt.pdf';
+      bodyPayload.mime_type = payload.mime_type || 'application/pdf';
+      bodyPayload.file_base64 = payload.file_base64;
+      bodyPayload.doc_role = payload.doc_role || 'RECEIPT';
+      bodyPayload.files = [
+        {
+          filename: bodyPayload.filename,
+          mime_type: bodyPayload.mime_type,
+          file_base64: payload.file_base64,
+          doc_role: bodyPayload.doc_role,
+        },
+      ];
+    }
+
+    const resp = await fetchJuthoriWithTimeout(
+      JUTHORI_ACCOUNTING_SETTLE_WITH_PROOF_URL,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify(bodyPayload),
+        timeoutMs: 60000,
+      }
+    );
+
+    const parsed = await safeParseJsonResponse<Record<string, unknown>>(resp);
+    if (!parsed.ok || !parsed.data) {
+      return {
+        ok: false,
+        error:
+          (parsed.data?.detail as string) ||
+          (parsed.data?.error as string) ||
+          parsed.error ||
+          'تعذر إتمام تسديد القيد وإلحاق الإيصال في الخادم',
+      };
+    }
+
+    const savedRaw =
+      (parsed.data.entry as Record<string, unknown> | undefined) ||
+      (parsed.data.item as Record<string, unknown> | undefined) ||
+      null;
+
+    const savedEntry = savedRaw ? normalizeAccountingEntry(savedRaw) : undefined;
+
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent(ACCOUNTING_SYNC_EVENT));
+    }
+
+    return {
+      ok: true,
+      entry: savedEntry,
+      extracted_payment_date: savedEntry?.payment_date || undefined,
+      extracted_transaction_id: savedEntry?.transaction_id || undefined,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error:
+        err instanceof Error
+          ? err.message
+          : 'انتهت مهلة الاتصال بالخادم أثناء تسديد القيد',
+    };
+  }
+}
+
+export async function uploadAccountingAttachment(payload: {
+  filename: string;
+  mime_type: string;
+  file_base64: string;
+  doc_role: AccountingDocRole;
+  entry_id?: string;
+}): Promise<{
+  ok: boolean;
+  attachment?: AccountingAttachmentItem;
+  error?: string;
+}> {
+  try {
+    const resp = await fetchJuthoriWithTimeout(
+      JUTHORI_ACCOUNTING_UPLOAD_ATTACHMENT_URL,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify({
+          filename: payload.filename,
+          mime_type: payload.mime_type,
+          file_base64: payload.file_base64,
+          doc_role: payload.doc_role === 'AUTO' ? 'INVOICE' : payload.doc_role,
+          entry_id: payload.entry_id || undefined,
+        }),
+        timeoutMs: 30000,
+      }
+    );
+
+    const parsed = await safeParseJsonResponse<Record<string, unknown>>(resp);
+    if (!parsed.ok || !parsed.data) {
+      return {
+        ok: false,
+        error:
+          (parsed.data?.detail as string) ||
+          (parsed.data?.error as string) ||
+          parsed.error ||
+          'تعذر رفع المستند المكمل إلى الخادم',
+      };
+    }
+
+    const rawAtt =
+      (parsed.data.attachment as Record<string, unknown> | undefined) ||
+      parsed.data;
+
+    const attachmentId = String(
+      rawAtt.attachment_id ?? rawAtt.id ?? parsed.data.attachment_id ?? ''
+    ).trim();
+
+    if (!attachmentId) {
+      return {
+        ok: false,
+        error: 'لم يُرجع الخادم معرّف المرفق بعد الرفع.',
+      };
+    }
+
+    return {
+      ok: true,
+      attachment: {
+        attachment_id: attachmentId,
+        filename: String(rawAtt.filename ?? payload.filename).trim(),
+        mime_type: String(rawAtt.mime_type ?? payload.mime_type).trim(),
+        doc_role: normalizeDocRole(rawAtt.doc_role ?? payload.doc_role),
+        uploaded_at: rawAtt.uploaded_at
+          ? String(rawAtt.uploaded_at)
+          : new Date().toISOString(),
+      },
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'تعذر الاتصال بالخادم أثناء رفع المستند',
+    };
+  }
+}
+
 export async function upsertAccountingEntry(
   entry: AccountingEntryRecord,
   actor?: { name?: string; email?: string; role?: string }
@@ -817,12 +1467,21 @@ export async function upsertAccountingEntry(
   error?: string;
 }> {
   try {
+    const cleanAttachments = (entry.attachments || []).map((a) => ({
+      attachment_id: a.attachment_id,
+      filename: a.filename,
+      mime_type: a.mime_type,
+      doc_role: a.doc_role,
+      uploaded_at: a.uploaded_at || null,
+    }));
+    const primaryAtt = cleanAttachments[0] || null;
+
     const bodyPayload: Record<string, unknown> = {
       id: entry.id || undefined,
       entry_id: entry.id || entry.entry_id || undefined,
       payment_date: entry.payment_date || '',
       transaction_id: entry.transaction_id || '',
-      cost_center: entry.cost_center || 'General',
+      cost_center: entry.cost_center || '',
       entry_type: entry.entry_type || '',
       main_category: entry.main_category || '',
       sub_category: entry.sub_category || '',
@@ -836,10 +1495,18 @@ export async function upsertAccountingEntry(
       requested_by: entry.requested_by || '',
       approved_by: entry.approved_by || '',
       notes: entry.notes || '',
-      documented: entry.documented === 'Yes' ? 'Yes' : 'No',
-      attachment_id: entry.attachment_id || null,
-      attachment_filename: entry.attachment_filename || null,
-      attachment_mime_type: entry.attachment_mime_type || null,
+      documented:
+        entry.documented === 'Yes' ||
+        cleanAttachments.length > 0 ||
+        Boolean(entry.email_text?.trim())
+          ? 'Yes'
+          : 'No',
+      attachments: cleanAttachments,
+      attachment_id: primaryAtt?.attachment_id ?? entry.attachment_id ?? null,
+      attachment_filename:
+        primaryAtt?.filename ?? entry.attachment_filename ?? null,
+      attachment_mime_type:
+        primaryAtt?.mime_type ?? entry.attachment_mime_type ?? null,
       email_text: entry.email_text || null,
       actor_name: actor?.name || '',
       actor_email: actor?.email || '',
@@ -1318,4 +1985,293 @@ export async function fetchAccountingRevenues(
     summary: computeAccountingRevenueSummary(filteredRows),
   };
 }
+
+// ============================================================================
+// MOBILE QR INSTANT SCAN HANDOFF (DESKTOP <-> PHONE CAMERA)
+// ============================================================================
+
+export interface MobileScanReceivedFile {
+  filename: string;
+  mime_type: string;
+  base64: string;
+  dataUrl: string;
+  size: number;
+  doc_role: AccountingDocRole;
+}
+
+export interface MobileScanCreateResult {
+  ok: boolean;
+  token?: string;
+  capture_url?: string;
+  expires_in_seconds?: number;
+  error?: string;
+}
+
+export interface MobileScanStatusResult {
+  ok: boolean;
+  status: 'waiting' | 'completed' | 'expired' | 'error';
+  files: MobileScanReceivedFile[];
+  error?: string;
+}
+
+export function buildMobileScanCaptureUrl(token: string): string {
+  return `${JUTHORI_ACCOUNTING_MOBILE_SCAN_BASE_URL}/${encodeURIComponent(
+    token
+  )}/capture`;
+}
+
+function estimateBase64ByteLength(b64: string): number {
+  const clean = b64.replace(/\s+/g, '');
+  if (!clean) return 0;
+  const padding = clean.endsWith('==') ? 2 : clean.endsWith('=') ? 1 : 0;
+  return Math.max(0, Math.floor((clean.length * 3) / 4) - padding);
+}
+
+function normalizeMobileScanFileItem(
+  raw: unknown,
+  idx: number,
+  fallbackRole: AccountingDocRole = 'AUTO'
+): MobileScanReceivedFile | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+
+  let rawBase64 = String(
+    obj.file_base64 ?? obj.base64 ?? obj.data ?? obj.content_base64 ?? ''
+  ).trim();
+  const rawDataUrl = String(obj.data_url ?? obj.dataUrl ?? '').trim();
+
+  let mime = String(
+    obj.mime_type ?? obj.content_type ?? obj.type ?? 'image/jpeg'
+  ).trim();
+
+  if (!rawBase64 && rawDataUrl) {
+    const commaIdx = rawDataUrl.indexOf(',');
+    rawBase64 = commaIdx >= 0 ? rawDataUrl.slice(commaIdx + 1) : rawDataUrl;
+    const mMatch = rawDataUrl.match(/^data:([^;]+);base64,/i);
+    if (mMatch?.[1]) mime = mMatch[1];
+  } else if (rawBase64.startsWith('data:')) {
+    const commaIdx = rawBase64.indexOf(',');
+    const mMatch = rawBase64.match(/^data:([^;]+);base64,/i);
+    if (mMatch?.[1]) mime = mMatch[1];
+    rawBase64 = commaIdx >= 0 ? rawBase64.slice(commaIdx + 1) : rawBase64;
+  }
+
+  if (!rawBase64) return null;
+
+  const cleanMime = mime || 'image/jpeg';
+  const ext = cleanMime.includes('pdf')
+    ? 'pdf'
+    : cleanMime.includes('png')
+    ? 'png'
+    : cleanMime.includes('webp')
+    ? 'webp'
+    : 'jpg';
+  const filename =
+    String(obj.filename ?? obj.original_filename ?? obj.name ?? '').trim() ||
+    `mobile-scan-${Date.now()}-${idx + 1}.${ext}`;
+
+  const dataUrl =
+    rawDataUrl && rawDataUrl.startsWith('data:')
+      ? rawDataUrl
+      : `data:${cleanMime};base64,${rawBase64}`;
+
+  const rawSize = parseNumericAmount(obj.size ?? obj.size_bytes ?? 0);
+  const size = rawSize > 0 ? rawSize : estimateBase64ByteLength(rawBase64);
+
+  const docRole = obj.doc_role
+    ? normalizeDocRole(obj.doc_role)
+    : fallbackRole;
+
+  return {
+    filename,
+    mime_type: cleanMime,
+    base64: rawBase64,
+    dataUrl,
+    size,
+    doc_role: docRole,
+  };
+}
+
+export async function createMobileScanSession(options?: {
+  purpose?: 'intake' | 'quick_settle' | 'complementary';
+  entry_id?: string;
+  default_doc_role?: AccountingDocRole;
+  actor_name?: string;
+  actor_email?: string;
+}): Promise<MobileScanCreateResult> {
+  try {
+    const resp = await fetchJuthoriWithTimeout(
+      JUTHORI_ACCOUNTING_MOBILE_SCAN_CREATE_URL,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify({
+          purpose: options?.purpose || 'intake',
+          entry_id: options?.entry_id || undefined,
+          default_doc_role: options?.default_doc_role || 'AUTO',
+          actor_name: options?.actor_name || '',
+          actor_email: options?.actor_email || '',
+        }),
+        timeoutMs: 15000,
+      }
+    );
+
+    const parsed = await safeParseJsonResponse<Record<string, unknown>>(resp);
+    if (!parsed.ok || !parsed.data) {
+      return {
+        ok: false,
+        error:
+          (parsed.data?.detail as string) ||
+          (parsed.data?.error as string) ||
+          parsed.error ||
+          'تعذر إنشاء جلسة المسح بكاميرا الموبايل من الخادم',
+      };
+    }
+
+    const token = String(
+      parsed.data.token ?? parsed.data.session_token ?? parsed.data.id ?? ''
+    ).trim();
+
+    if (!token) {
+      return {
+        ok: false,
+        error: 'لم يُرجع الخادم رمز جلسة المسح المؤقت (token).',
+      };
+    }
+
+    const captureUrl =
+      String(
+        parsed.data.capture_url ?? parsed.data.url ?? ''
+      ).trim() || buildMobileScanCaptureUrl(token);
+
+    const expiresIn = parseNumericAmount(
+      parsed.data.expires_in_seconds ?? parsed.data.expires_in ?? 600
+    );
+
+    return {
+      ok: true,
+      token,
+      capture_url: captureUrl,
+      expires_in_seconds: expiresIn > 0 ? expiresIn : 600,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error:
+        err instanceof Error
+          ? err.message
+          : 'تعذر الاتصال بالخادم لتوليد رمز QR',
+    };
+  }
+}
+
+export async function pollMobileScanSessionStatus(
+  token: string,
+  fallbackRole: AccountingDocRole = 'AUTO'
+): Promise<MobileScanStatusResult> {
+  const cleanToken = String(token || '').trim();
+  if (!cleanToken) {
+    return {
+      ok: false,
+      status: 'error',
+      files: [],
+      error: 'رمز جلسة المسح غير صالح.',
+    };
+  }
+
+  try {
+    const url = `${JUTHORI_ACCOUNTING_MOBILE_SCAN_BASE_URL}/${encodeURIComponent(
+      cleanToken
+    )}/status`;
+    const resp = await fetchJuthoriWithTimeout(url, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+      timeoutMs: 10000,
+    });
+
+    if (resp.status === 404 || resp.status === 410) {
+      return {
+        ok: true,
+        status: 'expired',
+        files: [],
+        error: 'انتهت صلاحية جلسة المسح المؤقتة. اضغط لتوليد رمز QR جديد.',
+      };
+    }
+
+    const parsed = await safeParseJsonResponse<Record<string, unknown>>(resp);
+    if (!parsed.ok || !parsed.data) {
+      return {
+        ok: false,
+        status: 'error',
+        files: [],
+        error:
+          (parsed.data?.detail as string) ||
+          (parsed.data?.error as string) ||
+          parsed.error ||
+          'تعذر فحص حالة جلسة المسح',
+      };
+    }
+
+    const rawStatus = String(parsed.data.status ?? '').trim().toLowerCase();
+    const rawFilesList = Array.isArray(parsed.data.files)
+      ? parsed.data.files
+      : Array.isArray(parsed.data.attachments)
+      ? parsed.data.attachments
+      : Array.isArray(parsed.data.images)
+      ? parsed.data.images
+      : parsed.data.file && typeof parsed.data.file === 'object'
+      ? [parsed.data.file]
+      : [];
+
+    const normalizedFiles: MobileScanReceivedFile[] = [];
+    rawFilesList.forEach((item, idx) => {
+      const normalized = normalizeMobileScanFileItem(item, idx, fallbackRole);
+      if (normalized) normalizedFiles.push(normalized);
+    });
+
+    if (rawStatus === 'expired' || rawStatus === 'not_found') {
+      return {
+        ok: true,
+        status: 'expired',
+        files: [],
+        error: 'انتهت صلاحية رمز QR. يمكنك توليد رمز جديد بضغطة واحدة.',
+      };
+    }
+
+    if (
+      normalizedFiles.length > 0 ||
+      rawStatus === 'completed' ||
+      rawStatus === 'uploaded' ||
+      rawStatus === 'ready' ||
+      rawStatus === 'done' ||
+      rawStatus === 'received'
+    ) {
+      return {
+        ok: true,
+        status: normalizedFiles.length > 0 ? 'completed' : 'waiting',
+        files: normalizedFiles,
+      };
+    }
+
+    return {
+      ok: true,
+      status: 'waiting',
+      files: [],
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      status: 'error',
+      files: [],
+      error:
+        err instanceof Error
+          ? err.message
+          : 'تعذر التواصل مع خادم المسح اللحظي',
+    };
+  }
+}
+
 
