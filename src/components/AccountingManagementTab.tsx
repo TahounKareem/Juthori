@@ -74,9 +74,12 @@ import {
   formatAccountingMoney,
   getAccountingDocRoleMeta,
   getEntryDocumentationStatus,
+  getEntryPrimaryDate,
   isAccountingAuthorizedRole,
+  normalizeDateIso,
   parseAccountingIntake,
   settleAccountingEntryWithProof,
+  sortAccountingEntriesByPrimaryDate,
   uploadAccountingAttachment,
   upsertAccountingEntry,
 } from '../services/accountingService';
@@ -1011,13 +1014,18 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
           existingRefunded > 0 ? existingRefunded : priorPaidUnpaid;
         const nextNetPaid = existingRefunded > 0 ? Number(prev.paid || 0) : 0;
         const todayIso = new Date().toISOString().slice(0, 10);
+        const resolvedRefundDate =
+          normalizeDateIso(prev.refund_date) ||
+          normalizeDateIso(prev.payment_date) ||
+          todayIso;
         return {
           ...prev,
           settlement_mode: 'REFUNDED',
           refunded_amount: nextRefunded,
           paid: nextNetPaid,
           unpaid: 0,
-          refund_date: prev.refund_date || todayIso,
+          refund_date: resolvedRefundDate,
+          payment_date: resolvedRefundDate,
         };
       }
 
@@ -1281,12 +1289,22 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
   };
 
   const openEditRowModal = (entry: AccountingEntryRecord) => {
+    const inferredMode = inferSettlementMode(entry);
+    const normalizedInvoiceDate = normalizeDateIso(entry.date_of_invoice || '');
+    const normalizedPaymentDate = normalizeDateIso(entry.payment_date || '');
+    const normalizedRefundDate =
+      inferredMode === 'refunded'
+        ? normalizeDateIso(entry.refund_date || entry.payment_date || '')
+        : '';
     const cloned: AccountingEntryRecord = {
       ...entry,
+      date_of_invoice: normalizedInvoiceDate,
+      payment_date: normalizedPaymentDate,
+      refund_date: normalizedRefundDate,
       attachments: Array.isArray(entry.attachments) ? [...entry.attachments] : [],
     };
     setEditingDraft(cloned);
-    setSettlementMode(inferSettlementMode(cloned));
+    setSettlementMode(inferredMode);
     setDraftVendorHint(cloned.detected_vendor_hint || null);
     setDraftExtractedPreview(cloned.email_text || '');
     setDraftExtractionSource(null);
@@ -2419,32 +2437,78 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
         ? 'PARTIAL'
         : 'PAID';
 
-    const res = await upsertAccountingEntry(
-      {
-        ...editingDraft,
-        settlement_mode: resolvedSettlementMode,
-        unpaid:
-          settlementMode === 'refunded' ? 0 : Number(editingDraft.unpaid || 0),
-        refunded_amount:
-          settlementMode === 'refunded'
-            ? Number(editingDraft.refunded_amount || 0)
-            : 0,
-        refund_date:
-          settlementMode === 'refunded' ? editingDraft.refund_date || '' : '',
-        documented: autoDocumented,
-      },
-      {
-        name: actorName,
-        email: actorEmail,
-        role: actorRole,
-      }
-    );
+    const cleanInvoiceDate = normalizeDateIso(editingDraft.date_of_invoice || '');
+    const cleanRefundDate =
+      settlementMode === 'refunded'
+        ? normalizeDateIso(
+            editingDraft.refund_date || editingDraft.payment_date || ''
+          )
+        : '';
+    const cleanPaymentDate =
+      settlementMode === 'refunded'
+        ? cleanRefundDate
+        : normalizeDateIso(editingDraft.payment_date || '');
+    const cleanEntryDate =
+      cleanInvoiceDate ||
+      normalizeDateIso(editingDraft.entry_date || '') ||
+      cleanPaymentDate;
+
+    const payloadEntry: AccountingEntryRecord = {
+      ...editingDraft,
+      settlement_mode: resolvedSettlementMode,
+      unpaid:
+        settlementMode === 'refunded' ? 0 : Number(editingDraft.unpaid || 0),
+      refunded_amount:
+        settlementMode === 'refunded'
+          ? Number(editingDraft.refunded_amount || 0)
+          : 0,
+      date_of_invoice: cleanInvoiceDate,
+      entry_date: cleanEntryDate,
+      payment_date: cleanPaymentDate,
+      refund_date: cleanRefundDate,
+      documented: autoDocumented,
+    };
+
+    const res = await upsertAccountingEntry(payloadEntry, {
+      name: actorName,
+      email: actorEmail,
+      role: actorRole,
+    });
 
     setIsSavingEntry(false);
 
     if (!res.ok) {
       setSaveEntryError(res.error || 'تعذر حفظ القيد المحاسبي في السجل.');
       return;
+    }
+
+    // Immediate local state merge so updated dates/amounts appear in the table instantaneously
+    const committedEntry: AccountingEntryRecord = res.entry
+      ? {
+          ...res.entry,
+          date_of_invoice: res.entry.date_of_invoice || cleanInvoiceDate,
+          entry_date: res.entry.entry_date || cleanEntryDate,
+          payment_date:
+            settlementMode === 'refunded'
+              ? res.entry.payment_date || cleanRefundDate
+              : res.entry.payment_date || cleanPaymentDate,
+          refund_date:
+            settlementMode === 'refunded'
+              ? res.entry.refund_date || cleanRefundDate
+              : '',
+        }
+      : payloadEntry;
+
+    if (committedEntry.id) {
+      setEntries((prev) => {
+        const exists = prev.some((r) => r.id === committedEntry.id);
+        const nextList = exists
+          ? prev.map((r) => (r.id === committedEntry.id ? committedEntry : r))
+          : [committedEntry, ...prev];
+        const sortedNext = sortAccountingEntriesByPrimaryDate(nextList);
+        setSummary(computeAccountingSummary(sortedNext));
+        return sortedNext;
+      });
     }
 
     setIsEditModalOpen(false);
@@ -3569,9 +3633,42 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                     >
                       {/* 1. Date & Invoice No */}
                       <td className="py-3.5 px-4 align-middle whitespace-nowrap">
-                        <div className="font-mono text-[13px] font-medium text-stone-800 tabular-nums">
-                          {entry.payment_date || entry.date_of_invoice || ''}
-                        </div>
+                        {(() => {
+                          const primaryDate = getEntryPrimaryDate(entry);
+                          const rowMode = inferSettlementMode(entry);
+                          const refDate =
+                            normalizeDateIso(entry.refund_date) ||
+                            normalizeDateIso(entry.payment_date);
+                          const payDate = normalizeDateIso(entry.payment_date);
+                          const invDate = normalizeDateIso(entry.date_of_invoice);
+
+                          return (
+                            <>
+                              <div className="font-mono text-[13px] font-medium text-stone-800 tabular-nums">
+                                {primaryDate}
+                              </div>
+                              {rowMode === 'refunded' && refDate && (
+                                <div className="text-[11px] text-[#9E7B46] font-medium tabular-nums mt-0.5">
+                                  استرداد:{' '}
+                                  <span dir="ltr" className="font-mono">
+                                    {refDate}
+                                  </span>
+                                </div>
+                              )}
+                              {rowMode === 'paid' &&
+                                payDate &&
+                                invDate &&
+                                payDate !== invDate && (
+                                  <div className="text-[11px] text-stone-400 tabular-nums mt-0.5">
+                                    سداد:{' '}
+                                    <span dir="ltr" className="font-mono">
+                                      {payDate}
+                                    </span>
+                                  </div>
+                                )}
+                            </>
+                          );
+                        })()}
                         {entry.invoice_no && (
                           <div className="text-[11.5px] text-stone-400 font-mono tabular-nums mt-0.5">
                             #{entry.invoice_no}
@@ -4000,6 +4097,44 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                                 className="w-full px-1.5 py-1 rounded-md bg-[#FFFFFF] border border-[#D97757] text-xs focus:outline-none"
                               />
                             )
+                          ) : idx === 0 && col.key === 'payment_date' ? (
+                            (() => {
+                              const primaryDate = getEntryPrimaryDate(entry);
+                              const rowMode = inferSettlementMode(entry);
+                              const refDate =
+                                normalizeDateIso(entry.refund_date) ||
+                                normalizeDateIso(entry.payment_date);
+                              const payDate = normalizeDateIso(entry.payment_date);
+                              const invDate = normalizeDateIso(
+                                entry.date_of_invoice
+                              );
+                              return (
+                                <div className="whitespace-nowrap">
+                                  <div className="text-[#1F1F1C]">
+                                    {primaryDate || '—'}
+                                  </div>
+                                  {rowMode === 'refunded' && refDate && (
+                                    <div className="text-[10.5px] font-sans font-medium text-[#9E7B46] mt-0.5">
+                                      استرداد:{' '}
+                                      <span dir="ltr" className="font-mono">
+                                        {refDate}
+                                      </span>
+                                    </div>
+                                  )}
+                                  {rowMode === 'paid' &&
+                                    payDate &&
+                                    invDate &&
+                                    payDate !== invDate && (
+                                      <div className="text-[10.5px] font-sans font-normal text-stone-400 mt-0.5">
+                                        سداد:{' '}
+                                        <span dir="ltr" className="font-mono">
+                                          {payDate}
+                                        </span>
+                                      </div>
+                                    )}
+                                </div>
+                              );
+                            })()
                           ) : (
                             <span
                               className={
@@ -5155,12 +5290,14 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                           <input
                             type="date"
                             value={editingDraft.refund_date || ''}
-                            onChange={(e) =>
+                            onChange={(e) => {
+                              const val = e.target.value;
                               setEditingDraft((p) => ({
                                 ...p,
-                                refund_date: e.target.value,
-                              }))
-                            }
+                                refund_date: val,
+                                payment_date: val,
+                              }));
+                            }}
                             className="w-full min-h-[44px] sm:min-h-[38px] px-3 py-2 rounded-xl bg-indigo-50/40 border border-indigo-200 focus:bg-[#FFFFFF] focus:border-indigo-500 focus:outline-none text-xs font-mono text-[#1F1F1C]"
                           />
                         </div>

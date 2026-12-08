@@ -244,6 +244,7 @@ export interface AccountingEntryRecord {
   refunded_amount?: number;
   refund_date?: string;
   date_of_invoice: string;
+  entry_date?: string;
   currency: string;
   requested_by: string;
   approved_by: string;
@@ -539,15 +540,53 @@ function parseNumericAmount(val: unknown): number {
   return 0;
 }
 
-function normalizeDateIso(val: unknown): string {
+export function normalizeDateIso(val: unknown): string {
   const raw = String(val || '').trim();
   if (!raw) return '';
-  if (/^\d{4}-\d{2}-\d{2}/.test(raw)) return raw.slice(0, 10);
+  const isoMatch = raw.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+  if (isoMatch) {
+    const [, y, m, d] = isoMatch;
+    return `${y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`;
+  }
+  const euroMatch = raw.match(/^(\d{1,2})[./-](\d{1,2})[./-](\d{4})$/);
+  if (euroMatch) {
+    const [, d, m, y] = euroMatch;
+    return `${y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`;
+  }
   const parsed = Date.parse(raw);
   if (!Number.isNaN(parsed)) {
     return new Date(parsed).toISOString().slice(0, 10);
   }
-  return raw;
+  return '';
+}
+
+export function getEntryPrimaryDate(
+  entry: Pick<
+    AccountingEntryRecord,
+    'date_of_invoice' | 'payment_date' | 'refund_date' | 'entry_date' | 'created_at'
+  >
+): string {
+  return (
+    normalizeDateIso(entry.date_of_invoice) ||
+    normalizeDateIso(entry.payment_date) ||
+    normalizeDateIso(entry.refund_date) ||
+    normalizeDateIso(entry.entry_date) ||
+    normalizeDateIso(entry.created_at) ||
+    ''
+  );
+}
+
+export function sortAccountingEntriesByPrimaryDate(
+  list: AccountingEntryRecord[]
+): AccountingEntryRecord[] {
+  return [...list].sort((a, b) => {
+    const da = getEntryPrimaryDate(a);
+    const db = getEntryPrimaryDate(b);
+    if (da !== db) return db.localeCompare(da);
+    const ua = String(a.updated_at || a.created_at || '');
+    const ub = String(b.updated_at || b.created_at || '');
+    return ub.localeCompare(ua);
+  });
 }
 
 function normalizeDocumentedFlag(
@@ -718,12 +757,17 @@ export function normalizeAccountingEntry(
     settlementMode = 'PAID';
   }
 
+  const paymentDateIso = normalizeDateIso(
+    rawObj.payment_date ?? rawObj['Payment date'] ?? ''
+  );
+  if (settlementMode === 'REFUNDED' && !refundDate && paymentDateIso) {
+    refundDate = paymentDateIso;
+  }
+
   return {
     id,
     entry_id: id || undefined,
-    payment_date: normalizeDateIso(
-      rawObj.payment_date ?? rawObj['Payment date'] ?? ''
-    ),
+    payment_date: paymentDateIso,
     transaction_id: String(
       rawObj.transaction_id ?? rawObj['Transaction ID'] ?? ''
     ).trim(),
@@ -758,6 +802,9 @@ export function normalizeAccountingEntry(
     refund_date: refundDate,
     date_of_invoice: normalizeDateIso(
       rawObj.date_of_invoice ?? rawObj['Date of invoice'] ?? ''
+    ),
+    entry_date: normalizeDateIso(
+      rawObj.entry_date ?? rawObj['Entry Date'] ?? ''
     ),
     currency: String(
       rawObj.currency ?? rawObj['Currency'] ?? 'EUR'
@@ -1118,7 +1165,17 @@ export async function fetchAccountingEntries(
   summary: AccountingSummary;
   error?: string;
 }> {
-  const qs = buildAccountingFilterQueryString(filters);
+  const dateFromIso = normalizeDateIso(filters.date_from);
+  const dateToIso = normalizeDateIso(filters.date_to);
+  const hasClientDateRange = Boolean(dateFromIso || dateToIso);
+  // Apply date_from / date_to accurately on primaryDate (date_of_invoice || payment_date || refund_date || entry_date)
+  // rather than letting a server entry_date filter exclude entries whose invoice date falls in range.
+  const serverFilters: AccountingFilterParams = {
+    ...filters,
+    date_from: undefined,
+    date_to: undefined,
+  };
+  const qs = buildAccountingFilterQueryString(serverFilters);
   const url = qs
     ? `${JUTHORI_ACCOUNTING_ENTRIES_URL}?${qs}`
     : JUTHORI_ACCOUNTING_ENTRIES_URL;
@@ -1153,21 +1210,35 @@ export async function fetchAccountingEntries(
       ? parsed.data.data
       : [];
 
-    const normalized = rawList
+    const normalizedAll = rawList
       .filter((item): item is Record<string, unknown> =>
         Boolean(item && typeof item === 'object')
       )
       .map(normalizeAccountingEntry);
 
+    const filteredByDate = hasClientDateRange
+      ? normalizedAll.filter((entry) => {
+          const pDate = getEntryPrimaryDate(entry);
+          if (!pDate) return false;
+          if (dateFromIso && pDate < dateFromIso) return false;
+          if (dateToIso && pDate > dateToIso) return false;
+          return true;
+        })
+      : normalizedAll;
+
+    const sortedEntries = sortAccountingEntriesByPrimaryDate(filteredByDate);
+
     const serverSummary =
-      parsed.data.summary && typeof parsed.data.summary === 'object'
+      !hasClientDateRange &&
+      parsed.data.summary &&
+      typeof parsed.data.summary === 'object'
         ? (parsed.data.summary as Record<string, unknown>)
         : null;
 
     return {
       ok: true,
-      entries: normalized,
-      summary: computeAccountingSummary(normalized, serverSummary),
+      entries: sortedEntries,
+      summary: computeAccountingSummary(sortedEntries, serverSummary),
     };
   } catch (err) {
     return {
@@ -2490,10 +2561,24 @@ export async function upsertAccountingEntry(
             ? 'UNPAID'
             : 'PAID');
 
+    const cleanInvoiceDate = normalizeDateIso(entry.date_of_invoice || '');
+    const cleanRefundDate =
+      resolvedSettlementMode === 'REFUNDED'
+        ? normalizeDateIso(entry.refund_date || entry.payment_date || '')
+        : '';
+    const cleanPaymentDate =
+      resolvedSettlementMode === 'REFUNDED'
+        ? cleanRefundDate
+        : normalizeDateIso(entry.payment_date || '');
+    const cleanEntryDate =
+      cleanInvoiceDate ||
+      normalizeDateIso(entry.entry_date || '') ||
+      cleanPaymentDate;
+
     const bodyPayload: Record<string, unknown> = {
       id: entry.id || undefined,
       entry_id: entry.id || entry.entry_id || undefined,
-      payment_date: entry.payment_date || '',
+      payment_date: cleanPaymentDate,
       transaction_id: entry.transaction_id || '',
       cost_center: entry.cost_center || '',
       entry_type: entry.entry_type || '',
@@ -2510,9 +2595,9 @@ export async function upsertAccountingEntry(
         resolvedSettlementMode === 'REFUNDED'
           ? Number(entry.refunded_amount || 0)
           : 0,
-      refund_date:
-        resolvedSettlementMode === 'REFUNDED' ? entry.refund_date || '' : '',
-      date_of_invoice: entry.date_of_invoice || '',
+      refund_date: cleanRefundDate,
+      date_of_invoice: cleanInvoiceDate,
+      entry_date: cleanEntryDate,
       currency: (entry.currency || 'EUR').toUpperCase(),
       requested_by: entry.requested_by || '',
       approved_by: entry.approved_by || '',
@@ -2563,10 +2648,23 @@ export async function upsertAccountingEntry(
       (parsed.data.item as Record<string, unknown> | undefined) ||
       parsed.data;
 
-    const savedEntry = normalizeAccountingEntry({
+    const normalizedSaved = normalizeAccountingEntry({
       ...bodyPayload,
       ...savedRaw,
     });
+    const savedEntry: AccountingEntryRecord = {
+      ...normalizedSaved,
+      date_of_invoice: normalizedSaved.date_of_invoice || cleanInvoiceDate,
+      entry_date: normalizedSaved.entry_date || cleanEntryDate,
+      payment_date:
+        resolvedSettlementMode === 'REFUNDED'
+          ? normalizedSaved.payment_date || cleanRefundDate
+          : normalizedSaved.payment_date || cleanPaymentDate,
+      refund_date:
+        resolvedSettlementMode === 'REFUNDED'
+          ? normalizedSaved.refund_date || cleanRefundDate
+          : '',
+    };
 
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent(ACCOUNTING_SYNC_EVENT));
