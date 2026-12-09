@@ -11,15 +11,14 @@ export const PASSWORD_REQUIREMENT_ITEMS: Array<{
   key: keyof Omit<PasswordValidationResult, 'isValid'>;
   label: string;
 }> = [
-  { key: 'hasMinLength', label: '8+ أحرف' },
-  { key: 'hasUppercase', label: 'حرف كبير (A-Z)' },
-  { key: 'hasLowercase', label: 'حرف صغير (a-z)' },
-  { key: 'hasNumber', label: 'رقم (0-9)' },
-  { key: 'hasSpecial', label: 'رمز خاص (!@#)' },
+  { key: 'hasMinLength', label: '8+ خانات' },
+  { key: 'hasUppercase', label: 'حرف كبير' },
+  { key: 'hasNumber', label: 'رقم' },
+  { key: 'hasSpecial', label: 'رمز (!@#)' },
 ];
 
 export const PASSWORD_POLICY_ERROR_AR =
-  'يجب أن تتكوّن كلمة المرور من 8 أحرف على الأقل وتشمل حرفاً كبيراً وصغيراً ورقماً ورمزاً خاصاً.';
+  'يجب أن تتكوّن كلمة المرور من 8 خانات على الأقل وتشمل حرفاً كبيراً ورقماً ورمزاً (!@#).';
 
 export function evaluatePasswordPolicy(password: string): PasswordValidationResult {
   const value = password || '';
@@ -38,7 +37,6 @@ export function evaluatePasswordPolicy(password: string): PasswordValidationResu
     isValid:
       hasMinLength &&
       hasUppercase &&
-      hasLowercase &&
       hasNumber &&
       hasSpecial,
   };

@@ -62,6 +62,9 @@ import {
   DashboardStateMode,
   LineageSearchResult,
 } from '../types/juthori';
+import { onAuthStateChanged } from 'firebase/auth';
+import { auth, mirrorAuth, staffAuth } from '../services/firebase';
+import { normalizeCountryName } from '../data/arabCountries';
 import {
   CharterRequestRecord,
   CustomerOrderRecord,
@@ -92,6 +95,7 @@ import {
   fetchHomepageFeaturedArticleIds,
   fetchKnowledgeArticlesFromFirebase,
   fetchSupportTicketsFromFirebase,
+  isAnyStaffSessionActive,
   migrateLegacyRestOfWorldCountryInFirestore,
   normalizeExternalImageUrl,
   processAndUploadKnowledgeImage,
@@ -99,6 +103,7 @@ import {
   saveHomepageFeaturedArticleIds,
   saveKnowledgeArticleToFirebase,
   signOutStaffPortalSession,
+  subscribeStaffPortalCoreCollections,
   updateCustomerOrderInFirebase,
   updateTeamMemberJurisdictionInFirebase,
   updateTeamMemberRoleInFirebase,
@@ -989,20 +994,31 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
         fetchAllKashafiOrdersForStaff().catch(() => []),
       ]);
 
-      setStaffList(fetchedStaff);
-      setOrders(fetchedOrders);
-      setCharterRequests(fetchedCharters);
-      setSupportTickets(fetchedSupport);
-      setKnowledgeArticles(fetchedArticles);
+      const staffSessionReady = isAnyStaffSessionActive();
+      if (fetchedStaff.length > 0) setStaffList(fetchedStaff);
+      if (fetchedOrders.length > 0 || staffSessionReady) setOrders(fetchedOrders);
+      if (fetchedCharters.length > 0 || staffSessionReady) {
+        setCharterRequests(fetchedCharters);
+      }
+      if (fetchedSupport.length > 0 || staffSessionReady) {
+        setSupportTickets(fetchedSupport);
+      }
+      if (fetchedArticles.length > 0 || staffSessionReady) {
+        setKnowledgeArticles(fetchedArticles);
+      }
       setFeaturedHomeArticleIds(fetchedFeaturedHomeIds);
-      setResearchTicketsCount(fetchedResearchTickets.length);
+      if (fetchedResearchTickets.length > 0 || staffSessionReady) {
+        setResearchTicketsCount(fetchedResearchTickets.length);
+        setResearchTicketsList(fetchedResearchTickets);
+      }
       setKashafiOpenOrdersCount(
         fetchedKashafiOrders.filter(
           (o) => o.status === 'NEW' || o.status === 'IN_PROGRESS'
         ).length
       );
-      setResearchTicketsList(fetchedResearchTickets);
-      setLegalAuditTrailList(fetchedAuditTrail);
+      if (fetchedAuditTrail.length > 0 || staffSessionReady) {
+        setLegalAuditTrailList(fetchedAuditTrail);
+      }
 
       // Silent one-time background migration for legacy "باقي الدول" records -> "بقية العالم"
       if (loggedInMember && isSovereignExecutiveRole(loggedInMember.role)) {
@@ -1066,11 +1082,69 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
     []
   );
 
+  // Live Firestore `onSnapshot` subscriptions + Auth readiness listener for `/team`
+  // Ensures Orders, Users, Research Tickets, Charters, and Support Tickets hydrate immediately
+  // as soon as Firebase Auth restores (zero cold-mount race) and stay synced in real time.
   useEffect(() => {
-    if (loggedInMember) {
-      refreshAllFirebaseData();
-      void syncLiveBillingLedger();
-    }
+    if (!loggedInMember) return;
+    let disposed = false;
+    let unsubscribeLive: (() => void) | null = null;
+
+    const attachLiveCollections = () => {
+      if (disposed) return;
+      if (unsubscribeLive) {
+        unsubscribeLive();
+        unsubscribeLive = null;
+      }
+      if (!isAnyStaffSessionActive()) return;
+      unsubscribeLive = subscribeStaffPortalCoreCollections({
+        onOrdersChange: (liveOrders) => {
+          if (!disposed) setOrders(liveOrders);
+        },
+        onResearchTicketsChange: (liveTickets) => {
+          if (!disposed) {
+            setResearchTicketsList(liveTickets);
+            setResearchTicketsCount(liveTickets.length);
+          }
+        },
+        onChartersChange: (liveCharters) => {
+          if (!disposed) setCharterRequests(liveCharters);
+        },
+        onSupportTicketsChange: (liveSupport) => {
+          if (!disposed) setSupportTickets(liveSupport);
+        },
+      });
+    };
+
+    // Kick off auth sync + full initial hydration + live listeners
+    void ensureActiveStaffMirrorAuthSession(loggedInMember)
+      .catch(() => false)
+      .finally(() => {
+        if (disposed) return;
+        attachLiveCollections();
+        void refreshAllFirebaseData();
+        void syncLiveBillingLedger();
+      });
+
+    // Re-attach live listeners & refresh immediately when Firebase Auth finishes IndexedDB restoration
+    const onChannelAuthChange = () => {
+      if (disposed) return;
+      if (isAnyStaffSessionActive()) {
+        attachLiveCollections();
+        void refreshAllFirebaseData();
+      }
+    };
+    const unsubStaffAuth = onAuthStateChanged(staffAuth, onChannelAuthChange);
+    const unsubPrimaryAuth = onAuthStateChanged(auth, onChannelAuthChange);
+    const unsubMirrorAuth = onAuthStateChanged(mirrorAuth, onChannelAuthChange);
+
+    return () => {
+      disposed = true;
+      if (unsubscribeLive) unsubscribeLive();
+      unsubStaffAuth();
+      unsubPrimaryAuth();
+      unsubMirrorAuth();
+    };
   }, [loggedInMember, syncLiveBillingLedger]);
 
   useEffect(() => {
@@ -1092,9 +1166,14 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
           ])
         )
         .then(([list, refreshedOrders]) => {
-          setResearchTicketsCount(list.length);
-          setResearchTicketsList(list);
-          setOrders(refreshedOrders);
+          const staffSessionReady = isAnyStaffSessionActive();
+          if (list.length > 0 || staffSessionReady) {
+            setResearchTicketsCount(list.length);
+            setResearchTicketsList(list);
+          }
+          if (refreshedOrders.length > 0 || staffSessionReady) {
+            setOrders(refreshedOrders);
+          }
         })
         .catch(() => {});
     }
@@ -2149,14 +2228,16 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
     const q = orderSearchQuery.trim().toLowerCase();
     return orderWithBillingEntries.filter((entry) => {
       const { order: o, billingRow, effectiveTier, effectiveChannel } = entry;
+      const normalizedCountry = normalizeCountryName(o.originCountry || '').toLowerCase();
 
       const matchesSearch =
         !q ||
-        o.fullName.toLowerCase().includes(q) ||
-        o.familyName.toLowerCase().includes(q) ||
-        o.id.toLowerCase().includes(q) ||
-        o.email.toLowerCase().includes(q) ||
-        o.originCountry.toLowerCase().includes(q) ||
+        (o.fullName || '').toLowerCase().includes(q) ||
+        (o.familyName || '').toLowerCase().includes(q) ||
+        (o.id || '').toLowerCase().includes(q) ||
+        (o.email || '').toLowerCase().includes(q) ||
+        (o.originCountry || '').toLowerCase().includes(q) ||
+        normalizedCountry.includes(q) ||
         (o.originRegion || '').toLowerCase().includes(q) ||
         (billingRow?.stripeSessionId || '').toLowerCase().includes(q) ||
         (billingRow?.inviteReference || '').toLowerCase().includes(q);

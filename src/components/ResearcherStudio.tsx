@@ -762,14 +762,17 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
   // =========================================================================
   // UNIFIED RBAC + AWS S3 SOURCE LINKS + CUSTOMER PLAN TIERS + DRAWER STATES
   // =========================================================================
-  const normalizedStaffRole = (activeStaffMember?.role || '').trim();
+  const normalizedStaffRole = activeStaffMember?.role
+    ? normalizeRole(activeStaffMember.role)
+    : '';
   const isExecutiveUser = isExecutiveMaestroOrGM(normalizedStaffRole);
   const isSpecialistResearcherOnly = normalizedStaffRole === 'باحث مختص';
   const isResearchManagerOrAdmin =
     !isSpecialistResearcherOnly &&
     (normalizedStaffRole === 'مدير البحوث' ||
-      normalizedStaffRole === 'مدير عام' ||
+      normalizedStaffRole === 'المدير العام' ||
       normalizedStaffRole === 'المايسترو' ||
+      isExecutiveUser ||
       isMaestroSovereignRole(normalizedStaffRole) ||
       !normalizedStaffRole);
   const canOpenSovereignRoom =
@@ -2534,7 +2537,9 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
         mergedDocs,
         mergedOrders
       );
-      mergeHydratedTicketsIntoState(uniqueHydratedList);
+      if (uniqueHydratedList.length > 0) {
+        mergeHydratedTicketsIntoState(uniqueHydratedList);
+      }
 
       if (showSpinner) {
         const lakeRes = await fetchLake4Stats();
@@ -2706,6 +2711,9 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
           clean === 'فريق التحقيق النَّسبي' ||
           clean === 'فريق التحقيق النسبي' ||
           clean === 'مدير البحوث' ||
+          clean === 'مدير البحوث والأنساب' ||
+          clean === 'باحث مختص' ||
+          clean === 'باحث أنساب' ||
           clean === 'باحث جذوري'
         );
       };
@@ -2800,9 +2808,35 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
       return 0;
     };
 
-    // Strict Workspace Isolation: Research Managers & Specialist Researchers ONLY see their own assigned tickets
+    const isGenericRoleAssignee = (name?: string) => {
+      const clean = (name || '').trim();
+      return (
+        !clean ||
+        clean === 'فريق التحقيق النَّسبي' ||
+        clean === 'فريق التحقيق النسبي' ||
+        clean === 'مدير البحوث' ||
+        clean === 'مدير البحوث والأنساب' ||
+        clean === 'باحث مختص' ||
+        clean === 'باحث أنساب' ||
+        clean === 'باحث جذوري'
+      );
+    };
+
+    // Strict Workspace Isolation: Research Managers & Specialist Researchers see their assigned tickets
+    // (plus unassigned/legacy-generic tickets for Research Managers so role-title normalization never drops tickets)
     let roleScoped = !isExecutiveUser
-      ? tickets.filter((t) => isAssignedToActiveStaff(t) === 1)
+      ? tickets.filter((t) => {
+          if (isAssignedToActiveStaff(t) === 1) return true;
+          if (normalizedStaffRole === 'مدير البحوث') {
+            const meta = resolveTicketEffectiveJurisdiction(t);
+            const hasExplicitOtherManager =
+              Boolean(meta.assignedId) &&
+              meta.assignedId !== activeStaffMember?.id &&
+              !isGenericRoleAssignee(meta.assignedName);
+            return !hasExplicitOtherManager;
+          }
+          return false;
+        })
       : tickets;
 
     if (isExecutiveUser && executiveResearcherFilter !== 'ALL') {

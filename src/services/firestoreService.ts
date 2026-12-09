@@ -7,6 +7,8 @@ import {
   query,
   where,
   getDocs,
+  onSnapshot,
+  Unsubscribe,
   orderBy,
   limit,
   runTransaction,
@@ -233,13 +235,34 @@ function readStoredActiveTeamMemberSession(): TeamMemberRecord | null {
     const raw = window.sessionStorage.getItem(TEAM_PORTAL_SESSION_STORAGE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as TeamMemberRecord;
-    if (parsed && parsed.email && parsed.status === 'نشط') {
+    if (parsed && parsed.email && parsed.status !== 'موقوف') {
       return parsed;
     }
   } catch {
     // Ignore storage parse errors
   }
   return null;
+}
+
+/**
+ * Awaits IndexedDB session restoration across staffAuth, auth, and mirrorAuth
+ * (bounded to 2.5s) so cold-mount Firestore queries never race with persistence hydration.
+ */
+export async function waitForStaffAuthChannelsReady(
+  timeoutMs: number = 2500
+): Promise<void> {
+  const readyTasks: Promise<unknown>[] = [];
+  if (typeof staffAuth.authStateReady === 'function') {
+    readyTasks.push(staffAuth.authStateReady().catch(() => {}));
+  }
+  if (typeof auth.authStateReady === 'function') {
+    readyTasks.push(auth.authStateReady().catch(() => {}));
+  }
+  if (typeof mirrorAuth.authStateReady === 'function') {
+    readyTasks.push(mirrorAuth.authStateReady().catch(() => {}));
+  }
+  if (readyTasks.length === 0) return;
+  await withFastTimeout(Promise.allSettled(readyTasks), timeoutMs).catch(() => {});
 }
 
 function isAuthorizedStaffEmailInRuntime(email?: string | null): boolean {
@@ -620,15 +643,22 @@ async function dualDeleteDoc(pathSegments: [string, ...string[]]): Promise<void>
 
 async function dualGetCollection<T extends { id?: string }>(
   collectionName: string,
-  timeoutMs: number = 3500
+  timeoutMs: number = 10000
 ): Promise<T[]> {
   const isPublicCol = PUBLIC_READ_COLLECTIONS.has(collectionName);
-  const staffActive = isRuntimeStaffSession(staffAuth);
-  const customerStaffActive = isRuntimeStaffSession(auth);
-  const allowPrimary = isPublicCol || staffActive || customerStaffActive;
-  const allowMirror = isPublicCol || isRuntimeStaffSession(mirrorAuth);
+  let staffActive = isRuntimeStaffSession(staffAuth);
+  let customerStaffActive = isRuntimeStaffSession(auth);
+  let allowPrimary = isPublicCol || staffActive || customerStaffActive;
+  let allowMirror = isPublicCol || isRuntimeStaffSession(mirrorAuth);
   if (!allowPrimary && !allowMirror) {
-    return [];
+    await waitForStaffAuthChannelsReady(2500);
+    staffActive = isRuntimeStaffSession(staffAuth);
+    customerStaffActive = isRuntimeStaffSession(auth);
+    allowPrimary = isPublicCol || staffActive || customerStaffActive;
+    allowMirror = isPublicCol || isRuntimeStaffSession(mirrorAuth);
+    if (!allowPrimary && !allowMirror) {
+      return [];
+    }
   }
 
   // Prefer the dedicated juthori-com staffDb whenever staffAuth is signed in (especially in /Team)
@@ -3708,18 +3738,11 @@ export async function upsertCustomerOrderInFirebase(
   }
 }
 
-export async function fetchAllCustomerOrdersFromFirebase(): Promise<CustomerOrderRecord[]> {
-  if (!isAnyStaffSessionActive()) {
-    const storedStaff = readStoredActiveTeamMemberSession();
-    if (storedStaff) {
-      await ensureActiveStaffMirrorAuthSession(storedStaff);
-    }
-  }
-  const [rawOrders, rawUsers] = await Promise.all([
-    dualGetCollection<CustomerOrderRecord>('customer_orders'),
-    dualGetCollection<UserProfileData & { id?: string }>('users'),
-  ]);
-
+function buildMergedCustomerOrdersList(
+  rawOrders: CustomerOrderRecord[],
+  rawUsers: Array<UserProfileData & { id?: string }>,
+  options: { backfillMissingOrders?: boolean } = {}
+): CustomerOrderRecord[] {
   const byCustomerKey = new Map<string, CustomerOrderRecord>();
   const rankOrder = (o: CustomerOrderRecord): number => {
     let score = 0;
@@ -3735,6 +3758,7 @@ export async function fetchAllCustomerOrdersFromFirebase(): Promise<CustomerOrde
     const emailKey = (o.email || '').trim().toLowerCase();
     if (emailKey && isCorporateStaffEmail(emailKey)) continue;
     const dedupKey = o.userId || emailKey || o.id;
+    if (!dedupKey) continue;
     const existing = byCustomerKey.get(dedupKey);
     if (!existing) {
       byCustomerKey.set(dedupKey, o);
@@ -3820,8 +3844,9 @@ export async function fetchAllCustomerOrdersFromFirebase(): Promise<CustomerOrde
       createdAt: u.createdAt || new Date().toISOString(),
     };
     byCustomerKey.set(uid, synthesizedOrder);
-    // Backfill to customer_orders in background so future reads are O(1)
-    upsertCustomerOrderInFirebase(synthesizedOrder).catch(() => {});
+    if (options.backfillMissingOrders) {
+      upsertCustomerOrderInFirebase(synthesizedOrder).catch(() => {});
+    }
   }
 
   return Array.from(byCustomerKey.values())
@@ -3829,9 +3854,204 @@ export async function fetchAllCustomerOrdersFromFirebase(): Promise<CustomerOrde
       ...item,
       originCountry: item.originCountry
         ? normalizeCountryName(item.originCountry)
-        : item.originCountry,
+        : item.originCountry || '',
     }))
     .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+}
+
+export async function fetchAllCustomerOrdersFromFirebase(): Promise<CustomerOrderRecord[]> {
+  await waitForStaffAuthChannelsReady(2500);
+  if (!isAnyStaffSessionActive()) {
+    const storedStaff = readStoredActiveTeamMemberSession();
+    if (storedStaff) {
+      await ensureActiveStaffMirrorAuthSession(storedStaff).catch(() => false);
+    }
+  }
+  const [rawOrders, rawUsers] = await Promise.all([
+    dualGetCollection<CustomerOrderRecord>('customer_orders', 10000),
+    dualGetCollection<UserProfileData & { id?: string }>('users', 10000),
+  ]);
+
+  return buildMergedCustomerOrdersList(rawOrders, rawUsers, {
+    backfillMissingOrders: true,
+  });
+}
+
+/**
+ * Real-time Firestore `onSnapshot` subscription for core Staff Portal operational collections
+ * (`customer_orders`, `users`, `research_tickets`, `charter_requests`, `support_tickets`).
+ * Bounded with `limit(500)` and gated on active authenticated staff Firestore channel.
+ */
+export function subscribeStaffPortalCoreCollections(callbacks: {
+  onOrdersChange?: (orders: CustomerOrderRecord[]) => void;
+  onResearchTicketsChange?: (tickets: ResearchTicketData[]) => void;
+  onChartersChange?: (charters: CharterRequestRecord[]) => void;
+  onSupportTicketsChange?: (tickets: SupportTicketRecord[]) => void;
+}): () => void {
+  const staffActive = isRuntimeStaffSession(staffAuth);
+  const customerStaffActive = isRuntimeStaffSession(auth);
+  const mirrorStaffActive = isRuntimeStaffSession(mirrorAuth);
+
+  const targetDb =
+    staffActive && (isStaffPortalRouteActive() || !customerStaffActive)
+      ? staffDb
+      : customerStaffActive
+      ? db
+      : mirrorStaffActive
+      ? mirrorDb
+      : null;
+
+  if (!targetDb) {
+    return () => {};
+  }
+
+  const unsubscribers: Unsubscribe[] = [];
+  let latestOrders: CustomerOrderRecord[] = [];
+  let latestUsers: Array<UserProfileData & { id?: string }> = [];
+  let ordersReceived = false;
+  let usersReceived = false;
+
+  const emitMergedOrders = () => {
+    if (!callbacks.onOrdersChange) return;
+    if (!ordersReceived && !usersReceived) return;
+    const merged = buildMergedCustomerOrdersList(latestOrders, latestUsers, {
+      backfillMissingOrders: false,
+    });
+    callbacks.onOrdersChange(merged);
+  };
+
+  if (callbacks.onOrdersChange) {
+    unsubscribers.push(
+      onSnapshot(
+        query(collection(targetDb, 'customer_orders'), limit(500)),
+        (snap) => {
+          ordersReceived = true;
+          latestOrders = snap.docs.map((d) => {
+            const data = d.data() as CustomerOrderRecord;
+            return data.id ? data : { ...data, id: d.id };
+          });
+          emitMergedOrders();
+        },
+        (err) => {
+          console.warn('[subscribeStaffPortalCoreCollections] customer_orders:', err?.message || err);
+        }
+      )
+    );
+
+    unsubscribers.push(
+      onSnapshot(
+        query(collection(targetDb, 'users'), limit(500)),
+        (snap) => {
+          usersReceived = true;
+          latestUsers = snap.docs.map((d) => {
+            const data = d.data() as UserProfileData & { id?: string };
+            return data.id ? data : { ...data, id: d.id };
+          });
+          emitMergedOrders();
+        },
+        (err) => {
+          console.warn('[subscribeStaffPortalCoreCollections] users:', err?.message || err);
+        }
+      )
+    );
+  }
+
+  if (callbacks.onResearchTicketsChange) {
+    unsubscribers.push(
+      onSnapshot(
+        query(collection(targetDb, 'research_tickets'), limit(500)),
+        (snap) => {
+          const rawTickets = snap.docs.map((d) => {
+            const data = d.data() as ResearchTicketData;
+            return data.id ? data : { ...data, id: d.id };
+          });
+          const sorted = [...rawTickets].sort((a, b) =>
+            (b.updatedAt || b.openedAt || '').localeCompare(
+              a.updatedAt || a.openedAt || ''
+            )
+          );
+          const deduped: ResearchTicketData[] = [];
+          const seenKeys = new Set<string>();
+          for (const t of sorted) {
+            if (!t || isHardcodedOrDummyTicket(t)) continue;
+            const ticketNumKey = String(t.ticketNumber || t.id || '')
+              .trim()
+              .replace(/^#/, '')
+              .toLowerCase();
+            const docIdKey = String(t.id || '').trim().toLowerCase();
+            if (
+              (ticketNumKey && seenKeys.has(ticketNumKey)) ||
+              (docIdKey && seenKeys.has(docIdKey))
+            ) {
+              continue;
+            }
+            if (ticketNumKey) seenKeys.add(ticketNumKey);
+            if (docIdKey) seenKeys.add(docIdKey);
+            deduped.push({
+              ...t,
+              originCountry: t.originCountry
+                ? normalizeCountryName(t.originCountry)
+                : t.originCountry,
+            });
+          }
+          callbacks.onResearchTicketsChange?.(deduped);
+        },
+        (err) => {
+          console.warn('[subscribeStaffPortalCoreCollections] research_tickets:', err?.message || err);
+        }
+      )
+    );
+  }
+
+  if (callbacks.onChartersChange) {
+    unsubscribers.push(
+      onSnapshot(
+        query(collection(targetDb, 'charter_requests'), limit(300)),
+        (snap) => {
+          const items = snap.docs
+            .map((d) => {
+              const data = d.data() as CharterRequestRecord;
+              return data.id ? data : { ...data, id: d.id };
+            })
+            .sort((a, b) => (b.submittedAt || '').localeCompare(a.submittedAt || ''));
+          callbacks.onChartersChange?.(items);
+        },
+        (err) => {
+          console.warn('[subscribeStaffPortalCoreCollections] charter_requests:', err?.message || err);
+        }
+      )
+    );
+  }
+
+  if (callbacks.onSupportTicketsChange) {
+    unsubscribers.push(
+      onSnapshot(
+        query(collection(targetDb, 'support_tickets'), limit(300)),
+        (snap) => {
+          const items = snap.docs
+            .map((d) => {
+              const data = d.data() as SupportTicketRecord;
+              return data.id ? data : { ...data, id: d.id };
+            })
+            .sort((a, b) => (b.timestamp || '').localeCompare(a.timestamp || ''));
+          callbacks.onSupportTicketsChange?.(items);
+        },
+        (err) => {
+          console.warn('[subscribeStaffPortalCoreCollections] support_tickets:', err?.message || err);
+        }
+      )
+    );
+  }
+
+  return () => {
+    unsubscribers.forEach((unsub) => {
+      try {
+        unsub();
+      } catch {
+        // Ignore cleanup errors
+      }
+    });
+  };
 }
 
 export async function updateCustomerOrderInFirebase(
@@ -4127,6 +4347,7 @@ function writeCachedStaffResearchTickets(list: ResearchTicketData[]): void {
 }
 
 export async function fetchAllResearchTicketsForStaff(): Promise<ResearchTicketData[]> {
+  await waitForStaffAuthChannelsReady(2500);
   if (!isAnyStaffSessionActive()) {
     const storedStaff = readStoredActiveTeamMemberSession();
     if (storedStaff) {
@@ -4134,9 +4355,9 @@ export async function fetchAllResearchTicketsForStaff(): Promise<ResearchTicketD
     }
   }
   const [all, rawUsers, rawOrders] = await Promise.all([
-    dualGetCollection<ResearchTicketData>('research_tickets', 8000),
-    dualGetCollection<UserProfileData & { id?: string }>('users', 8000),
-    dualGetCollection<CustomerOrderRecord>('customer_orders', 8000),
+    dualGetCollection<ResearchTicketData>('research_tickets', 10000),
+    dualGetCollection<UserProfileData & { id?: string }>('users', 10000),
+    dualGetCollection<CustomerOrderRecord>('customer_orders', 10000),
   ]);
   const sortedAll = [...all].sort((a, b) =>
     (b.updatedAt || b.openedAt || '').localeCompare(
@@ -7097,6 +7318,9 @@ export async function ensureActiveStaffMirrorAuthSession(
   const staffEmail = (staffRecord.email || '').trim().toLowerCase();
   if (!staffEmail) return false;
 
+  // Always wait for IndexedDB Firebase Auth persistence to hydrate before deciding whether sign-in is needed
+  await waitForStaffAuthChannelsReady(2500);
+
   const isExplicitLogin = Boolean(explicitPassword?.trim());
   const alreadySignedInPrimary = Boolean(
     staffAuth.currentUser?.uid &&
@@ -7144,7 +7368,7 @@ export async function ensureActiveStaffMirrorAuthSession(
         try {
           const cred = await withFastTimeout(
             signInWithEmailAndPassword(staffAuth, staffEmail, authPass),
-            4500
+            6500
           );
           staffUid = cred.user.uid;
         } catch (signInErr: unknown) {
@@ -7152,10 +7376,20 @@ export async function ensureActiveStaffMirrorAuthSession(
             markStaffSilentAuthAttempted(staffEmail, true);
             return false;
           }
+          const errMsg =
+            signInErr instanceof Error ? signInErr.message : String(signInErr || '');
           const code =
             typeof signInErr === 'object' && signInErr && 'code' in signInErr
               ? String((signInErr as { code?: string }).code || '')
               : '';
+          // Never permanently block silent auth on transient timeout or network glitches
+          if (
+            errMsg.includes('TIMEOUT') ||
+            code.includes('network-request-failed') ||
+            code.includes('too-many-requests')
+          ) {
+            return Boolean(staffAuth.currentUser?.uid);
+          }
           // Only try creating the Firebase Auth user if it doesn't exist yet (avoid silent failures on wrong password)
           if (
             code.includes('user-not-found') ||
@@ -7165,7 +7399,7 @@ export async function ensureActiveStaffMirrorAuthSession(
             try {
               const cred = await withFastTimeout(
                 createUserWithEmailAndPassword(staffAuth, staffEmail, authPass),
-                4500
+                6500
               );
               staffUid = cred.user.uid;
             } catch (createErr: unknown) {

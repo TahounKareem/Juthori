@@ -878,17 +878,11 @@ export const OnboardingJourneyFlow: React.FC<OnboardingJourneyFlowProps> = ({
                           >
                             كلمة المرور لحفظ رحلتك
                           </label>
-                          <span
-                            className={`text-[11px] font-medium transition-colors ${
-                              passwordCheck.isValid
-                                ? 'text-[#2E5239]'
-                                : errors.password
-                                ? 'text-[#C8372D]'
-                                : 'text-[#1F1F1C]/52'
-                            }`}
-                          >
-                            {passwordCheck.isValid ? 'قوية ومطابقة' : '8+ خانات متنوعة'}
-                          </span>
+                          {passwordCheck.isValid && (
+                            <span className="text-[11px] font-medium text-[#2E5239] transition-colors">
+                              قوية ومطابقة
+                            </span>
+                          )}
                         </div>
                         <div className="relative">
                           <KeyRound
@@ -940,10 +934,10 @@ export const OnboardingJourneyFlow: React.FC<OnboardingJourneyFlowProps> = ({
                           </button>
                         </div>
 
-                        {/* Concise Live Password Complexity Rules */}
+                        {/* Concise Single-Row Live Password Complexity Rules */}
                         <ul
                           aria-label="شروط كلمة المرور"
-                          className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-0.5 text-[11px] leading-snug"
+                          className="flex flex-nowrap items-center justify-between gap-1.5 pt-0.5 text-[10px] sm:text-[10.5px] leading-none whitespace-nowrap"
                         >
                           {PASSWORD_REQUIREMENT_ITEMS.map((item) => {
                             const met = passwordCheck[item.key];
@@ -951,7 +945,7 @@ export const OnboardingJourneyFlow: React.FC<OnboardingJourneyFlowProps> = ({
                             return (
                               <li
                                 key={item.key}
-                                className={`inline-flex items-center gap-1 transition-colors ${
+                                className={`inline-flex items-center gap-1 shrink-0 transition-colors ${
                                   met
                                     ? 'text-[#2E5239] font-semibold'
                                     : failedOnSubmit
@@ -961,7 +955,7 @@ export const OnboardingJourneyFlow: React.FC<OnboardingJourneyFlowProps> = ({
                               >
                                 <span
                                   aria-hidden="true"
-                                  className={`w-3.5 h-3.5 rounded-full inline-flex items-center justify-center shrink-0 ${
+                                  className={`w-3 h-3 rounded-full inline-flex items-center justify-center shrink-0 ${
                                     met
                                       ? 'bg-[#2E5239]/15 text-[#2E5239]'
                                       : failedOnSubmit
@@ -970,7 +964,7 @@ export const OnboardingJourneyFlow: React.FC<OnboardingJourneyFlowProps> = ({
                                   }`}
                                 >
                                   {met ? (
-                                    <Check className="w-2.5 h-2.5 stroke-[2.6]" />
+                                    <Check className="w-2 h-2 stroke-[2.6]" />
                                   ) : (
                                     <span className="w-1 h-1 rounded-full bg-current" />
                                   )}
