@@ -15,9 +15,12 @@ import {
 } from 'lucide-react';
 import {
   KnowledgeArticleRecord,
-  fetchKnowledgeArticlesFromFirebase,
   subscribeToNewsletterInFirebase,
 } from '../services/firestoreService';
+import {
+  FOUNDATIONAL_KNOWLEDGE_ARTICLES,
+  loadPublicKnowledgeCenterFeed,
+} from '../services/publicCmsFeedService';
 import { ResilientImage } from './ResilientImage';
 import { JUTHORI_MEDIA } from '../assets/media';
 
@@ -118,25 +121,31 @@ export const KnowledgeCenterView: React.FC<KnowledgeCenterViewProps> = ({
         setArticles(externalArticles);
         setLoading(false);
       }
-      fetchKnowledgeArticlesFromFirebase(true)
-        .then((list) => {
+      loadPublicKnowledgeCenterFeed()
+        .then(({ publishedArticles: list }) => {
           if (!mounted) return;
+          const byId = new Map<string, KnowledgeArticleRecord>();
           if (externalArticles && externalArticles.length > 0) {
-            const byId = new Map<string, KnowledgeArticleRecord>();
             externalArticles.forEach((a) => {
-              if (a.status !== 'draft') byId.set(a.id, a);
+              if (a && a.id && a.status !== 'draft') byId.set(a.id, a);
             });
-            list.forEach((a) => {
-              if (a.status !== 'draft') byId.set(a.id, a);
-            });
-            setArticles(Array.from(byId.values()));
-          } else {
-            setArticles(list);
           }
+          list.forEach((a) => {
+            if (a && a.id && a.status !== 'draft') byId.set(a.id, a);
+          });
+          const merged = Array.from(byId.values());
+          setArticles(
+            merged.length > 0 ? merged : [...FOUNDATIONAL_KNOWLEDGE_ARTICLES]
+          );
           setLoading(false);
         })
         .catch(() => {
-          if (mounted) setLoading(false);
+          if (mounted) {
+            setArticles((prev) =>
+              prev.length > 0 ? prev : [...FOUNDATIONAL_KNOWLEDGE_ARTICLES]
+            );
+            setLoading(false);
+          }
         });
     };
 

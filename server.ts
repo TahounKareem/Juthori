@@ -2947,6 +2947,227 @@ ${emailText ? `Additional confirmation email / notes text provided by user:\n"""
     res.status(200).json({ ok: true, deleted: deletedAny, file_id: fileId });
   });
 
+  // =========================================================================
+  // PUBLIC KNOWLEDGE CENTER & HOMEPAGE FEATURED ARTICLES MIRROR (/api/v1/juthori/public/cms-feed)
+  // Open unauthenticated read endpoint for visitors (Avast / Chrome guest / Incognito)
+  // =========================================================================
+  const publicCmsFeedDir = path.join(__dirname, '.juthori_data');
+  const publicCmsFeedFile = path.join(publicCmsFeedDir, 'public_cms_feed.json');
+
+  interface StoredPublicCmsFeed {
+    featured_ids: string[];
+    published_articles: Record<string, unknown>[];
+    updated_at: string;
+  }
+
+  const readLocalPublicCmsFeed = (): StoredPublicCmsFeed => {
+    try {
+      if (fs.existsSync(publicCmsFeedFile)) {
+        const raw = fs.readFileSync(publicCmsFeedFile, 'utf-8');
+        const parsed = JSON.parse(raw) as Partial<StoredPublicCmsFeed>;
+        return {
+          featured_ids: Array.isArray(parsed.featured_ids)
+            ? parsed.featured_ids.map((x) => String(x || '').trim()).filter(Boolean).slice(0, 3)
+            : [],
+          published_articles: Array.isArray(parsed.published_articles)
+            ? (parsed.published_articles as Record<string, unknown>[])
+            : [],
+          updated_at: String(parsed.updated_at || new Date().toISOString()),
+        };
+      }
+    } catch {
+      // ignore corrupt local cache
+    }
+    return {
+      featured_ids: [],
+      published_articles: [],
+      updated_at: new Date().toISOString(),
+    };
+  };
+
+  const writeLocalPublicCmsFeed = (payload: StoredPublicCmsFeed): void => {
+    try {
+      if (!fs.existsSync(publicCmsFeedDir)) {
+        fs.mkdirSync(publicCmsFeedDir, { recursive: true });
+      }
+      fs.writeFileSync(publicCmsFeedFile, JSON.stringify(payload, null, 2), 'utf-8');
+    } catch {
+      // ignore disk write issues in read-only environments
+    }
+  };
+
+  const buildFeaturedArticlesFromFeed = (
+    publishedArticles: Record<string, unknown>[],
+    featuredIds: string[]
+  ): Record<string, unknown>[] => {
+    const validPublished = (publishedArticles || []).filter(
+      (a) => a && typeof a === 'object' && String(a.id || '').trim() && a.status !== 'draft'
+    );
+    if (validPublished.length === 0) return [];
+    const byId = new Map<string, Record<string, unknown>>();
+    for (const art of validPublished) {
+      byId.set(String(art.id).trim(), art);
+    }
+    const picked: Record<string, unknown>[] = [];
+    const pickedIds = new Set<string>();
+    for (const id of featuredIds || []) {
+      const clean = String(id || '').trim();
+      if (!clean || pickedIds.has(clean)) continue;
+      const found = byId.get(clean);
+      if (found) {
+        picked.push(found);
+        pickedIds.add(clean);
+        if (picked.length >= 3) return picked;
+      }
+    }
+    const sorted = [...validPublished].sort((a, b) => {
+      const da = String(a.publishedAt || a.publishDate || a.createdAt || '');
+      const dbStr = String(b.publishedAt || b.publishDate || b.createdAt || '');
+      return dbStr.localeCompare(da);
+    });
+    for (const art of sorted) {
+      const id = String(art.id || '').trim();
+      if (!id || pickedIds.has(id)) continue;
+      picked.push(art);
+      pickedIds.add(id);
+      if (picked.length >= 3) break;
+    }
+    return picked;
+  };
+
+  app.get('/api/v1/juthori/public/cms-feed', async (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    const localFeed = readLocalPublicCmsFeed();
+
+    // Try upstream German engine if local feed is empty or to fetch fresher mirror
+    if (localFeed.published_articles.length === 0) {
+      try {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 3500);
+        try {
+          const upstreamRes = await fetch(
+            `${JUTHORI_ENGINE_BASE_URL}/api/v1/juthori/public/cms-feed`,
+            { method: 'GET', cache: 'no-store', signal: controller.signal }
+          );
+          if (upstreamRes.ok) {
+            const ct = (upstreamRes.headers.get('content-type') || '').toLowerCase();
+            if (ct.includes('application/json')) {
+              const upstreamData = (await upstreamRes.json()) as Partial<StoredPublicCmsFeed>;
+              if (
+                Array.isArray(upstreamData.published_articles) &&
+                upstreamData.published_articles.length > 0
+              ) {
+                const synced: StoredPublicCmsFeed = {
+                  featured_ids: Array.isArray(upstreamData.featured_ids)
+                    ? upstreamData.featured_ids.map((x) => String(x || '').trim()).filter(Boolean).slice(0, 3)
+                    : [],
+                  published_articles: upstreamData.published_articles as Record<string, unknown>[],
+                  updated_at: String(upstreamData.updated_at || new Date().toISOString()),
+                };
+                writeLocalPublicCmsFeed(synced);
+                res.status(200).json({
+                  ok: true,
+                  featured_ids: synced.featured_ids,
+                  featured_articles: buildFeaturedArticlesFromFeed(
+                    synced.published_articles,
+                    synced.featured_ids
+                  ),
+                  published_articles: synced.published_articles,
+                  updated_at: synced.updated_at,
+                });
+                return;
+              }
+            }
+          }
+        } finally {
+          clearTimeout(timer);
+        }
+      } catch {
+        // Fallback smoothly to local mirror
+      }
+    }
+
+    res.status(200).json({
+      ok: true,
+      featured_ids: localFeed.featured_ids,
+      featured_articles: buildFeaturedArticlesFromFeed(
+        localFeed.published_articles,
+        localFeed.featured_ids
+      ),
+      published_articles: localFeed.published_articles,
+      updated_at: localFeed.updated_at,
+    });
+  });
+
+  app.post('/api/v1/juthori/public/cms-feed', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    const body = (req.body || {}) as {
+      featured_ids?: unknown;
+      published_articles?: unknown;
+    };
+
+    const cleanFeaturedIds = Array.isArray(body.featured_ids)
+      ? Array.from(
+          new Set(
+            body.featured_ids
+              .map((x) => String(x || '').trim())
+              .filter(Boolean)
+          )
+        ).slice(0, 3)
+      : [];
+
+    const cleanPublishedArticles = Array.isArray(body.published_articles)
+      ? body.published_articles
+          .filter(
+            (item): item is Record<string, unknown> =>
+              Boolean(item) &&
+              typeof item === 'object' &&
+              Boolean(String((item as Record<string, unknown>).id || '').trim()) &&
+              Boolean(String((item as Record<string, unknown>).title || '').trim()) &&
+              (item as Record<string, unknown>).status !== 'draft'
+          )
+          .slice(0, 250)
+      : [];
+
+    const stored: StoredPublicCmsFeed = {
+      featured_ids: cleanFeaturedIds,
+      published_articles: cleanPublishedArticles,
+      updated_at: new Date().toISOString(),
+    };
+
+    writeLocalPublicCmsFeed(stored);
+
+    // Best-effort mirror to upstream German backend so cross-origin static hosts stay synced
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 4000);
+      try {
+        await fetch(`${JUTHORI_ENGINE_BASE_URL}/api/v1/juthori/public/cms-feed`, {
+          method: 'POST',
+          cache: 'no-store',
+          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+          body: JSON.stringify(stored),
+          signal: controller.signal,
+        });
+      } finally {
+        clearTimeout(timer);
+      }
+    } catch {
+      // Non-fatal: local mirror already persisted
+    }
+
+    res.status(200).json({
+      ok: true,
+      featured_ids: stored.featured_ids,
+      featured_articles: buildFeaturedArticlesFromFeed(
+        stored.published_articles,
+        stored.featured_ids
+      ),
+      published_articles: stored.published_articles,
+      updated_at: stored.updated_at,
+    });
+  });
+
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({
       server: {

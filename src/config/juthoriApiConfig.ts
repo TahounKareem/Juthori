@@ -186,6 +186,9 @@ export const JUTHORI_SYSTEM_AUDIT_LOGS_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v
 export const JUTHORI_SYSTEM_AUDIT_MASTER_STATS_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/system-audit/master-stats`;
 export const JUTHORI_SYSTEM_AUDIT_EXPORT_XLSX_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/system-audit/export.xlsx`;
 
+// Stage 14 — Public Knowledge Center & Homepage Featured Articles Mirror (Zero-Auth Visitor Feed)
+export const JUTHORI_PUBLIC_CMS_FEED_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/public/cms-feed`;
+
 export interface SafeJsonResult<T = unknown> {
   ok: boolean;
   status: number;

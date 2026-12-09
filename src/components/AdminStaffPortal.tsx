@@ -109,6 +109,7 @@ import {
   updateTeamMemberRoleInFirebase,
   updateTeamMemberStatusInFirebase,
 } from '../services/firestoreService';
+import { syncPublicCmsFeedToServer } from '../services/publicCmsFeedService';
 import {
   DEFAULT_FULL_JURISDICTION_SCOPE,
   formatJurisdictionBrief,
@@ -1001,6 +1002,15 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
       setResearchTicketsCount(fetchedResearchTickets.length);
       setResearchTicketsList(fetchedResearchTickets);
       setLegalAuditTrailList(fetchedAuditTrail);
+
+      // Background mirror sync of published Knowledge Center articles + featured homepage picks
+      // so unauthenticated visitors on any browser always receive fresh CMS content
+      if (fetchedArticles.length > 0 || fetchedFeaturedHomeIds.length > 0) {
+        void syncPublicCmsFeedToServer({
+          featuredIds: fetchedFeaturedHomeIds,
+          allArticles: fetchedArticles,
+        }).catch(() => {});
+      }
 
       // Silent one-time background migration for legacy "باقي الدول" records -> "بقية العالم"
       if (loggedInMember && isSovereignExecutiveRole(loggedInMember.role)) {
@@ -2014,18 +2024,25 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
         status: articleStatus,
       });
 
-      setKnowledgeArticles((prev) => {
-        const exists = prev.some((a) => a.id === saved.id);
-        return exists
-          ? prev.map((a) => (a.id === saved.id ? saved : a))
-          : [saved, ...prev];
-      });
+      const nextLocalArticles = knowledgeArticles.some((a) => a.id === saved.id)
+        ? knowledgeArticles.map((a) => (a.id === saved.id ? saved : a))
+        : [saved, ...knowledgeArticles];
+      setKnowledgeArticles(nextLocalArticles);
+      void syncPublicCmsFeedToServer({
+        featuredIds: featuredHomeArticleIds,
+        allArticles: nextLocalArticles,
+        force: true,
+      }).catch(() => {});
 
       // Also refresh from Firebase to verify live persistence
       fetchKnowledgeArticlesFromFirebase(false)
         .then((freshList) => {
           if (freshList.length > 0) {
             setKnowledgeArticles(freshList);
+            void syncPublicCmsFeedToServer({
+              featuredIds: featuredHomeArticleIds,
+              allArticles: freshList,
+            }).catch(() => {});
           }
         })
         .catch(() => {});
@@ -2061,15 +2078,23 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
     try {
       const targetArt = knowledgeArticles.find((a) => a.id === articleId);
       await deleteKnowledgeArticleFromFirebase(articleId);
-      setKnowledgeArticles((prev) => prev.filter((a) => a.id !== articleId));
+      const remainingArticles = knowledgeArticles.filter((a) => a.id !== articleId);
+      setKnowledgeArticles(remainingArticles);
+      let nextFeaturedAfterDelete = featuredHomeArticleIds;
       if (featuredHomeArticleIds.includes(articleId)) {
         const cleanedFeatured = featuredHomeArticleIds.filter((id) => id !== articleId);
+        nextFeaturedAfterDelete = cleanedFeatured;
         setFeaturedHomeArticleIds(cleanedFeatured);
         void saveHomepageFeaturedArticleIds(cleanedFeatured, {
           name: loggedInMember?.name,
-          role: normalizeRole(effectiveHubRole),
+          role: normalizeStaffRole(effectiveHubRole),
         }).catch(() => {});
       }
+      void syncPublicCmsFeedToServer({
+        featuredIds: nextFeaturedAfterDelete,
+        allArticles: remainingArticles,
+        force: true,
+      }).catch(() => {});
       setPendingDeleteArticle(null);
       void logTeamAction({
         action_type: 'DELETE',
@@ -2125,8 +2150,13 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
     try {
       await saveHomepageFeaturedArticleIds(nextIds, {
         name: loggedInMember?.name,
-        role: normalizeRole(effectiveHubRole),
+        role: normalizeStaffRole(effectiveHubRole),
       });
+      void syncPublicCmsFeedToServer({
+        featuredIds: nextIds,
+        allArticles: knowledgeArticles,
+        force: true,
+      }).catch(() => {});
       void logTeamAction({
         action_type: 'UPDATE',
         module_key: 'CMS',

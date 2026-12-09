@@ -61,10 +61,12 @@ import {
 import {
   HOMEPAGE_FEATURED_ARTICLES_SYNC_EVENT,
   KnowledgeArticleRecord,
-  fetchHomepageFeaturedArticleIds,
-  fetchKnowledgeArticlesFromFirebase,
   resolveHomepageSelectedArticles,
 } from '../services/firestoreService';
+import {
+  FOUNDATIONAL_KNOWLEDGE_ARTICLES,
+  loadPublicKnowledgeCenterFeed,
+} from '../services/publicCmsFeedService';
 
 export interface SelectedPlanIntent {
   planId: 'basic' | 'premium';
@@ -210,10 +212,13 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const firstNameInputRef = useRef<HTMLInputElement | null>(null);
   const [publishedArticles, setPublishedArticles] = useState<
     KnowledgeArticleRecord[]
-  >([]);
+  >(() => [...FOUNDATIONAL_KNOWLEDGE_ARTICLES]);
   const [featuredHomeArticleIds, setFeaturedHomeArticleIds] = useState<string[]>(
     []
   );
+  const [serverFeaturedArticles, setServerFeaturedArticles] = useState<
+    KnowledgeArticleRecord[]
+  >([]);
   const [initialKnowledgeArticleId, setInitialKnowledgeArticleId] = useState<
     string | null
   >(null);
@@ -239,49 +244,58 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   }, [mobileMenuOpen]);
 
   useEffect(() => {
-    const loadPublished = () => {
-      fetchKnowledgeArticlesFromFirebase(true)
-        .then((articles) => {
-          setPublishedArticles(articles);
+    let active = true;
+    const loadPublicCms = () => {
+      void loadPublicKnowledgeCenterFeed()
+        .then((feed) => {
+          if (!active) return;
+          setPublishedArticles(feed.publishedArticles);
+          setFeaturedHomeArticleIds(feed.featuredIds);
+          setServerFeaturedArticles(feed.featuredArticles);
         })
-        .catch(() => {});
+        .catch(() => {
+          // Keep foundational fallback articles intact
+        });
     };
-    const loadFeaturedIds = () => {
-      fetchHomepageFeaturedArticleIds()
-        .then((ids) => {
-          setFeaturedHomeArticleIds(ids);
-        })
-        .catch(() => {});
-    };
-    loadPublished();
-    loadFeaturedIds();
+    loadPublicCms();
     if (typeof window !== 'undefined') {
       window.addEventListener(
         'juthori-knowledge-articles-updated',
-        loadPublished
+        loadPublicCms
       );
       window.addEventListener(
         HOMEPAGE_FEATURED_ARTICLES_SYNC_EVENT,
-        loadFeaturedIds
+        loadPublicCms
       );
       return () => {
+        active = false;
         window.removeEventListener(
           'juthori-knowledge-articles-updated',
-          loadPublished
+          loadPublicCms
         );
         window.removeEventListener(
           HOMEPAGE_FEATURED_ARTICLES_SYNC_EVENT,
-          loadFeaturedIds
+          loadPublicCms
         );
       };
     }
+    return () => {
+      active = false;
+    };
   }, [activePublicPage]);
 
-  const homepageFeaturedArticles = React.useMemo(
-    () =>
-      resolveHomepageSelectedArticles(publishedArticles, featuredHomeArticleIds),
-    [publishedArticles, featuredHomeArticleIds]
-  );
+  const homepageFeaturedArticles = React.useMemo(() => {
+    if (serverFeaturedArticles.length > 0) {
+      return serverFeaturedArticles.slice(0, 3);
+    }
+    const resolved = resolveHomepageSelectedArticles(
+      publishedArticles,
+      featuredHomeArticleIds
+    );
+    return resolved.length > 0
+      ? resolved
+      : FOUNDATIONAL_KNOWLEDGE_ARTICLES.slice(0, 3);
+  }, [serverFeaturedArticles, publishedArticles, featuredHomeArticleIds]);
 
   const openKnowledgeArticleFromHome = (article: KnowledgeArticleRecord) => {
     setInitialKnowledgeArticleId(article.id);

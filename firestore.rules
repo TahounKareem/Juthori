@@ -1778,7 +1778,9 @@ service cloud.firestore {
     }
 
     match /knowledge_articles/{articleId} {
-      allow get, list: if existing().status == 'published' || isVerifiedStaffEmail();
+      allow get: if isValidId(articleId)
+        && (resource == null || existing().status == 'published' || isVerifiedStaffEmail());
+      allow list: if existing().status == 'published' || isVerifiedStaffEmail();
       allow create, update: if isValidId(articleId)
         && isStaffOrAdmin()
         && incoming().title is string && incoming().title.size() <= 500
@@ -2131,10 +2133,9 @@ service cloud.firestore {
       allow delete: if isValidId(fileId) && isComplianceDirectorOrSovereign();
     }
 
-    // Public site configuration — Homepage Featured Knowledge Articles (Exclusive GM / Maestro write)
+    // Public site configuration — Homepage Featured Knowledge Articles (Public read; Exclusive GM / Maestro write)
     match /site_settings/{settingId} {
-      allow get: if isValidId(settingId) && settingId == 'homepage_featured_articles';
-      allow list: if false;
+      allow read: if isValidId(settingId) && settingId == 'homepage_featured_articles';
       allow create, update: if isValidId(settingId)
         && settingId == 'homepage_featured_articles'
         && isStrictGeneralManagerOrMaestro()

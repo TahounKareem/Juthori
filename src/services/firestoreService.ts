@@ -7961,12 +7961,55 @@ export async function fetchKnowledgeArticlesFromFirebase(
   publishedOnly: boolean = false
 ): Promise<KnowledgeArticleRecord[]> {
   const deletedIds = readDeletedKnowledgeIds();
-  const list = await dualGetCollection<KnowledgeArticleRecord>(
-    'knowledge_articles',
-    4000
-  );
-  const localBackup = readLocalKnowledgeBackup();
+  let list: KnowledgeArticleRecord[] = [];
 
+  if (publishedOnly) {
+    // Public-safe query: explicitly filter by status == 'published' so unauthenticated visitors
+    // satisfy `allow list: if existing().status == 'published'` without PERMISSION_DENIED.
+    const byRemoteId = new Map<string, KnowledgeArticleRecord>();
+    const readPublishedFromDb = async (targetDb: typeof db) => {
+      try {
+        const pubQuery = query(
+          collection(targetDb, 'knowledge_articles'),
+          where('status', '==', 'published')
+        );
+        const snap = await withFastTimeout(getDocs(pubQuery), 4500);
+        snap.docs.forEach((d) => {
+          const item = d.data() as KnowledgeArticleRecord;
+          const docId = item?.id || d.id;
+          if (!docId) return;
+          const normalized = item.id ? item : { ...item, id: docId };
+          const prev = byRemoteId.get(docId);
+          if (
+            !prev ||
+            (normalized.updatedAt || normalized.createdAt || '') >=
+              (prev.updatedAt || prev.createdAt || '')
+          ) {
+            byRemoteId.set(docId, normalized);
+          }
+        });
+      } catch {
+        // Isolated failure: never abort other sources or public server mirror
+      }
+    };
+
+    await Promise.allSettled([
+      readPublishedFromDb(db),
+      readPublishedFromDb(mirrorDb),
+    ]);
+    list = Array.from(byRemoteId.values());
+  } else {
+    try {
+      list = await dualGetCollection<KnowledgeArticleRecord>(
+        'knowledge_articles',
+        4000
+      );
+    } catch {
+      list = [];
+    }
+  }
+
+  const localBackup = readLocalKnowledgeBackup();
   const mergedById = new Map<string, KnowledgeArticleRecord>();
 
   // 1. Seed from local backup first so recently saved articles are never lost
@@ -8009,17 +8052,21 @@ export async function fetchKnowledgeArticlesFromFirebase(
     (b.createdAt || '').localeCompare(a.createdAt || '')
   );
 
-  // Update local backup with merged truth
-  writeLocalKnowledgeBackup(finalAll);
+  // Update local backup with merged truth when non-empty
+  if (finalAll.length > 0) {
+    writeLocalKnowledgeBackup(finalAll);
+  }
 
-  // 3. Background self-healing: if any article in finalAll wasn't in remote Firestore yet, push it to Firestore
-  for (const item of finalAll) {
-    if (!remoteIds.has(item.id)) {
-      dualSetDoc(
-        ['knowledge_articles', item.id],
-        item as unknown as Record<string, unknown>,
-        5000
-      ).catch(() => {});
+  // 3. Background self-healing ONLY when an authorized staff session is active
+  if (!publishedOnly && isAnyStaffSessionActive()) {
+    for (const item of finalAll) {
+      if (!remoteIds.has(item.id)) {
+        dualSetDoc(
+          ['knowledge_articles', item.id],
+          item as unknown as Record<string, unknown>,
+          5000
+        ).catch(() => {});
+      }
     }
   }
 

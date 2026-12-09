@@ -2,6 +2,7 @@ import React from 'react';
 import { motion } from 'framer-motion';
 import { ArrowLeft, BookOpen, Calendar, Clock, Play } from 'lucide-react';
 import type { KnowledgeArticleRecord } from '../services/firestoreService';
+import { FOUNDATIONAL_KNOWLEDGE_ARTICLES } from '../services/publicCmsFeedService';
 import { ResilientImage } from './ResilientImage';
 import { HeritageRootsRingsWatermark } from './LandingEditorialArt';
 
@@ -72,9 +73,10 @@ function formatArabicDate(rawDate?: string | null): string {
 export const HomepageFeaturedKnowledgeSection: React.FC<
   HomepageFeaturedKnowledgeSectionProps
 > = ({ articles, onOpenArticle, onOpenKnowledgeCenter }) => {
-  if (!articles || articles.length === 0) {
-    return null;
-  }
+  const displayArticles =
+    articles && articles.length > 0
+      ? articles.slice(0, 3)
+      : FOUNDATIONAL_KNOWLEDGE_ARTICLES.slice(0, 3);
 
   return (
     <section
@@ -118,7 +120,7 @@ export const HomepageFeaturedKnowledgeSection: React.FC<
 
         {/* Luxury 3-Card Editorial Grid */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-7 max-w-7xl mx-auto mt-11 items-stretch">
-          {articles.slice(0, 3).map((article, idx) => {
+          {displayArticles.map((article, idx) => {
             const categoryLabel =
               (article.section || '').trim() ||
               (article.category || '').split('-')[0].trim() ||
