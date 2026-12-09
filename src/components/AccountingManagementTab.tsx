@@ -30,7 +30,6 @@ import {
   Receipt,
   RefreshCw,
   RotateCcw,
-  ScanEye,
   Search,
   SlidersHorizontal,
   Sparkles,
@@ -40,6 +39,7 @@ import {
   TrendingUp,
   Upload,
   Wallet,
+  WandSparkles,
   X,
 } from 'lucide-react';
 import {
@@ -66,6 +66,7 @@ import {
   buildAccountingAttachmentUrl,
   buildAccountingExportXlsxUrl,
   buildAccountingRevenuesExportXlsxUrl,
+  buildCodedAttachmentName,
   computeAccountingRevenueSummary,
   computeAccountingSummary,
   createBlankAccountingEntry,
@@ -640,7 +641,7 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
   } | null>(null);
   const [isExtractingModalAtt, setIsExtractingModalAtt] =
     useState<boolean>(false);
-  const [draftExtractionSource, setDraftExtractionSource] =
+  const [, setDraftExtractionSource] =
     useState<AccountingExtractionSource | null>(null);
 
   const showToast = useCallback((type: 'success' | 'error', message: string) => {
@@ -2347,15 +2348,42 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
     );
   };
 
+  const getCodedAttachmentDisplayName = (
+    entryForm: Partial<AccountingEntryRecord>,
+    att: AccountingAttachmentItem,
+    idx: number
+  ): string => {
+    const hasEntryContext = Boolean(
+      String(entryForm.receiver_vendor || '').trim() ||
+        String(entryForm.description || '').trim() ||
+        String(entryForm.date_of_invoice || entryForm.payment_date || '').trim()
+    );
+    if (!hasEntryContext) {
+      return att.filename;
+    }
+    return buildCodedAttachmentName(entryForm, att.filename, idx, att.doc_role);
+  };
+
   const handleExtractActiveAttachmentInModal = async (
     att: AccountingAttachmentItem,
     mode: 'reparse' | 'deep' = 'deep'
   ) => {
     setIsExtractingModalAtt(true);
     setComplementaryError(null);
-    const allSavedAttachmentIds = (editingDraft.attachments || [])
-      .map((a) => String(a.attachment_id || '').trim())
-      .filter(Boolean);
+
+    const activeId = String(att.attachment_id || '').trim();
+    const allSavedAttachmentIds = Array.from(
+      new Set(
+        [
+          activeId,
+          ...(editingDraft.attachments || []).map((a) =>
+            String(a.attachment_id || '').trim()
+          ),
+        ].filter(Boolean)
+      )
+    );
+
+    const prevSnapshot = editingDraft;
     const res = await extractAccountingFromAttachment(att, {
       lookups,
       email_text: editingDraft.email_text || '',
@@ -2366,10 +2394,7 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
 
     if (!res.ok || !res.draft) {
       setComplementaryError(
-        res.error ||
-          (mode === 'reparse'
-            ? 'تعذر استخراج البيانات من هذا المرفق.'
-            : 'تعذر إتمام القراءة الذكية العميقة لهذا المرفق.')
+        res.error || 'تعذر إتمام القراءة الذكية العميقة لهذا المرفق.'
       );
       return;
     }
@@ -2381,6 +2406,36 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
     if (res.reconciliation) {
       setDraftReconciliation(res.reconciliation);
     }
+
+    // Count how many missing/zero/updated fields were enriched by the deep read
+    const d = res.draft;
+    let enrichedFields = 0;
+    if (Number(d.paid || 0) > 0 && Number(d.paid || 0) !== Number(prevSnapshot.paid || 0)) {
+      enrichedFields += 1;
+    }
+    if (Number(d.unpaid || 0) > 0 && Number(d.unpaid || 0) !== Number(prevSnapshot.unpaid || 0)) {
+      enrichedFields += 1;
+    }
+    const textFields: Array<keyof AccountingEntryRecord> = [
+      'transaction_id',
+      'invoice_no',
+      'date_of_invoice',
+      'payment_date',
+      'receiver_vendor',
+      'description',
+      'currency',
+      'main_category',
+      'sub_category',
+      'entry_type',
+    ];
+    for (const key of textFields) {
+      const incoming = String(d[key] ?? '').trim();
+      const existing = String(prevSnapshot[key] ?? '').trim();
+      if (incoming && incoming.toLowerCase() !== 'other' && incoming !== existing) {
+        enrichedFields += 1;
+      }
+    }
+
     applyVisionDraftToEditingModal(
       res.draft,
       res.detected_vendor_hint || null,
@@ -2388,17 +2443,38 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
       true,
       att.doc_role
     );
-    const isReceiptAtt =
-      att.doc_role === 'RECEIPT' || att.doc_role === 'BANK_SLIP';
+
+    // Apply backend coded_attachments names if returned
+    if (Array.isArray(res.coded_attachments) && res.coded_attachments.length > 0) {
+      const codedById = new Map<string, string>();
+      res.coded_attachments.forEach((ca) => {
+        const id = String(ca.attachment_id || '').trim();
+        const name = String(ca.coded_filename || ca.filename || '').trim();
+        if (id && name) codedById.set(id, name);
+      });
+      if (codedById.size > 0) {
+        setEditingDraft((prev) => {
+          const updatedAtts = (prev.attachments || []).map((a) => {
+            const coded = codedById.get(String(a.attachment_id || '').trim());
+            return coded ? { ...a, filename: coded } : a;
+          });
+          return {
+            ...prev,
+            attachments: updatedAtts,
+            attachment_filename:
+              updatedAtts[0]?.filename ?? prev.attachment_filename,
+          };
+        });
+      }
+    }
+
     showToast(
       'success',
-      isReceiptAtt
-        ? `✅ تم استخراج بيانات الإيصال (${att.filename}) ودمج رقم العملية وتاريخ السداد وتحويل القيد إلى «مسدد» مع الحفاظ على رقم الفاتورة!`
-        : mode === 'reparse'
-        ? `✅ تم استخراج بيانات المرفق (${att.filename}) وتحديث الحقول بنجاح!`
-        : res.used_deep_vision
-        ? `✨ تمت إعادة القراءة الذكية العميقة للمرفق (${att.filename}) وتحديث الحقول بنجاح!`
-        : `✅ تمت إعادة قراءة المستند (${att.filename}) وتحديث الحقول بنجاح!`
+      enrichedFields > 0
+        ? `تمت القراءة الذكية العميقة وإثراء ${enrichedFields} ${
+            enrichedFields === 1 ? 'حقل' : enrichedFields === 2 ? 'حقلين' : 'حقول'
+          } بنجاح.`
+        : 'تمت القراءة الذكية العميقة — جميع حقول القيد محدثة بالكامل.'
     );
   };
 
@@ -2693,6 +2769,19 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
       normalizeDateIso(editingDraft.entry_date || '') ||
       cleanPaymentDate;
 
+    const baseEntryForNaming: Partial<AccountingEntryRecord> = {
+      ...editingDraft,
+      date_of_invoice: cleanInvoiceDate,
+      entry_date: cleanEntryDate,
+      payment_date: cleanPaymentDate,
+      refund_date: cleanRefundDate,
+    };
+
+    const codedAttachments = (editingDraft.attachments || []).map((att, idx) => ({
+      ...att,
+      filename: getCodedAttachmentDisplayName(baseEntryForNaming, att, idx),
+    }));
+
     const payloadEntry: AccountingEntryRecord = {
       ...editingDraft,
       settlement_mode: resolvedSettlementMode,
@@ -2707,6 +2796,9 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
       payment_date: cleanPaymentDate,
       refund_date: cleanRefundDate,
       documented: autoDocumented,
+      attachments: codedAttachments,
+      attachment_filename:
+        codedAttachments[0]?.filename ?? editingDraft.attachment_filename,
     };
 
     const res = await upsertAccountingEntry(payloadEntry, {
@@ -2994,7 +3086,7 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
               disabled={isSavingLookup || !newLookupInput.trim()}
               onClick={(e) => void handleAddNewLookupValue(field, e)}
               title="حفظ واختيار"
-              className="min-h-[44px] sm:min-h-[38px] px-2.5 py-2 rounded-xl bg-[#2D6A4F] hover:bg-[#23543E] text-white text-xs font-bold cursor-pointer disabled:opacity-50 shrink-0"
+              className="min-h-[44px] sm:min-h-[38px] px-2.5 py-2 rounded-xl bg-[#C26D4A] hover:bg-[#AD5D3D] text-[#FAF6EE] text-xs font-bold cursor-pointer disabled:opacity-50 shrink-0"
             >
               {isSavingLookup ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -3068,7 +3160,7 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
           </h2>
         </div>
 
-        {/* Center: Architectural Dual-Ledger Switcher */}
+        {/* Center: Clean Architectural Dual-Ledger Switcher (No Count Badges) */}
         <div
           role="tablist"
           aria-label="أقسام إدارة المحاسبة والماليات"
@@ -3082,21 +3174,12 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
             onClick={() => setActiveSection('expenses')}
             className={`inline-flex items-center gap-2 text-xs sm:text-[13px] cursor-pointer whitespace-nowrap ${
               activeSection === 'expenses'
-                ? 'bg-[#2C221E] text-[#FAF6EE] shadow-sm rounded-xl px-4 py-1.5 font-semibold transition-all duration-200'
-                : 'text-[#6B5643] hover:text-[#2C221E] hover:bg-white/60 rounded-xl px-4 py-1.5 font-medium transition-all'
+                ? 'bg-[#C26D4A] text-[#FAF6EE] shadow-sm rounded-xl px-4 py-1.5 font-semibold transition-all duration-200'
+                : 'text-[#5C4736] hover:text-[#2C221E] hover:bg-white/60 rounded-xl px-4 py-1.5 font-medium transition-all'
             }`}
           >
             <ArrowUpRight className="w-3.5 h-3.5 shrink-0" />
             <span>المصروفات</span>
-            <span
-              className={`px-2 py-0.5 rounded-lg text-[11px] font-mono tabular-nums shrink-0 ${
-                activeSection === 'expenses'
-                  ? 'bg-[#C26D4A] text-white'
-                  : 'bg-white/80 text-[#5C4736] border border-[#E2D5C3]'
-              }`}
-            >
-              {summary.total_count}
-            </span>
           </button>
 
           <button
@@ -3107,25 +3190,12 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
             onClick={() => setActiveSection('revenues')}
             className={`inline-flex items-center gap-2 text-xs sm:text-[13px] cursor-pointer whitespace-nowrap ${
               activeSection === 'revenues'
-                ? 'bg-[#2C221E] text-[#FAF6EE] shadow-sm rounded-xl px-4 py-1.5 font-semibold transition-all duration-200'
-                : 'text-[#6B5643] hover:text-[#2C221E] hover:bg-white/60 rounded-xl px-4 py-1.5 font-medium transition-all'
+                ? 'bg-[#C26D4A] text-[#FAF6EE] shadow-sm rounded-xl px-4 py-1.5 font-semibold transition-all duration-200'
+                : 'text-[#5C4736] hover:text-[#2C221E] hover:bg-white/60 rounded-xl px-4 py-1.5 font-medium transition-all'
             }`}
           >
             <ArrowDownLeft className="w-3.5 h-3.5 shrink-0" />
             <span>الإيرادات</span>
-            <span
-              className={`px-2 py-0.5 rounded-lg text-[11px] font-mono tabular-nums shrink-0 ${
-                activeSection === 'revenues'
-                  ? 'bg-[#C26D4A] text-white'
-                  : 'bg-white/80 text-[#5C4736] border border-[#E2D5C3]'
-              }`}
-            >
-              $
-              {globalRevenueSummary.net_stripe_revenue_usd.toLocaleString(
-                'en-US',
-                { minimumFractionDigits: 0, maximumFractionDigits: 2 }
-              )}
-            </span>
           </button>
         </div>
 
@@ -3232,8 +3302,8 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
               className="relative z-10 w-full px-4 py-2.5 bg-[#FAF6EE]/85 hover:bg-[#F3ECE1]/90 border-b border-[#E5D9C8] flex items-center justify-between gap-3 cursor-pointer transition text-right"
             >
               <div className="flex items-center gap-2.5 min-w-0">
-                <span className="w-8 h-8 rounded-xl bg-gradient-to-br from-[#2C221E] to-[#4A3728] text-[#E8A87C] flex items-center justify-center shadow-sm shrink-0">
-                  <ScanEye className="w-4 h-4" />
+                <span className="w-9 h-9 rounded-xl bg-[#F4E6DC] border border-[#E5C9B6] text-[#C26D4A] flex items-center justify-center shrink-0">
+                  <WandSparkles className="w-4 h-4" />
                 </span>
                 <h3 className="text-[13px] sm:text-sm font-extrabold font-display text-[#3E2B1C] truncate">
                   صور أو إرفق الفواتير والإيصالات
@@ -5299,40 +5369,15 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
             onClick={(e) => e.stopPropagation()}
             className="w-full max-w-6xl max-h-[94dvh] bg-[#FAF7F2] rounded-2xl border border-[#D8C7B2] shadow-2xl flex flex-col overflow-hidden text-right my-auto"
           >
-            {/* Modal Header */}
-            <div className="px-4 sm:px-5 py-3.5 sm:py-4 bg-[#FFFFFF] border-b border-[#D8C7B2] flex flex-wrap items-center justify-between gap-2.5 shrink-0">
+            {/* Modal Header (Pure Juthori Calm Minimalism) */}
+            <div className="px-4 sm:px-5 py-3.5 bg-[#FFFFFF] border-b border-[#E2D5C3] flex flex-wrap items-center justify-between gap-2.5 shrink-0">
               <div className="flex items-center gap-2.5 min-w-0">
-                <span className="w-9 h-9 rounded-xl bg-[#335C67]/12 border border-[#335C67]/25 text-[#335C67] flex items-center justify-center shrink-0">
+                <span className="w-9 h-9 rounded-xl bg-[#F4E6DC] border border-[#E5C9B6] text-[#C26D4A] flex items-center justify-center shrink-0">
                   <Receipt className="w-4 h-4" />
                 </span>
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h3 className="text-sm sm:text-base font-extrabold font-display text-[#1F1F1C] truncate">
-                      {editingDraft.id
-                        ? 'تعديل القيد المحاسبي (17 حقلاً)'
-                        : 'مراجعة واعتماد القيد المحاسبي قبل الحفظ'}
-                    </h3>
-                    {draftExtractionSource === 'local_free' && (
-                      <span
-                        data-testid="extraction-source-badge-local"
-                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#EEF6F4] border border-[#2D6A4F]/30 text-[#1B4332] text-[10.5px] font-extrabold whitespace-nowrap"
-                      >
-                        ⚡ تم الاستخراج بالمحرك المحلي المجاني ($0)
-                      </span>
-                    )}
-                    {draftExtractionSource === 'gemini_fallback' && (
-                      <span
-                        data-testid="extraction-source-badge-fallback"
-                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#FEF6E8] border border-[#D97757]/40 text-[#8A4212] text-[10.5px] font-extrabold whitespace-nowrap"
-                      >
-                        ✨ تم الاستخراج بالمحرك البصري الاحتياطي (Fallback)
-                      </span>
-                    )}
-                  </div>
-                  <p className="text-[11px] text-[#1F1F1C]/60 truncate">
-                    مطابق لهيكل جدول Google Sheets الرسمي · بدون تخمين تلقائي للحقول الإدارية مع دعم تعدد المرفقات وحسم السداد
-                  </p>
-                </div>
+                <h3 className="text-sm sm:text-base font-extrabold font-display text-[#2C221E] truncate">
+                  مراجعة واعتماد القيد المحاسبي قبل الحفظ
+                </h3>
               </div>
 
               <div className="flex items-center gap-2 shrink-0">
@@ -5354,17 +5399,17 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                           'deep'
                         )
                       }
-                      title="استدعاء القراءة البصرية العميقة (Gemini Vision) يدوياً للفواتير المعقدة أو المكتوبة بخط اليد"
-                      className="min-h-[34px] inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-[#FAF7F2] hover:bg-[#EFE7DA] border border-[#335C67]/35 text-[#335C67] text-[11px] font-extrabold cursor-pointer transition whitespace-nowrap disabled:opacity-55"
+                      title="استدعاء القراءة الذكية العميقة لاستكمال وإثراء الحقول الناقصة من المرفقات"
+                      className="min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#FAF6EE] hover:bg-[#EFE6D8] border border-[#DFD1BE] hover:border-[#C26D4A] text-[#4A3728] text-xs font-semibold cursor-pointer transition whitespace-nowrap disabled:opacity-55"
                     >
                       {isExtractingModalAtt ? (
                         <>
-                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          <Loader2 className="w-3.5 h-3.5 animate-spin text-[#C26D4A]" />
                           <span>جاري القراءة العميقة...</span>
                         </>
                       ) : (
                         <>
-                          <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                          <Sparkles className="w-3.5 h-3.5 text-[#C26D4A] shrink-0" />
                           <span>✨ إعادة قراءة ذكية عميقة</span>
                         </>
                       )}
@@ -5375,7 +5420,7 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                   type="button"
                   disabled={isSavingEntry}
                   onClick={() => setIsEditModalOpen(false)}
-                  className="min-h-[44px] min-w-[44px] sm:min-h-[36px] sm:min-w-[36px] flex items-center justify-center rounded-xl hover:bg-[#EFE7DA] text-[#1F1F1C]/70 cursor-pointer shrink-0"
+                  className="min-h-[44px] min-w-[44px] sm:min-h-[36px] sm:min-w-[36px] flex items-center justify-center rounded-xl hover:bg-[#EFE6D8] text-[#5C4736] hover:text-[#2C221E] cursor-pointer shrink-0 transition"
                   aria-label="إغلاق"
                 >
                   <X className="w-4 h-4" />
@@ -5388,12 +5433,12 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
               onSubmit={handleSaveEntryModal}
               className="flex-1 overflow-y-auto p-3.5 sm:p-5 space-y-4"
             >
-              {/* Reconciliation & Duplicate Guard Banners (Top of Review Modal) */}
+              {/* Reconciliation & Duplicate Guard Banners (Warm Juthori Palette) */}
               {draftReconciliation &&
                 draftReconciliation.open_unpaid_matches.length > 0 && (
                   <div
                     data-testid="reconciliation-open-unpaid-banner"
-                    className="rounded-xl bg-[#EEF6F4] border border-[#2D6A4F]/40 p-3.5 space-y-2.5 text-xs text-[#1B4332]"
+                    className="rounded-xl bg-[#FAF1E6] border border-[#C26D4A]/35 p-3.5 space-y-2.5 text-xs text-[#3E2B1C]"
                   >
                     {draftReconciliation.open_unpaid_matches.map((match) => (
                       <div
@@ -5402,7 +5447,7 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                       >
                         <div className="space-y-0.5 flex-1 min-w-[240px]">
                           <div className="font-extrabold leading-relaxed">
-                            🔗 تم رصد فاتورة مستحقة مفتوحة مطابقة في السجل (
+                            تم رصد فاتورة مستحقة مفتوحة مطابقة في السجل (
                             {match.description ||
                               match.receiver_vendor ||
                               'قيد مستحق'}{' '}
@@ -5416,7 +5461,7 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                             — فاتورة: {match.invoice_no || 'بدون رقم'})
                           </div>
                           {match.reason && (
-                            <div className="text-[11px] text-[#1B4332]/75">
+                            <div className="text-[11px] text-[#6B5643]">
                               {match.reason}
                             </div>
                           )}
@@ -5430,7 +5475,7 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                           onClick={() =>
                             void handleSettleMatchedOpenEntry(match)
                           }
-                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#2D6A4F] hover:bg-[#23543E] text-white text-xs font-extrabold cursor-pointer transition whitespace-nowrap shrink-0 disabled:opacity-50"
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#2C221E] hover:bg-[#1E1613] text-[#FAF6EE] text-xs font-semibold cursor-pointer transition whitespace-nowrap shrink-0 disabled:opacity-50"
                         >
                           {settlingMatchEntryId === match.entry_id ? (
                             <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -5440,7 +5485,7 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                           <span>
                             {settlingMatchEntryId === match.entry_id
                               ? 'جاري إلحاق المستند والتسديد...'
-                              : '✓ إلحاق المستند بها وتسديدها الآن (بدلاً من إنشاء صف مكرر)'}
+                              : 'إلحاق المستند بها وتسديدها الآن (بدلاً من إنشاء صف مكرر)'}
                           </span>
                         </button>
                       </div>
@@ -5452,14 +5497,14 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                 draftReconciliation.exact_duplicates.length > 0 && (
                   <div
                     data-testid="reconciliation-duplicate-warning-banner"
-                    className="rounded-xl bg-[#FEF9EC] border border-[#D97706]/45 px-4 py-3 space-y-1.5 text-xs text-[#92400E]"
+                    className="rounded-xl bg-[#FAF1E6] border border-[#C26D4A]/40 px-4 py-3 space-y-1.5 text-xs text-[#6B3E26]"
                   >
                     {draftReconciliation.exact_duplicates.map((dup, idx) => (
                       <div
                         key={`${dup.entry.entry_id || idx}`}
                         className="font-bold leading-relaxed"
                       >
-                        ⚠️ تنبيه تكرار محتمل: {dup.reason} في قيد سابق بتاريخ{' '}
+                        تنبيه تكرار محتمل: {dup.reason} في قيد سابق بتاريخ{' '}
                         <span className="font-mono font-extrabold tabular-nums">
                           {dup.entry.payment_date ||
                             dup.entry.date_of_invoice ||
@@ -5474,8 +5519,8 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                 )}
 
               {draftWarnings.length > 0 && (
-                <div className="px-4 py-2.5 rounded-xl bg-[#FEF9EC] border border-[#D97706]/35 text-xs text-[#92400E] space-y-0.5">
-                  <div className="font-extrabold">ملاحظات محرك الاستخراج:</div>
+                <div className="px-4 py-2.5 rounded-xl bg-[#FAF6EE] border border-[#DFD1BE] text-xs text-[#5C4736] space-y-0.5">
+                  <div className="font-extrabold text-[#3E2B1C]">ملاحظات محرك الاستخراج:</div>
                   {draftWarnings.map((w, i) => (
                     <div key={i}>• {w}</div>
                   ))}
@@ -5486,31 +5531,30 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                 {/* Form 3 Balanced Bundles (8 cols — stacks cleanly BELOW document preview on mobile/tablet) */}
                 <div className="order-2 lg:order-1 lg:col-span-8 space-y-4">
                   {/* Bundle 1: Financials, Adaptive Settlement & Dates */}
-                  <div className="bg-[#FFFFFF] rounded-xl border border-[#D8C7B2] p-3.5 sm:p-4 space-y-3.5">
-                    <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-[#EFE7DA]">
-                      <h4 className="text-xs font-extrabold text-[#335C67]">
+                  <div className="bg-[#FFFFFF] rounded-xl border border-[#E2D5C3] p-3.5 sm:p-4 space-y-3.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-[#EFE6D8]">
+                      <h4 className="text-xs font-extrabold text-[#2C221E]">
                         1. المالية وحالة السداد والتواريخ
                       </h4>
 
-                      {/* Compact 4-Way Settlement Segmented Switch */}
+                      {/* Unified Juthori 4-Way Settlement Switch (No Green / Blue / Indigo) */}
                       <div
                         data-testid="smart-settlement-switch"
                         role="radiogroup"
                         aria-label="حالة السداد"
-                        className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl bg-[#FAF7F2] border border-[#D8C7B2]"
+                        className="inline-flex flex-wrap items-center gap-1.5 p-1 rounded-xl bg-[#FAF6EE] border border-[#E2D5C3]"
                       >
                         <button
                           type="button"
                           role="radio"
                           aria-checked={settlementMode === 'paid'}
                           onClick={() => handleSettlementModeChange('paid')}
-                          className={`min-h-[34px] px-2.5 py-1 rounded-lg text-[11px] font-extrabold transition cursor-pointer inline-flex items-center gap-1 whitespace-nowrap ${
+                          className={`min-h-[32px] px-3 py-1 rounded-lg text-[11px] font-semibold border transition cursor-pointer inline-flex items-center whitespace-nowrap ${
                             settlementMode === 'paid'
-                              ? 'bg-[#2D6A4F] text-white shadow-2xs'
-                              : 'bg-transparent text-[#1F1F1C]/75 hover:bg-[#EFE7DA]'
+                              ? 'bg-[#C26D4A] text-[#FAF6EE] border-[#C26D4A] shadow-sm'
+                              : 'bg-white text-[#6B5643] border-[#E2D5C3] hover:border-[#C26D4A]/60 hover:text-[#2C221E]'
                           }`}
                         >
-                          <span aria-hidden="true">✅</span>
                           <span>مسدد Paid</span>
                         </button>
 
@@ -5519,13 +5563,12 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                           role="radio"
                           aria-checked={settlementMode === 'unpaid'}
                           onClick={() => handleSettlementModeChange('unpaid')}
-                          className={`min-h-[34px] px-2.5 py-1 rounded-lg text-[11px] font-extrabold transition cursor-pointer inline-flex items-center gap-1 whitespace-nowrap ${
+                          className={`min-h-[32px] px-3 py-1 rounded-lg text-[11px] font-semibold border transition cursor-pointer inline-flex items-center whitespace-nowrap ${
                             settlementMode === 'unpaid'
-                              ? 'bg-[#B45309] text-white shadow-2xs'
-                              : 'bg-transparent text-[#1F1F1C]/75 hover:bg-[#EFE7DA]'
+                              ? 'bg-[#C26D4A] text-[#FAF6EE] border-[#C26D4A] shadow-sm'
+                              : 'bg-white text-[#6B5643] border-[#E2D5C3] hover:border-[#C26D4A]/60 hover:text-[#2C221E]'
                           }`}
                         >
-                          <span aria-hidden="true">⏳</span>
                           <span>مستحق Unpaid</span>
                         </button>
 
@@ -5534,13 +5577,12 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                           role="radio"
                           aria-checked={settlementMode === 'partial'}
                           onClick={() => handleSettlementModeChange('partial')}
-                          className={`min-h-[34px] px-2.5 py-1 rounded-lg text-[11px] font-extrabold transition cursor-pointer inline-flex items-center gap-1 whitespace-nowrap ${
+                          className={`min-h-[32px] px-3 py-1 rounded-lg text-[11px] font-semibold border transition cursor-pointer inline-flex items-center whitespace-nowrap ${
                             settlementMode === 'partial'
-                              ? 'bg-[#335C67] text-white shadow-2xs'
-                              : 'bg-transparent text-[#1F1F1C]/75 hover:bg-[#EFE7DA]'
+                              ? 'bg-[#C26D4A] text-[#FAF6EE] border-[#C26D4A] shadow-sm'
+                              : 'bg-white text-[#6B5643] border-[#E2D5C3] hover:border-[#C26D4A]/60 hover:text-[#2C221E]'
                           }`}
                         >
-                          <span aria-hidden="true">⚖️</span>
                           <span>سداد جزئي Partial</span>
                         </button>
 
@@ -5549,19 +5591,18 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                           role="radio"
                           aria-checked={settlementMode === 'refunded'}
                           onClick={() => handleSettlementModeChange('refunded')}
-                          className={`min-h-[34px] px-2.5 py-1 rounded-lg text-[11px] font-extrabold transition cursor-pointer inline-flex items-center gap-1 whitespace-nowrap ${
+                          className={`min-h-[32px] px-3 py-1 rounded-lg text-[11px] font-semibold border transition cursor-pointer inline-flex items-center whitespace-nowrap ${
                             settlementMode === 'refunded'
-                              ? 'bg-indigo-600 text-white shadow-2xs'
-                              : 'bg-transparent text-slate-600 hover:bg-indigo-50 hover:text-indigo-700'
+                              ? 'bg-[#2C221E] text-[#FAF6EE] border-[#2C221E] shadow-sm'
+                              : 'bg-white text-[#6B5643] border-[#E2D5C3] hover:border-[#C26D4A]/60 hover:text-[#2C221E]'
                           }`}
                         >
-                          <span aria-hidden="true">↩️</span>
                           <span>مسترد Refunded</span>
                         </button>
                       </div>
                     </div>
 
-                    {/* Row 1 (Adaptive — zero dead locked fields) */}
+                    {/* Row 1 (Adaptive — unified warm Juthori inputs) */}
                     <div
                       className={`grid gap-3 ${
                         settlementMode === 'paid'
@@ -5574,7 +5615,7 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                       {settlementMode === 'refunded' && (
                         <>
                           <div className="space-y-1.5">
-                            <label className="block text-[11px] font-bold text-indigo-700">
+                            <label className="block text-[11px] font-bold text-[#4A3728]">
                               المبلغ المسترد (Refunded Amount)
                             </label>
                             <input
@@ -5590,12 +5631,12 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                                   unpaid: 0,
                                 }))
                               }
-                              className="w-full min-h-[44px] sm:min-h-[38px] px-3 py-2 rounded-xl border text-xs font-mono font-bold tabular-nums focus:outline-none bg-indigo-50/70 border-indigo-300 focus:bg-[#FFFFFF] focus:border-indigo-500 text-indigo-800"
+                              className="w-full min-h-[44px] sm:min-h-[38px] px-3 py-2 rounded-xl border text-xs font-mono font-bold tabular-nums focus:outline-none bg-[#FAF6EE] border-[#E2D5C3] focus:bg-[#FFFFFF] focus:border-[#C26D4A] text-[#2C221E]"
                             />
                           </div>
 
                           <div className="space-y-1.5">
-                            <label className="block text-[11px] font-bold text-slate-700">
+                            <label className="block text-[11px] font-bold text-[#4A3728]">
                               صافي المدفوع بعد الاسترداد (Paid)
                             </label>
                             <input
@@ -5611,7 +5652,7 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                                   unpaid: 0,
                                 }))
                               }
-                              className="w-full min-h-[44px] sm:min-h-[38px] px-3 py-2 rounded-xl border text-xs font-mono font-bold tabular-nums focus:outline-none bg-slate-50 border-slate-300 focus:bg-[#FFFFFF] focus:border-indigo-500 text-slate-800"
+                              className="w-full min-h-[44px] sm:min-h-[38px] px-3 py-2 rounded-xl border text-xs font-mono font-bold tabular-nums focus:outline-none bg-[#FAF6EE] border-[#E2D5C3] focus:bg-[#FFFFFF] focus:border-[#C26D4A] text-[#2C221E]"
                             />
                           </div>
                         </>
@@ -5620,7 +5661,7 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                       {(settlementMode === 'paid' ||
                         settlementMode === 'partial') && (
                         <div className="space-y-1.5">
-                          <label className="block text-[11px] font-bold text-[#166534]">
+                          <label className="block text-[11px] font-bold text-[#4A3728]">
                             المبلغ المدفوع (Paid)
                           </label>
                           <input
@@ -5636,7 +5677,7 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                                   settlementMode === 'paid' ? 0 : p.unpaid,
                               }))
                             }
-                            className="w-full min-h-[44px] sm:min-h-[38px] px-3 py-2 rounded-xl border text-xs font-mono font-bold tabular-nums focus:outline-none bg-[#F4FAF6] border-[#2D6A4F]/40 focus:bg-[#FFFFFF] focus:border-[#2D6A4F] text-[#166534]"
+                            className="w-full min-h-[44px] sm:min-h-[38px] px-3 py-2 rounded-xl border text-xs font-mono font-bold tabular-nums focus:outline-none bg-[#FAF6EE] border-[#E2D5C3] focus:bg-[#FFFFFF] focus:border-[#C26D4A] text-[#2C221E]"
                           />
                         </div>
                       )}
@@ -5644,7 +5685,7 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                       {(settlementMode === 'unpaid' ||
                         settlementMode === 'partial') && (
                         <div className="space-y-1.5">
-                          <label className="block text-[11px] font-bold text-[#B45309]">
+                          <label className="block text-[11px] font-bold text-[#4A3728]">
                             المبلغ المستحق (Unpaid)
                           </label>
                           <input
@@ -5659,7 +5700,7 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                                 paid: settlementMode === 'unpaid' ? 0 : p.paid,
                               }))
                             }
-                            className="w-full min-h-[44px] sm:min-h-[38px] px-3 py-2 rounded-xl border text-xs font-mono font-bold tabular-nums focus:outline-none bg-[#FEF9EC] border-[#D97706]/40 focus:bg-[#FFFFFF] focus:border-[#D97706] text-[#B45309]"
+                            className="w-full min-h-[44px] sm:min-h-[38px] px-3 py-2 rounded-xl border text-xs font-mono font-bold tabular-nums focus:outline-none bg-[#FAF6EE] border-[#E2D5C3] focus:bg-[#FFFFFF] focus:border-[#C26D4A] text-[#2C221E]"
                           />
                         </div>
                       )}
@@ -5675,7 +5716,7 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
 
                       {settlementMode === 'refunded' && (
                         <div className="space-y-1.5">
-                          <label className="block text-[11px] font-bold text-indigo-700">
+                          <label className="block text-[11px] font-bold text-[#4A3728]">
                             تاريخ الاسترداد (Refund Date)
                           </label>
                           <input
@@ -5689,7 +5730,7 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                                 payment_date: val,
                               }));
                             }}
-                            className="w-full min-h-[44px] sm:min-h-[38px] px-3 py-2 rounded-xl bg-indigo-50/40 border border-indigo-200 focus:bg-[#FFFFFF] focus:border-indigo-500 focus:outline-none text-xs font-mono text-[#1F1F1C]"
+                            className="w-full min-h-[44px] sm:min-h-[38px] px-3 py-2 rounded-xl bg-[#FAF6EE] border border-[#E2D5C3] focus:bg-[#FFFFFF] focus:border-[#C26D4A] focus:outline-none text-xs font-mono text-[#2C221E]"
                           />
                         </div>
                       )}
@@ -5804,8 +5845,8 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                   </div>
 
                   {/* Bundle 2: Vendor, Description & Accounting Classification */}
-                  <div className="bg-[#FFFFFF] rounded-xl border border-[#D8C7B2] p-3.5 sm:p-4 space-y-3.5">
-                    <h4 className="text-xs font-extrabold text-[#335C67] pb-2 border-b border-[#EFE7DA]">
+                  <div className="bg-[#FFFFFF] rounded-xl border border-[#E2D5C3] p-3.5 sm:p-4 space-y-3.5">
+                    <h4 className="text-xs font-extrabold text-[#2C221E] pb-2 border-b border-[#EFE6D8]">
                       2. المورد والبيان والتوجيه المحاسبي
                     </h4>
 
@@ -5833,7 +5874,7 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                               type="button"
                               disabled={isAddingVendorHint}
                               onClick={(e) => void handleAcceptVendorHint(e)}
-                              className="text-emerald-700 hover:underline font-medium cursor-pointer transition disabled:opacity-50 whitespace-nowrap"
+                              className="text-[#C26D4A] hover:underline font-semibold cursor-pointer transition disabled:opacity-50 whitespace-nowrap"
                             >
                               {isAddingVendorHint
                                 ? 'جاري الإضافة...'
@@ -5909,8 +5950,8 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                   </div>
 
                   {/* Bundle 3: Approvals & Notes (Documented is auto-computed in background) */}
-                  <div className="bg-[#FFFFFF] rounded-xl border border-[#D8C7B2] p-3.5 sm:p-4 space-y-3">
-                    <h4 className="text-xs font-extrabold text-[#335C67] pb-2 border-b border-[#EFE7DA]">
+                  <div className="bg-[#FFFFFF] rounded-xl border border-[#E2D5C3] p-3.5 sm:p-4 space-y-3">
+                    <h4 className="text-xs font-extrabold text-[#2C221E] pb-2 border-b border-[#EFE6D8]">
                       3. الاعتماد والملاحظات
                     </h4>
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -5971,11 +6012,11 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                   </div>
                 </div>
 
-                {/* Side Sleek Multi-Attachment Switcher & Preview Panel (4 cols — stacks ABOVE form fields on mobile/tablet) */}
-                <div className="order-1 lg:order-2 lg:col-span-4 bg-[#FFFFFF] rounded-xl border border-[#D8C7B2] p-3.5 sm:p-4 space-y-3 lg:sticky lg:top-0">
-                  <div className="flex items-center justify-between gap-2 pb-2 border-b border-[#EFE7DA]">
-                    <h4 className="text-xs font-extrabold text-[#1F1F1C] flex items-center gap-1.5">
-                      <Paperclip className="w-3.5 h-3.5 text-[#D97757]" />
+                {/* Side Sleek Multi-Attachment Switcher & Preview Panel (4 cols — Pure Juthori Palette) */}
+                <div className="order-1 lg:order-2 lg:col-span-4 bg-[#FFFFFF] rounded-xl border border-[#E2D5C3] p-3.5 sm:p-4 space-y-3 lg:sticky lg:top-0">
+                  <div className="flex items-center justify-between gap-2 pb-2 border-b border-[#EFE6D8]">
+                    <h4 className="text-xs font-extrabold text-[#2C221E] flex items-center gap-1.5">
+                      <Paperclip className="w-3.5 h-3.5 text-[#C26D4A]" />
                       <span>
                         مرفقات القيد والمعاينة ({editingDraft.attachments.length})
                       </span>
@@ -5983,14 +6024,14 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                     {(() => {
                       const ds = getEntryDocumentationStatus(editingDraft);
                       return (
-                        <span className="text-[10.5px] font-bold text-[#1F1F1C]/70">
-                          {ds.badgeIcon} {ds.label}
+                        <span className="text-[10.5px] font-semibold text-[#6B5643]">
+                          {ds.label}
                         </span>
                       );
                     })()}
                   </div>
 
-                  {/* Segmented File Pills Strip (click role badge on any pill to change doc_role after upload) */}
+                  {/* Segmented File Pills Strip (Warm Charcoal Active Pill + Smart Coded Name) */}
                   <div
                     data-testid="modal-attachment-pills"
                     className="flex flex-wrap items-center gap-1.5"
@@ -6002,13 +6043,18 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                         modalPreviewTab.index === idx;
                       const isEditingRole =
                         editingAttRoleId === att.attachment_id;
+                      const codedName = getCodedAttachmentDisplayName(
+                        editingDraft,
+                        att,
+                        idx
+                      );
                       return (
                         <div
                           key={`${att.attachment_id}-${idx}`}
-                          className={`inline-flex items-center gap-1 rounded-lg border text-[11px] font-bold transition max-w-full ${
+                          className={`inline-flex items-center gap-1 rounded-xl border text-[11px] font-semibold transition max-w-full ${
                             isActive
-                              ? 'bg-[#335C67] text-white border-[#335C67]'
-                              : 'bg-[#FAF7F2] text-[#1F1F1C] border-[#D8C7B2] hover:bg-[#EFE7DA]'
+                              ? 'bg-[#2C221E] text-[#FAF6EE] border-[#2C221E] shadow-xs'
+                              : 'bg-[#FAF6EE] text-[#4A3728] border-[#DFD1BE] hover:bg-[#EFE6D8]'
                           }`}
                         >
                           {isEditingRole ? (
@@ -6027,7 +6073,7 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                                   e.target.value as AccountingDocRole
                                 )
                               }
-                              className="mx-1 my-0.5 px-1.5 py-0.5 rounded bg-[#FFFFFF] text-[#1F1F1C] border border-[#D97757] text-[10.5px] font-bold focus:outline-none"
+                              className="mx-1 my-0.5 px-1.5 py-0.5 rounded bg-[#FFFFFF] text-[#2C221E] border border-[#C26D4A] text-[10.5px] font-bold focus:outline-none"
                             >
                               {ACCOUNTING_DOC_ROLE_OPTIONS.filter(
                                 (o) => o.value !== 'AUTO'
@@ -6047,11 +6093,10 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                               title="اضغط لتغيير تصنيف المستند"
                               className={`inline-flex items-center gap-1 pr-2 pl-1 py-1.5 cursor-pointer shrink-0 transition ${
                                 isActive
-                                  ? 'text-white/95 hover:text-white'
-                                  : 'text-[#335C67] hover:text-[#1F1F1C]'
+                                  ? 'text-[#E8A87C] hover:text-[#FAF6EE]'
+                                  : 'text-[#C26D4A] hover:text-[#2C221E]'
                               }`}
                             >
-                              <span aria-hidden="true">{meta.icon}</span>
                               <span className="underline decoration-dotted underline-offset-2">
                                 {meta.shortAr}
                               </span>
@@ -6066,14 +6111,14 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                                 index: idx,
                               })
                             }
-                            className="inline-flex items-center px-1 py-1.5 cursor-pointer truncate max-w-[130px]"
-                            title={`معاينة ${att.filename}`}
+                            className="inline-flex items-center px-1 py-1.5 cursor-pointer truncate max-w-[165px]"
+                            title={`معاينة ${codedName}`}
                           >
                             <span
                               dir="ltr"
                               className="truncate font-mono text-[10.5px]"
                             >
-                              {att.filename}
+                              {codedName}
                             </span>
                           </button>
 
@@ -6085,8 +6130,8 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                             title="إزالة هذا المرفق"
                             className={`pl-1.5 pr-1 py-1.5 cursor-pointer ${
                               isActive
-                                ? 'text-white/75 hover:text-white'
-                                : 'text-[#1F1F1C]/45 hover:text-[#D97757]'
+                                ? 'text-[#FAF6EE]/70 hover:text-[#FAF6EE]'
+                                : 'text-[#8C7A68] hover:text-[#C26D4A]'
                             }`}
                           >
                             <X className="w-3 h-3" />
@@ -6099,19 +6144,18 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                       <button
                         type="button"
                         onClick={() => setModalPreviewTab({ kind: 'email' })}
-                        className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-[11px] font-bold cursor-pointer transition whitespace-nowrap ${
+                        className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border text-[11px] font-semibold cursor-pointer transition whitespace-nowrap ${
                           modalPreviewTab.kind === 'email'
-                            ? 'bg-[#335C67] text-white border-[#335C67]'
-                            : 'bg-[#FAF7F2] text-[#1F1F1C] border-[#D8C7B2] hover:bg-[#EFE7DA]'
+                            ? 'bg-[#2C221E] text-[#FAF6EE] border-[#2C221E]'
+                            : 'bg-[#FAF6EE] text-[#4A3728] border-[#DFD1BE] hover:bg-[#EFE6D8]'
                         }`}
                       >
-                        <span aria-hidden="true">✉️</span>
                         <span>نص الإيميل</span>
                       </button>
                     )}
                   </div>
 
-                  {/* Simplified 2-Button Attachment Action Strip (NO pre-upload dropdown) */}
+                  {/* Calm Light Secondary Attachment Action Strip */}
                   <div className="space-y-1.5">
                     <input
                       ref={complementaryFileInputRef}
@@ -6134,12 +6178,12 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                         onClick={() =>
                           complementaryFileInputRef.current?.click()
                         }
-                        className="min-h-[40px] sm:min-h-[36px] inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-[#2D6A4F] hover:bg-[#23543E] text-white text-[11px] font-extrabold cursor-pointer transition whitespace-nowrap disabled:opacity-50"
+                        className="min-h-[38px] inline-flex items-center justify-center gap-1.5 bg-[#FAF6EE] hover:bg-[#EFE6D8] text-[#4A3728] border border-[#DFD1BE] hover:border-[#C26D4A]/60 text-xs font-semibold rounded-xl py-1.5 px-3 cursor-pointer transition whitespace-nowrap disabled:opacity-50"
                       >
                         {isUploadingComplementary ? (
-                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          <Loader2 className="w-3.5 h-3.5 animate-spin text-[#C26D4A]" />
                         ) : (
-                          <Plus className="w-3.5 h-3.5" />
+                          <Plus className="w-3.5 h-3.5 text-[#C26D4A]" />
                         )}
                         <span>إرفاق ملف</span>
                       </button>
@@ -6149,10 +6193,10 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                         data-testid="edit-modal-camera-scan-btn"
                         disabled={isUploadingComplementary}
                         onClick={() => handleSmartCameraScan('edit_modal')}
-                        className="min-h-[40px] sm:min-h-[36px] inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-[#335C67] hover:bg-[#274851] text-white text-[11px] font-extrabold cursor-pointer transition whitespace-nowrap disabled:opacity-50"
+                        className="min-h-[38px] inline-flex items-center justify-center gap-1.5 bg-[#FAF6EE] hover:bg-[#EFE6D8] text-[#4A3728] border border-[#DFD1BE] hover:border-[#C26D4A]/60 text-xs font-semibold rounded-xl py-1.5 px-3 cursor-pointer transition whitespace-nowrap disabled:opacity-50"
                       >
-                        <Camera className="w-3.5 h-3.5 shrink-0" />
-                        <span>📷 مسح بالكاميرا</span>
+                        <Camera className="w-3.5 h-3.5 text-[#C26D4A] shrink-0" />
+                        <span>مسح بالكاميرا</span>
                       </button>
                     </div>
 
@@ -6163,13 +6207,17 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                     )}
                   </div>
 
-                  {/* Unified Single-Frame Preview Viewport */}
+                  {/* Unified Single-Frame Preview Viewport (No Duplicate Extract Button) */}
                   {(() => {
-                    const activeAtt =
+                    const activeIndex =
                       modalPreviewTab.kind === 'attachment'
-                        ? editingDraft.attachments[modalPreviewTab.index] ||
-                          editingDraft.attachments[0] ||
-                          null
+                        ? modalPreviewTab.index < editingDraft.attachments.length
+                          ? modalPreviewTab.index
+                          : 0
+                        : -1;
+                    const activeAtt =
+                      activeIndex >= 0
+                        ? editingDraft.attachments[activeIndex] || null
                         : null;
                     const emailContent =
                       draftExtractedPreview || editingDraft.email_text || '';
@@ -6177,12 +6225,12 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                     if (modalPreviewTab.kind === 'email' && emailContent) {
                       return (
                         <div className="space-y-1.5">
-                          <div className="text-[11px] font-bold text-[#1F1F1C]/65">
+                          <div className="text-[11px] font-bold text-[#6B5643]">
                             النص المستخرج / إيميل التأكيد:
                           </div>
                           <pre
                             dir="auto"
-                            className="p-3 rounded-xl bg-[#FAF7F2] border border-[#EFE7DA] text-[11px] text-[#1F1F1C]/85 whitespace-pre-wrap break-words max-h-80 overflow-y-auto font-sans leading-relaxed"
+                            className="p-3 rounded-xl bg-[#FAF6EE] border border-[#EFE6D8] text-[11px] text-[#2C221E]/85 whitespace-pre-wrap break-words max-h-80 overflow-y-auto font-sans leading-relaxed"
                           >
                             {emailContent}
                           </pre>
@@ -6194,83 +6242,60 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                       const srcUrl =
                         activeAtt.local_data_url ||
                         buildAccountingAttachmentUrl(activeAtt.attachment_id);
+                      const codedDownloadName = getCodedAttachmentDisplayName(
+                        editingDraft,
+                        activeAtt,
+                        activeIndex
+                      );
                       return (
                         <div className="space-y-2">
-                          <div className="rounded-xl border border-[#EFE7DA] overflow-hidden bg-[#FAF7F2]">
+                          <div className="rounded-xl border border-[#EFE6D8] overflow-hidden bg-[#FAF6EE]">
                             {isImageMimeOrName(
                               activeAtt.mime_type,
                               activeAtt.filename
                             ) ? (
                               <img
                                 src={srcUrl}
-                                alt={activeAtt.filename}
+                                alt={codedDownloadName}
                                 className="w-full max-h-72 object-contain bg-white"
                               />
                             ) : (
                               <iframe
-                                title={`معاينة ${activeAtt.filename}`}
+                                title={`معاينة ${codedDownloadName}`}
                                 src={srcUrl}
                                 className="w-full h-72 bg-white"
                               />
                             )}
                           </div>
-                          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                          <div className="flex items-center justify-between gap-2 text-[11px] pt-0.5">
                             <span
                               dir="ltr"
-                              className="font-mono text-[#1F1F1C]/65 truncate max-w-[160px]"
+                              title={codedDownloadName}
+                              className="font-mono text-[#5C4736] truncate flex-1 min-w-0"
                             >
-                              {activeAtt.filename}
+                              {codedDownloadName}
                             </span>
-                            <div className="flex items-center gap-2 shrink-0">
-                              <button
-                                type="button"
-                                data-testid="modal-extract-active-attachment-btn"
-                                disabled={isExtractingModalAtt}
-                                onClick={() =>
-                                  void handleExtractActiveAttachmentInModal(
-                                    activeAtt,
-                                    'reparse'
-                                  )
-                                }
-                                title="قراءة هذا المرفق بالرؤية الذكية وتعبئة حقول القيد تلقائياً"
-                                className="min-h-[34px] inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#335C67] hover:bg-[#274851] text-white text-[11px] font-extrabold cursor-pointer transition whitespace-nowrap disabled:opacity-55"
-                              >
-                                {isExtractingModalAtt ? (
-                                  <>
-                                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                                    <span>جاري الاستخراج...</span>
-                                  </>
-                                ) : (
-                                  <>
-                                    <Sparkles className="w-3.5 h-3.5" />
-                                    <span>✨ استخراج البيانات من هذا المرفق</span>
-                                  </>
-                                )}
-                              </button>
-                              <a
-                                href={buildAccountingAttachmentUrl(
-                                  activeAtt.attachment_id
-                                )}
-                                download={activeAtt.filename}
-                                className="inline-flex items-center gap-1 text-[#2D6A4F] hover:underline font-bold shrink-0"
-                              >
-                                <Download className="w-3 h-3" />
-                                <span>تحميل</span>
-                              </a>
-                            </div>
+                            <a
+                              href={srcUrl}
+                              download={codedDownloadName}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#FAF6EE] hover:bg-[#EFE6D8] border border-[#DFD1BE] text-[#C26D4A] hover:text-[#2C221E] font-semibold transition shrink-0"
+                            >
+                              <Download className="w-3 h-3" />
+                              <span>تحميل</span>
+                            </a>
                           </div>
                         </div>
                       );
                     }
 
                     return (
-                      <div className="rounded-xl border border-dashed border-[#D8C7B2] bg-[#FAF7F2] p-6 text-center space-y-1.5">
-                        <Paperclip className="w-5 h-5 text-[#1F1F1C]/35 mx-auto" />
-                        <div className="text-xs font-bold text-[#1F1F1C]/65">
+                      <div className="rounded-xl border border-dashed border-[#DFD1BE] bg-[#FAF6EE] p-6 text-center space-y-1.5">
+                        <Paperclip className="w-5 h-5 text-[#8C7A68] mx-auto" />
+                        <div className="text-xs font-bold text-[#4A3728]">
                           لا توجد مرفقات لهذا القيد بعد
                         </div>
-                        <p className="text-[11px] text-[#1F1F1C]/50">
-                          يمكنك إرفاق فاتورة أو إيصال سداد أو إشعار تحويل بنكي مباشرة من الزر أعلاه.
+                        <p className="text-[11px] text-[#7A6552]">
+                          يمكنك إرفاق فاتورة أو إيصال سداد أو لصق لقطة شاشة مباشرة عبر Ctrl+V.
                         </p>
                       </div>
                     );
@@ -6279,19 +6304,19 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
               </div>
 
               {saveEntryError && (
-                <div className="flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-[#FDF2EE] border border-[#D97757]/40 text-xs font-bold text-[#8A2C12]">
-                  <AlertTriangle className="w-4 h-4 text-[#D97757] shrink-0" />
+                <div className="flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-[#FDF2EE] border border-[#C26D4A]/40 text-xs font-bold text-[#8A2C12]">
+                  <AlertTriangle className="w-4 h-4 text-[#C26D4A] shrink-0" />
                   <span>{saveEntryError}</span>
                 </div>
               )}
 
-              {/* Modal Footer (Mobile-First Touch Targets) */}
-              <div className="grid grid-cols-2 sm:flex sm:items-center sm:justify-end gap-2.5 pt-3 border-t border-[#D8C7B2]">
+              {/* Modal Footer (Authentic Juthori Terracotta Save CTA) */}
+              <div className="grid grid-cols-2 sm:flex sm:items-center sm:justify-end gap-2.5 pt-3 border-t border-[#E2D5C3]">
                 <button
                   type="button"
                   disabled={isSavingEntry}
                   onClick={() => setIsEditModalOpen(false)}
-                  className="min-h-[44px] px-4 py-2.5 rounded-xl bg-[#EFE7DA] hover:bg-[#E3D7C5] text-xs font-bold text-[#1F1F1C] cursor-pointer disabled:opacity-50"
+                  className="min-h-[44px] px-4 py-2.5 rounded-xl bg-[#EFE6D8] hover:bg-[#E4D7C5] text-xs font-semibold text-[#4A3728] cursor-pointer transition disabled:opacity-50"
                 >
                   إلغاء
                 </button>
@@ -6299,7 +6324,7 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                   type="submit"
                   data-testid="accounting-save-entry-btn"
                   disabled={isSavingEntry}
-                  className="min-h-[44px] inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-[#2D6A4F] hover:bg-[#23543E] text-white text-xs font-extrabold cursor-pointer transition disabled:opacity-50"
+                  className="min-h-[44px] inline-flex items-center justify-center gap-2 bg-[#C26D4A] hover:bg-[#AD5D3D] text-[#FAF6EE] rounded-xl px-6 py-2.5 text-xs sm:text-[13px] font-semibold shadow-sm cursor-pointer transition disabled:opacity-50"
                 >
                   {isSavingEntry ? (
                     <>
@@ -6364,24 +6389,27 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
 
               <div className="flex items-center gap-2 shrink-0">
                 {standalonePreviewTab.kind === 'attachment' &&
-                  previewEntryModal.attachments[standalonePreviewTab.index] && (
-                    <a
-                      href={buildAccountingAttachmentUrl(
-                        previewEntryModal.attachments[
-                          standalonePreviewTab.index
-                        ].attachment_id
-                      )}
-                      download={
-                        previewEntryModal.attachments[
-                          standalonePreviewTab.index
-                        ].filename
-                      }
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#2D6A4F] hover:bg-[#23543E] text-white text-xs font-bold transition"
-                    >
-                      <Download className="w-3.5 h-3.5" />
-                      <span>تحميل المرفق</span>
-                    </a>
-                  )}
+                  previewEntryModal.attachments[standalonePreviewTab.index] && (() => {
+                    const activeStandaloneAtt =
+                      previewEntryModal.attachments[standalonePreviewTab.index];
+                    const codedStandaloneName = getCodedAttachmentDisplayName(
+                      previewEntryModal,
+                      activeStandaloneAtt,
+                      standalonePreviewTab.index
+                    );
+                    return (
+                      <a
+                        href={buildAccountingAttachmentUrl(
+                          activeStandaloneAtt.attachment_id
+                        )}
+                        download={codedStandaloneName}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#C26D4A] hover:bg-[#AD5D3D] text-[#FAF6EE] text-xs font-semibold transition"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        <span>تحميل المرفق</span>
+                      </a>
+                    );
+                  })()}
                 {standalonePreviewTab.kind === 'email' &&
                   previewEntryModal.email_text && (
                     <button
@@ -6393,11 +6421,11 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                         setCopiedEmail(true);
                         setTimeout(() => setCopiedEmail(false), 2000);
                       }}
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[#FAF7F2] hover:bg-[#EFE7DA] border border-[#D8C7B2] text-xs font-bold text-[#1F1F1C] cursor-pointer"
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[#FAF6EE] hover:bg-[#EFE6D8] border border-[#DFD1BE] text-xs font-semibold text-[#4A3728] cursor-pointer"
                     >
                       {copiedEmail ? (
                         <>
-                          <Check className="w-3.5 h-3.5 text-[#2D6A4F]" />
+                          <Check className="w-3.5 h-3.5 text-[#C26D4A]" />
                           <span>تم النسخ</span>
                         </>
                       ) : (
@@ -6415,7 +6443,7 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                     setPreviewEntryModal(null);
                     setCopiedEmail(false);
                   }}
-                  className="p-1.5 rounded-lg hover:bg-[#EFE7DA] text-[#1F1F1C]/70 cursor-pointer"
+                  className="p-1.5 rounded-lg hover:bg-[#EFE6D8] text-[#5C4736] cursor-pointer"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -6423,13 +6451,18 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
             </div>
 
             {/* Segmented File Pills Switcher + Complementary Upload Strip */}
-            <div className="px-5 py-2.5 bg-[#FBF8F3] border-b border-[#E5DEC9] flex flex-wrap items-center justify-between gap-2.5">
+            <div className="px-5 py-2.5 bg-[#FAF6EE] border-b border-[#E2D5C3] flex flex-wrap items-center justify-between gap-2.5">
               <div className="flex flex-wrap items-center gap-1.5">
                 {previewEntryModal.attachments.map((att, idx) => {
                   const meta = getAccountingDocRoleMeta(att.doc_role);
                   const isActive =
                     standalonePreviewTab.kind === 'attachment' &&
                     standalonePreviewTab.index === idx;
+                  const codedStandaloneName = getCodedAttachmentDisplayName(
+                    previewEntryModal,
+                    att,
+                    idx
+                  );
                   return (
                     <button
                       key={`${att.attachment_id}-${idx}`}
@@ -6440,16 +6473,16 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                           index: idx,
                         })
                       }
-                      className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-bold cursor-pointer transition max-w-[240px] ${
+                      title={codedStandaloneName}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-semibold cursor-pointer transition max-w-[260px] ${
                         isActive
-                          ? 'bg-[#335C67] text-white border-[#335C67]'
-                          : 'bg-[#FFFFFF] text-[#1F1F1C] border-[#D8C7B2] hover:bg-[#EFE7DA]'
+                          ? 'bg-[#2C221E] text-[#FAF6EE] border-[#2C221E]'
+                          : 'bg-[#FFFFFF] text-[#4A3728] border-[#DFD1BE] hover:bg-[#EFE6D8]'
                       }`}
                     >
-                      <span aria-hidden="true">{meta.icon}</span>
                       <span className="shrink-0">{meta.shortAr}:</span>
                       <span dir="ltr" className="truncate font-mono text-[11px]">
-                        {att.filename}
+                        {codedStandaloneName}
                       </span>
                     </button>
                   );
@@ -6459,13 +6492,12 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                   <button
                     type="button"
                     onClick={() => setStandalonePreviewTab({ kind: 'email' })}
-                    className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-bold cursor-pointer transition ${
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-semibold cursor-pointer transition ${
                       standalonePreviewTab.kind === 'email'
-                        ? 'bg-[#335C67] text-white border-[#335C67]'
-                        : 'bg-[#FFFFFF] text-[#1F1F1C] border-[#D8C7B2] hover:bg-[#EFE7DA]'
+                        ? 'bg-[#2C221E] text-[#FAF6EE] border-[#2C221E]'
+                        : 'bg-[#FFFFFF] text-[#4A3728] border-[#DFD1BE] hover:bg-[#EFE6D8]'
                     }`}
                   >
-                    <span aria-hidden="true">✉️</span>
                     <span>نص الإيميل</span>
                   </button>
                 )}
@@ -6478,7 +6510,7 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                   onChange={(e) =>
                     setStandaloneUploadRole(e.target.value as AccountingDocRole)
                   }
-                  className="min-h-[38px] px-2 py-1.5 rounded-lg bg-[#FFFFFF] border border-[#D8C7B2] text-[11px] font-bold text-[#1F1F1C] focus:outline-none"
+                  className="min-h-[36px] px-2 py-1.5 rounded-xl bg-[#FFFFFF] border border-[#DFD1BE] text-[11px] font-semibold text-[#4A3728] focus:outline-none focus:border-[#C26D4A]"
                 >
                   {ACCOUNTING_DOC_ROLE_OPTIONS.filter(
                     (o) => o.value !== 'AUTO'
@@ -6504,12 +6536,12 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                   type="button"
                   disabled={isUploadingStandaloneAtt}
                   onClick={() => standaloneFileInputRef.current?.click()}
-                  className="min-h-[38px] inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#D97757] hover:bg-[#C46546] text-white text-[11px] font-extrabold cursor-pointer transition whitespace-nowrap disabled:opacity-50"
+                  className="min-h-[36px] inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[#FAF6EE] hover:bg-[#EFE6D8] text-[#4A3728] border border-[#DFD1BE] hover:border-[#C26D4A]/60 text-xs font-semibold cursor-pointer transition whitespace-nowrap disabled:opacity-50"
                 >
                   {isUploadingStandaloneAtt ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-[#C26D4A]" />
                   ) : (
-                    <Plus className="w-3.5 h-3.5" />
+                    <Plus className="w-3.5 h-3.5 text-[#C26D4A]" />
                   )}
                   <span>إرفاق ملف</span>
                 </button>
@@ -6518,10 +6550,10 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                   data-testid="standalone-modal-camera-scan-btn"
                   disabled={isUploadingStandaloneAtt}
                   onClick={() => handleSmartCameraScan('standalone_modal')}
-                  className="min-h-[38px] inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#335C67] hover:bg-[#274851] text-white text-[11px] font-extrabold cursor-pointer transition whitespace-nowrap disabled:opacity-50"
+                  className="min-h-[36px] inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[#FAF6EE] hover:bg-[#EFE6D8] text-[#4A3728] border border-[#DFD1BE] hover:border-[#C26D4A]/60 text-xs font-semibold cursor-pointer transition whitespace-nowrap disabled:opacity-50"
                 >
-                  <Camera className="w-3.5 h-3.5" />
-                  <span>📷 مسح بالكاميرا</span>
+                  <Camera className="w-3.5 h-3.5 text-[#C26D4A]" />
+                  <span>مسح بالكاميرا</span>
                 </button>
               </div>
             </div>

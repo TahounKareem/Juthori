@@ -98,6 +98,264 @@ async function renderRotatedImageUrl(
   });
 }
 
+/**
+ * Zero-dependency Smart Auto-Detect Invoice Bounding Box.
+ * Downscales the pasted screenshot onto an in-memory canvas (~360px wide),
+ * strips browser chrome (top <=14%) & OS taskbar (bottom <=9%), and finds the
+ * tight bounding box of either a bright invoice sheet on a dark/gray backdrop
+ * or the ink/text/logo block on a white webpage, adding comfortable 3.5% padding.
+ */
+function detectInvoiceBoundingBox(
+  img: HTMLImageElement
+): { rect: NormalizedRect; detected: boolean } {
+  const natW = img.naturalWidth || img.width;
+  const natH = img.naturalHeight || img.height;
+  if (natW < 80 || natH < 80) {
+    return { rect: FULL_RECT, detected: false };
+  }
+
+  const targetW = Math.min(360, natW);
+  const targetH = Math.max(40, Math.round((natH / natW) * targetW));
+
+  const canvas = document.createElement('canvas');
+  canvas.width = targetW;
+  canvas.height = targetH;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return { rect: FULL_RECT, detected: false };
+
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(0, 0, targetW, targetH);
+  ctx.drawImage(img, 0, 0, targetW, targetH);
+
+  let data: Uint8ClampedArray;
+  try {
+    data = ctx.getImageData(0, 0, targetW, targetH).data;
+  } catch {
+    return { rect: FULL_RECT, detected: false };
+  }
+
+  const totalPx = targetW * targetH;
+  const luma = new Uint8Array(totalPx);
+  for (let i = 0, p = 0; p < totalPx; i += 4, p += 1) {
+    luma[p] = (data[i] * 77 + data[i + 1] * 150 + data[i + 2] * 29) >> 8;
+  }
+
+  const rowUniformityAndMedian = (y: number) => {
+    const rowOff = y * targetW;
+    let sum = 0;
+    const step = Math.max(1, Math.floor(targetW / 90));
+    const samples: number[] = [];
+    for (let x = 0; x < targetW; x += step) {
+      const lv = luma[rowOff + x];
+      samples.push(lv);
+      sum += lv;
+    }
+    samples.sort((a, b) => a - b);
+    const median = samples[Math.floor(samples.length / 2)] ?? 255;
+    let nearMedian = 0;
+    for (let i = 0; i < samples.length; i += 1) {
+      if (Math.abs(samples[i] - median) <= 12) nearMedian += 1;
+    }
+    const uniformRatio = samples.length > 0 ? nearMedian / samples.length : 0;
+    const mean = samples.length > 0 ? sum / samples.length : 255;
+    return { median, mean, uniformRatio };
+  };
+
+  // 1. Exclude browser tabs & address bar in top 14%
+  const maxTopScan = Math.floor(targetH * 0.14);
+  let topBound = 0;
+  let lastChromeDivider = -1;
+
+  for (let y = 0; y < maxTopScan; y += 1) {
+    const { median, uniformRatio } = rowUniformityAndMedian(y);
+    // Horizontal chrome bar (dark or gray toolbar band)
+    const isChromeRow = uniformRatio >= 0.72 && median < 248;
+    // Detect horizontal border divider between browser chrome and webpage content
+    if (y >= Math.floor(targetH * 0.035) && y + 1 < targetH) {
+      const offA = y * targetW;
+      const offB = (y + 1) * targetW;
+      let edgeHits = 0;
+      for (let x = 4; x < targetW - 4; x += 2) {
+        if (Math.abs(luma[offA + x] - luma[offB + x]) >= 10) edgeHits += 1;
+      }
+      const edgeFrac = edgeHits / Math.max(1, (targetW - 8) / 2);
+      if (edgeFrac >= 0.62 && uniformRatio >= 0.68) {
+        lastChromeDivider = y + 1;
+      }
+    }
+    if (isChromeRow && y === topBound) {
+      topBound = y + 1;
+    }
+  }
+  if (lastChromeDivider > topBound && lastChromeDivider <= maxTopScan) {
+    topBound = lastChromeDivider;
+  }
+
+  // 2. Exclude OS taskbar (e.g., Windows dark/tinted taskbar) in bottom 9%
+  const minBottomScan = Math.ceil(targetH * 0.91);
+  let bottomBound = targetH - 1;
+  for (let y = targetH - 1; y >= minBottomScan; y -= 1) {
+    const { median, uniformRatio } = rowUniformityAndMedian(y);
+    const isTaskbarRow = uniformRatio >= 0.68 && median < 238;
+    if (isTaskbarRow && y === bottomBound) {
+      bottomBound = y - 1;
+    } else if (bottomBound < targetH - 1) {
+      break;
+    }
+  }
+
+  if (bottomBound - topBound < Math.floor(targetH * 0.25)) {
+    topBound = 0;
+    bottomBound = targetH - 1;
+  }
+
+  // 3. Estimate background color along left & right margins inside content area
+  const bgSamplesR: number[] = [];
+  const bgSamplesG: number[] = [];
+  const bgSamplesB: number[] = [];
+  const bgSamplesL: number[] = [];
+  const yStep = Math.max(1, Math.floor((bottomBound - topBound) / 40));
+  for (let y = topBound + 2; y <= bottomBound - 2; y += yStep) {
+    const xs = [2, 4, targetW - 6, targetW - 4];
+    for (const x of xs) {
+      if (x < 0 || x >= targetW) continue;
+      const idx = (y * targetW + x) * 4;
+      bgSamplesR.push(data[idx]);
+      bgSamplesG.push(data[idx + 1]);
+      bgSamplesB.push(data[idx + 2]);
+      bgSamplesL.push(luma[y * targetW + x]);
+    }
+  }
+  const pickMedian = (arr: number[], fallback: number) => {
+    if (arr.length === 0) return fallback;
+    const sorted = [...arr].sort((a, b) => a - b);
+    return sorted[Math.floor(sorted.length / 2)];
+  };
+  const bgR = pickMedian(bgSamplesR, 255);
+  const bgG = pickMedian(bgSamplesG, 255);
+  const bgB = pickMedian(bgSamplesB, 255);
+  const bgLuma = pickMedian(bgSamplesL, 255);
+
+  // Exclude rightmost ~2% thin browser scrollbar when scanning content
+  const contentRightLimit = targetW - Math.max(4, Math.round(targetW * 0.022));
+  const mask = new Uint8Array(totalPx);
+
+  if (bgLuma < 224) {
+    // Dark or gray backdrop surrounding a bright invoice card/paper
+    const brightFloor = Math.max(bgLuma + 22, 205);
+    for (let y = topBound; y <= bottomBound; y += 1) {
+      const rowOff = y * targetW;
+      for (let x = 0; x < contentRightLimit; x += 1) {
+        const p = rowOff + x;
+        const idx = p * 4;
+        const lv = luma[p];
+        const colorDiff =
+          Math.abs(data[idx] - bgR) +
+          Math.abs(data[idx + 1] - bgG) +
+          Math.abs(data[idx + 2] - bgB);
+        if (lv >= brightFloor || colorDiff >= 48) {
+          mask[p] = 1;
+        }
+      }
+    }
+  } else {
+    // Light/white webpage backdrop: detect ink density & local color/contrast pixels
+    for (let y = topBound; y <= bottomBound; y += 1) {
+      const rowOff = y * targetW;
+      for (let x = 0; x < contentRightLimit; x += 1) {
+        const p = rowOff + x;
+        const idx = p * 4;
+        const lv = luma[p];
+        const maxChanDiff = Math.max(
+          Math.abs(data[idx] - bgR),
+          Math.abs(data[idx + 1] - bgG),
+          Math.abs(data[idx + 2] - bgB)
+        );
+        const rightDiff =
+          x + 1 < contentRightLimit ? Math.abs(lv - luma[p + 1]) : 0;
+        const downDiff =
+          y + 1 <= bottomBound ? Math.abs(lv - luma[p + targetW]) : 0;
+        if (lv < 238 || maxChanDiff > 14 || rightDiff + downDiff > 16) {
+          mask[p] = 1;
+        }
+      }
+    }
+  }
+
+  // 4. Denoise isolated pixels (require >= 2 active neighbors in 3x3 window)
+  const cleanMask = new Uint8Array(totalPx);
+  const rowCounts = new Int32Array(targetH);
+  const colCounts = new Int32Array(targetW);
+
+  for (let y = Math.max(1, topBound); y <= Math.min(targetH - 2, bottomBound); y += 1) {
+    const rowOff = y * targetW;
+    for (let x = 1; x < contentRightLimit - 1; x += 1) {
+      const p = rowOff + x;
+      if (!mask[p]) continue;
+      const neighbors =
+        mask[p - 1] +
+        mask[p + 1] +
+        mask[p - targetW] +
+        mask[p + targetW] +
+        mask[p - targetW - 1] +
+        mask[p - targetW + 1] +
+        mask[p + targetW - 1] +
+        mask[p + targetW + 1];
+      if (neighbors >= 2) {
+        cleanMask[p] = 1;
+        rowCounts[y] += 1;
+        colCounts[x] += 1;
+      }
+    }
+  }
+
+  // Require a minimal row/col ink threshold to skip tiny stray UI specks
+  const minRowPx = bgLuma < 224 ? Math.max(6, Math.floor(targetW * 0.04)) : 2;
+  const minColPx = bgLuma < 224 ? Math.max(6, Math.floor(targetH * 0.04)) : 2;
+
+  let minY = -1;
+  let maxY = -1;
+  for (let y = topBound; y <= bottomBound; y += 1) {
+    if (rowCounts[y] >= minRowPx) {
+      if (minY === -1) minY = y;
+      maxY = y;
+    }
+  }
+
+  let minX = -1;
+  let maxX = -1;
+  for (let x = 0; x < contentRightLimit; x += 1) {
+    if (colCounts[x] >= minColPx) {
+      if (minX === -1) minX = x;
+      maxX = x;
+    }
+  }
+
+  if (minX === -1 || maxX <= minX || minY === -1 || maxY <= minY) {
+    return { rect: FULL_RECT, detected: false };
+  }
+
+  // 5. Add comfortable 3.5% margin around detected invoice block
+  const padX = 0.035;
+  const padY = 0.035;
+  const nx = clamp(minX / targetW - padX, 0, 1);
+  const ny = clamp(minY / targetH - padY, 0, 1);
+  const nx2 = clamp((maxX + 1) / targetW + padX, 0, 1);
+  const ny2 = clamp((maxY + 1) / targetH + padY, 0, 1);
+  const nw = nx2 - nx;
+  const nh = ny2 - ny;
+
+  // Validate logical bounds: >15% width & height, and meaningfully cropped (<94%)
+  if (nw > 0.15 && nh > 0.15 && (nw < 0.94 || nh < 0.94)) {
+    return {
+      rect: { x: nx, y: ny, w: nw, h: nh },
+      detected: true,
+    };
+  }
+
+  return { rect: FULL_RECT, detected: false };
+}
+
 export const QuickScreenshotCropModal: React.FC<
   QuickScreenshotCropModalProps
 > = ({
@@ -121,12 +379,14 @@ export const QuickScreenshotCropModal: React.FC<
   const [exportActionType, setExportActionType] = useState<
     'crop' | 'instant' | 'full' | null
   >(null);
+  const [wasAutoDetected, setWasAutoDetected] = useState<boolean>(false);
 
   const stageRef = useRef<HTMLDivElement | null>(null);
   const imgRef = useRef<HTMLImageElement | null>(null);
   const baseImgRef = useRef<HTMLImageElement | null>(null);
   const dragRef = useRef<DragState | null>(null);
   const rotatedBlobUrlRef = useRef<string | null>(null);
+  const autoDetectedUrlRef = useRef<string | null>(null);
 
   // Load base image URL whenever modal opens with a new source
   useEffect(() => {
@@ -136,6 +396,8 @@ export const QuickScreenshotCropModal: React.FC<
       setNaturalSize({ w: 0, h: 0 });
       setIsExporting(false);
       setExportActionType(null);
+      setWasAutoDetected(false);
+      autoDetectedUrlRef.current = null;
       return;
     }
 
@@ -154,6 +416,8 @@ export const QuickScreenshotCropModal: React.FC<
 
     setRotation(0);
     setCropRect(FULL_RECT);
+    setWasAutoDetected(false);
+    autoDetectedUrlRef.current = null;
 
     return () => {
       if (createdUrl) {
@@ -434,7 +698,7 @@ export const QuickScreenshotCropModal: React.FC<
     [cropRect, isExporting, onConfirmCrop, sourceFilename]
   );
 
-  // Keyboard shortcuts: Enter -> Crop & Attach, Escape -> Cancel
+  // Keyboard shortcuts: Enter -> Instant Crop & Parse (primary), Escape -> Cancel
   useEffect(() => {
     if (!isOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -446,13 +710,13 @@ export const QuickScreenshotCropModal: React.FC<
         if (tag === 'BUTTON') return; // let focused button execute its own action
         e.preventDefault();
         if (!isExporting) {
-          void exportCroppedFile(false, false);
+          void exportCroppedFile(false, Boolean(showInstantParseAction));
         }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isOpen, isExporting, onCancel, exportCroppedFile]);
+  }, [isOpen, isExporting, onCancel, exportCroppedFile, showInstantParseAction]);
 
   if (!isOpen || !displayUrl) return null;
 
@@ -527,11 +791,23 @@ export const QuickScreenshotCropModal: React.FC<
                 قص وتجهيز الفاتورة من الحافظة
               </h3>
               <p className="text-[11.5px] text-[#7A634A] mt-0.5">
-                اسحب بالماوس لتحديد الفاتورة بدقة، ثم اضغط{' '}
-                <span className="font-mono font-bold text-[#3E2B1C]">
-                  Enter
-                </span>{' '}
-                للإرفاق الفوري
+                {wasAutoDetected ? (
+                  <>
+                    تم تحديد حدود الفاتورة تلقائياً — عدّل الإطار إن رغبت أو اضغط{' '}
+                    <span className="font-mono font-bold text-[#3E2B1C]">
+                      Enter
+                    </span>{' '}
+                    {showInstantParseAction ? 'للتحويل الفوري' : 'للإرفاق الفوري'}
+                  </>
+                ) : (
+                  <>
+                    اسحب بالماوس لتحديد الفاتورة بدقة، ثم اضغط{' '}
+                    <span className="font-mono font-bold text-[#3E2B1C]">
+                      Enter
+                    </span>{' '}
+                    {showInstantParseAction ? 'للتحويل الفوري' : 'للإرفاق الفوري'}
+                  </>
+                )}
               </p>
             </div>
           </div>
@@ -539,7 +815,10 @@ export const QuickScreenshotCropModal: React.FC<
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
-              onClick={() => setRotation((r) => (r + 90) % 360)}
+              onClick={() => {
+                autoDetectedUrlRef.current = null;
+                setRotation((r) => (r + 90) % 360);
+              }}
               disabled={isExporting}
               className="h-9 px-3 rounded-xl bg-white hover:bg-[#F3ECE1] border border-[#E2D5C3] hover:border-[#C26D4A] text-xs font-semibold text-[#3E2B1C] inline-flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap"
             >
@@ -549,7 +828,10 @@ export const QuickScreenshotCropModal: React.FC<
 
             <button
               type="button"
-              onClick={() => setCropRect(FULL_RECT)}
+              onClick={() => {
+                setCropRect(FULL_RECT);
+                setWasAutoDetected(false);
+              }}
               disabled={isExporting || fullSelected}
               className="h-9 px-3 rounded-xl bg-white hover:bg-[#F3ECE1] border border-[#E2D5C3] hover:border-[#C26D4A] text-xs font-semibold text-[#3E2B1C] inline-flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap disabled:opacity-50"
             >
@@ -577,9 +859,7 @@ export const QuickScreenshotCropModal: React.FC<
             onPointerMove={handleStagePointerMove}
             onPointerUp={handleStagePointerUp}
             onPointerCancel={handleStagePointerUp}
-            className={`relative inline-block max-w-full touch-none select-none ${
-              fullSelected ? 'cursor-crosshair' : 'cursor-crosshair'
-            }`}
+            className="relative inline-block max-w-full touch-none select-none cursor-crosshair"
           >
             <img
               ref={imgRef}
@@ -592,6 +872,12 @@ export const QuickScreenshotCropModal: React.FC<
                   w: el.naturalWidth || 0,
                   h: el.naturalHeight || 0,
                 });
+                if (autoDetectedUrlRef.current !== displayUrl) {
+                  autoDetectedUrlRef.current = displayUrl;
+                  const result = detectInvoiceBoundingBox(el);
+                  setCropRect(result.rect);
+                  setWasAutoDetected(result.detected);
+                }
               }}
               className="max-h-[62vh] max-w-full w-auto h-auto object-contain select-none block rounded-sm"
             />
@@ -679,63 +965,80 @@ export const QuickScreenshotCropModal: React.FC<
           </div>
         </div>
 
-        {/* Footer Action Bar */}
-        <div className="px-5 py-4 bg-[#FAF6EE] border-t border-[#E5D9C8] flex flex-wrap items-center justify-between gap-3">
-          {/* Primary Confirm Actions */}
+        {/* Footer Action Bar (Pure Juthori Palette: Terracotta + Charcoal + Quiet Sand) */}
+        <div className="px-5 py-3.5 bg-[#FAF6EE] border-t border-[#E5D9C8] flex flex-wrap items-center justify-between gap-3">
+          {/* Right: Primary Juthori Actions */}
           <div className="flex flex-wrap items-center gap-2.5">
-            <button
-              type="button"
-              data-testid="crop-confirm-attach-btn"
-              disabled={isExporting}
-              onClick={() => void exportCroppedFile(false, false)}
-              className="h-10 px-4 rounded-xl bg-[#C26D4A] hover:bg-[#AD5D3C] active:scale-[0.99] text-[#FAF6EE] text-xs sm:text-[13px] font-bold inline-flex items-center gap-2 shadow-sm transition-all cursor-pointer whitespace-nowrap disabled:opacity-60"
-            >
-              {isExporting && exportActionType === 'crop' ? (
-                <Loader2 className="w-4 h-4 animate-spin" />
-              ) : (
-                <Scissors className="w-4 h-4" />
-              )}
-              <span>قص وإرفاق الفاتورة (Enter)</span>
-            </button>
+            {showInstantParseAction ? (
+              <>
+                <button
+                  type="button"
+                  data-testid="crop-confirm-instant-parse-btn"
+                  disabled={isExporting}
+                  onClick={() => void exportCroppedFile(false, true)}
+                  className="bg-[#C26D4A] hover:bg-[#AD5D3D] active:scale-[0.99] text-[#FAF6EE] rounded-xl px-5 py-2.5 text-xs sm:text-sm font-semibold shadow-sm inline-flex items-center gap-2 transition-all cursor-pointer whitespace-nowrap disabled:opacity-60"
+                >
+                  {isExporting && exportActionType === 'instant' ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Sparkles className="w-4 h-4 shrink-0" />
+                  )}
+                  <span>✨ قص وتحويل فوري لقيد (Enter)</span>
+                </button>
 
-            {showInstantParseAction && (
+                <button
+                  type="button"
+                  data-testid="crop-confirm-attach-btn"
+                  disabled={isExporting}
+                  onClick={() => void exportCroppedFile(false, false)}
+                  className="bg-[#2C221E] hover:bg-[#1E1613] active:scale-[0.99] text-[#FAF6EE] rounded-xl px-4 py-2.5 text-xs sm:text-sm font-medium inline-flex items-center gap-2 transition-all cursor-pointer whitespace-nowrap disabled:opacity-60"
+                >
+                  {isExporting && exportActionType === 'crop' ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Scissors className="w-4 h-4 shrink-0" />
+                  )}
+                  <span>قص وإرفاق فقط</span>
+                </button>
+              </>
+            ) : (
               <button
                 type="button"
-                data-testid="crop-confirm-instant-parse-btn"
+                data-testid="crop-confirm-attach-btn"
                 disabled={isExporting}
-                onClick={() => void exportCroppedFile(false, true)}
-                className="h-10 px-4 rounded-xl bg-[#2D6A4F] hover:bg-[#23533D] active:scale-[0.99] text-[#FAF6EE] border border-[#23533D]/20 text-xs sm:text-[13px] font-bold inline-flex items-center gap-2 shadow-sm transition-all cursor-pointer whitespace-nowrap disabled:opacity-60"
+                onClick={() => void exportCroppedFile(false, false)}
+                className="bg-[#C26D4A] hover:bg-[#AD5D3D] active:scale-[0.99] text-[#FAF6EE] rounded-xl px-5 py-2.5 text-xs sm:text-sm font-semibold shadow-sm inline-flex items-center gap-2 transition-all cursor-pointer whitespace-nowrap disabled:opacity-60"
               >
-                {isExporting && exportActionType === 'instant' ? (
+                {isExporting && exportActionType === 'crop' ? (
                   <Loader2 className="w-4 h-4 animate-spin" />
                 ) : (
-                  <Sparkles className="w-4 h-4 text-[#E6F2EC]" />
+                  <Scissors className="w-4 h-4 shrink-0" />
                 )}
-                <span>قص وتحويل فوري لقيد محاسبي</span>
+                <span>قص وإرفاق الفاتورة (Enter)</span>
               </button>
             )}
           </div>
 
-          {/* Secondary Quiet Actions */}
+          {/* Left: Quiet Secondary Actions */}
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               data-testid="crop-attach-full-btn"
               disabled={isExporting}
               onClick={() => void exportCroppedFile(true, false)}
-              className="h-10 px-3.5 rounded-xl bg-white hover:bg-[#F3ECE1] border border-[#E2D5C3] hover:border-[#C26D4A] text-xs font-semibold text-[#5C4736] hover:text-[#3E2B1C] inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap disabled:opacity-60"
+              className="bg-white hover:bg-[#EFE6D8]/60 text-[#5C4736] border border-[#DFD1BE] rounded-xl px-3.5 py-2 text-xs font-medium inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap disabled:opacity-60"
             >
               {isExporting && exportActionType === 'full' && (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
               )}
-              <span>إرفاق كامل الصورة بدون قص</span>
+              <span>إرفاق بدون قص</span>
             </button>
 
             <button
               type="button"
               disabled={isExporting}
               onClick={onCancel}
-              className="h-10 px-3.5 rounded-xl text-xs font-semibold text-[#7A634A] hover:text-[#3E2B1C] hover:bg-[#F3ECE1] transition cursor-pointer whitespace-nowrap disabled:opacity-60"
+              className="text-[#7A6552] hover:text-[#2C221E] px-2.5 py-2 text-xs font-medium transition cursor-pointer whitespace-nowrap disabled:opacity-60"
             >
               إلغاء (Esc)
             </button>

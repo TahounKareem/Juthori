@@ -131,6 +131,7 @@ export const JUTHORI_ACCOUNTING_ENTRIES_UPSERT_URL = `${JUTHORI_BACKEND_HTTPS_UR
 export const JUTHORI_ACCOUNTING_SETTLE_WITH_PROOF_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/accounting/entries/settle-with-proof`;
 export const JUTHORI_ACCOUNTING_PARSE_INTAKE_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/accounting/parse-intake`;
 export const JUTHORI_ACCOUNTING_REPARSE_ENTRY_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/accounting/reparse-entry`;
+export const JUTHORI_ACCOUNTING_REPARSE_ATTACHMENTS_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/accounting/reparse-attachments`;
 export const JUTHORI_ACCOUNTING_LOOKUPS_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/accounting/lookups`;
 export const JUTHORI_ACCOUNTING_LOOKUPS_ADD_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/accounting/lookups/add`;
 export const JUTHORI_ACCOUNTING_EXPORT_XLSX_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/accounting/export.xlsx`;

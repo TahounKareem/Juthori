@@ -9,6 +9,7 @@ import {
   JUTHORI_ACCOUNTING_MOBILE_SCAN_BASE_URL,
   JUTHORI_ACCOUNTING_MOBILE_SCAN_CREATE_URL,
   JUTHORI_ACCOUNTING_PARSE_INTAKE_URL,
+  JUTHORI_ACCOUNTING_REPARSE_ATTACHMENTS_URL,
   JUTHORI_ACCOUNTING_REPARSE_ENTRY_URL,
   JUTHORI_ACCOUNTING_REVENUES_EXPORT_XLSX_URL,
   JUTHORI_ACCOUNTING_REVENUES_URL,
@@ -403,7 +404,15 @@ export interface AccountingParseIntakePayload {
   file_base64?: string;
   email_text?: string;
   is_already_paid?: boolean;
+  deep_ocr?: boolean;
   lookups?: AccountingLookups;
+}
+
+export interface AccountingCodedAttachmentItem {
+  attachment_id?: string;
+  filename?: string;
+  coded_filename?: string;
+  doc_role?: AccountingDocRole;
 }
 
 export interface AccountingReconciliationMatch {
@@ -451,11 +460,87 @@ export interface AccountingParseIntakeResult {
   attachment_filename?: string | null;
   attachment_mime_type?: string | null;
   attachments?: AccountingAttachmentItem[];
+  coded_attachments?: AccountingCodedAttachmentItem[];
   detected_vendor_hint?: string | null;
   reconciliation?: AccountingReconciliationData;
   confidence?: number | null;
   warnings?: string[];
   error?: string;
+}
+
+/**
+ * Generates a standardized coded attachment filename such as:
+ *   Receipt_Google_Google — CLOUD Credit_06_04_2026.jpg
+ * Preserves the original extension (.pdf / .jpg / .png / .webp).
+ */
+export function buildCodedAttachmentName(
+  form: Partial<AccountingEntryRecord>,
+  originalName: string,
+  index = 0,
+  docRole?: AccountingDocRole
+): string {
+  const rawOrig = String(originalName || '').trim();
+  const extMatch = rawOrig.match(/\.([a-z0-9]{2,5})$/i);
+  const ext = extMatch ? `.${extMatch[1].toLowerCase()}` : '.jpg';
+
+  const contextBlob = [
+    rawOrig,
+    form.description || '',
+    form.notes || '',
+    form.email_text || '',
+  ]
+    .join(' ')
+    .toLowerCase();
+
+  const isReceipt =
+    docRole === 'RECEIPT' ||
+    docRole === 'BANK_SLIP' ||
+    /\b(receipt|payment\s+receipt|payment\s+confirmation|payment\s+slip|bank\s+slip|إيصال|سداد)\b/i.test(
+      contextBlob
+    ) ||
+    (docRole !== 'INVOICE' &&
+      /\bpayment\b/i.test(contextBlob) &&
+      !/\binvoice\b/i.test(contextBlob));
+
+  const prefix = isReceipt ? 'Receipt' : 'Invoice';
+
+  const sanitizeSegment = (val: string, maxLen: number): string =>
+    val
+      .replace(/[\\/:*?"<>|\r\n\t]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, maxLen)
+      .trim();
+
+  const cleanVendor =
+    sanitizeSegment(String(form.receiver_vendor || ''), 36) || 'Vendor';
+
+  const rawDesc = String(form.description || form.main_category || '').trim();
+  const cleanDesc = sanitizeSegment(rawDesc, 64);
+
+  const isoDate = normalizeDateIso(
+    form.date_of_invoice ||
+      form.payment_date ||
+      form.refund_date ||
+      form.entry_date ||
+      ''
+  );
+  let dateDdMmYyyy = '';
+  if (isoDate && /^\d{4}-\d{2}-\d{2}$/.test(isoDate)) {
+    const [yyyy, mm, dd] = isoDate.split('-');
+    dateDdMmYyyy = `${dd}_${mm}_${yyyy}`;
+  }
+
+  const segments = [prefix, cleanVendor];
+  if (cleanDesc && cleanDesc.toLowerCase() !== cleanVendor.toLowerCase()) {
+    segments.push(cleanDesc);
+  }
+  if (dateDdMmYyyy) {
+    segments.push(dateDdMmYyyy);
+  }
+
+  const suffix = index > 0 ? `_${index + 1}` : '';
+  return `${segments.join('_')}${suffix}${ext}`;
 }
 
 export interface SettleWithProofPayload {
@@ -1273,6 +1358,7 @@ export interface GeminiVisionParseResult {
   extracted_text_summary?: string;
   extraction_source?: AccountingExtractionSource;
   reconciliation?: AccountingReconciliationData | null;
+  coded_attachments?: AccountingCodedAttachmentItem[];
   used_deep_vision?: boolean;
   error?: string;
 }
@@ -1314,13 +1400,14 @@ function arrayBufferToBase64(buffer: ArrayBuffer): string {
 }
 
 /**
- * Calls the official German backend endpoint directly (`POST /api/v1/juthori/accounting/reparse-entry`)
- * to re-extract structured accounting fields from already-saved attachments + email text.
- * Never touches relative `/api/...` routes.
+ * Calls the official German backend endpoint (`POST /api/v1/juthori/accounting/reparse-attachments`
+ * with automatic fallback to `POST /api/v1/juthori/accounting/reparse-entry`) to re-extract
+ * structured accounting fields from already-saved attachments + email text.
  */
 export async function reparseAccountingEntry(payload: {
   attachment_ids: string[];
   email_text?: string;
+  deep_ocr?: boolean;
 }): Promise<AccountingParseIntakeResult> {
   const cleanIds = Array.from(
     new Set(
@@ -1330,6 +1417,7 @@ export async function reparseAccountingEntry(payload: {
     )
   );
   const cleanEmailText = String(payload.email_text || '').trim();
+  const deepOcr = Boolean(payload.deep_ocr);
 
   if (cleanIds.length === 0 && !cleanEmailText) {
     return {
@@ -1340,22 +1428,42 @@ export async function reparseAccountingEntry(payload: {
     };
   }
 
+  const requestBody = JSON.stringify({
+    attachment_ids: cleanIds,
+    email_text: cleanEmailText,
+    deep_ocr: deepOcr,
+  });
+
   try {
-    const resp = await fetchJuthoriWithTimeout(
-      JUTHORI_ACCOUNTING_REPARSE_ENTRY_URL,
+    let resp = await fetchJuthoriWithTimeout(
+      deepOcr
+        ? JUTHORI_ACCOUNTING_REPARSE_ATTACHMENTS_URL
+        : JUTHORI_ACCOUNTING_REPARSE_ENTRY_URL,
       {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           Accept: 'application/json',
         },
-        body: JSON.stringify({
-          attachment_ids: cleanIds,
-          email_text: cleanEmailText,
-        }),
+        body: requestBody,
         timeoutMs: 60000,
       }
     );
+
+    if (deepOcr && (resp.status === 404 || resp.status === 405)) {
+      resp = await fetchJuthoriWithTimeout(
+        JUTHORI_ACCOUNTING_REPARSE_ENTRY_URL,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+          },
+          body: requestBody,
+          timeoutMs: 60000,
+        }
+      );
+    }
 
     const parsed = await safeParseJsonResponse<Record<string, unknown>>(resp);
     if (!parsed.ok || !parsed.data || parsed.data.ok === false) {
@@ -1380,6 +1488,12 @@ export async function reparseAccountingEntry(payload: {
       ? parsed.data.attachments
       : Array.isArray(rawDraft.attachments)
       ? rawDraft.attachments
+      : [];
+
+    const rawCodedAttachments: AccountingCodedAttachmentItem[] = Array.isArray(
+      parsed.data.coded_attachments
+    )
+      ? (parsed.data.coded_attachments as AccountingCodedAttachmentItem[])
       : [];
 
     const normalizedDraft = normalizeAccountingEntry({
@@ -1426,13 +1540,17 @@ export async function reparseAccountingEntry(payload: {
         finalDraft.attachment_filename ||
         null,
       attachments: finalDraft.attachments,
+      coded_attachments: rawCodedAttachments,
       detected_vendor_hint: cleanHint,
       extracted_preview: String(
         parsed.data.extracted_preview ||
           parsed.data.extracted_text_summary ||
           ''
       ).trim(),
-      extraction_source: 'local_free',
+      extraction_source:
+        parsed.data.extraction_source === 'gemini_fallback'
+          ? 'gemini_fallback'
+          : 'local_free',
     };
   } catch (err) {
     return {
@@ -1709,12 +1827,13 @@ export async function extractAccountingFromAttachment(
         : att.local_data_url;
   }
 
-  // STEP 1: Call the German server directly (`reparse-entry` for saved IDs, or `parse-intake` for local-only files)
+  // STEP 1: Call the German server directly (`reparse-attachments` / `reparse-entry` for saved IDs, or `parse-intake` with deep_ocr for local-only files)
   let serverResult: AccountingParseIntakeResult | null = null;
   if (savedIds.length > 0) {
     serverResult = await reparseAccountingEntry({
       attachment_ids: savedIds,
       email_text: emailText,
+      deep_ocr: mode === 'deep',
     });
   } else if (localBase64 || emailText) {
     serverResult = await parseAccountingIntake({
@@ -1730,11 +1849,12 @@ export async function extractAccountingFromAttachment(
         : [],
       email_text: emailText,
       is_already_paid: options?.is_already_paid,
+      deep_ocr: mode === 'deep',
       lookups: options?.lookups,
     });
   }
 
-  // If mode is 'reparse' (button: ✨ استخراج البيانات من هذا المرفق), return the German server result directly
+  // If mode is 'reparse', return the German server result directly
   if (mode === 'reparse') {
     if (serverResult?.ok && serverResult.draft) {
       return {
@@ -1744,6 +1864,7 @@ export async function extractAccountingFromAttachment(
         extracted_text_summary: serverResult.extracted_preview || '',
         extraction_source: serverResult.extraction_source || 'local_free',
         reconciliation: serverResult.reconciliation || null,
+        coded_attachments: serverResult.coded_attachments || [],
         used_deep_vision: false,
       };
     }
@@ -1767,6 +1888,7 @@ export async function extractAccountingFromAttachment(
         extracted_text_summary: serverResult.extracted_preview || '',
         extraction_source: serverResult.extraction_source || 'local_free',
         reconciliation: serverResult.reconciliation || null,
+        coded_attachments: serverResult.coded_attachments || [],
         used_deep_vision: false,
       };
     }
@@ -1842,6 +1964,7 @@ export async function extractAccountingFromAttachment(
           '',
         extraction_source: 'gemini_fallback',
         reconciliation: serverResult?.reconciliation || null,
+        coded_attachments: serverResult?.coded_attachments || [],
         used_deep_vision: true,
       };
     }
@@ -1856,6 +1979,7 @@ export async function extractAccountingFromAttachment(
       extracted_text_summary: serverResult.extracted_preview || '',
       extraction_source: serverResult.extraction_source || 'local_free',
       reconciliation: serverResult.reconciliation || null,
+      coded_attachments: serverResult.coded_attachments || [],
       used_deep_vision: false,
     };
   }
@@ -2049,6 +2173,7 @@ export async function parseAccountingIntake(
             file_base64: firstFile?.file_base64 || payload.file_base64 || '',
             email_text: payload.email_text || '',
             is_already_paid: Boolean(payload.is_already_paid),
+            deep_ocr: Boolean(payload.deep_ocr),
           }),
           timeoutMs: 60000,
         }
