@@ -18,13 +18,60 @@ import {
 import { ACCOUNTING_SYNC_EVENT } from './accountingService';
 import type { AdamStagingProposalRecord } from './adamSovereignFirewallService';
 import type {
+  CharterRequestRecord,
   CustomerOrderRecord,
   KnowledgeArticleRecord,
   ResearchTicketData,
   SupportTicketRecord,
   TeamMemberRecord,
 } from './firestoreService';
+import type {
+  CybersecurityOverviewData,
+  MarketingOverviewData,
+  PartnershipsOverviewData,
+} from './enterpriseExpansionService';
 import type { Lake4FactoryStats } from './lake4HarvestService';
+import {
+  AccountingActorActivity,
+  ComputedRoleKpiItem,
+  DEFAULT_ROLE_KPI_PROFILES,
+  ExecutiveComplianceSnapshot,
+  RoleKpiMetricSchemaItem,
+  RoleKpiPresetItem,
+  RoleKpiProfileDefinition,
+  RoleKpiProfileKey,
+  SavedRoleMetricEntry,
+  buildRoleMetricsSummary,
+  computeMemberRoleKpis,
+  formatKpiValueDisplay,
+  loadLocalSavedRoleMetrics,
+  lookupSavedRoleMetricsForMember,
+  normalizeRoleKpiProfiles,
+  normalizeSavedRoleMetrics,
+  resolveMemberRoleKpiProfile,
+  sanitizeSafeHttpUrl,
+  saveExecutiveRoleMetrics,
+} from './executiveRoleKpiEngine';
+
+export type {
+  AccountingActorActivity,
+  ComputedRoleKpiItem,
+  ExecutiveComplianceSnapshot,
+  RoleKpiMetricSchemaItem,
+  RoleKpiPresetItem,
+  RoleKpiProfileDefinition,
+  RoleKpiProfileKey,
+  SavedRoleMetricEntry,
+};
+export {
+  DEFAULT_ROLE_KPI_PROFILES,
+  buildRoleMetricsSummary,
+  formatKpiValueDisplay,
+  loadLocalSavedRoleMetrics,
+  resolveMemberRoleKpiProfile,
+  sanitizeSafeHttpUrl,
+  saveExecutiveRoleMetrics,
+};
 
 // =============================================================================
 // PERIOD & DATE HELPERS
@@ -154,31 +201,31 @@ export function getTierMeta(tier: PerformanceTier): ExecutiveTierMeta {
         tier: 'S',
         titleAr: 'نخبوي',
         recommendationAr: 'توصية بمكافأة تميّز عليا',
-        badgeClass: 'bg-[#EBF5EE] text-[#2D6A4F] border-[#2D6A4F]/30',
-        barClass: 'bg-[#2D6A4F]',
+        badgeClass: 'bg-[#2C221E] text-[#FAF6EE] border-[#2C221E]',
+        barClass: 'bg-[#2C221E]',
       };
     case 'A':
       return {
         tier: 'A',
         titleAr: 'متميز',
         recommendationAr: 'توصية بمكافأة أداء',
-        badgeClass: 'bg-[#F1F6EE] text-[#4A6B4E] border-[#4A6B4E]/30',
-        barClass: 'bg-[#4A6B4E]',
+        badgeClass: 'bg-[#FAF0E8] text-[#A85332] border-[#C26D4A]/45',
+        barClass: 'bg-[#C26D4A]',
       };
     case 'B':
       return {
         tier: 'B',
         titleAr: 'ملتزم',
         recommendationAr: 'الأجر القياسي',
-        badgeClass: 'bg-[#F7F1E7] text-[#6B5744] border-[#D8C7B2]',
-        barClass: 'bg-[#A68B6B]',
+        badgeClass: 'bg-[#F7F1E7] text-[#5C4736] border-[#D8C7B2]',
+        barClass: 'bg-[#8B6B4A]',
       };
     case 'C':
       return {
         tier: 'C',
         titleAr: 'تنبيه أداء',
         recommendationAr: 'مراجعة / توصية بخصم جزئي',
-        badgeClass: 'bg-[#FDF3E7] text-[#B5652E] border-[#D99352]/40',
+        badgeClass: 'bg-[#FDF3E7] text-[#A65A2A] border-[#C26D4A]/45',
         barClass: 'bg-[#C26D4A]',
       };
     case 'D':
@@ -187,8 +234,8 @@ export function getTierMeta(tier: PerformanceTier): ExecutiveTierMeta {
         tier: 'D',
         titleAr: 'مخالفة جوهرية',
         recommendationAr: 'توصية بخصم إداري',
-        badgeClass: 'bg-[#FCEEEB] text-[#9E3B33] border-[#C96A62]/40',
-        barClass: 'bg-[#9E3B33]',
+        badgeClass: 'bg-[#FCEEEB] text-[#8E352B] border-[#B65347]/45',
+        barClass: 'bg-[#8E352B]',
       };
   }
 }
@@ -240,6 +287,8 @@ export interface ExecutivePayrollDecision {
   posted_at?: string | null;
   updated_at?: string | null;
   updated_by?: string | null;
+  role_profile_key?: RoleKpiProfileKey;
+  role_metrics_summary?: string;
 }
 
 export interface ExecutiveResearcherScopeItem {
@@ -264,9 +313,15 @@ export interface ExecutiveScientificFactory {
   sovereign_directed_books: number;
   clusters_total: number;
   clusters_novel: number;
+  clusters_linked_to_adam: number;
+  clusters_multi_source_merged: number;
+  clusters_reviewed_count: number;
   mentions_total: number;
   avg_cluster_confidence: number;
   pending_sovereign_proposals: number;
+  active_subscriptions: number;
+  subscription_revenue_usd: number;
+  compliance_uploaded_files_count: number;
   researcher_scopes: ExecutiveResearcherScopeItem[];
 }
 
@@ -300,7 +355,11 @@ export interface ExecutiveAccountingSnapshot {
   normalized_paid_usd: number;
   spend_delta_pct: number | null;
   documented_rate_pct: number;
+  full_cycle_docs_pct: number;
+  undocumented_period_count: number;
+  unpaid_overdue_count: number;
   unpaid_invoices_count: number;
+  period_entries_count: number;
   total_entries_count: number;
   paid_by_currency: Record<string, number>;
   unpaid_by_currency: Record<string, number>;
@@ -309,6 +368,7 @@ export interface ExecutiveAccountingSnapshot {
   by_category: ExecutiveCategorySpendItem[];
   top_vendors: ExecutiveVendorSpendItem[];
   hr_payroll_entries: ExecutiveHrPayrollEntry[];
+  by_actor: Record<string, AccountingActorActivity>;
 }
 
 export interface ExecutiveOverviewData {
@@ -321,6 +381,8 @@ export interface ExecutiveOverviewData {
   accounting: ExecutiveAccountingSnapshot;
   audit_events: ExecutiveAuditEvent[];
   payroll_decisions: ExecutivePayrollDecision[];
+  role_kpi_profiles: Record<RoleKpiProfileKey, RoleKpiProfileDefinition>;
+  saved_role_metrics: Record<string, SavedRoleMetricEntry>;
   error?: string;
 }
 
@@ -470,6 +532,10 @@ function normalizePayrollDecision(
     posted_at: toStr(raw.posted_at) || null,
     updated_at: toStr(raw.updated_at) || null,
     updated_by: toStr(raw.updated_by) || null,
+    role_profile_key: (toStr(raw.role_profile_key) || undefined) as
+      | RoleKpiProfileKey
+      | undefined,
+    role_metrics_summary: toStr(raw.role_metrics_summary) || undefined,
   };
 }
 
@@ -490,16 +556,26 @@ export function createEmptyExecutiveOverview(
       sovereign_directed_books: 0,
       clusters_total: 743,
       clusters_novel: 0,
+      clusters_linked_to_adam: 0,
+      clusters_multi_source_merged: 0,
+      clusters_reviewed_count: 0,
       mentions_total: 923,
       avg_cluster_confidence: 0,
       pending_sovereign_proposals: 0,
+      active_subscriptions: 0,
+      subscription_revenue_usd: 0,
+      compliance_uploaded_files_count: 0,
       researcher_scopes: [],
     },
     accounting: {
       normalized_paid_usd: 0,
       spend_delta_pct: null,
       documented_rate_pct: 0,
+      full_cycle_docs_pct: 0,
+      undocumented_period_count: 0,
+      unpaid_overdue_count: 0,
       unpaid_invoices_count: 0,
+      period_entries_count: 0,
       total_entries_count: 0,
       paid_by_currency: {},
       unpaid_by_currency: {},
@@ -508,9 +584,12 @@ export function createEmptyExecutiveOverview(
       by_category: [],
       top_vendors: [],
       hr_payroll_entries: [],
+      by_actor: {},
     },
     audit_events: [],
     payroll_decisions: [],
+    role_kpi_profiles: { ...DEFAULT_ROLE_KPI_PROFILES },
+    saved_role_metrics: {},
   };
 }
 
@@ -613,6 +692,18 @@ export async function fetchExecutiveOverview(
         rawSci.clusters_novel ?? rawSci.novel_clusters_count,
         0
       ),
+      clusters_linked_to_adam: toNum(
+        rawSci.clusters_linked_to_adam ?? rawSci.adam_linkable_clusters,
+        0
+      ),
+      clusters_multi_source_merged: toNum(
+        rawSci.clusters_multi_source_merged ?? rawSci.multi_source_corroborated_clusters,
+        0
+      ),
+      clusters_reviewed_count: toNum(
+        rawSci.clusters_reviewed_count ?? rawSci.clusters_total,
+        0
+      ),
       mentions_total: toNum(
         rawSci.mentions_total ?? rawSci.total_raw_mentions,
         923
@@ -620,6 +711,12 @@ export async function fetchExecutiveOverview(
       avg_cluster_confidence: avgClusterConfidencePct,
       pending_sovereign_proposals: toNum(
         rawSci.pending_sovereign_proposals ?? rawSci.pending_sovereign_count,
+        0
+      ),
+      active_subscriptions: toNum(rawSci.active_subscriptions, 0),
+      subscription_revenue_usd: toNum(rawSci.subscription_revenue_usd, 0),
+      compliance_uploaded_files_count: toNum(
+        rawSci.compliance_uploaded_files_count,
         0
       ),
       researcher_scopes,
@@ -682,6 +779,26 @@ export async function fetchExecutiveOverview(
         notes: toStr(item.notes),
       }));
 
+    // Parse accounting.by_actor safely
+    const by_actor: Record<string, AccountingActorActivity> = {};
+    if (
+      rawAcc.by_actor &&
+      typeof rawAcc.by_actor === 'object' &&
+      !Array.isArray(rawAcc.by_actor)
+    ) {
+      for (const [actorKey, val] of Object.entries(
+        rawAcc.by_actor as Record<string, unknown>
+      )) {
+        if (!val || typeof val !== 'object') continue;
+        const aObj = val as Record<string, unknown>;
+        by_actor[actorKey] = {
+          entries_logged: toNum(aObj.entries_logged ?? aObj.count, 0),
+          documented: toNum(aObj.documented, 0),
+          undocumented: toNum(aObj.undocumented, 0),
+        };
+      }
+    }
+
     const accounting: ExecutiveAccountingSnapshot = {
       normalized_paid_usd: toNum(
         rawAcc.normalized_paid_usd ?? rawAcc.total_paid_usd,
@@ -691,21 +808,43 @@ export async function fetchExecutiveOverview(
       documented_rate_pct: Math.round(
         toNum(rawAcc.documented_rate_pct ?? rawAcc.documented_percent, 0)
       ),
-      unpaid_invoices_count: toNum(
-        rawAcc.unpaid_invoices_count ?? rawAcc.unpaid_count,
+      full_cycle_docs_pct: Math.round(
+        toNum(rawAcc.full_cycle_docs_pct, 0)
+      ),
+      undocumented_period_count: toNum(rawAcc.undocumented_period_count, 0),
+      unpaid_overdue_count: toNum(
+        rawAcc.unpaid_overdue_count ?? rawAcc.unpaid_invoices_count,
         0
       ),
-      total_entries_count: toNum(rawAcc.total_entries_count ?? rawAcc.total_count, 0),
+      unpaid_invoices_count: toNum(
+        rawAcc.unpaid_invoices_count ??
+          rawAcc.unpaid_overdue_count ??
+          rawAcc.unpaid_count,
+        0
+      ),
+      period_entries_count: toNum(
+        rawAcc.period_entries_count ?? rawAcc.total_entries_count,
+        0
+      ),
+      total_entries_count: toNum(
+        rawAcc.total_entries_all_time ??
+          rawAcc.total_entries_count ??
+          rawAcc.total_count,
+        0
+      ),
       paid_by_currency: toCurrencyRecord(rawAcc.paid_by_currency),
       unpaid_by_currency: toCurrencyRecord(rawAcc.unpaid_by_currency),
       refunded_by_currency: toCurrencyRecord(rawAcc.refunded_by_currency),
       subscription_revenue_usd: toNum(
-        rawAcc.subscription_revenue_usd ?? rawAcc.revenues_usd,
+        rawAcc.subscription_revenue_usd ??
+          rawAcc.revenues_usd ??
+          rawSci.subscription_revenue_usd,
         0
       ),
       by_category,
       top_vendors,
       hr_payroll_entries,
+      by_actor,
     };
 
     const rawAuditEvents = Array.isArray(d.audit_events) ? d.audit_events : [];
@@ -720,16 +859,32 @@ export async function fetchExecutiveOverview(
       .filter((x): x is Record<string, unknown> => Boolean(x && typeof x === 'object'))
       .map(normalizePayrollDecision);
 
+    const role_kpi_profiles = normalizeRoleKpiProfiles(d.role_kpi_profiles);
+    const saved_role_metrics = normalizeSavedRoleMetrics(d.saved_role_metrics);
+
     return {
       ok: true,
       connected: true,
-      period_month: toStr(d.period_month, period.period_month),
-      start_date: toStr(d.start_date, period.start_date),
-      end_date: toStr(d.end_date, period.end_date),
+      period_month: toStr(
+        (d.window as Record<string, unknown> | undefined)?.period_month ??
+          d.period_month,
+        period.period_month
+      ),
+      start_date: toStr(
+        (d.window as Record<string, unknown> | undefined)?.start_date ??
+          d.start_date,
+        period.start_date
+      ),
+      end_date: toStr(
+        (d.window as Record<string, unknown> | undefined)?.end_date ?? d.end_date,
+        period.end_date
+      ),
       scientific_factory,
       accounting,
       audit_events,
       payroll_decisions,
+      role_kpi_profiles,
+      saved_role_metrics,
     };
   } catch (err) {
     return {
@@ -919,6 +1074,8 @@ export async function saveExecutivePayrollDecision(
         staff_id: payload.member_id,
         staff_name: payload.member_name,
         staff_email: payload.member_email,
+        role_profile_key: payload.role_profile_key || '',
+        role_metrics_summary: payload.role_metrics_summary || '',
       }),
       timeoutMs: 15000,
     });
@@ -974,6 +1131,8 @@ export async function postExecutiveDecisionToAccounting(
           staff_id: payload.member_id,
           staff_name: payload.member_name,
           staff_email: payload.member_email,
+          role_profile_key: payload.role_profile_key || '',
+          role_metrics_summary: payload.role_metrics_summary || '',
           entry_type: 'Salaries & HR',
           main_category: 'Employees',
         }),
@@ -1043,6 +1202,14 @@ export interface MemberActivityBreakdown {
 
 export interface ComputedTeamScorecard {
   member: TeamMemberRecord;
+  roleProfileKey: RoleKpiProfileKey;
+  roleProfile: RoleKpiProfileDefinition;
+  roleKpis: ComputedRoleKpiItem[];
+  roleKpiBonusPoints: number;
+  roleKpiPenaltyPoints: number;
+  roleMetricsSummary: string;
+  roleReferenceUrl: string;
+  roleEvidenceNote: string;
   activity: MemberActivityBreakdown;
   baseScore: number; // 75
   activityBonusPoints: number;
@@ -1132,6 +1299,15 @@ export function computeTeamScorecards(params: {
   knowledgeArticles: KnowledgeArticleRecord[];
   orders: CustomerOrderRecord[];
   supportTickets: SupportTicketRecord[];
+  charterRequests?: CharterRequestRecord[];
+  accounting?: ExecutiveAccountingSnapshot;
+  scientificFactory?: ExecutiveScientificFactory;
+  compliance?: ExecutiveComplianceSnapshot | null;
+  marketingOverview?: MarketingOverviewData | null;
+  partnershipsOverview?: PartnershipsOverviewData | null;
+  cybersecurityOverview?: CybersecurityOverviewData | null;
+  roleKpiProfiles?: Record<RoleKpiProfileKey, RoleKpiProfileDefinition>;
+  savedRoleMetrics?: Record<string, SavedRoleMetricEntry>;
   auditEvents: ExecutiveAuditEvent[];
   payrollDecisions: ExecutivePayrollDecision[];
 }): ComputedTeamScorecard[] {
@@ -1143,12 +1319,55 @@ export function computeTeamScorecards(params: {
     knowledgeArticles,
     orders,
     supportTickets,
+    charterRequests = [],
+    accounting,
+    scientificFactory,
+    compliance,
+    marketingOverview,
+    partnershipsOverview,
+    cybersecurityOverview,
+    roleKpiProfiles,
+    savedRoleMetrics = {},
     auditEvents,
     payrollDecisions,
   } = params;
 
   // Deduplicate canonical staff records (exclude shadow UID binding duplicates)
   const uniqueStaff = staffList.filter((m) => !m.isAuthUidBinding);
+  const profiles = roleKpiProfiles || DEFAULT_ROLE_KPI_PROFILES;
+  const localSavedMetrics = loadLocalSavedRoleMetrics(period.period_month);
+
+  const allPeriodProposals = adamProposals.filter((p) =>
+    isDateWithinRange(
+      p.maestroDecidedAt || p.updatedAt || p.createdAt,
+      period.start_date,
+      period.end_date
+    )
+  );
+
+  const periodPayrollDecisionsCount = payrollDecisions.filter(
+    (d) => !d.period_month || d.period_month === period.period_month
+  ).length;
+
+  const accountingInput = accounting || {
+    period_entries_count: 0,
+    total_entries_count: 0,
+    documented_rate_pct: 0,
+    full_cycle_docs_pct: 0,
+    undocumented_period_count: 0,
+    unpaid_overdue_count: 0,
+    unpaid_invoices_count: 0,
+    by_actor: {},
+  };
+
+  const sciInput = scientificFactory || {
+    sovereign_directed_books: 0,
+    clusters_linked_to_adam: 0,
+    clusters_multi_source_merged: 0,
+    clusters_reviewed_count: 0,
+    pending_sovereign_proposals: 0,
+    compliance_uploaded_files_count: 0,
+  };
 
   const scorecards = uniqueStaff.map((member): ComputedTeamScorecard => {
     // 1. Research Tickets attributed to this member
@@ -1196,18 +1415,12 @@ export function computeTeamScorecards(params: {
         : null;
 
     // 2. Adam Tree Sovereign Proposals in period
-    const memberProposals = adamProposals.filter(
-      (p) =>
-        matchesMember(
-          member,
-          p.submittedByResearcherId,
-          p.submittedByResearcherName
-        ) &&
-        isDateWithinRange(
-          p.maestroDecidedAt || p.updatedAt || p.createdAt,
-          period.start_date,
-          period.end_date
-        )
+    const memberProposals = allPeriodProposals.filter((p) =>
+      matchesMember(
+        member,
+        p.submittedByResearcherId,
+        p.submittedByResearcherName
+      )
     );
     const proposalsApproved = memberProposals.filter(
       (p) => p.status === 'approved_by_maestro'
@@ -1257,7 +1470,42 @@ export function computeTeamScorecards(params: {
           roleStr.includes('الطلبات'))
     ).length;
 
-    // 5. Server Audit Events for this member in selected period_month
+    // 5. Polymorphic Role-Based KPI Engine (4 Specialized Live KPIs per Role)
+    const savedEntry = lookupSavedRoleMetricsForMember(
+      member,
+      savedRoleMetrics,
+      localSavedMetrics
+    );
+
+    const roleEvaluation = computeMemberRoleKpis({
+      member,
+      allStaff: uniqueStaff,
+      periodMonth: period.period_month,
+      startDate: period.start_date,
+      endDate: period.end_date,
+      profiles,
+      savedEntry,
+      memberCompletedTickets: completedInPeriod,
+      memberAllTickets: memberTickets,
+      memberPeriodProposals: memberProposals,
+      allPeriodProposals,
+      allProposals: adamProposals,
+      memberSlaBreaches: slaBreachCount,
+      memberFirstPassApprovalPct: firstPassApprovalPct,
+      knowledgeArticles,
+      orders,
+      supportTickets,
+      charterRequests,
+      accounting: accountingInput,
+      scientificFactory: sciInput,
+      compliance,
+      marketingOverview,
+      partnershipsOverview,
+      cybersecurityOverview,
+      periodPayrollDecisionsCount,
+    });
+
+    // 6. Server Audit Events for this member in selected period_month
     const memberEvents = auditEvents.filter(
       (ev) =>
         (!ev.period_month || ev.period_month === period.period_month) &&
@@ -1272,33 +1520,13 @@ export function computeTeamScorecards(params: {
       .filter((ev) => !ev.is_waived && ev.points_delta < 0)
       .reduce((acc, ev) => acc + ev.points_delta, 0);
 
-    // 6. Transparent Formula: Base 75 + Activity & First-Pass Approval - Unwaived Penalties
+    // 7. Dynamic Polymorphic Governance Formula:
+    // Base 75 + Role KPI Progress Points + Quality Bonuses - Unwaived Penalties (clamped 0..100)
     const baseScore = 75;
-    const rawActivityBonus =
-      completedInPeriod.length * 3 +
-      proposalsApproved * 3 +
-      publishedArticles * 2 +
-      processedOrders * 2 +
-      Math.min(6, resolvedSupportCount);
-    const activityBonusPoints = Math.min(20, rawActivityBonus);
-
-    const firstPassBonusPoints =
-      firstPassApprovalPct !== null
-        ? firstPassApprovalPct === 100
-          ? 5
-          : firstPassApprovalPct >= 80
-          ? 3
-          : 0
-        : 0;
-
-    // Auto quality/SLA deductions (only when not manually overridden by server events)
-    const autoPenaltyPoints = -(proposalsRejected * 4 + slaBreachCount * 3);
-
     const rawTotal =
       baseScore +
-      activityBonusPoints +
-      firstPassBonusPoints +
-      autoPenaltyPoints +
+      roleEvaluation.roleKpiBonusPoints +
+      roleEvaluation.roleKpiPenaltyPoints +
       serverBonusPoints +
       serverPenaltyPoints;
     const score = Math.max(0, Math.min(100, Math.round(rawTotal)));
@@ -1313,6 +1541,14 @@ export function computeTeamScorecards(params: {
 
     return {
       member,
+      roleProfileKey: roleEvaluation.roleProfileKey,
+      roleProfile: roleEvaluation.roleProfile,
+      roleKpis: roleEvaluation.kpis,
+      roleKpiBonusPoints: roleEvaluation.roleKpiBonusPoints,
+      roleKpiPenaltyPoints: roleEvaluation.roleKpiPenaltyPoints,
+      roleMetricsSummary: roleEvaluation.roleMetricsSummary,
+      roleReferenceUrl: roleEvaluation.referenceUrl,
+      roleEvidenceNote: roleEvaluation.evidenceNote,
       activity: {
         completedTickets: completedInPeriod.length,
         openTickets,
@@ -1328,9 +1564,9 @@ export function computeTeamScorecards(params: {
         resolvedSupportCount,
       },
       baseScore,
-      activityBonusPoints,
-      firstPassBonusPoints,
-      autoPenaltyPoints,
+      activityBonusPoints: roleEvaluation.roleKpiBonusPoints,
+      firstPassBonusPoints: 0,
+      autoPenaltyPoints: roleEvaluation.roleKpiPenaltyPoints,
       serverBonusPoints,
       serverPenaltyPoints,
       score,
@@ -1522,6 +1758,17 @@ export function resolveFallbackScientificFactory(
       sci.pages_scanned_total || lake4Stats.total_pages_peeled || 0,
     clusters_total:
       sci.clusters_total || lake4Stats.total_clustered_families || 743,
+    clusters_linked_to_adam:
+      sci.clusters_linked_to_adam || lake4Stats.adam_linkable_clusters || 0,
+    clusters_multi_source_merged:
+      sci.clusters_multi_source_merged ||
+      lake4Stats.multi_source_corroborated_clusters ||
+      0,
+    clusters_reviewed_count:
+      sci.clusters_reviewed_count ||
+      sci.clusters_total ||
+      lake4Stats.total_clustered_families ||
+      0,
     mentions_total: sci.mentions_total || lake4Stats.total_raw_mentions || 923,
     pending_sovereign_proposals: Math.max(
       sci.pending_sovereign_proposals || 0,

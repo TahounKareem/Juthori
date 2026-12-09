@@ -682,6 +682,9 @@ export type TeamRoleType =
   | 'المايسترو'
   | 'مدير عام'
   | 'مدير الشئون القانونية'
+  | 'مدير التسويق'
+  | 'مدير الشراكات والتراخيص'
+  | 'مدير الأمن السيبراني'
   | 'أمين المكتبة'
   | 'مدير البحوث'
   | 'باحث مختص'
@@ -694,6 +697,9 @@ export function resolveStaffRbacRole(
 ):
   | 'super_admin'
   | 'legal_director'
+  | 'marketing_director'
+  | 'partnerships_director'
+  | 'cybersecurity_director'
   | 'librarian'
   | 'research_manager'
   | 'researcher'
@@ -707,6 +713,18 @@ export function resolveStaffRbacRole(
     case 'مدير الشؤون القانونية':
     case 'legal_director':
       return 'legal_director';
+    case 'مدير التسويق':
+    case 'مدير التسويق والنمو':
+    case 'marketing_director':
+      return 'marketing_director';
+    case 'مدير الشراكات والتراخيص':
+    case 'مدير الشراكات':
+    case 'partnerships_director':
+      return 'partnerships_director';
+    case 'مدير الأمن السيبراني':
+    case 'الأمن السيبراني':
+    case 'cybersecurity_director':
+      return 'cybersecurity_director';
     case 'أمين المكتبة':
     case 'librarian':
       return 'librarian';
@@ -1495,6 +1513,27 @@ export function getPermissionsForTeamRole(role: TeamRoleType): string[] {
         'لوحة تحكم إدارة الطلبات وخدمة العملاء حصراً',
         'متابعة طلبات العملاء وتوثيق مواثيق أمناء السجل',
         'الرد على تذاكر الدعم الفني',
+      ];
+    case 'مدير التسويق':
+      return [
+        'لوحة إدارة التسويق والنمو واقتصاديات التحويل (CAC / ROAS)',
+        'بناء وإدارة حملات الاستحواذ وروابط التتبع (UTM) وقياس المشتركين المدفوعين',
+        'إدارة برنامج سفراء العائلات وإصدار ومتابعة أكواد الخصم الترويجية',
+        'التحكم بشريط الإعلانات والتنبيهات الترويجية في الموقع العام',
+      ];
+    case 'مدير الشراكات والتراخيص':
+      return [
+        'إدارة تراخيص البيانات المؤسسية (B2B API & Partner Portal) وضبط الصلاحيات الحبيبية (Entitlements)',
+        'إدارة استقطاب خزائن ودواوين العائلات والنسابين المستقلين لمنجم التفريغ (Inbound Heritage CRM)',
+        'إصدار وتدوير مفاتيح الشركاء وفرض قيد السرية (NDA) وتقييد الشبكات (IP Whitelist)',
+        'مراقبة سجل تدقيق استعلامات الشركاء والعلامات المائية الرقمية (Canary Watermark Audit)',
+      ];
+    case 'مدير الأمن السيبراني':
+      return [
+        'اعتماد وتوقيع التشيك ليست الأمني اليومي ومراقبة الامتثال الشهري وصحة الخادم',
+        'إدارة خزنة النسخ الاحتياطي السيادي (Sovereign Backups) وفحوصات الاستعادة (PRAGMA / SHA-256)',
+        'مراقبة نزاهة ملفات النظام البرمجية واعتماد خط الأساس الأمني (File Integrity Baseline)',
+        'إدارة درع مقاومة الـ Scraping وقائمة حظر الشبكات والمصائد (Tarpit / Hard Block)',
       ];
     case 'مدير تحرير المركز المعرفي':
       return [

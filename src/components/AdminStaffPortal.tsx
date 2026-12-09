@@ -25,6 +25,7 @@ import {
   FileText,
   Filter,
   GitBranch,
+  Handshake,
   HeadphonesIcon,
   Headset,
   Image as ImageIcon,
@@ -50,6 +51,7 @@ import {
   Ticket,
   Trash2,
   Trees,
+  TrendingUp,
   UserPlus,
   Users,
   Video,
@@ -117,9 +119,18 @@ import { KashafiAdminStudio } from './KashafiAdminStudio';
 import { AdminSubscriptionsLedgerTab } from './AdminSubscriptionsLedgerTab';
 import { AccountingManagementTab } from './AccountingManagementTab';
 import { ComplianceManagementTab } from './ComplianceManagementTab';
+import { MarketingGrowthTab } from './MarketingGrowthTab';
+import { PartnershipsLicensingTab } from './PartnershipsLicensingTab';
+import { CybersecurityAssetsTab } from './CybersecurityAssetsTab';
 import { StaffComplianceGateModal } from './StaffComplianceGateModal';
 import { ExecutiveReportsSuite } from './ExecutiveReportsSuite';
 import { LiveBackendEndpointInspectorModal } from './LiveBackendEndpointInspectorModal';
+import {
+  ENTERPRISE_EXPANSION_SYNC_EVENT,
+  fetchCybersecurityOverview,
+  fetchMarketingOverview,
+  fetchPartnershipsOverview,
+} from '../services/enterpriseExpansionService';
 import {
   ACCOUNTING_SYNC_EVENT,
   fetchAccountingEntries,
@@ -185,6 +196,9 @@ export type AdminModuleTab =
   | 'billing_subscriptions'
   | 'accounting_management'
   | 'compliance_management'
+  | 'marketing_growth'
+  | 'partnerships_licensing'
+  | 'cybersecurity_assets'
   | 'executive_reports';
 
 interface AdminStaffPortalProps {
@@ -385,6 +399,9 @@ const ALL_TEAM_ROLES: TeamRoleType[] = [
   'المايسترو',
   'مدير عام',
   'مدير الشئون القانونية',
+  'مدير التسويق',
+  'مدير الشراكات والتراخيص',
+  'مدير الأمن السيبراني',
   'أمين المكتبة',
   'مدير البحوث',
   'باحث مختص',
@@ -397,6 +414,9 @@ const TEAM_ROLE_SELECT_LABELS: Record<TeamRoleType, string> = {
   المايسترو: '👑 المايسترو (صلاحيات سيادية كاملة)',
   'مدير عام': '🏛️ مدير عام (إدارة كاملة للنظام والمكتبة)',
   'مدير الشئون القانونية': '⚖️ مدير الشئون القانونية (إدارة الإمتثال والعقود)',
+  'مدير التسويق': '📈 مدير التسويق (إدارة التسويق والنمو والحملات)',
+  'مدير الشراكات والتراخيص': '🤝 مدير الشراكات والتراخيص (الخزائن وبوابة الشركاء B2B)',
+  'مدير الأمن السيبراني': '🛡️ مدير الأمن السيبراني (حماية الأصول والنسخ الاحتياطي)',
   'أمين المكتبة': '📚 أمين المكتبة (إدارة مكتبة المصادر والطبعات)',
   'مدير البحوث': '🧭 مدير البحوث والأنساب',
   'باحث مختص': '🔎 باحث مختص',
@@ -419,6 +439,27 @@ function normalizeTeamRoleAlias(role?: string | null): TeamRoleType {
   ) {
     return 'مدير الشئون القانونية';
   }
+  if (
+    role === 'marketing_director' ||
+    role === 'مدير التسويق' ||
+    role === 'مدير التسويق والنمو'
+  ) {
+    return 'مدير التسويق';
+  }
+  if (
+    role === 'partnerships_director' ||
+    role === 'مدير الشراكات والتراخيص' ||
+    role === 'مدير الشراكات'
+  ) {
+    return 'مدير الشراكات والتراخيص';
+  }
+  if (
+    role === 'cybersecurity_director' ||
+    role === 'مدير الأمن السيبراني' ||
+    role === 'الأمن السيبراني'
+  ) {
+    return 'مدير الأمن السيبراني';
+  }
   if (ALL_TEAM_ROLES.includes(role as TeamRoleType)) {
     return role as TeamRoleType;
   }
@@ -432,21 +473,30 @@ function getAllowedTabsForRole(role: TeamRoleType | string): AdminModuleTab[] {
       return [
         'command_hub',
         'orders_support',
+        'marketing_growth',
+        'partnerships_licensing',
+        'accounting_management',
+        'compliance_management',
+        'knowledge_cms',
         'research_studio',
         'central_library',
         'lake4_harvest_mine',
         'adam_tree_management',
-        'direct_search_inspection',
         'maestro_sovereign_approval',
-        'accounting_management',
-        'compliance_management',
-        'knowledge_cms',
+        'direct_search_inspection',
         'executive_reports',
         'users_rbac',
+        'cybersecurity_assets',
         'kashafi_studio',
       ];
     case 'مدير الشئون القانونية':
       return ['command_hub', 'compliance_management'];
+    case 'مدير التسويق':
+      return ['command_hub', 'marketing_growth'];
+    case 'مدير الشراكات والتراخيص':
+      return ['command_hub', 'partnerships_licensing'];
+    case 'مدير الأمن السيبراني':
+      return ['command_hub', 'cybersecurity_assets'];
     case 'أمين المكتبة':
       return ['command_hub', 'central_library'];
     case 'مدير البحوث':
@@ -570,18 +620,14 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
   );
 
   const [activeTab, setActiveTab] = useState<AdminModuleTab>(() => {
-    if (loggedInMember?.role === 'أمين المكتبة') {
-      return 'central_library';
-    }
-    if (loggedInMember?.role === 'مدير المحاسبة') {
-      return 'accounting_management';
-    }
-    if (
-      loggedInMember &&
-      normalizeTeamRoleAlias(loggedInMember.role) === 'مدير الشئون القانونية'
-    ) {
-      return 'compliance_management';
-    }
+    if (!loggedInMember) return 'command_hub';
+    const norm = normalizeTeamRoleAlias(loggedInMember.role);
+    if (norm === 'أمين المكتبة') return 'central_library';
+    if (norm === 'مدير المحاسبة') return 'accounting_management';
+    if (norm === 'مدير الشئون القانونية') return 'compliance_management';
+    if (norm === 'مدير التسويق') return 'marketing_growth';
+    if (norm === 'مدير الشراكات والتراخيص') return 'partnerships_licensing';
+    if (norm === 'مدير الأمن السيبراني') return 'cybersecurity_assets';
     return 'command_hub';
   });
 
@@ -589,14 +635,20 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
     if (effectiveActiveRole) {
       const allowed = getAllowedTabsForRole(effectiveActiveRole);
       if (!allowed.includes(activeTab)) {
+        const norm = normalizeTeamRoleAlias(effectiveActiveRole);
         setActiveTab(
-          effectiveActiveRole === 'أمين المكتبة'
+          norm === 'أمين المكتبة'
             ? 'central_library'
-            : effectiveActiveRole === 'مدير المحاسبة'
+            : norm === 'مدير المحاسبة'
             ? 'accounting_management'
-            : normalizeTeamRoleAlias(effectiveActiveRole) ===
-              'مدير الشئون القانونية'
+            : norm === 'مدير الشئون القانونية'
             ? 'compliance_management'
+            : norm === 'مدير التسويق'
+            ? 'marketing_growth'
+            : norm === 'مدير الشراكات والتراخيص'
+            ? 'partnerships_licensing'
+            : norm === 'مدير الأمن السيبراني'
+            ? 'cybersecurity_assets'
             : 'command_hub'
         );
       }
@@ -775,6 +827,72 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
     activeContractsCount: 9,
     totalVerifiedConsents: 0,
   });
+
+  // Stage 11 Enterprise Expansion Live Hub Counters (Marketing, Partnerships, Cybersecurity)
+  const [enterpriseHubStats, setEnterpriseHubStats] = useState<{
+    marketingCampaignsCount: number;
+    marketingRoas: number;
+    partnershipsActiveB2b: number;
+    partnershipsManuscripts: number;
+    cyberTodaySigned: boolean;
+    cyberBackupsCount: number;
+  }>({
+    marketingCampaignsCount: 0,
+    marketingRoas: 0,
+    partnershipsActiveB2b: 0,
+    partnershipsManuscripts: 0,
+    cyberTodaySigned: false,
+    cyberBackupsCount: 0,
+  });
+
+  useEffect(() => {
+    if (!loggedInMember) return;
+    const roleNorm = normalizeTeamRoleAlias(effectiveActiveRole || loggedInMember.role);
+    const canSeeMarketing =
+      roleNorm === 'المايسترو' ||
+      roleNorm === 'مدير عام' ||
+      roleNorm === 'مدير التسويق';
+    const canSeePartnerships =
+      roleNorm === 'المايسترو' ||
+      roleNorm === 'مدير عام' ||
+      roleNorm === 'مدير الشراكات والتراخيص';
+    const canSeeCyber =
+      roleNorm === 'المايسترو' ||
+      roleNorm === 'مدير عام' ||
+      roleNorm === 'مدير الأمن السيبراني';
+    if (!canSeeMarketing && !canSeePartnerships && !canSeeCyber) return;
+
+    let cancelled = false;
+    const syncEnterpriseCounters = async () => {
+      try {
+        const [mkt, prt, cyb] = await Promise.all([
+          canSeeMarketing ? fetchMarketingOverview().catch(() => null) : Promise.resolve(null),
+          canSeePartnerships ? fetchPartnershipsOverview().catch(() => null) : Promise.resolve(null),
+          canSeeCyber ? fetchCybersecurityOverview().catch(() => null) : Promise.resolve(null),
+        ]);
+        if (cancelled) return;
+        setEnterpriseHubStats((prev) => ({
+          marketingCampaignsCount: mkt ? mkt.campaigns.length : prev.marketingCampaignsCount,
+          marketingRoas: mkt ? mkt.economics.roas_multiplier : prev.marketingRoas,
+          partnershipsActiveB2b: prt ? prt.summary.active_b2b_licenses : prev.partnershipsActiveB2b,
+          partnershipsManuscripts: prt ? prt.summary.manuscripts_ingested_total : prev.partnershipsManuscripts,
+          cyberTodaySigned: cyb ? cyb.today_checklist_signed : prev.cyberTodaySigned,
+          cyberBackupsCount: cyb ? cyb.backups.length : prev.cyberBackupsCount,
+        }));
+      } catch {
+        // Non-fatal background sync
+      }
+    };
+    void syncEnterpriseCounters();
+    const onEnterpriseSync = () => {
+      void syncEnterpriseCounters();
+    };
+    window.addEventListener(ENTERPRISE_EXPANSION_SYNC_EVENT, onEnterpriseSync);
+    return () => {
+      cancelled = true;
+      window.removeEventListener(ENTERPRISE_EXPANSION_SYNC_EVENT, onEnterpriseSync);
+    };
+  }, [loggedInMember, effectiveActiveRole]);
 
   const [staffGateStatus, setStaffGateStatus] =
     useState<StaffComplianceGateStatus | null>(null);
@@ -1409,6 +1527,12 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
           ? 'accounting_management'
           : normalizedRole === 'مدير الشئون القانونية'
           ? 'compliance_management'
+          : normalizedRole === 'مدير التسويق'
+          ? 'marketing_growth'
+          : normalizedRole === 'مدير الشراكات والتراخيص'
+          ? 'partnerships_licensing'
+          : normalizedRole === 'مدير الأمن السيبراني'
+          ? 'cybersecurity_assets'
           : normalizedRole === 'مدير البحوث' || normalizedRole === 'باحث مختص'
           ? 'research_studio'
           : 'command_hub'
@@ -2050,11 +2174,38 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
     {
       id: 'compliance_management',
       icon: Scale,
-      title: 'إدارة الإمتثال',
+      title: 'إدارة الإمتثال والشئون القانونية',
       description:
         'حوكمة عقود العملاء وعقود سرية وخدمة الفريق (NDA)، إدارة الإصدارات القانونية، سجل التدقيق الجنائي (Audit Trail)، وامتثال الكوكيز.',
       liveCounterLabel: 'العقود والتوثيق الجنائي',
       liveCounterValue: `${complianceStats.activeContractsCount} عقود · ${complianceStats.totalVerifiedConsents.toLocaleString('ar-EG')} توثيق`,
+    },
+    {
+      id: 'marketing_growth',
+      icon: TrendingUp,
+      title: 'إدارة التسويق والنمو',
+      description:
+        'حملات الاستحواذ وروابط UTM، برنامج سفراء العائلات وأكواد الخصم، واقتصاديات التحويل (CAC / ROAS).',
+      liveCounterLabel: 'الحملات والعائد الإعلاني',
+      liveCounterValue: `${enterpriseHubStats.marketingCampaignsCount} حملة · ${enterpriseHubStats.marketingRoas.toFixed(1)}x ROAS`,
+    },
+    {
+      id: 'partnerships_licensing',
+      icon: Handshake,
+      title: 'إدارة الشراكات والتراخيص المؤسسية',
+      description:
+        'استقطاب خزائن ودواوين العائلات لمنجم التفريغ، وإدارة تراخيص البيانات السنوية وبوابة الشركاء (B2B API & Portal).',
+      liveCounterLabel: 'التراخيص والخزائن',
+      liveCounterValue: `${enterpriseHubStats.partnershipsActiveB2b} ترخيص · ${enterpriseHubStats.partnershipsManuscripts} مخطوط`,
+    },
+    {
+      id: 'cybersecurity_assets',
+      icon: ShieldCheck,
+      title: 'إدارة الأمن السيبراني وحماية الأصول',
+      description:
+        'التشيك ليست الأمني اليومي، خزنة النسخ الاحتياطي السيادي، مراقب نزاهة الملفات (SHA-256)، ودرع مقاومة الـ Scraping.',
+      liveCounterLabel: 'الفحص اليومي والخزنة',
+      liveCounterValue: `${enterpriseHubStats.cyberTodaySigned ? 'موقّع اليوم ✓' : 'بانتظار التوقيع'} · ${enterpriseHubStats.cyberBackupsCount} نسخة`,
     },
     {
       id: 'executive_reports',
@@ -2080,7 +2231,7 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
     id: Exclude<AdminModuleTab, 'command_hub' | 'billing_subscriptions'>
   ) => visibleWorkspaceWindows.find((w) => w.id === id);
 
-  // Level 1: Sovereign Governance 2x2 Container (no text header bar)
+  // Level 5: Sovereign Governance Container (no text header bar — includes Cybersecurity)
   const SOVEREIGN_WINDOW_IDS: Array<
     Exclude<AdminModuleTab, 'command_hub' | 'billing_subscriptions'>
   > = [
@@ -2088,13 +2239,14 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
     'direct_search_inspection',
     'executive_reports',
     'users_rbac',
+    'cybersecurity_assets',
   ];
   const sovereignWindows = SOVEREIGN_WINDOW_IDS.map(findVisibleWindow).filter(
     (w): w is (typeof ALL_WORKSPACE_WINDOWS)[number] => Boolean(w)
   );
 
-  // Row 1: 3-Column Core Administrative Operations (Right: Orders & Support, Center: Accounting, Left: Compliance)
-  const TOP_ROW_CORE_META: Array<{
+  // Level 1 Top Row (3 Standalone Cards): Right Orders & Support, Center Marketing & Growth, Left Partnerships & Licensing
+  const LEVEL1_TOP_META: Array<{
     id: Exclude<AdminModuleTab, 'command_hub' | 'billing_subscriptions'>;
     accentBorderClass: string;
     hoverBorderClass: string;
@@ -2108,6 +2260,40 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
       iconBoxClass: 'bg-[#F8EFE8] border-[#E8D5C5] text-[#C26D4A]',
       watermarkColorClass: 'text-[#C26D4A]',
     },
+    {
+      id: 'marketing_growth',
+      accentBorderClass: 'border-r-[#B56242]',
+      hoverBorderClass: 'hover:border-[#C26D4A]/65',
+      iconBoxClass: 'bg-[#F8EFE8] border-[#E8D5C5] text-[#C26D4A]',
+      watermarkColorClass: 'text-[#C26D4A]',
+    },
+    {
+      id: 'partnerships_licensing',
+      accentBorderClass: 'border-r-[#7A5B43]',
+      hoverBorderClass: 'hover:border-[#7A5B43]/65',
+      iconBoxClass: 'bg-[#F5ECE2] border-[#E2D1BC] text-[#5C4736]',
+      watermarkColorClass: 'text-[#5C4736]',
+    },
+  ];
+  const level1TopCards = LEVEL1_TOP_META.map((meta) => {
+    const win = findVisibleWindow(meta.id);
+    return win ? { ...meta, win } : null;
+  }).filter(
+    (
+      item
+    ): item is (typeof LEVEL1_TOP_META)[number] & {
+      win: (typeof ALL_WORKSPACE_WINDOWS)[number];
+    } => Boolean(item)
+  );
+
+  // Level 1 Bottom Row (2 Standalone Cards): Right Accounting, Left Compliance & Legal
+  const LEVEL1_BOTTOM_META: Array<{
+    id: Exclude<AdminModuleTab, 'command_hub' | 'billing_subscriptions'>;
+    accentBorderClass: string;
+    hoverBorderClass: string;
+    iconBoxClass: string;
+    watermarkColorClass: string;
+  }> = [
     {
       id: 'accounting_management',
       accentBorderClass: 'border-r-[#9E7B46]',
@@ -2123,13 +2309,13 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
       watermarkColorClass: 'text-[#2C221E]',
     },
   ];
-  const topRowCoreCards = TOP_ROW_CORE_META.map((meta) => {
+  const level1BottomCards = LEVEL1_BOTTOM_META.map((meta) => {
     const win = findVisibleWindow(meta.id);
     return win ? { ...meta, win } : null;
   }).filter(
     (
       item
-    ): item is (typeof TOP_ROW_CORE_META)[number] & {
+    ): item is (typeof LEVEL1_BOTTOM_META)[number] & {
       win: (typeof ALL_WORKSPACE_WINDOWS)[number];
     } => Boolean(item)
   );
@@ -2393,6 +2579,116 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
           badgeColor: 'bg-[#F6EFE4] text-[#5C4736] border-[#D8C7B2]',
           arcStrokeColor: '#9E7B46',
           onClick: () => setActiveTab('compliance_management'),
+        },
+      ];
+    }
+
+    if (effectiveHubRole === 'مدير التسويق') {
+      return [
+        {
+          title: 'الحملات التسويقية النشطة',
+          value: `${enterpriseHubStats.marketingCampaignsCount} حملة`,
+          subLabel: 'قمع التحويل UTM وقياس العائد الإعلاني وتكلفة الاستحواذ CAC',
+          progressPercent: Math.min(100, Math.max(25, enterpriseHubStats.marketingCampaignsCount * 20)),
+          badgeText: 'النمو والاستحواذ',
+          badgeColor: 'bg-[#FAF6EE] text-[#C26D4A] border-[#C26D4A]/45',
+          arcStrokeColor: '#C26D4A',
+          onClick: () => setActiveTab('marketing_growth'),
+          actionTooltip: 'فتح إدارة التسويق والنمو',
+        },
+        {
+          title: 'العائد الإعلاني المباشر (ROAS)',
+          value: `${enterpriseHubStats.marketingRoas.toFixed(1)}x`,
+          subLabel: 'نسبة العائد الفعلي مقارنة بمصروفات التسويق المرتبطة بالمحاسبة',
+          progressPercent: Math.min(100, Math.max(20, Math.round(enterpriseHubStats.marketingRoas * 25))),
+          badgeText: 'اقتصاديات النمو',
+          badgeColor: 'bg-[#F4EAE1] text-[#2C221E] border-[#DFCBB8]',
+          arcStrokeColor: '#2C221E',
+          onClick: () => setActiveTab('marketing_growth'),
+        },
+        {
+          title: 'السفراء وشريط الموقع الترويجي',
+          value: 'إدارة حية',
+          subLabel: 'إدارة سفراء العائلات والأكواد الترويجية والشريط الهادئ للموقع',
+          progressPercent: 100,
+          badgeText: 'السفراء والبانر',
+          badgeColor: 'bg-[#F6EFE4] text-[#5C4736] border-[#D8C7B2]',
+          arcStrokeColor: '#9E7B46',
+          onClick: () => setActiveTab('marketing_growth'),
+        },
+      ];
+    }
+
+    if (effectiveHubRole === 'مدير الشراكات والتراخيص') {
+      return [
+        {
+          title: 'الشركاء المؤسسيون المرخّصون',
+          value: `${enterpriseHubStats.partnershipsActiveB2b} شريك`,
+          subLabel: 'مؤسسات بحثية ومكتبات ومنصات تحصل على بيانات مرخّصة بختم Canary',
+          progressPercent: Math.min(100, Math.max(25, enterpriseHubStats.partnershipsActiveB2b * 20)),
+          badgeText: 'تراخيص B2B',
+          badgeColor: 'bg-[#FAF6EE] text-[#C26D4A] border-[#C26D4A]/45',
+          arcStrokeColor: '#C26D4A',
+          onClick: () => setActiveTab('partnerships_licensing'),
+          actionTooltip: 'فتح إدارة الشراكات والتراخيص',
+        },
+        {
+          title: 'المخطوطات والأصول المورّدة',
+          value: `${enterpriseHubStats.partnershipsManuscripts} مخطوطة`,
+          subLabel: 'سجل توريد الأرشيف والمكتبات والأسر التاريخية الشريكة (CRM)',
+          progressPercent: Math.min(100, Math.max(20, enterpriseHubStats.partnershipsManuscripts * 10)),
+          badgeText: 'توريد الأرشيف',
+          badgeColor: 'bg-[#F4EAE1] text-[#2C221E] border-[#DFCBB8]',
+          arcStrokeColor: '#2C221E',
+          onClick: () => setActiveTab('partnerships_licensing'),
+        },
+        {
+          title: 'بوابة الشركاء وتدقيق Canary',
+          value: 'بوابة معزولة',
+          subLabel: 'تتبّع الوصول والتصدير المؤسسي بصلاحيات دقيقة عبر /partner-portal',
+          progressPercent: 100,
+          badgeText: 'حوكمة B2B',
+          badgeColor: 'bg-[#F6EFE4] text-[#5C4736] border-[#D8C7B2]',
+          arcStrokeColor: '#9E7B46',
+          onClick: () => setActiveTab('partnerships_licensing'),
+        },
+      ];
+    }
+
+    if (effectiveHubRole === 'مدير الأمن السيبراني') {
+      return [
+        {
+          title: 'الاعتماد السيبراني اليومي',
+          value: enterpriseHubStats.cyberTodaySigned ? 'موقّع ومعتمد' : 'بانتظار التوقيع',
+          subLabel: 'قائمة الفحص اليومية للنسخ الاحتياطي وسلامة الملفات ومراقبة التسريب',
+          progressPercent: enterpriseHubStats.cyberTodaySigned ? 100 : 45,
+          badgeText: enterpriseHubStats.cyberTodaySigned ? 'مكتمل اليوم' : 'مطلوب اليوم',
+          badgeColor: enterpriseHubStats.cyberTodaySigned
+            ? 'bg-[#FAF6EE] text-[#C26D4A] border-[#C26D4A]/45'
+            : 'bg-[#8E352B]/12 text-[#8E352B] border-[#8E352B]/35',
+          arcStrokeColor: enterpriseHubStats.cyberTodaySigned ? '#C26D4A' : '#8E352B',
+          onClick: () => setActiveTab('cybersecurity_assets'),
+          actionTooltip: 'فتح إدارة الأمن السيبراني',
+        },
+        {
+          title: 'النسخ الاحتياطية السيادية',
+          value: `${enterpriseHubStats.cyberBackupsCount} نسخة`,
+          subLabel: 'حفظ نسخ احتياطية موثّقة لبنية قاعدة البيانات وسلامة ملفات النظام',
+          progressPercent: Math.min(100, Math.max(30, enterpriseHubStats.cyberBackupsCount * 15)),
+          badgeText: 'حماية البيانات',
+          badgeColor: 'bg-[#F4EAE1] text-[#2C221E] border-[#DFCBB8]',
+          arcStrokeColor: '#2C221E',
+          onClick: () => setActiveTab('cybersecurity_assets'),
+        },
+        {
+          title: 'درع الحماية ومكافحة السحب الآلي',
+          value: 'مفعّل حياً',
+          subLabel: 'مراقبة العناوين المحظورة وبصمة سلامة الملفات التنفيذية',
+          progressPercent: 100,
+          badgeText: 'حماية الأصول',
+          badgeColor: 'bg-[#F6EFE4] text-[#5C4736] border-[#D8C7B2]',
+          arcStrokeColor: '#9E7B46',
+          onClick: () => setActiveTab('cybersecurity_assets'),
         },
       ];
     }
@@ -3278,159 +3574,155 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
                   );
                 };
 
+                const renderStandaloneOperationCard = (
+                  item: (typeof LEVEL1_TOP_META)[number] & {
+                    win: (typeof ALL_WORKSPACE_WINDOWS)[number];
+                  }
+                ) => {
+                  const { win } = item;
+                  const IconComp = win.icon;
+                  const isComplianceCard = win.id === 'compliance_management';
+                  const isMarketingCard = win.id === 'marketing_growth';
+                  const isPartnershipsCard = win.id === 'partnerships_licensing';
+
+                  return (
+                    <div
+                      key={win.id}
+                      data-testid={`launchpad-window-card-${win.id}`}
+                      onClick={() => setActiveTab(win.id)}
+                      className={`group h-full rounded-3xl bg-[#FCF9F4] border border-[#E4D6C5] border-r-4 ${item.accentBorderClass} ${item.hoverBorderClass} shadow-sm hover:shadow-md hover:-translate-y-0.5 transition-all duration-300 p-6 relative overflow-hidden cursor-pointer flex flex-col justify-between gap-4`}
+                    >
+                      {/* Bespoke Subtle Card Watermark */}
+                      {isComplianceCard ? (
+                        <svg
+                          aria-hidden="true"
+                          viewBox="0 0 220 180"
+                          fill="none"
+                          className="w-44 h-36 absolute -bottom-3 -left-3 opacity-[0.045] pointer-events-none select-none transition-transform duration-500 group-hover:scale-105"
+                        >
+                          <circle cx="110" cy="92" r="68" stroke="#2C221E" strokeWidth="2.5" strokeDasharray="6 5" />
+                          <circle cx="110" cy="92" r="54" stroke="#C26D4A" strokeWidth="2" />
+                          <line x1="110" y1="38" x2="110" y2="132" stroke="#2C221E" strokeWidth="4" strokeLinecap="round" />
+                          <line x1="60" y1="62" x2="160" y2="62" stroke="#2C221E" strokeWidth="3.5" strokeLinecap="round" />
+                          <circle cx="110" cy="40" r="6" fill="#C26D4A" />
+                          <path d="M66 62 L52 100 H80 L66 62 Z" stroke="#2C221E" strokeWidth="2.2" strokeLinejoin="round" />
+                          <path d="M50 100 C54 112 78 112 82 100" stroke="#C26D4A" strokeWidth="3" strokeLinecap="round" />
+                          <path d="M154 62 L140 100 H168 L154 62 Z" stroke="#2C221E" strokeWidth="2.2" strokeLinejoin="round" />
+                          <path d="M138 100 C142 112 166 112 170 100" stroke="#C26D4A" strokeWidth="3" strokeLinecap="round" />
+                          <path d="M84 132 H136 M92 140 H128" stroke="#2C221E" strokeWidth="4" strokeLinecap="round" />
+                        </svg>
+                      ) : isMarketingCard ? (
+                        <svg
+                          aria-hidden="true"
+                          viewBox="0 0 220 180"
+                          fill="none"
+                          className="w-44 h-36 absolute -bottom-3 -left-3 opacity-[0.05] pointer-events-none select-none transition-transform duration-500 group-hover:scale-105"
+                        >
+                          {/* Geometric Growth Curves & Spread Compass */}
+                          <circle cx="64" cy="116" r="44" stroke="#2C221E" strokeWidth="2" strokeDasharray="5 5" />
+                          <path d="M64 78 L70 110 L102 116 L70 122 L64 154 L58 122 L26 116 L58 110 Z" stroke="#C26D4A" strokeWidth="2" strokeLinejoin="round" />
+                          <path d="M36 144 C78 136 106 112 132 82 C152 60 176 46 202 32" stroke="#C26D4A" strokeWidth="3.2" strokeLinecap="round" />
+                          <path d="M180 30 L204 30 L198 54" stroke="#2C221E" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
+                          <circle cx="132" cy="82" r="5" fill="#C26D4A" />
+                          <circle cx="168" cy="54" r="4.5" fill="#2C221E" />
+                        </svg>
+                      ) : isPartnershipsCard ? (
+                        <svg
+                          aria-hidden="true"
+                          viewBox="0 0 220 180"
+                          fill="none"
+                          className="w-44 h-36 absolute -bottom-3 -left-3 opacity-[0.05] pointer-events-none select-none transition-transform duration-500 group-hover:scale-105"
+                        >
+                          {/* Heritage Bridges & Interconnected Institutional Network Nodes */}
+                          <path d="M24 134 C60 82 110 82 146 134" stroke="#2C221E" strokeWidth="2.8" strokeLinecap="round" />
+                          <path d="M74 134 C110 82 160 82 196 134" stroke="#C26D4A" strokeWidth="2.8" strokeLinecap="round" />
+                          <line x1="20" y1="138" x2="200" y2="138" stroke="#2C221E" strokeWidth="2.4" strokeLinecap="round" />
+                          <circle cx="62" cy="56" r="10" stroke="#2C221E" strokeWidth="2.4" />
+                          <circle cx="158" cy="56" r="10" stroke="#C26D4A" strokeWidth="2.4" />
+                          <circle cx="110" cy="36" r="8" fill="#C26D4A" />
+                          <line x1="72" y1="52" x2="102" y2="39" stroke="#2C221E" strokeWidth="2" />
+                          <line x1="148" y1="52" x2="118" y2="39" stroke="#C26D4A" strokeWidth="2" />
+                          <line x1="72" y1="56" x2="148" y2="56" stroke="#2C221E" strokeWidth="1.8" strokeDasharray="4 4" />
+                        </svg>
+                      ) : (
+                        <IconComp
+                          aria-hidden="true"
+                          className={`w-36 h-36 absolute -bottom-6 -left-6 opacity-[0.045] pointer-events-none select-none transition-transform duration-500 group-hover:scale-105 ${item.watermarkColorClass}`}
+                        />
+                      )}
+
+                      <div className="relative z-10 space-y-2.5">
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div
+                            className={`w-11 h-11 rounded-2xl border flex items-center justify-center shrink-0 ${item.iconBoxClass}`}
+                          >
+                            <IconComp className="w-5 h-5" />
+                          </div>
+                          <h4 className="text-[15px] sm:text-base font-extrabold font-display text-[#3E2B1C] group-hover:text-[#C26D4A] transition-colors leading-snug">
+                            {win.title}
+                          </h4>
+                        </div>
+
+                        <p className="text-xs text-[#6B5744] leading-relaxed line-clamp-2 min-h-[2.45rem]">
+                          {win.description}
+                        </p>
+                      </div>
+
+                      <div className="relative z-10 mt-auto space-y-3 pt-3.5 border-t border-[#EAE0D2]">
+                        <div className="flex items-center justify-between gap-2 px-3.5 py-2 rounded-xl bg-white/85 border border-[#E7DCCB]">
+                          <span className="text-[11px] font-semibold text-[#7A6653] truncate">
+                            {win.liveCounterLabel}
+                          </span>
+                          <span className="text-[11.5px] font-extrabold text-[#3E2B1C] tabular-nums whitespace-nowrap">
+                            {win.liveCounterValue}
+                          </span>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setActiveTab(win.id);
+                          }}
+                          className="w-full py-2 px-3.5 rounded-xl bg-[#C26D4A] hover:bg-[#AB5C3B] text-[#FAF6EE] text-xs font-extrabold transition-colors flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+                        >
+                          <span>فتح اللوحة</span>
+                          <ChevronLeft className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                };
+
                 return (
                   <div className="space-y-6">
-                    {/* ROW 1: 3-Column Standalone Core Operations (Right: Orders & Support, Center: Accounting, Left: Compliance) */}
-                    {topRowCoreCards.length > 0 && (
+                    {/* LEVEL 1 (TOP ROW): 3 Standalone Business Operations Cards (Orders · Marketing & Growth · Partnerships & Licensing) */}
+                    {level1TopCards.length > 0 && (
                       <div
                         data-testid="hub-standalone-operational-grid"
                         className={`grid gap-5 items-stretch ${
-                          topRowCoreCards.length === 1
+                          level1TopCards.length === 1
                             ? 'grid-cols-1'
-                            : topRowCoreCards.length === 2
+                            : level1TopCards.length === 2
                             ? 'grid-cols-1 md:grid-cols-2'
                             : 'grid-cols-1 lg:grid-cols-3'
                         }`}
                       >
-                        {topRowCoreCards.map((item) => {
-                          const { win } = item;
-                          const IconComp = win.icon;
-                          const isComplianceCard =
-                            win.id === 'compliance_management';
+                        {level1TopCards.map((item) => renderStandaloneOperationCard(item))}
+                      </div>
+                    )}
 
-                          return (
-                            <div
-                              key={win.id}
-                              data-testid={`launchpad-window-card-${win.id}`}
-                              onClick={() => setActiveTab(win.id)}
-                              className={`group h-full rounded-3xl bg-[#FCF9F4] border border-[#E4D6C5] border-r-4 ${item.accentBorderClass} ${item.hoverBorderClass} shadow-sm hover:shadow-md hover:-translate-y-0.5 transition-all duration-300 p-6 relative overflow-hidden cursor-pointer flex flex-col justify-between gap-4`}
-                            >
-                              {/* Bespoke Subtle Card Watermark */}
-                              {isComplianceCard ? (
-                                <svg
-                                  aria-hidden="true"
-                                  viewBox="0 0 220 180"
-                                  fill="none"
-                                  className="w-44 h-36 absolute -bottom-3 -left-3 opacity-[0.045] pointer-events-none select-none transition-transform duration-500 group-hover:scale-105"
-                                >
-                                  {/* Sovereign Circular Legal Seal */}
-                                  <circle
-                                    cx="110"
-                                    cy="92"
-                                    r="68"
-                                    stroke="#2C221E"
-                                    strokeWidth="2.5"
-                                    strokeDasharray="6 5"
-                                  />
-                                  <circle
-                                    cx="110"
-                                    cy="92"
-                                    r="54"
-                                    stroke="#C26D4A"
-                                    strokeWidth="2"
-                                  />
-                                  {/* Justice Scale Pillar & Beam */}
-                                  <line
-                                    x1="110"
-                                    y1="38"
-                                    x2="110"
-                                    y2="132"
-                                    stroke="#2C221E"
-                                    strokeWidth="4"
-                                    strokeLinecap="round"
-                                  />
-                                  <line
-                                    x1="60"
-                                    y1="62"
-                                    x2="160"
-                                    y2="62"
-                                    stroke="#2C221E"
-                                    strokeWidth="3.5"
-                                    strokeLinecap="round"
-                                  />
-                                  <circle cx="110" cy="40" r="6" fill="#C26D4A" />
-                                  {/* Left & Right Balance Pans */}
-                                  <path
-                                    d="M66 62 L52 100 H80 L66 62 Z"
-                                    stroke="#2C221E"
-                                    strokeWidth="2.2"
-                                    strokeLinejoin="round"
-                                  />
-                                  <path
-                                    d="M50 100 C54 112 78 112 82 100"
-                                    stroke="#C26D4A"
-                                    strokeWidth="3"
-                                    strokeLinecap="round"
-                                  />
-                                  <path
-                                    d="M154 62 L140 100 H168 L154 62 Z"
-                                    stroke="#2C221E"
-                                    strokeWidth="2.2"
-                                    strokeLinejoin="round"
-                                  />
-                                  <path
-                                    d="M138 100 C142 112 166 112 170 100"
-                                    stroke="#C26D4A"
-                                    strokeWidth="3"
-                                    strokeLinecap="round"
-                                  />
-                                  {/* Base Pedestal */}
-                                  <path
-                                    d="M84 132 H136 M92 140 H128"
-                                    stroke="#2C221E"
-                                    strokeWidth="4"
-                                    strokeLinecap="round"
-                                  />
-                                </svg>
-                              ) : (
-                                <IconComp
-                                  aria-hidden="true"
-                                  className={`w-36 h-36 absolute -bottom-6 -left-6 opacity-[0.045] pointer-events-none select-none transition-transform duration-500 group-hover:scale-105 ${item.watermarkColorClass}`}
-                                />
-                              )}
-
-                              <div className="relative z-10 space-y-2.5">
-                                <div className="flex items-center gap-3 min-w-0">
-                                  <div
-                                    className={`w-11 h-11 rounded-2xl border flex items-center justify-center shrink-0 ${item.iconBoxClass}`}
-                                  >
-                                    <IconComp className="w-5 h-5" />
-                                  </div>
-                                  <h4 className="text-[15px] sm:text-base font-extrabold font-display text-[#3E2B1C] group-hover:text-[#C26D4A] transition-colors leading-snug">
-                                    {win.title}
-                                  </h4>
-                                </div>
-
-                                <p className="text-xs text-[#6B5744] leading-relaxed line-clamp-2 min-h-[2.45rem]">
-                                  {win.description}
-                                </p>
-                              </div>
-
-                              <div className="relative z-10 mt-auto space-y-3 pt-3.5 border-t border-[#EAE0D2]">
-                                <div className="flex items-center justify-between gap-2 px-3.5 py-2 rounded-xl bg-white/85 border border-[#E7DCCB]">
-                                  <span className="text-[11px] font-semibold text-[#7A6653] truncate">
-                                    {win.liveCounterLabel}
-                                  </span>
-                                  <span className="text-[11.5px] font-extrabold text-[#3E2B1C] tabular-nums whitespace-nowrap">
-                                    {win.liveCounterValue}
-                                  </span>
-                                </div>
-
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    setActiveTab(win.id);
-                                  }}
-                                  className="w-full py-2 px-3.5 rounded-xl bg-[#C26D4A] hover:bg-[#AB5C3B] text-[#FAF6EE] text-xs font-extrabold transition-colors flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
-                                >
-                                  <span>فتح اللوحة</span>
-                                  <ChevronLeft className="w-3.5 h-3.5" />
-                                </button>
-                              </div>
-                            </div>
-                          );
-                        })}
+                    {/* LEVEL 1 (BOTTOM ROW): 2 Standalone Core Governance Cards (Accounting · Compliance & Legal) */}
+                    {level1BottomCards.length > 0 && (
+                      <div
+                        data-testid="hub-standalone-finance-legal-grid"
+                        className={`grid gap-5 items-stretch ${
+                          level1BottomCards.length === 1
+                            ? 'grid-cols-1'
+                            : 'grid-cols-1 lg:grid-cols-2'
+                        }`}
+                      >
+                        {level1BottomCards.map((item) => renderStandaloneOperationCard(item))}
                       </div>
                     )}
 
@@ -3789,7 +4081,7 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
                       </section>
                     )}
 
-                    {/* LEVEL 3: Sovereign Governance Container (4 Cards 2×2, No Text Header Bar) */}
+                    {/* LEVEL 5: Sovereign Governance Container (5 Cards in balanced 3-col grid including Cybersecurity, No Text Header Bar) */}
                     {sovereignWindows.length > 0 && (
                       <section
                         data-testid="hub-group-sovereign_governance"
@@ -3816,14 +4108,76 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
                           className={`relative z-10 grid gap-5 items-stretch ${
                             sovereignWindows.length === 1
                               ? 'grid-cols-1'
-                              : 'grid-cols-1 md:grid-cols-2'
+                              : sovereignWindows.length === 2
+                              ? 'grid-cols-1 md:grid-cols-2'
+                              : 'grid-cols-1 md:grid-cols-2 lg:grid-cols-3'
                           }`}
                         >
                           {sovereignWindows.map((win) =>
-                            renderContainerInnerCard(
-                              win,
-                              'hover:border-[#4A6358]/70',
-                              'bg-[#F4F6F4] border-[#D6DFDA] text-[#4A6358]'
+                            win.id === 'cybersecurity_assets' ? (
+                              <div
+                                key={win.id}
+                                data-testid={`launchpad-window-card-${win.id}`}
+                                onClick={() => setActiveTab(win.id)}
+                                className="group h-full bg-[#FFFFFF] rounded-2xl p-5 border border-[#E5DEC9] hover:border-[#C26D4A]/70 shadow-[0_2px_10px_-2px_rgba(62,43,28,0.05)] hover:shadow-[0_10px_24px_-8px_rgba(62,43,28,0.11)] hover:-translate-y-0.5 transition-all duration-300 cursor-pointer flex flex-col justify-between gap-4 relative overflow-hidden"
+                              >
+                                {/* Digital Fortification Shield & Encryption-Fingerprint Watermark */}
+                                <svg
+                                  aria-hidden="true"
+                                  viewBox="0 0 180 160"
+                                  fill="none"
+                                  className="w-36 h-32 absolute -bottom-3 -left-3 opacity-[0.055] pointer-events-none select-none transition-transform duration-500 group-hover:scale-105"
+                                >
+                                  <path d="M90 16 L148 38 V84 C148 118 122 142 90 152 C58 142 32 118 32 84 V38 L90 16 Z" stroke="#2C221E" strokeWidth="3" strokeLinejoin="round" />
+                                  <path d="M90 32 L134 49 V83 C134 108 114 127 90 135 C66 127 46 108 46 83 V49 L90 32 Z" stroke="#C26D4A" strokeWidth="2" strokeDasharray="4 4" />
+                                  <path d="M72 84 C72 72 108 72 108 84 C108 98 96 106 90 112" stroke="#2C221E" strokeWidth="2.4" strokeLinecap="round" />
+                                  <path d="M80 86 C80 79 100 79 100 86 C100 94 93 100 90 104" stroke="#C26D4A" strokeWidth="2.4" strokeLinecap="round" />
+                                  <circle cx="90" cy="86" r="3.5" fill="#C26D4A" />
+                                </svg>
+
+                                <div className="relative z-10 space-y-2.5">
+                                  <div className="flex items-center gap-3 min-w-0">
+                                    <div className="w-10 h-10 rounded-xl bg-[#2C221E] border border-[#C26D4A]/40 text-[#C26D4A] flex items-center justify-center shrink-0">
+                                      <ShieldCheck className="w-5 h-5" />
+                                    </div>
+                                    <h4 className="text-sm sm:text-[15px] font-extrabold font-display text-[#3E2B1C] group-hover:text-[#C26D4A] transition-colors leading-snug">
+                                      {win.title}
+                                    </h4>
+                                  </div>
+                                  <p className="text-xs text-[#6B5744] leading-relaxed line-clamp-2 min-h-[2.45rem]">
+                                    {win.description}
+                                  </p>
+                                </div>
+
+                                <div className="relative z-10 mt-auto space-y-2.5 pt-3 border-t border-[#EFE7DA]">
+                                  <div className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-[#FAF6EE] border border-[#EAE0D0]">
+                                    <span className="text-[11px] font-semibold text-[#7A6653] truncate">
+                                      {win.liveCounterLabel}
+                                    </span>
+                                    <span className="text-[11px] font-extrabold text-[#3E2B1C] tabular-nums whitespace-nowrap">
+                                      {win.liveCounterValue}
+                                    </span>
+                                  </div>
+
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setActiveTab(win.id);
+                                    }}
+                                    className="w-full py-2 px-3.5 rounded-xl bg-[#C26D4A] hover:bg-[#AB5C3B] text-[#FAF6EE] text-xs font-extrabold transition-colors flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+                                  >
+                                    <span>فتح اللوحة</span>
+                                    <ChevronLeft className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              </div>
+                            ) : (
+                              renderContainerInnerCard(
+                                win,
+                                'hover:border-[#4A6358]/70',
+                                'bg-[#F4F6F4] border-[#D6DFDA] text-[#4A6358]'
+                              )
                             )
                           )}
                         </div>
@@ -4301,6 +4655,45 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
               ordersList={orders}
               legacyAuditTrailList={legalAuditTrailList}
               onStatsChange={(stats) => setComplianceStats(stats)}
+              onToast={triggerToast}
+            />
+          )}
+
+        {/* =====================================================================
+            PANEL 1.49A: إدارة التسويق والنمو (UTM / ROAS / السفراء / الشريط الترويجي)
+           ===================================================================== */}
+        {activeTab === 'marketing_growth' &&
+          allowedTabs.includes('marketing_growth') &&
+          loggedInMember && (
+            <MarketingGrowthTab
+              activeAdminName={loggedInMember.name}
+              activeAdminEmail={loggedInMember.email}
+              onToast={triggerToast}
+            />
+          )}
+
+        {/* =====================================================================
+            PANEL 1.49B: إدارة الشراكات والتراخيص المؤسسية (B2B & Inbound Heritage)
+           ===================================================================== */}
+        {activeTab === 'partnerships_licensing' &&
+          allowedTabs.includes('partnerships_licensing') &&
+          loggedInMember && (
+            <PartnershipsLicensingTab
+              activeAdminName={loggedInMember.name}
+              activeAdminEmail={loggedInMember.email}
+              onToast={triggerToast}
+            />
+          )}
+
+        {/* =====================================================================
+            PANEL 1.49C: إدارة الأمن السيبراني وحماية الأصول السيادية
+           ===================================================================== */}
+        {activeTab === 'cybersecurity_assets' &&
+          allowedTabs.includes('cybersecurity_assets') &&
+          loggedInMember && (
+            <CybersecurityAssetsTab
+              activeAdminName={loggedInMember.name}
+              activeAdminEmail={loggedInMember.email}
               onToast={triggerToast}
             />
           )}
@@ -5837,6 +6230,7 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
                 researchTicketsList={researchTicketsList}
                 orders={orders}
                 supportTickets={supportTickets}
+                charterRequests={charterRequests}
                 knowledgeArticles={knowledgeArticles}
                 lake4Stats={lake4Stats}
                 pendingSovereignAdamCount={pendingSovereignAdamCount}

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   Award,
@@ -8,6 +8,7 @@ import {
   ChevronDown,
   ChevronUp,
   Coins,
+  ExternalLink,
   FileSpreadsheet,
   GitBranch,
   Layers,
@@ -19,6 +20,7 @@ import {
   Search,
   Send,
   ShieldCheck,
+  SlidersHorizontal,
   TrendingDown,
   TrendingUp,
   Undo2,
@@ -31,8 +33,15 @@ import {
   fetchAdamStagingProposals,
 } from '../services/adamSovereignFirewallService';
 import {
+  fetchAllComplianceConsentLogs,
+  fetchAllLegalDocuments,
+  fetchAllStaffComplianceFiles,
+  fetchUnifiedComplianceCustomersList,
+} from '../services/complianceService';
+import {
   ComputedTeamScorecard,
   ExecutiveAuditEvent,
+  ExecutiveComplianceSnapshot,
   ExecutiveCurrency,
   ExecutiveDecisionType,
   ExecutiveOverviewData,
@@ -40,6 +49,7 @@ import {
   ExecutivePayrollDecision,
   ExecutivePeriodPreset,
   PerformanceTier,
+  RoleKpiPresetItem,
   computeExecutivePeriodRange,
   computeGlobalSlaSummary,
   computeTeamScorecards,
@@ -48,15 +58,18 @@ import {
   fetchExecutiveOverview,
   formatCurrencyCompact,
   formatHandlingHoursAr,
+  formatKpiValueDisplay,
   getCurrentYearMonth,
   logExecutiveAuditEvent,
   mergeResearcherScopesWithStaff,
   postExecutiveDecisionToAccounting,
   resolveFallbackScientificFactory,
   saveExecutivePayrollDecision,
+  saveExecutiveRoleMetrics,
   waiveExecutivePenalty,
 } from '../services/executiveBiService';
 import type {
+  CharterRequestRecord,
   CustomerOrderRecord,
   KnowledgeArticleRecord,
   ResearchTicketData,
@@ -64,6 +77,14 @@ import type {
   TeamMemberRecord,
 } from '../services/firestoreService';
 import type { Lake4FactoryStats } from '../services/lake4HarvestService';
+import {
+  CybersecurityOverviewData,
+  MarketingOverviewData,
+  PartnershipsOverviewData,
+  fetchCybersecurityOverview,
+  fetchMarketingOverview,
+  fetchPartnershipsOverview,
+} from '../services/enterpriseExpansionService';
 
 type ExecutiveWorkspaceTab =
   | 'pulse'
@@ -77,6 +98,7 @@ export interface ExecutiveReportsSuiteProps {
   researchTicketsList: ResearchTicketData[];
   orders: CustomerOrderRecord[];
   supportTickets: SupportTicketRecord[];
+  charterRequests?: CharterRequestRecord[];
   knowledgeArticles: KnowledgeArticleRecord[];
   lake4Stats: Lake4FactoryStats;
   pendingSovereignAdamCount: number;
@@ -97,6 +119,12 @@ interface NewEventFormState {
   points_delta: string;
   reference_code: string;
   reason: string;
+}
+
+interface RoleMetricsEditorState {
+  values: Record<string, string>;
+  reference_url: string;
+  evidence_note: string;
 }
 
 const PERIOD_PRESETS: Array<{ id: ExecutivePeriodPreset; label: string }> = [
@@ -175,6 +203,7 @@ export const ExecutiveReportsSuite: React.FC<ExecutiveReportsSuiteProps> = ({
   researchTicketsList,
   orders,
   supportTickets,
+  charterRequests = [],
   knowledgeArticles,
   lake4Stats,
   pendingSovereignAdamCount,
@@ -193,7 +222,7 @@ export const ExecutiveReportsSuite: React.FC<ExecutiveReportsSuiteProps> = ({
     [periodPreset, customMonth]
   );
 
-  // Server overview + Adam staging proposals from Firestore
+  // Server overview + Adam staging proposals + live Firestore compliance snapshot
   const [overview, setOverview] = useState<ExecutiveOverviewData>(() =>
     createEmptyExecutiveOverview(
       computeExecutivePeriodRange('current_month', getCurrentYearMonth())
@@ -203,6 +232,14 @@ export const ExecutiveReportsSuite: React.FC<ExecutiveReportsSuiteProps> = ({
   const [adamProposals, setAdamProposals] = useState<
     AdamStagingProposalRecord[]
   >([]);
+  const [complianceSnapshot, setComplianceSnapshot] =
+    useState<ExecutiveComplianceSnapshot | null>(null);
+  const [marketingSnapshot, setMarketingSnapshot] =
+    useState<MarketingOverviewData | null>(null);
+  const [partnershipsSnapshot, setPartnershipsSnapshot] =
+    useState<PartnershipsOverviewData | null>(null);
+  const [cybersecuritySnapshot, setCybersecuritySnapshot] =
+    useState<CybersecurityOverviewData | null>(null);
   const [isExportingScorecard, setIsExportingScorecard] =
     useState<boolean>(false);
 
@@ -225,16 +262,49 @@ export const ExecutiveReportsSuite: React.FC<ExecutiveReportsSuiteProps> = ({
     return () => clearTimeout(t);
   }, [toast]);
 
-  // Load live Executive Overview + Firestore Adam Staging Proposals
+  const ordersRef = useRef<CustomerOrderRecord[]>(orders);
+  useEffect(() => {
+    ordersRef.current = orders;
+  }, [orders]);
+
+  // Load live Executive Overview + Firestore Adam Staging Proposals + Live Compliance & Enterprise Snapshots
   const loadExecutiveData = useCallback(async () => {
     setIsLoadingOverview(true);
     try {
-      const [overviewRes, proposalsRes] = await Promise.all([
+      const [
+        overviewRes,
+        proposalsRes,
+        legalDocsRes,
+        consentLogsRes,
+        staffFilesRes,
+        customersRes,
+        marketingRes,
+        partnershipsRes,
+        cyberRes,
+      ] = await Promise.all([
         fetchExecutiveOverview(periodRange),
         fetchAdamStagingProposals().catch(() => []),
+        fetchAllLegalDocuments().catch(() => []),
+        fetchAllComplianceConsentLogs().catch(() => []),
+        fetchAllStaffComplianceFiles().catch(() => []),
+        fetchUnifiedComplianceCustomersList({
+          seedOrders: ordersRef.current,
+        }).catch(() => []),
+        fetchMarketingOverview().catch(() => null),
+        fetchPartnershipsOverview().catch(() => null),
+        fetchCybersecurityOverview().catch(() => null),
       ]);
       setOverview(overviewRes);
       setAdamProposals(proposalsRes);
+      setComplianceSnapshot({
+        legalDocuments: legalDocsRes,
+        consentLogs: consentLogsRes,
+        staffFiles: staffFilesRes,
+        trackedCustomersCount: customersRes.length,
+      });
+      setMarketingSnapshot(marketingRes);
+      setPartnershipsSnapshot(partnershipsRes);
+      setCybersecuritySnapshot(cyberRes);
     } finally {
       setIsLoadingOverview(false);
     }
@@ -276,6 +346,15 @@ export const ExecutiveReportsSuite: React.FC<ExecutiveReportsSuiteProps> = ({
         knowledgeArticles,
         orders,
         supportTickets,
+        charterRequests,
+        accounting: overview.accounting,
+        scientificFactory,
+        compliance: complianceSnapshot,
+        marketingOverview: marketingSnapshot,
+        partnershipsOverview: partnershipsSnapshot,
+        cybersecurityOverview: cybersecuritySnapshot,
+        roleKpiProfiles: overview.role_kpi_profiles,
+        savedRoleMetrics: overview.saved_role_metrics,
         auditEvents: overview.audit_events,
         payrollDecisions: overview.payroll_decisions,
       }),
@@ -287,6 +366,15 @@ export const ExecutiveReportsSuite: React.FC<ExecutiveReportsSuiteProps> = ({
       knowledgeArticles,
       orders,
       supportTickets,
+      charterRequests,
+      overview.accounting,
+      scientificFactory,
+      complianceSnapshot,
+      marketingSnapshot,
+      partnershipsSnapshot,
+      cybersecuritySnapshot,
+      overview.role_kpi_profiles,
+      overview.saved_role_metrics,
       overview.audit_events,
       overview.payroll_decisions,
     ]
@@ -308,6 +396,18 @@ export const ExecutiveReportsSuite: React.FC<ExecutiveReportsSuiteProps> = ({
   const [decisionForms, setDecisionForms] = useState<
     Record<string, DecisionFormState>
   >({});
+
+  // Inline Role Metrics Sync Editor state inside drawer
+  const [openRoleMetricsMemberId, setOpenRoleMetricsMemberId] = useState<
+    string | null
+  >(null);
+  const [roleMetricsEditor, setRoleMetricsEditor] =
+    useState<RoleMetricsEditorState>({
+      values: {},
+      reference_url: '',
+      evidence_note: '',
+    });
+  const [isSavingRoleMetrics, setIsSavingRoleMetrics] = useState<boolean>(false);
 
   // Event logger & penalty waiver state inside drawer
   const [openEventFormMemberId, setOpenEventFormMemberId] = useState<
@@ -340,6 +440,7 @@ export const ExecutiveReportsSuite: React.FC<ExecutiveReportsSuiteProps> = ({
   useEffect(() => {
     setDecisionForms({});
     setOpenEventFormMemberId(null);
+    setOpenRoleMetricsMemberId(null);
     setWaivingEventId(null);
   }, [periodRange.period_month]);
 
@@ -430,12 +531,96 @@ export const ExecutiveReportsSuite: React.FC<ExecutiveReportsSuiteProps> = ({
     }
     setExpandedMemberId(card.member.id);
     setOpenEventFormMemberId(null);
+    setOpenRoleMetricsMemberId(null);
     setWaivingEventId(null);
     setDecisionForms((prev) =>
       prev[card.member.id]
         ? prev
         : { ...prev, [card.member.id]: buildDefaultDecisionForm(card) }
     );
+  };
+
+  const handleToggleRoleMetricsEditor = (card: ComputedTeamScorecard) => {
+    if (openRoleMetricsMemberId === card.member.id) {
+      setOpenRoleMetricsMemberId(null);
+      return;
+    }
+    const initialValues: Record<string, string> = {};
+    for (const kpi of card.roleKpis) {
+      initialValues[kpi.key] = String(kpi.value);
+    }
+    setRoleMetricsEditor({
+      values: initialValues,
+      reference_url: card.roleReferenceUrl || '',
+      evidence_note: card.roleEvidenceNote || '',
+    });
+    setOpenRoleMetricsMemberId(card.member.id);
+    setOpenEventFormMemberId(null);
+  };
+
+  const handleSaveRoleMetrics = async (
+    card: ComputedTeamScorecard,
+    e: React.FormEvent
+  ) => {
+    e.preventDefault();
+    const numericMetrics: Record<string, number> = {};
+    for (const kpi of card.roleKpis) {
+      const rawStr = roleMetricsEditor.values[kpi.key];
+      const parsed = Number(rawStr === '' || rawStr === undefined ? kpi.value : rawStr);
+      if (!Number.isFinite(parsed) || parsed < 0) {
+        showToast('error', `يرجى إدخال رقم صحيح غير سالب لمؤشر «${kpi.label_ar}».`);
+        return;
+      }
+      numericMetrics[kpi.key] = kpi.unit === '%' ? Math.min(100, parsed) : parsed;
+    }
+
+    setIsSavingRoleMetrics(true);
+    const res = await saveExecutiveRoleMetrics({
+      period_month: periodRange.period_month,
+      member_id: card.member.id,
+      member_name: card.member.name,
+      member_email: card.member.email,
+      role_profile_key: card.roleProfileKey,
+      metrics: numericMetrics,
+      reference_url: roleMetricsEditor.reference_url.trim(),
+      evidence_note: roleMetricsEditor.evidence_note.trim(),
+      actor_name: actorName,
+      actor_email: actorEmail,
+      actor_role: actorRole,
+    });
+    setIsSavingRoleMetrics(false);
+
+    if (!res.ok || !res.savedEntry) {
+      showToast('error', res.error || 'تعذر حفظ وتحديث مؤشرات الدور.');
+      return;
+    }
+
+    const entry = res.savedEntry;
+    const idKey = card.member.id.trim().toLowerCase();
+    const emailKey = card.member.email.trim().toLowerCase();
+    setOverview((prev) => ({
+      ...prev,
+      saved_role_metrics: {
+        ...prev.saved_role_metrics,
+        [idKey]: entry,
+        ...(emailKey ? { [emailKey]: entry } : {}),
+      },
+    }));
+
+    setOpenRoleMetricsMemberId(null);
+    showToast(
+      'success',
+      `تم تحديث مؤشرات دور «${card.roleProfile.label_ar}» لـ ${card.member.name} وإعادة احتساب التقييم والتصنيف فوراً.`
+    );
+  };
+
+  const handleApplyRolePreset = (preset: RoleKpiPresetItem) => {
+    setNewEventForm((prev) => ({
+      ...prev,
+      event_type: preset.direction,
+      points_delta: String(preset.score_delta),
+      reason: preset.reason_ar,
+    }));
   };
 
   const handleSubmitAuditEvent = async (
@@ -571,6 +756,8 @@ export const ExecutiveReportsSuite: React.FC<ExecutiveReportsSuiteProps> = ({
       gm_note: form.gm_note.trim(),
       accounting_entry_id: card.savedDecision?.accounting_entry_id || null,
       posted_to_accounting: Boolean(card.savedDecision?.posted_to_accounting),
+      role_profile_key: card.roleProfileKey,
+      role_metrics_summary: card.roleMetricsSummary,
       actor_name: actorName,
       actor_email: actorEmail,
       actor_role: actorRole,
@@ -673,8 +860,8 @@ export const ExecutiveReportsSuite: React.FC<ExecutiveReportsSuiteProps> = ({
           role="status"
           className={`flex items-center justify-between gap-3 px-4 py-3 rounded-xl border text-xs font-semibold ${
             toast.type === 'success'
-              ? 'bg-[#EBF5EE] border-[#2D6A4F]/30 text-[#23533D]'
-              : 'bg-[#FCEEEB] border-[#C96A62]/35 text-[#8C2F27]'
+              ? 'bg-[#FAF6EE] border-[#C26D4A]/40 text-[#2C221E]'
+              : 'bg-[#FCEEEB] border-[#B65347]/40 text-[#8E352B]'
           }`}
         >
           <div className="flex items-center gap-2">
@@ -1144,21 +1331,21 @@ export const ExecutiveReportsSuite: React.FC<ExecutiveReportsSuiteProps> = ({
         <div className="space-y-4">
           {/* Clean Summary + Search & Tier Filter Bar */}
           <div className="bg-[#FFFFFF] rounded-2xl border border-[#E5D9C8] p-4 flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-3 text-xs text-[#6B5744] tabular-nums">
-              <span className="font-bold text-[#3E2B1C]">
+            <div className="flex flex-wrap items-center gap-3 text-xs text-[#5C4736] tabular-nums">
+              <span className="font-bold text-[#2C221E]">
                 أعضاء الفريق: {teamStats.total}
               </span>
               <span aria-hidden="true">·</span>
               <span>
                 متوسط التقييم:{' '}
-                <strong className="font-mono text-[#3E2B1C]">
+                <strong className="font-mono text-[#2C221E]">
                   {teamStats.avgScore}/100
                 </strong>
               </span>
               <span aria-hidden="true">·</span>
               <span>
                 المرحّل للمحاسبة:{' '}
-                <strong className="font-mono text-[#2D6A4F]">
+                <strong className="font-mono text-[#C26D4A]">
                   {teamStats.postedCount}
                 </strong>
               </span>
@@ -1180,7 +1367,7 @@ export const ExecutiveReportsSuite: React.FC<ExecutiveReportsSuiteProps> = ({
                   value={teamSearch}
                   onChange={(e) => setTeamSearch(e.target.value)}
                   placeholder="بحث بالاسم أو الدور..."
-                  className="h-9 pr-8 pl-3 rounded-xl bg-[#FAF6EE] border border-[#E5D9C8] focus:border-[#C26D4A] focus:outline-none text-xs text-[#3E2B1C] w-48"
+                  className="h-9 pr-8 pl-3 rounded-xl bg-[#FAF6EE] border border-[#E5D9C8] focus:border-[#C26D4A] focus:outline-none text-xs text-[#2C221E] w-48"
                 />
               </div>
 
@@ -1194,8 +1381,8 @@ export const ExecutiveReportsSuite: React.FC<ExecutiveReportsSuiteProps> = ({
                       onClick={() => setTierFilter(tf)}
                       className={`px-2.5 py-1 rounded-lg text-[11px] font-bold font-mono transition cursor-pointer ${
                         active
-                          ? 'bg-[#FFFFFF] text-[#3E2B1C] shadow-2xs'
-                          : 'text-[#6B5744] hover:text-[#3E2B1C]'
+                          ? 'bg-[#2C221E] text-[#FAF6EE] shadow-2xs'
+                          : 'text-[#5C4736] hover:text-[#2C221E]'
                       }`}
                     >
                       {tf === 'ALL' ? 'الكل' : tf}
@@ -1206,20 +1393,21 @@ export const ExecutiveReportsSuite: React.FC<ExecutiveReportsSuiteProps> = ({
             </div>
           </div>
 
-          {/* Transparent Formula Note */}
-          <div className="px-4 py-2.5 rounded-xl bg-[#FAF6EE] border border-[#E5D9C8] text-[11.5px] text-[#6B5744] flex flex-wrap items-center justify-between gap-2">
+          {/* Polymorphic Governance Formula Banner */}
+          <div className="px-4 py-2.5 rounded-xl bg-[#FAF6EE] border border-[#E5D9C8] text-[11.5px] text-[#5C4736] flex flex-wrap items-center justify-between gap-2">
             <span>
-              معادلة التقييم الشفافة:{' '}
-              <strong className="text-[#3E2B1C]">75 نقطة أساسية</strong> + نقاط
-              الإنجاز والقبول من أول مرة − المخالفات غير المعفاة (محصورة بين 0 و
-              100).
+              <strong className="text-[#2C221E]">
+                معادلة الحوكمة التخصصية:
+              </strong>{' '}
+              75 نقطة أساسية + نقاط مؤشرات الدور الوظيفي التخصصية + مكافآت
+              الجودة − المخالفات غير المعفاة.
             </span>
             <span className="font-mono text-[11px] text-[#7A634A]">
-              اضغط على أي عضو لفتح درج الحوكمة والقرار المالي
+              اضغط على أي عضو لفتح درج الحوكمة التخصصية والقرار المالي
             </span>
           </div>
 
-          {/* Team Members Scoreboard List with Expandable Governance Drawer */}
+          {/* Team Members Scoreboard List with Expandable Polymorphic Governance Drawer */}
           <div className="bg-[#FFFFFF] rounded-2xl border border-[#E5D9C8] divide-y divide-[#EFE7DA] overflow-hidden">
             {filteredScorecards.length === 0 ? (
               <div className="py-10 text-center text-xs text-[#7A634A]">
@@ -1236,7 +1424,7 @@ export const ExecutiveReportsSuite: React.FC<ExecutiveReportsSuiteProps> = ({
 
                 return (
                   <div key={card.member.id} className="transition-colors">
-                    {/* Clickable Summary Row */}
+                    {/* Clickable Summary Row — Displays ONLY Role-Specialized Live KPIs */}
                     <button
                       type="button"
                       onClick={() => handleToggleMemberDrawer(card)}
@@ -1244,8 +1432,8 @@ export const ExecutiveReportsSuite: React.FC<ExecutiveReportsSuiteProps> = ({
                         isExpanded ? 'bg-[#FAF6EE]' : 'hover:bg-[#FAF6EE]/60'
                       }`}
                     >
-                      {/* Identity & Role */}
-                      <div className="flex items-center gap-3 min-w-0 lg:w-[27%]">
+                      {/* Identity, Role & Resolved KPI Profile */}
+                      <div className="flex items-center gap-3 min-w-0 lg:w-[29%]">
                         <div
                           className={`w-10 h-10 rounded-xl border flex items-center justify-center font-mono text-sm font-extrabold shrink-0 ${card.tierMeta.badgeClass}`}
                         >
@@ -1253,74 +1441,54 @@ export const ExecutiveReportsSuite: React.FC<ExecutiveReportsSuiteProps> = ({
                         </div>
                         <div className="min-w-0">
                           <div className="flex items-center gap-2">
-                            <span className="text-sm font-extrabold text-[#3E2B1C] truncate">
+                            <span className="text-sm font-extrabold text-[#2C221E] truncate">
                               {card.member.name}
                             </span>
                             {card.member.status === 'موقوف' && (
-                              <span className="text-[10.5px] font-bold text-[#9E3B33]">
+                              <span className="text-[10.5px] font-bold text-[#8E352B]">
                                 (موقوف)
                               </span>
                             )}
                           </div>
                           <div className="text-[11px] text-[#7A634A] flex items-center gap-1.5 truncate">
-                            <span>{card.member.role}</span>
+                            <span className="font-semibold text-[#5C4736]">
+                              {card.member.role}
+                            </span>
                             <span aria-hidden="true">·</span>
-                            <span dir="ltr" className="font-mono truncate">
-                              {card.member.email}
+                            <span className="text-[#C26D4A] truncate">
+                              {card.roleProfile.label_ar}
                             </span>
                           </div>
                         </div>
                       </div>
 
-                      {/* Real Firestore Period Activity Summary */}
-                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11.5px] text-[#6B5744] font-mono tabular-nums lg:flex-1">
-                        <span>
-                          تذاكر منجزة:{' '}
-                          <strong className="text-[#3E2B1C]">
-                            {card.activity.completedTickets}
-                          </strong>
-                        </span>
-                        <span aria-hidden="true">·</span>
-                        <span>
-                          شجرة آدم:{' '}
-                          <strong className="text-[#2D6A4F]">
-                            {card.activity.proposalsApproved} مقبول
-                          </strong>
-                          {card.activity.proposalsRejected > 0 && (
-                            <span className="text-[#9E3B33]">
-                              {' '}
-                              / {card.activity.proposalsRejected} مرفوض
-                            </span>
-                          )}
-                        </span>
-                        {card.activity.publishedArticles > 0 && (
-                          <>
-                            <span aria-hidden="true">·</span>
-                            <span>
-                              مقالات:{' '}
-                              <strong className="text-[#3E2B1C]">
-                                {card.activity.publishedArticles}
+                      {/* Polymorphic Live Role KPIs Strip (Never displays research tickets for non-researchers) */}
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11.5px] text-[#5C4736] font-mono tabular-nums lg:flex-1">
+                        {card.roleKpis.map((kpi, idx) => (
+                          <React.Fragment key={kpi.key}>
+                            {idx > 0 && <span aria-hidden="true">·</span>}
+                            <span className="whitespace-nowrap">
+                              {kpi.short_label_ar}:{' '}
+                              <strong
+                                className={
+                                  kpi.is_penalty
+                                    ? kpi.value > 0
+                                      ? 'text-[#8E352B]'
+                                      : 'text-[#2C221E]'
+                                    : kpi.progressPct >= 80
+                                    ? 'text-[#C26D4A]'
+                                    : 'text-[#2C221E]'
+                                }
+                              >
+                                {formatKpiValueDisplay(kpi)}
                               </strong>
                             </span>
-                          </>
-                        )}
-                        {(card.activity.processedOrders > 0 ||
-                          card.activity.resolvedSupportCount > 0) && (
-                          <>
-                            <span aria-hidden="true">·</span>
-                            <span>
-                              طلبات/دعم:{' '}
-                              <strong className="text-[#3E2B1C]">
-                                {card.activity.processedOrders +
-                                  card.activity.resolvedSupportCount}
-                              </strong>
-                            </span>
-                          </>
-                        )}
+                          </React.Fragment>
+                        ))}
                         {activePenaltiesCount > 0 && (
                           <>
                             <span aria-hidden="true">·</span>
-                            <span className="text-[#9E3B33] font-semibold">
+                            <span className="text-[#8E352B] font-semibold">
                               {activePenaltiesCount} مخالفة نشطة
                             </span>
                           </>
@@ -1331,7 +1499,7 @@ export const ExecutiveReportsSuite: React.FC<ExecutiveReportsSuiteProps> = ({
                       <div className="flex items-center justify-between lg:justify-end gap-4 shrink-0">
                         <div className="text-left sm:text-right">
                           <div className="flex items-center gap-2 justify-end">
-                            <span className="text-base font-extrabold font-mono tabular-nums text-[#3E2B1C]">
+                            <span className="text-base font-extrabold font-mono tabular-nums text-[#2C221E]">
                               {card.score}
                               <span className="text-[11px] font-normal text-[#8A735E]">
                                 /100
@@ -1343,7 +1511,7 @@ export const ExecutiveReportsSuite: React.FC<ExecutiveReportsSuiteProps> = ({
                           </div>
                           <div className="text-[10.5px] text-[#7A634A]">
                             {card.savedDecision?.posted_to_accounting ? (
-                              <span className="text-[#2D6A4F] font-bold">
+                              <span className="text-[#2C221E] font-bold">
                                 ✓ مرحّل للمحاسبة
                                 {card.savedDecision.accounting_entry_id
                                   ? ` · #${card.savedDecision.accounting_entry_id}`
@@ -1370,118 +1538,350 @@ export const ExecutiveReportsSuite: React.FC<ExecutiveReportsSuiteProps> = ({
                     </button>
 
                     {/* =======================================================
-                        EXPANDABLE GOVERNANCE DRAWER (3 STRUCTURED SECTIONS)
+                        EXPANDABLE POLYMORPHIC GOVERNANCE DRAWER
                        ======================================================= */}
                     {isExpanded && (
                       <div className="bg-[#FAF6EE]/80 border-t border-[#E5D9C8] px-4 sm:px-6 py-5 space-y-5">
                         <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
-                          {/* SECTION 1: Score Breakdown & Audit Evidence (7 cols) */}
+                          {/* SECTION 1: Polymorphic Role KPIs, Quick Sync & Audit Evidence (7 cols) */}
                           <div className="xl:col-span-7 bg-[#FFFFFF] rounded-2xl border border-[#E5D9C8] p-4 sm:p-5 space-y-4">
                             <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#EFE7DA]">
-                              <div className="flex items-center gap-2">
-                                <Scale className="w-4 h-4 text-[#C26D4A]" />
-                                <h4 className="text-xs sm:text-sm font-extrabold text-[#3E2B1C]">
-                                  1. تفصيل المحاور وسجل الأدلة (Audit Evidence)
-                                </h4>
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-2">
+                                  <Scale className="w-4 h-4 text-[#C26D4A] shrink-0" />
+                                  <h4 className="text-xs sm:text-sm font-extrabold text-[#2C221E]">
+                                    1. مؤشرات الدور التخصصية وسجل الأدلة
+                                  </h4>
+                                </div>
+                                <div className="text-[11px] text-[#7A634A] mt-0.5">
+                                  قالب التقييم المفعّل:{' '}
+                                  <span className="font-bold text-[#C26D4A]">
+                                    {card.roleProfile.label_ar}
+                                  </span>
+                                </div>
                               </div>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setOpenEventFormMemberId((cur) =>
-                                    cur === card.member.id
-                                      ? null
-                                      : card.member.id
-                                  )
-                                }
-                                className="h-8 px-3 rounded-lg bg-[#FAF6EE] hover:bg-[#F3ECE1] border border-[#D8C7B2] text-[11.5px] font-bold text-[#3E2B1C] inline-flex items-center gap-1.5 cursor-pointer transition"
-                              >
-                                <Plus className="w-3.5 h-3.5 text-[#C26D4A]" />
-                                <span>تسجيل نقاط مكافأة / مخالفة إدارية</span>
-                              </button>
+
+                              <div className="flex flex-wrap items-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleToggleRoleMetricsEditor(card)
+                                  }
+                                  className={`h-8 px-3 rounded-lg border text-[11.5px] font-bold inline-flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap ${
+                                    openRoleMetricsMemberId === card.member.id
+                                      ? 'bg-[#2C221E] text-[#FAF6EE] border-[#2C221E]'
+                                      : 'bg-[#FAF6EE] hover:bg-[#F3ECE1] border-[#D8C7B2] text-[#2C221E]'
+                                  }`}
+                                >
+                                  <SlidersHorizontal className="w-3.5 h-3.5 text-[#C26D4A]" />
+                                  <span>تحديث مؤشرات الدور</span>
+                                </button>
+
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setOpenRoleMetricsMemberId(null);
+                                    setOpenEventFormMemberId((cur) =>
+                                      cur === card.member.id
+                                        ? null
+                                        : card.member.id
+                                    );
+                                  }}
+                                  className={`h-8 px-3 rounded-lg border text-[11.5px] font-bold inline-flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap ${
+                                    openEventFormMemberId === card.member.id
+                                      ? 'bg-[#C26D4A] text-[#FAF6EE] border-[#C26D4A]'
+                                      : 'bg-[#FAF6EE] hover:bg-[#F3ECE1] border-[#D8C7B2] text-[#2C221E]'
+                                  }`}
+                                >
+                                  <Plus
+                                    className={`w-3.5 h-3.5 ${
+                                      openEventFormMemberId === card.member.id
+                                        ? 'text-[#FAF6EE]'
+                                        : 'text-[#C26D4A]'
+                                    }`}
+                                  />
+                                  <span>تسجيل نقاط مكافأة / مخالفة إدارية</span>
+                                </button>
+                              </div>
                             </div>
 
-                            {/* Transparent Score Breakdown Row */}
+                            {/* Transparent Score Breakdown Row (Strictly Calm Warm Juthori Palette) */}
                             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-center">
                               <div className="rounded-xl bg-[#FAF6EE] border border-[#EFE7DA] p-2.5">
                                 <div className="text-[10.5px] text-[#7A634A]">
                                   الرصيد الأساسي
                                 </div>
-                                <div className="text-sm font-extrabold font-mono tabular-nums text-[#3E2B1C] mt-0.5">
+                                <div className="text-sm font-extrabold font-mono tabular-nums text-[#2C221E] mt-0.5">
                                   {card.baseScore}
                                 </div>
                               </div>
-                              <div className="rounded-xl bg-[#EBF5EE]/60 border border-[#2D6A4F]/20 p-2.5">
-                                <div className="text-[10.5px] text-[#2D6A4F]">
-                                  الإنجاز والقبول الأول
+                              <div className="rounded-xl bg-[#FAF0E8] border border-[#C26D4A]/25 p-2.5">
+                                <div className="text-[10.5px] text-[#A85332]">
+                                  نقاط الدور والمكافآت
                                 </div>
-                                <div className="text-sm font-extrabold font-mono tabular-nums text-[#2D6A4F] mt-0.5">
+                                <div className="text-sm font-extrabold font-mono tabular-nums text-[#A85332] mt-0.5">
                                   +
-                                  {card.activityBonusPoints +
-                                    card.firstPassBonusPoints +
+                                  {card.roleKpiBonusPoints +
                                     card.serverBonusPoints}
                                 </div>
                               </div>
-                              <div className="rounded-xl bg-[#FCEEEB]/60 border border-[#C96A62]/25 p-2.5">
-                                <div className="text-[10.5px] text-[#9E3B33]">
+                              <div className="rounded-xl bg-[#FCEEEB]/70 border border-[#B65347]/25 p-2.5">
+                                <div className="text-[10.5px] text-[#8E352B]">
                                   المخالفات غير المعفاة
                                 </div>
-                                <div className="text-sm font-extrabold font-mono tabular-nums text-[#9E3B33] mt-0.5">
-                                  {card.autoPenaltyPoints +
+                                <div className="text-sm font-extrabold font-mono tabular-nums text-[#8E352B] mt-0.5">
+                                  {card.roleKpiPenaltyPoints +
                                     card.serverPenaltyPoints}
                                 </div>
                               </div>
-                              <div className="rounded-xl bg-[#F3ECE1] border border-[#D8C7B2] p-2.5">
-                                <div className="text-[10.5px] text-[#5C4736]">
+                              <div className="rounded-xl bg-[#2C221E] border border-[#2C221E] p-2.5">
+                                <div className="text-[10.5px] text-[#E5D9C8]">
                                   النتيجة والتصنيف
                                 </div>
-                                <div className="text-sm font-extrabold font-mono tabular-nums text-[#3E2B1C] mt-0.5">
+                                <div className="text-sm font-extrabold font-mono tabular-nums text-[#FAF6EE] mt-0.5">
                                   {card.score}/100 ({card.tier})
                                 </div>
                               </div>
                             </div>
 
-                            {/* Firestore Live Activity Metrics Strip */}
-                            <div className="text-[11.5px] text-[#6B5744] flex flex-wrap items-center gap-x-3 gap-y-1.5 bg-[#FAF6EE]/70 rounded-xl px-3.5 py-2.5 border border-[#EFE7DA] font-mono tabular-nums">
-                              <span>
-                                متوسط الإنجاز:{' '}
-                                <strong className="text-[#3E2B1C]">
-                                  {formatHandlingHoursAr(
-                                    card.activity.avgHandlingHours
-                                  )}
-                                </strong>
-                              </span>
-                              <span aria-hidden="true">·</span>
-                              <span>
-                                قبول من أول مرة:{' '}
-                                <strong className="text-[#3E2B1C]">
-                                  {card.activity.firstPassApprovalPct !== null
-                                    ? `${card.activity.firstPassApprovalPct}%`
-                                    : '—'}
-                                </strong>
-                              </span>
-                              <span aria-hidden="true">·</span>
-                              <span>
-                                تذاكر مفتوحة:{' '}
-                                <strong className="text-[#3E2B1C]">
-                                  {card.activity.openTickets}
-                                </strong>
-                              </span>
-                              <span aria-hidden="true">·</span>
-                              <span>
-                                تجاوز SLA:{' '}
-                                <strong
-                                  className={
-                                    card.activity.slaBreachCount > 0
-                                      ? 'text-[#9E3B33]'
-                                      : 'text-[#2D6A4F]'
-                                  }
-                                >
-                                  {card.activity.slaBreachCount}
-                                </strong>
-                              </span>
+                            {/* 4 Role-Specialized Live KPI Cards */}
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                              {card.roleKpis.map((kpi) => {
+                                const isAlertPenalty =
+                                  kpi.is_penalty && kpi.value > 0;
+                                return (
+                                  <div
+                                    key={kpi.key}
+                                    className="rounded-xl bg-[#FAF6EE]/80 border border-[#E5D9C8] p-3 space-y-2"
+                                  >
+                                    <div className="flex items-start justify-between gap-2">
+                                      <div className="min-w-0">
+                                        <div className="text-[11.5px] font-bold text-[#2C221E] leading-snug">
+                                          {kpi.label_ar}
+                                        </div>
+                                        <div className="text-[10.5px] text-[#7A634A] font-mono tabular-nums mt-0.5">
+                                          {kpi.is_penalty
+                                            ? 'الهدف الشهري: 0'
+                                            : `الهدف: ${kpi.target.toLocaleString('en-US')}${kpi.unit === '%' ? '%' : kpi.unit ? ` ${kpi.unit}` : ''}`}
+                                          {kpi.isManualOverride
+                                            ? ' · محدّث يدوياً'
+                                            : ''}
+                                        </div>
+                                      </div>
+                                      <div className="text-left shrink-0">
+                                        <div
+                                          className={`text-base font-extrabold font-mono tabular-nums ${
+                                            isAlertPenalty
+                                              ? 'text-[#8E352B]'
+                                              : 'text-[#2C221E]'
+                                          }`}
+                                        >
+                                          {formatKpiValueDisplay(kpi)}
+                                        </div>
+                                        <div
+                                          className={`text-[10.5px] font-mono font-bold tabular-nums ${
+                                            kpi.pointsDelta < 0
+                                              ? 'text-[#8E352B]'
+                                              : kpi.pointsDelta > 0
+                                              ? 'text-[#C26D4A]'
+                                              : 'text-[#8A735E]'
+                                          }`}
+                                        >
+                                          {kpi.pointsDelta > 0 ? '+' : ''}
+                                          {kpi.pointsDelta} نقطة
+                                        </div>
+                                      </div>
+                                    </div>
+
+                                    <div className="h-1.5 rounded-full bg-[#EAE0D0] overflow-hidden">
+                                      <div
+                                        className={`h-full rounded-full transition-all ${
+                                          isAlertPenalty
+                                            ? 'bg-[#8E352B]'
+                                            : 'bg-[#C26D4A]'
+                                        }`}
+                                        style={{
+                                          width: `${Math.min(
+                                            100,
+                                            Math.max(0, kpi.progressPct)
+                                          )}%`,
+                                        }}
+                                      />
+                                    </div>
+                                  </div>
+                                );
+                              })}
                             </div>
 
-                            {/* Inline Log New Bonus / Penalty Event Form */}
+                            {/* Verified External Reference URL / Evidence Note (e.g. CMS external syndications) */}
+                            {(card.roleReferenceUrl || card.roleEvidenceNote) && (
+                              <div className="rounded-xl bg-[#FAF6EE] border border-[#E5D9C8] px-3.5 py-2.5 text-[11.5px] text-[#5C4736] flex flex-wrap items-center justify-between gap-2">
+                                <div className="space-y-0.5 min-w-0">
+                                  {card.roleEvidenceNote && (
+                                    <div>
+                                      <span className="font-bold text-[#2C221E]">
+                                        ملاحظة التحقق:{' '}
+                                      </span>
+                                      <span>{card.roleEvidenceNote}</span>
+                                    </div>
+                                  )}
+                                  {card.roleReferenceUrl && (
+                                    <a
+                                      href={card.roleReferenceUrl}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="inline-flex items-center gap-1 text-[#C26D4A] hover:text-[#9E4E2E] font-semibold underline underline-offset-2"
+                                    >
+                                      <ExternalLink className="w-3 h-3 shrink-0" />
+                                      <span className="truncate max-w-sm" dir="ltr">
+                                        {card.roleReferenceUrl}
+                                      </span>
+                                    </a>
+                                  )}
+                                </div>
+                              </div>
+                            )}
+
+                            {/* Inline Quick Role Metrics Sync Editor (`save-role-metrics`) */}
+                            {openRoleMetricsMemberId === card.member.id && (
+                              <form
+                                onSubmit={(e) =>
+                                  void handleSaveRoleMetrics(card, e)
+                                }
+                                className="rounded-xl bg-[#FAF6EE] border border-[#C26D4A]/40 p-4 space-y-3.5"
+                              >
+                                <div className="flex items-center justify-between gap-2">
+                                  <div>
+                                    <div className="text-xs font-extrabold text-[#2C221E]">
+                                      تحديث ومزامنة مؤشرات دور «
+                                      {card.roleProfile.label_ar}»
+                                    </div>
+                                    <div className="text-[11px] text-[#7A634A] mt-0.5">
+                                      يمكنك تأكيد أو تحديث الأرقام التكميلية
+                                      الميدانية لدورة {periodRange.period_month}{' '}
+                                      وسيُعاد احتساب الـ Score والتصنيف فوراً.
+                                    </div>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setOpenRoleMetricsMemberId(null)
+                                    }
+                                    aria-label="إغلاق محرر المؤشرات"
+                                    className="text-[#7A634A] hover:text-[#2C221E] cursor-pointer"
+                                  >
+                                    <X className="w-4 h-4" />
+                                  </button>
+                                </div>
+
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                  {card.roleKpis.map((kpi) => (
+                                    <div key={kpi.key} className="space-y-1">
+                                      <label className="block text-[11px] font-bold text-[#2C221E]">
+                                        {kpi.label_ar}
+                                        {kpi.unit ? (
+                                          <span className="font-normal text-[#7A634A]">
+                                            {' '}
+                                            ({kpi.unit})
+                                          </span>
+                                        ) : null}
+                                      </label>
+                                      <input
+                                        type="number"
+                                        min={0}
+                                        max={kpi.unit === '%' ? 100 : 10000000}
+                                        step="any"
+                                        value={
+                                          roleMetricsEditor.values[kpi.key] ??
+                                          String(kpi.value)
+                                        }
+                                        onChange={(e) =>
+                                          setRoleMetricsEditor((prev) => ({
+                                            ...prev,
+                                            values: {
+                                              ...prev.values,
+                                              [kpi.key]: e.target.value,
+                                            },
+                                          }))
+                                        }
+                                        className="w-full h-9 px-3 rounded-lg bg-[#FFFFFF] border border-[#D8C7B2] focus:border-[#C26D4A] focus:outline-none text-xs font-mono tabular-nums text-[#2C221E]"
+                                      />
+                                      <div className="text-[10px] text-[#8A735E] font-mono tabular-nums">
+                                        القراءة الحية التلقائية:{' '}
+                                        {kpi.autoValue.toLocaleString('en-US')}
+                                        {kpi.unit === '%' ? '%' : ''} · الهدف:{' '}
+                                        {kpi.target}
+                                      </div>
+                                    </div>
+                                  ))}
+                                </div>
+
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                  <div className="space-y-1">
+                                    <label className="block text-[11px] font-semibold text-[#5C4736]">
+                                      {card.roleProfileKey === 'CMS_EDITORIAL'
+                                        ? 'رابط الإثبات / إعادة النشر في منصة كبرى (اختياري)'
+                                        : 'رابط مرجعي للتوثيق (اختياري)'}
+                                    </label>
+                                    <input
+                                      type="url"
+                                      dir="ltr"
+                                      placeholder="https://..."
+                                      value={roleMetricsEditor.reference_url}
+                                      onChange={(e) =>
+                                        setRoleMetricsEditor((prev) => ({
+                                          ...prev,
+                                          reference_url: e.target.value,
+                                        }))
+                                      }
+                                      className="w-full h-9 px-3 rounded-lg bg-[#FFFFFF] border border-[#D8C7B2] focus:border-[#C26D4A] focus:outline-none text-xs font-mono text-[#2C221E]"
+                                    />
+                                  </div>
+
+                                  <div className="space-y-1">
+                                    <label className="block text-[11px] font-semibold text-[#5C4736]">
+                                      ملاحظة توثيقية موجزة (اختياري)
+                                    </label>
+                                    <input
+                                      type="text"
+                                      placeholder="مثال: تأكيد إعادة نشر مقالين واستكمال مراجعة الطبعات"
+                                      value={roleMetricsEditor.evidence_note}
+                                      onChange={(e) =>
+                                        setRoleMetricsEditor((prev) => ({
+                                          ...prev,
+                                          evidence_note: e.target.value,
+                                        }))
+                                      }
+                                      className="w-full h-9 px-3 rounded-lg bg-[#FFFFFF] border border-[#D8C7B2] focus:border-[#C26D4A] focus:outline-none text-xs text-[#2C221E]"
+                                    />
+                                  </div>
+                                </div>
+
+                                <div className="flex items-center justify-end gap-2 pt-1">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setOpenRoleMetricsMemberId(null)
+                                    }
+                                    className="h-8 px-3 rounded-lg text-xs font-semibold text-[#5C4736] hover:text-[#2C221E] cursor-pointer"
+                                  >
+                                    إلغاء
+                                  </button>
+                                  <button
+                                    type="submit"
+                                    disabled={isSavingRoleMetrics}
+                                    className="h-8 px-4 rounded-lg bg-[#C26D4A] hover:bg-[#AD5D3C] text-[#FAF6EE] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                                  >
+                                    {isSavingRoleMetrics && (
+                                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                    )}
+                                    <span>حفظ ومزامنة المؤشرات</span>
+                                  </button>
+                                </div>
+                              </form>
+                            )}
+
+                            {/* Inline Log New Bonus / Penalty Event Form with Role-Aware Quick Presets */}
                             {openEventFormMemberId === card.member.id && (
                               <form
                                 onSubmit={(e) =>
@@ -1490,7 +1890,7 @@ export const ExecutiveReportsSuite: React.FC<ExecutiveReportsSuiteProps> = ({
                                 className="rounded-xl bg-[#FAF6EE] border border-[#D8C7B2] p-3.5 space-y-3"
                               >
                                 <div className="flex items-center justify-between">
-                                  <span className="text-xs font-extrabold text-[#3E2B1C]">
+                                  <span className="text-xs font-extrabold text-[#2C221E]">
                                     توثيق حدث تقييم جديد لدورة{' '}
                                     {periodRange.period_month}
                                   </span>
@@ -1499,11 +1899,57 @@ export const ExecutiveReportsSuite: React.FC<ExecutiveReportsSuiteProps> = ({
                                     onClick={() =>
                                       setOpenEventFormMemberId(null)
                                     }
-                                    className="text-[#7A634A] hover:text-[#3E2B1C] cursor-pointer"
+                                    aria-label="إغلاق نموذج الحدث"
+                                    className="text-[#7A634A] hover:text-[#2C221E] cursor-pointer"
                                   >
                                     <X className="w-4 h-4" />
                                   </button>
                                 </div>
+
+                                {/* Role-Aware Quick Presets */}
+                                {card.roleProfile.presets.length > 0 && (
+                                  <div className="space-y-1.5">
+                                    <div className="text-[11px] font-bold text-[#5C4736]">
+                                      اختصارات سريعة مخصصة لدور «
+                                      {card.roleProfile.label_ar}»:
+                                    </div>
+                                    <div className="flex flex-wrap gap-1.5">
+                                      {card.roleProfile.presets.map(
+                                        (preset, pIdx) => {
+                                          const isBonus =
+                                            preset.direction === 'BONUS';
+                                          return (
+                                            <button
+                                              key={`${card.roleProfileKey}_preset_${pIdx}`}
+                                              type="button"
+                                              onClick={() =>
+                                                handleApplyRolePreset(preset)
+                                              }
+                                              className={`text-right px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold transition cursor-pointer ${
+                                                isBonus
+                                                  ? 'bg-[#FFFFFF] hover:bg-[#FAF0E8] border-[#D8C7B2] hover:border-[#C26D4A] text-[#2C221E]'
+                                                  : 'bg-[#FDF5F3] hover:bg-[#FCE8E3] border-[#D9B8B2] text-[#8E352B]'
+                                              }`}
+                                            >
+                                              <span
+                                                dir="ltr"
+                                                className={`font-mono font-extrabold ml-1.5 ${
+                                                  isBonus
+                                                    ? 'text-[#C26D4A]'
+                                                    : 'text-[#8E352B]'
+                                                }`}
+                                              >
+                                                {isBonus ? '+' : '-'}
+                                                {preset.score_delta}
+                                              </span>
+                                              <span>{preset.reason_ar}</span>
+                                            </button>
+                                          );
+                                        }
+                                      )}
+                                    </div>
+                                  </div>
+                                )}
 
                                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                                   <div className="space-y-1">
@@ -1520,7 +1966,7 @@ export const ExecutiveReportsSuite: React.FC<ExecutiveReportsSuiteProps> = ({
                                             | 'PENALTY',
                                         }))
                                       }
-                                      className="w-full h-9 px-2.5 rounded-lg bg-[#FFFFFF] border border-[#D8C7B2] text-xs font-semibold text-[#3E2B1C]"
+                                      className="w-full h-9 px-2.5 rounded-lg bg-[#FFFFFF] border border-[#D8C7B2] text-xs font-semibold text-[#2C221E]"
                                     >
                                       <option value="BONUS">
                                         مكافأة جودة / تميّز (+)
@@ -1547,7 +1993,7 @@ export const ExecutiveReportsSuite: React.FC<ExecutiveReportsSuiteProps> = ({
                                           points_delta: e.target.value,
                                         }))
                                       }
-                                      className="w-full h-9 px-2.5 rounded-lg bg-[#FFFFFF] border border-[#D8C7B2] text-xs font-mono text-[#3E2B1C]"
+                                      className="w-full h-9 px-2.5 rounded-lg bg-[#FFFFFF] border border-[#D8C7B2] text-xs font-mono text-[#2C221E]"
                                     />
                                   </div>
 
@@ -1558,7 +2004,7 @@ export const ExecutiveReportsSuite: React.FC<ExecutiveReportsSuiteProps> = ({
                                     <input
                                       type="text"
                                       dir="ltr"
-                                      placeholder="TKT-104 / PROP-12"
+                                      placeholder="REF-104 / DOC-12"
                                       value={newEventForm.reference_code}
                                       onChange={(e) =>
                                         setNewEventForm((p) => ({
@@ -1566,7 +2012,7 @@ export const ExecutiveReportsSuite: React.FC<ExecutiveReportsSuiteProps> = ({
                                           reference_code: e.target.value,
                                         }))
                                       }
-                                      className="w-full h-9 px-2.5 rounded-lg bg-[#FFFFFF] border border-[#D8C7B2] text-xs font-mono text-[#3E2B1C]"
+                                      className="w-full h-9 px-2.5 rounded-lg bg-[#FFFFFF] border border-[#D8C7B2] text-xs font-mono text-[#2C221E]"
                                     />
                                   </div>
                                 </div>
@@ -1578,7 +2024,7 @@ export const ExecutiveReportsSuite: React.FC<ExecutiveReportsSuiteProps> = ({
                                   <input
                                     type="text"
                                     required
-                                    placeholder="مثال: إنجاز تذكرة P1 بجودة توثيق استثنائية من أول مراجعة"
+                                    placeholder="اختر اختصاراً من الأعلى أو اكتب سبباً مخصصاً..."
                                     value={newEventForm.reason}
                                     onChange={(e) =>
                                       setNewEventForm((p) => ({
@@ -1586,7 +2032,7 @@ export const ExecutiveReportsSuite: React.FC<ExecutiveReportsSuiteProps> = ({
                                         reason: e.target.value,
                                       }))
                                     }
-                                    className="w-full h-9 px-3 rounded-lg bg-[#FFFFFF] border border-[#D8C7B2] text-xs text-[#3E2B1C]"
+                                    className="w-full h-9 px-3 rounded-lg bg-[#FFFFFF] border border-[#D8C7B2] text-xs text-[#2C221E]"
                                   />
                                 </div>
 
@@ -1596,7 +2042,7 @@ export const ExecutiveReportsSuite: React.FC<ExecutiveReportsSuiteProps> = ({
                                     onClick={() =>
                                       setOpenEventFormMemberId(null)
                                     }
-                                    className="h-8 px-3 rounded-lg text-xs font-semibold text-[#6B5744] hover:text-[#3E2B1C] cursor-pointer"
+                                    className="h-8 px-3 rounded-lg text-xs font-semibold text-[#5C4736] hover:text-[#2C221E] cursor-pointer"
                                   >
                                     إلغاء
                                   </button>
@@ -1645,14 +2091,14 @@ export const ExecutiveReportsSuite: React.FC<ExecutiveReportsSuiteProps> = ({
                                                   ev.is_waived
                                                     ? 'line-through text-[#8A735E]'
                                                     : isPenalty
-                                                    ? 'text-[#9E3B33]'
-                                                    : 'text-[#2D6A4F]'
+                                                    ? 'text-[#8E352B]'
+                                                    : 'text-[#C26D4A]'
                                                 }`}
                                               >
                                                 {ev.points_delta > 0 ? '+' : ''}
                                                 {ev.points_delta}
                                               </span>
-                                              <span className="font-bold text-[#3E2B1C]">
+                                              <span className="font-bold text-[#2C221E]">
                                                 {formatEventTypeAr(
                                                   ev.event_type,
                                                   ev.points_delta
@@ -1667,7 +2113,7 @@ export const ExecutiveReportsSuite: React.FC<ExecutiveReportsSuiteProps> = ({
                                                 </span>
                                               )}
                                               {ev.is_waived && (
-                                                <span className="text-[11px] font-bold text-[#2D6A4F]">
+                                                <span className="text-[11px] font-bold text-[#5C4736]">
                                                   · معفى سيادياً
                                                 </span>
                                               )}
@@ -1676,7 +2122,7 @@ export const ExecutiveReportsSuite: React.FC<ExecutiveReportsSuiteProps> = ({
                                               {ev.reason || 'بدون ملاحظة إضافية'}
                                             </p>
                                             {ev.is_waived && ev.waive_reason && (
-                                              <p className="text-[11px] text-[#2D6A4F]">
+                                              <p className="text-[11px] text-[#7A634A]">
                                                 سبب الإعفاء: {ev.waive_reason}
                                                 {ev.waived_by
                                                   ? ` (${ev.waived_by})`
@@ -1696,7 +2142,7 @@ export const ExecutiveReportsSuite: React.FC<ExecutiveReportsSuiteProps> = ({
                                                 );
                                                 setWaiveReasonInput('');
                                               }}
-                                              className="h-7 px-2.5 rounded-lg bg-[#FAF6EE] hover:bg-[#F3ECE1] border border-[#D8C7B2] text-[11px] font-bold text-[#3E2B1C] inline-flex items-center gap-1 cursor-pointer shrink-0"
+                                              className="h-7 px-2.5 rounded-lg bg-[#FAF6EE] hover:bg-[#F3ECE1] border border-[#D8C7B2] text-[11px] font-bold text-[#2C221E] inline-flex items-center gap-1 cursor-pointer shrink-0"
                                             >
                                               <Undo2 className="w-3 h-3 text-[#C26D4A]" />
                                               <span>إعفاء سيادي</span>
@@ -1715,7 +2161,7 @@ export const ExecutiveReportsSuite: React.FC<ExecutiveReportsSuiteProps> = ({
                                                 )
                                               }
                                               placeholder="اكتب سبب الإعفاء السيادي لإعادة احتساب النقاط..."
-                                              className="flex-1 min-w-[200px] h-8 px-2.5 rounded-lg bg-[#FAF6EE] border border-[#D8C7B2] text-xs text-[#3E2B1C]"
+                                              className="flex-1 min-w-[200px] h-8 px-2.5 rounded-lg bg-[#FAF6EE] border border-[#D8C7B2] text-xs text-[#2C221E]"
                                             />
                                             <button
                                               type="button"
@@ -1725,7 +2171,7 @@ export const ExecutiveReportsSuite: React.FC<ExecutiveReportsSuiteProps> = ({
                                                   ev
                                                 )
                                               }
-                                              className="h-8 px-3 rounded-lg bg-[#2D6A4F] hover:bg-[#23533D] text-[#FAF6EE] text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
+                                              className="h-8 px-3 rounded-lg bg-[#2C221E] hover:bg-[#3E2B1C] text-[#FAF6EE] text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
                                             >
                                               {isSubmittingWaive && (
                                                 <Loader2 className="w-3 h-3 animate-spin" />
@@ -1748,12 +2194,12 @@ export const ExecutiveReportsSuite: React.FC<ExecutiveReportsSuiteProps> = ({
                               <div className="flex items-center justify-between gap-2 pb-3 border-b border-[#EFE7DA]">
                                 <div className="flex items-center gap-2">
                                   <Award className="w-4 h-4 text-[#C26D4A]" />
-                                  <h4 className="text-xs sm:text-sm font-extrabold text-[#3E2B1C]">
+                                  <h4 className="text-xs sm:text-sm font-extrabold text-[#2C221E]">
                                     2. القرار المالي السيادي للمدير العام
                                   </h4>
                                 </div>
                                 {card.savedDecision?.posted_to_accounting && (
-                                  <span className="text-[11px] font-bold text-[#2D6A4F] font-mono">
+                                  <span className="text-[11px] font-bold text-[#2C221E] font-mono">
                                     ✓ مرحّل للمحاسبة
                                     {card.savedDecision.accounting_entry_id
                                       ? ` #${card.savedDecision.accounting_entry_id}`
@@ -1762,7 +2208,7 @@ export const ExecutiveReportsSuite: React.FC<ExecutiveReportsSuiteProps> = ({
                                 )}
                               </div>
 
-                              {/* Decision Type Segmented Buttons */}
+                              {/* Decision Type Segmented Buttons (Calm Warm Palette) */}
                               <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-[#F3ECE1] border border-[#E5D9C8]">
                                 {(
                                   [
@@ -1796,10 +2242,10 @@ export const ExecutiveReportsSuite: React.FC<ExecutiveReportsSuiteProps> = ({
                                       className={`h-8 rounded-lg text-[11.5px] font-bold transition cursor-pointer ${
                                         active
                                           ? opt.id === 'BONUS'
-                                            ? 'bg-[#2D6A4F] text-[#FAF6EE]'
+                                            ? 'bg-[#C26D4A] text-[#FAF6EE]'
                                             : opt.id === 'DEDUCTION'
-                                            ? 'bg-[#9E3B33] text-[#FAF6EE]'
-                                            : 'bg-[#3E2B1C] text-[#FAF6EE]'
+                                            ? 'bg-[#8E352B] text-[#FAF6EE]'
+                                            : 'bg-[#2C221E] text-[#FAF6EE]'
                                           : 'text-[#5C4736] hover:bg-[#FAF6EE]'
                                       }`}
                                     >
@@ -1826,7 +2272,7 @@ export const ExecutiveReportsSuite: React.FC<ExecutiveReportsSuiteProps> = ({
                                         base_salary: e.target.value,
                                       })
                                     }
-                                    className="w-full h-9 px-3 rounded-xl bg-[#FAF6EE] border border-[#E5D9C8] focus:border-[#C26D4A] focus:outline-none text-xs font-mono tabular-nums text-[#3E2B1C]"
+                                    className="w-full h-9 px-3 rounded-xl bg-[#FAF6EE] border border-[#E5D9C8] focus:border-[#C26D4A] focus:outline-none text-xs font-mono tabular-nums text-[#2C221E]"
                                   />
                                 </div>
 
@@ -1850,7 +2296,7 @@ export const ExecutiveReportsSuite: React.FC<ExecutiveReportsSuiteProps> = ({
                                         adjustment_amount: e.target.value,
                                       })
                                     }
-                                    className="w-full h-9 px-3 rounded-xl bg-[#FAF6EE] border border-[#E5D9C8] focus:border-[#C26D4A] focus:outline-none text-xs font-mono tabular-nums text-[#3E2B1C] disabled:opacity-50"
+                                    className="w-full h-9 px-3 rounded-xl bg-[#FAF6EE] border border-[#E5D9C8] focus:border-[#C26D4A] focus:outline-none text-xs font-mono tabular-nums text-[#2C221E] disabled:opacity-50"
                                   />
                                 </div>
                               </div>
@@ -1869,7 +2315,7 @@ export const ExecutiveReportsSuite: React.FC<ExecutiveReportsSuiteProps> = ({
                                           .value as ExecutiveCurrency,
                                       })
                                     }
-                                    className="w-full h-9 px-3 rounded-xl bg-[#FAF6EE] border border-[#E5D9C8] focus:border-[#C26D4A] focus:outline-none text-xs font-mono font-bold text-[#3E2B1C]"
+                                    className="w-full h-9 px-3 rounded-xl bg-[#FAF6EE] border border-[#E5D9C8] focus:border-[#C26D4A] focus:outline-none text-xs font-mono font-bold text-[#2C221E]"
                                   >
                                     <option value="EUR">EUR (€)</option>
                                     <option value="USD">USD ($)</option>
@@ -1890,7 +2336,7 @@ export const ExecutiveReportsSuite: React.FC<ExecutiveReportsSuiteProps> = ({
                                           .value as ExecutivePaymentStatus,
                                       })
                                     }
-                                    className="w-full h-9 px-3 rounded-xl bg-[#FAF6EE] border border-[#E5D9C8] focus:border-[#C26D4A] focus:outline-none text-xs font-semibold text-[#3E2B1C]"
+                                    className="w-full h-9 px-3 rounded-xl bg-[#FAF6EE] border border-[#E5D9C8] focus:border-[#C26D4A] focus:outline-none text-xs font-semibold text-[#2C221E]"
                                   >
                                     <option value="UNPAID">
                                       مستحق للصرف (Unpaid)
@@ -1902,8 +2348,8 @@ export const ExecutiveReportsSuite: React.FC<ExecutiveReportsSuiteProps> = ({
                                 </div>
                               </div>
 
-                              {/* GM Note */}
-                              <div className="space-y-1">
+                              {/* GM Note + Auto-Attached Specialized KPIs Summary Preview */}
+                              <div className="space-y-1.5">
                                 <label className="block text-[11px] font-semibold text-[#5C4736]">
                                   ملاحظة المدير العام
                                 </label>
@@ -1916,8 +2362,14 @@ export const ExecutiveReportsSuite: React.FC<ExecutiveReportsSuiteProps> = ({
                                     })
                                   }
                                   placeholder="ملاحظة تنفيذية تُرفق في كشف التقييم وقيد المحاسبة..."
-                                  className="w-full px-3 py-2 rounded-xl bg-[#FAF6EE] border border-[#E5D9C8] focus:border-[#C26D4A] focus:outline-none text-xs text-[#3E2B1C] resize-none"
+                                  className="w-full px-3 py-2 rounded-xl bg-[#FAF6EE] border border-[#E5D9C8] focus:border-[#C26D4A] focus:outline-none text-xs text-[#2C221E] resize-none"
                                 />
+                                <div className="text-[10.5px] text-[#7A634A] leading-relaxed font-mono">
+                                  <span className="font-sans font-semibold text-[#5C4736]">
+                                    ملخص المؤشرات المرفق بالتقرير والمحاسبة:{' '}
+                                  </span>
+                                  {card.roleMetricsSummary}
+                                </div>
                               </div>
 
                               {/* Net Payout Display */}
@@ -1927,7 +2379,7 @@ export const ExecutiveReportsSuite: React.FC<ExecutiveReportsSuiteProps> = ({
                                 </span>
                                 <span
                                   dir="ltr"
-                                  className="text-lg font-extrabold font-mono tabular-nums text-[#3E2B1C]"
+                                  className="text-lg font-extrabold font-mono tabular-nums text-[#2C221E]"
                                 >
                                   {formatCurrencyCompact(
                                     computedNet,
@@ -1946,12 +2398,12 @@ export const ExecutiveReportsSuite: React.FC<ExecutiveReportsSuiteProps> = ({
                                   postingAccountingMemberId === card.member.id
                                 }
                                 onClick={() => void handleSaveDecision(card)}
-                                className="h-10 px-4 rounded-xl bg-[#FAF6EE] hover:bg-[#F3ECE1] border border-[#D8C7B2] text-xs font-bold text-[#3E2B1C] inline-flex items-center justify-center gap-1.5 cursor-pointer transition disabled:opacity-60"
+                                className="h-10 px-4 rounded-xl bg-[#FAF6EE] hover:bg-[#F3ECE1] border border-[#D8C7B2] text-xs font-bold text-[#2C221E] inline-flex items-center justify-center gap-1.5 cursor-pointer transition disabled:opacity-60"
                               >
                                 {savingDecisionMemberId === card.member.id ? (
                                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
                                 ) : (
-                                  <ShieldCheck className="w-3.5 h-3.5 text-[#6B5744]" />
+                                  <ShieldCheck className="w-3.5 h-3.5 text-[#5C4736]" />
                                 )}
                                 <span>حفظ التقييم</span>
                               </button>

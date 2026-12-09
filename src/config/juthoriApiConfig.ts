@@ -149,11 +149,31 @@ export const JUTHORI_EXECUTIVE_LOG_EVENT_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api
 export const JUTHORI_EXECUTIVE_WAIVE_PENALTY_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/executive/waive-penalty`;
 export const JUTHORI_EXECUTIVE_SAVE_DECISION_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/executive/save-decision`;
 export const JUTHORI_EXECUTIVE_POST_DECISION_TO_ACCOUNTING_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/executive/post-decision-to-accounting`;
+export const JUTHORI_EXECUTIVE_SAVE_ROLE_METRICS_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/executive/save-role-metrics`;
 
 // Stage 10 — Legal Compliance, Forensic HMAC Timestamps, Staff Attachments & GDPR Audit Trail
 export const JUTHORI_COMPLIANCE_FORENSIC_STAMP_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/compliance/forensic-stamp`;
 export const JUTHORI_COMPLIANCE_STAFF_FILES_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/compliance/staff-files`;
 export const JUTHORI_COMPLIANCE_STAFF_FILES_UPLOAD_URL = `${JUTHORI_COMPLIANCE_STAFF_FILES_URL}/upload`;
+
+// Stage 11 — Enterprise Expansion: Marketing & Growth, Partnerships & B2B Licensing, Isolated Partner Portal, Cybersecurity & Assets
+export const JUTHORI_MARKETING_OVERVIEW_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/marketing/overview`;
+export const JUTHORI_MARKETING_CAMPAIGN_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/marketing/campaign`;
+export const JUTHORI_MARKETING_AMBASSADOR_CODE_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/marketing/ambassador-code`;
+export const JUTHORI_MARKETING_SITE_BANNER_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/marketing/site-banner`;
+
+export const JUTHORI_PARTNERSHIPS_OVERVIEW_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/partnerships/overview`;
+export const JUTHORI_PARTNERSHIPS_INBOUND_HERITAGE_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/partnerships/inbound-heritage`;
+export const JUTHORI_PARTNERSHIPS_B2B_PARTNER_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/partnerships/b2b-partner`;
+
+export const JUTHORI_PARTNER_PORTAL_LOGIN_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/partner-portal/login`;
+export const JUTHORI_PARTNER_PORTAL_QUERY_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/partner-portal/query`;
+
+export const JUTHORI_CYBERSECURITY_OVERVIEW_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/cybersecurity/overview`;
+export const JUTHORI_CYBERSECURITY_TRIGGER_BACKUP_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/cybersecurity/trigger-backup`;
+export const JUTHORI_CYBERSECURITY_SIGN_CHECKLIST_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/cybersecurity/sign-daily-checklist`;
+export const JUTHORI_CYBERSECURITY_IP_RULE_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/cybersecurity/ip-rule`;
+export const JUTHORI_CYBERSECURITY_ACCEPT_INTEGRITY_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/cybersecurity/accept-integrity-baseline`;
 
 export interface SafeJsonResult<T = unknown> {
   ok: boolean;

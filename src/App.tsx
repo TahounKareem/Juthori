@@ -89,6 +89,12 @@ import {
 } from './components/GoogleProfileCompletionModal';
 import { EmailVerificationOtpModal } from './components/EmailVerificationOtpModal';
 import { AdminStaffPortal } from './components/AdminStaffPortal';
+import { PartnerInstitutionalPortal } from './components/PartnerInstitutionalPortal';
+import {
+  MarketingSiteBannerRecord,
+  fetchMarketingOverview,
+  sanitizeSafeActionUrl,
+} from './services/enterpriseExpansionService';
 import {
   PortalLoginSuccessPayload,
   PublicFamilyMicrositePage,
@@ -235,9 +241,25 @@ function isTeamRouteInWindow(): boolean {
   );
 }
 
+function isPartnerPortalRouteInWindow(): boolean {
+  if (typeof window === 'undefined') return false;
+  const pathname = window.location.pathname.toLowerCase();
+  const hash = window.location.hash.toLowerCase();
+  const params = new URLSearchParams(window.location.search);
+  const viewParam = (params.get('view') || '').toLowerCase();
+
+  return (
+    pathname === '/partner-portal' ||
+    pathname.startsWith('/partner-portal/') ||
+    hash === '#/partner-portal' ||
+    hash === '#partner-portal' ||
+    viewParam === 'partner_portal'
+  );
+}
+
 function resolvePublicSiteSlugFromWindow(): string | null {
   if (typeof window === 'undefined') return null;
-  if (isTeamRouteInWindow()) return null;
+  if (isTeamRouteInWindow() || isPartnerPortalRouteInWindow()) return null;
 
   const fromLocation = resolveMicrositeSlugFromLocation(
     window.location.pathname,
@@ -320,9 +342,17 @@ export function App() {
   } | null>(null);
 
   const [activeView, setActiveView] = useState<
-    'landing' | 'onboarding' | 'searching' | 'dashboard' | 'staff_portal'
+    | 'landing'
+    | 'onboarding'
+    | 'searching'
+    | 'dashboard'
+    | 'staff_portal'
+    | 'partner_portal'
   >(() => {
     if (typeof window !== 'undefined') {
+      if (isPartnerPortalRouteInWindow()) {
+        return 'partner_portal';
+      }
       if (isTeamRouteInWindow()) {
         return 'staff_portal';
       }
@@ -336,6 +366,11 @@ export function App() {
     }
     return 'landing';
   });
+
+  const [activePromoBanner, setActivePromoBanner] =
+    useState<MarketingSiteBannerRecord | null>(null);
+  const [promoBannerDismissed, setPromoBannerDismissed] =
+    useState<boolean>(false);
 
   const [previousPlatformView, setPreviousPlatformView] = useState<
     'landing' | 'dashboard'
@@ -441,6 +476,11 @@ export function App() {
 
     if (typeof window === 'undefined') return;
     const handleLocationChange = () => {
+      if (isPartnerPortalRouteInWindow()) {
+        setPublicMicrositeSlug(null);
+        setActiveView('partner_portal');
+        return;
+      }
       capturePendingReferralCodeFromUrl();
       setPendingInviteToken(readInviteTokenFromWindow());
       if (isTeamRouteInWindow()) {
@@ -455,6 +495,24 @@ export function App() {
     return () => {
       window.removeEventListener('popstate', handleLocationChange);
       window.removeEventListener('hashchange', handleLocationChange);
+    };
+  }, []);
+
+  // Load subtle global promotional site banner from live Marketing Growth server (public/customer routes only)
+  useEffect(() => {
+    if (isTeamRouteInWindow() || isPartnerPortalRouteInWindow()) return;
+    let cancelled = false;
+    fetchMarketingOverview()
+      .then((overview) => {
+        if (cancelled) return;
+        const activeBanner = (overview?.banners || []).find(
+          (b) => b.is_active && b.headline_ar?.trim()
+        );
+        setActivePromoBanner(activeBanner || null);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
     };
   }, []);
 
@@ -4421,8 +4479,53 @@ export function App() {
     }
   };
 
+  // Completely isolated Institutional Partner Portal (/partner-portal):
+  // Zero shared customer session, overlays, marketing banners, or /team admin context.
+  if (activeView === 'partner_portal') {
+    return <PartnerInstitutionalPortal />;
+  }
+
+  const safePromoBannerCtaUrl = activePromoBanner?.cta_url
+    ? sanitizeSafeActionUrl(activePromoBanner.cta_url)
+    : '';
+  const showGlobalPromoBanner =
+    activeView !== 'staff_portal' &&
+    !promoBannerDismissed &&
+    Boolean(activePromoBanner?.is_active && activePromoBanner.headline_ar?.trim());
+
   return (
     <>
+      {showGlobalPromoBanner && activePromoBanner && (
+        <div
+          dir="rtl"
+          className="relative z-[90] w-full bg-[#2C221E] text-[#FAF6EE] border-b border-[#C26D4A]/40 px-4 py-2"
+        >
+          <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-center gap-x-3 gap-y-1.5 text-xs pl-8">
+            <span className="font-medium text-[#FAF6EE]/95 text-center">
+              {activePromoBanner.headline_ar.trim()}
+            </span>
+            {activePromoBanner.cta_label_ar?.trim() && safePromoBannerCtaUrl && (
+              <a
+                href={safePromoBannerCtaUrl}
+                target={safePromoBannerCtaUrl.startsWith('http') ? '_blank' : undefined}
+                rel={safePromoBannerCtaUrl.startsWith('http') ? 'noopener noreferrer' : undefined}
+                className="inline-flex items-center px-2.5 py-0.5 rounded-md bg-[#C26D4A] hover:bg-[#AD5B39] text-[#FAF6EE] font-display font-bold text-[11px] transition-colors"
+              >
+                {activePromoBanner.cta_label_ar.trim()}
+              </a>
+            )}
+            <button
+              type="button"
+              onClick={() => setPromoBannerDismissed(true)}
+              aria-label="إغلاق الشريط الترويجي"
+              className="absolute left-3 top-1/2 -translate-y-1/2 w-6 h-6 rounded-md text-[#FAF6EE]/65 hover:text-[#FAF6EE] hover:bg-[#FAF6EE]/10 flex items-center justify-center text-sm transition-colors cursor-pointer"
+            >
+              ×
+            </button>
+          </div>
+        </div>
+      )}
+
       {pendingStripeReturn && (
         <div
           dir="rtl"
