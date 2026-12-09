@@ -23,7 +23,11 @@ import {
   LegalDocumentType,
   TermsAndPrivacyModal,
 } from './TermsAndPrivacyModal';
-import { ORIGIN_COUNTRY_OPTIONS } from '../data/arabCountries';
+import {
+  ORIGIN_COUNTRY_OPTIONS,
+  REST_OF_WORLD_COUNTRY,
+  normalizeCountryName,
+} from '../data/arabCountries';
 import {
   LineageSearchResult,
   RegistrationFormState,
@@ -115,16 +119,42 @@ export const OnboardingJourneyFlow: React.FC<OnboardingJourneyFlowProps> = ({
 
   const passwordCheck = evaluatePasswordPolicy(form.password || '');
 
+  const resolvedDefaultCountry = (() => {
+    const normalizedDetected = normalizeCountryName(detectedCountry);
+    if (normalizedDetected && ORIGIN_COUNTRY_OPTIONS.includes(normalizedDetected)) {
+      return normalizedDetected;
+    }
+    return REST_OF_WORLD_COUNTRY;
+  })();
+
+  const effectiveSelectedCountry = (() => {
+    const normalizedFormCountry = normalizeCountryName(form.originCountry);
+    if (
+      normalizedFormCountry &&
+      ORIGIN_COUNTRY_OPTIONS.includes(normalizedFormCountry)
+    ) {
+      return normalizedFormCountry;
+    }
+    return resolvedDefaultCountry;
+  })();
+
   useEffect(() => {
     if (hasInteractedWithCountryRef.current) return;
-    const candidate = (detectedCountry || '').trim();
-    if (!candidate) return;
-    if (!form.originCountry?.trim()) {
-      onChangeForm((prev) =>
-        prev.originCountry?.trim() ? prev : { ...prev, originCountry: candidate }
-      );
+    const normalizedCurrent = normalizeCountryName(form.originCountry);
+    if (
+      !normalizedCurrent ||
+      !ORIGIN_COUNTRY_OPTIONS.includes(normalizedCurrent) ||
+      normalizedCurrent !== form.originCountry
+    ) {
+      const nextCountry =
+        normalizedCurrent && ORIGIN_COUNTRY_OPTIONS.includes(normalizedCurrent)
+          ? normalizedCurrent
+          : resolvedDefaultCountry;
+      if (form.originCountry !== nextCountry) {
+        onChangeForm((prev) => ({ ...prev, originCountry: nextCountry }));
+      }
     }
-  }, [detectedCountry, form.originCountry, onChangeForm]);
+  }, [resolvedDefaultCountry, form.originCountry, onChangeForm]);
 
   useEffect(() => {
     forceScrollToTop({ blurActive: true });
@@ -611,13 +641,13 @@ export const OnboardingJourneyFlow: React.FC<OnboardingJourneyFlowProps> = ({
                         />
                         <select
                           id="onboarding-current-country"
-                          value={form.originCountry}
+                          value={effectiveSelectedCountry}
                           onChange={(e) => {
                             hasInteractedWithCountryRef.current = true;
                             onManualCountryChange?.();
                             onChangeForm((prev) => ({
                               ...prev,
-                              originCountry: e.target.value,
+                              originCountry: normalizeCountryName(e.target.value) || REST_OF_WORLD_COUNTRY,
                             }));
                             if (errors.originCountry) {
                               setErrors((prev) => ({
@@ -633,15 +663,11 @@ export const OnboardingJourneyFlow: React.FC<OnboardingJourneyFlowProps> = ({
                               : 'bg-[#FAF7F2] border-[#D8C7B2] focus:bg-[#FDFBF7] focus:border-[#D97757] focus:ring-[#D97757]/15'
                           }`}
                         >
-                          <option value="">اختر الدولة الحالية</option>
                           {ORIGIN_COUNTRY_OPTIONS.map((countryName) => (
                             <option key={countryName} value={countryName}>
                               {countryName}
                             </option>
                           ))}
-                          <option value="دولة أخرى (خارج العالم العربي)">
-                            دولة أخرى (خارج العالم العربي)
-                          </option>
                         </select>
                         <ChevronDown
                           className="pointer-events-none w-4 h-4 text-[#1F1F1C]/45 absolute left-3 top-1/2 -translate-y-1/2"

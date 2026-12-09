@@ -4796,6 +4796,7 @@ export function App() {
           onSelectPortalCountry={(countryName) => {
             setUserManuallySelectedCountry(true);
             setSelectedPortalCountry(countryName);
+            setForm((prev) => ({ ...prev, originCountry: countryName }));
           }}
           onSubmitSearch={handleSubmitSearch}
           onDirectFreeSignup={handleDirectFreeSignup}
@@ -4808,12 +4809,12 @@ export function App() {
             const autoDetectedCountry =
               selectedPortalCountry ||
               silentGeo.ip_country ||
-              resolveVisitorCountryName();
-            setForm((prev) =>
-              prev.originCountry && prev.originCountry.trim()
-                ? prev
-                : { ...prev, originCountry: autoDetectedCountry }
-            );
+              resolveVisitorCountryName() ||
+              'بقية العالم';
+            setForm((prev) => ({
+              ...prev,
+              originCountry: autoDetectedCountry,
+            }));
             setActiveView('onboarding');
             window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
           }}

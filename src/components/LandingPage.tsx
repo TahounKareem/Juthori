@@ -30,6 +30,7 @@ import {
   MuseumCornerFlourishes,
 } from './LandingEditorialArt';
 import { KnowledgeCenterView } from './KnowledgeCenterView';
+import { HomepageFeaturedKnowledgeSection } from './HomepageFeaturedKnowledgeSection';
 import { SupportAndHelpCenterView } from './SupportAndHelpCenterView';
 import {
   LegalDocumentType,
@@ -39,7 +40,9 @@ import { JUTHORI_MEDIA } from '../assets/media';
 import {
   ORIGIN_COUNTRY_OPTIONS,
   PORTAL_COUNTRY_SWITCHER_OPTIONS,
+  REST_OF_WORLD_COUNTRY,
   getCountryInfoByName,
+  normalizeCountryName,
 } from '../data/arabCountries';
 import {
   RegistrationFormState,
@@ -56,8 +59,11 @@ import {
   getPlanPriceUsd,
 } from '../config/subscriptionPlans';
 import {
-  fetchKnowledgeArticlesFromFirebase,
+  HOMEPAGE_FEATURED_ARTICLES_SYNC_EVENT,
   KnowledgeArticleRecord,
+  fetchHomepageFeaturedArticleIds,
+  fetchKnowledgeArticlesFromFirebase,
+  resolveHomepageSelectedArticles,
 } from '../services/firestoreService';
 
 export interface SelectedPlanIntent {
@@ -205,6 +211,12 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const [publishedArticles, setPublishedArticles] = useState<
     KnowledgeArticleRecord[]
   >([]);
+  const [featuredHomeArticleIds, setFeaturedHomeArticleIds] = useState<string[]>(
+    []
+  );
+  const [initialKnowledgeArticleId, setInitialKnowledgeArticleId] = useState<
+    string | null
+  >(null);
 
   useEffect(() => {
     if (activePublicPage !== 'how-juthori-works') {
@@ -234,20 +246,48 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         })
         .catch(() => {});
     };
+    const loadFeaturedIds = () => {
+      fetchHomepageFeaturedArticleIds()
+        .then((ids) => {
+          setFeaturedHomeArticleIds(ids);
+        })
+        .catch(() => {});
+    };
     loadPublished();
+    loadFeaturedIds();
     if (typeof window !== 'undefined') {
       window.addEventListener(
         'juthori-knowledge-articles-updated',
         loadPublished
+      );
+      window.addEventListener(
+        HOMEPAGE_FEATURED_ARTICLES_SYNC_EVENT,
+        loadFeaturedIds
       );
       return () => {
         window.removeEventListener(
           'juthori-knowledge-articles-updated',
           loadPublished
         );
+        window.removeEventListener(
+          HOMEPAGE_FEATURED_ARTICLES_SYNC_EVENT,
+          loadFeaturedIds
+        );
       };
     }
   }, [activePublicPage]);
+
+  const homepageFeaturedArticles = React.useMemo(
+    () =>
+      resolveHomepageSelectedArticles(publishedArticles, featuredHomeArticleIds),
+    [publishedArticles, featuredHomeArticleIds]
+  );
+
+  const openKnowledgeArticleFromHome = (article: KnowledgeArticleRecord) => {
+    setInitialKnowledgeArticleId(article.id);
+    setActivePublicPage('knowledge-center');
+    forceScrollToTop({ blurActive: true });
+  };
 
   useEffect(() => {
     if (!languageMenuOpen) return;
@@ -725,6 +765,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             <KnowledgeCenterView
               articles={publishedArticles}
               onBackHome={() => navigatePublicPage('home')}
+              initialArticleId={initialKnowledgeArticleId}
+              onConsumeInitialArticle={() => setInitialKnowledgeArticleId(null)}
             />
           </section>
         ) : activePublicPage === 'support-center' ? (
@@ -1051,6 +1093,18 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             </section>
 
             {/* ==============================================================
+                STATION 3B — مختارات من المركز المعرفي (EDITORIAL SHOWCASE)
+            ============================================================== */}
+            <HomepageFeaturedKnowledgeSection
+              articles={homepageFeaturedArticles}
+              onOpenArticle={openKnowledgeArticleFromHome}
+              onOpenKnowledgeCenter={() => {
+                setInitialKnowledgeArticleId(null);
+                navigatePublicPage('knowledge-center');
+              }}
+            />
+
+            {/* ==============================================================
                 STATION 4 — COMPACT PREMIUM SIGNATURE INVITATION ("ابدأ من هنا")
             ============================================================== */}
             <section
@@ -1348,16 +1402,26 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                       <div className="relative">
                         <select
                           id="input-origin-country"
-                          value={form.originCountry}
+                          value={
+                            ORIGIN_COUNTRY_OPTIONS.includes(
+                              normalizeCountryName(
+                                form.originCountry || selectedPortalCountry
+                              )
+                            )
+                              ? normalizeCountryName(
+                                  form.originCountry || selectedPortalCountry
+                                )
+                              : REST_OF_WORLD_COUNTRY
+                          }
                           onChange={(e) => {
-                            handleFieldChange('originCountry', e.target.value);
-                            if (e.target.value) {
-                              onSelectPortalCountry(e.target.value);
-                            }
+                            const normalizedVal =
+                              normalizeCountryName(e.target.value) ||
+                              REST_OF_WORLD_COUNTRY;
+                            handleFieldChange('originCountry', normalizedVal);
+                            onSelectPortalCountry(normalizedVal);
                           }}
                           className="w-full h-10 appearance-none rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] pr-3 pl-7 text-xs sm:text-sm text-[#1F1F1C] focus:outline-none focus:bg-[#FDFBF7] focus:border-[#D97757] cursor-pointer"
                         >
-                          <option value="">اختر الدولة</option>
                           {ORIGIN_COUNTRY_OPTIONS.map((country) => (
                             <option key={country} value={country}>
                               {country}

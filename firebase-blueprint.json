@@ -1639,6 +1639,22 @@
         "uploadedAtUtc": { "type": "string", "maxLength": 60 }
       },
       "required": ["id", "fileId", "memberKey", "memberEmail", "originalName", "mimeType", "docType", "uploadedAtUtc"]
+    },
+    "HomepageFeaturedArticlesConfig": {
+      "title": "HomepageFeaturedArticlesConfig",
+      "description": "Ordered list of up to 3 published Knowledge Center article IDs exclusively curated by the General Manager or Maestro for display on the Juthori homepage.",
+      "type": "object",
+      "properties": {
+        "articleIds": {
+          "type": "array",
+          "items": { "type": "string", "maxLength": 128 },
+          "description": "Ordered list of up to 3 Knowledge Center article IDs."
+        },
+        "updatedAt": { "type": "string", "maxLength": 60 },
+        "updatedBy": { "type": "string", "maxLength": 140 },
+        "updatedByRole": { "type": "string", "maxLength": 80 }
+      },
+      "required": ["articleIds", "updatedAt"]
     }
   },
   "firestore": {
@@ -1773,6 +1789,10 @@
     "/compliance_staff_files/{fileId}": {
       "schema": { "$ref": "entities/ComplianceStaffFile" },
       "description": "Metadata and references for staff/researcher compliance attachments (signed contracts, NDAs, and ID copies)."
+    },
+    "/site_settings/{settingId}": {
+      "schema": { "$ref": "entities/HomepageFeaturedArticlesConfig" },
+      "description": "Publicly readable site configuration documents (including homepage_featured_articles) writable exclusively by the General Manager or Maestro."
     }
   }
 }

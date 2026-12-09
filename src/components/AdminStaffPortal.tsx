@@ -89,11 +89,14 @@ import {
   fetchAllResearchTicketsForStaff,
   fetchAllTeamMembersFromFirebase,
   fetchCharterRequestsFromFirebase,
+  fetchHomepageFeaturedArticleIds,
   fetchKnowledgeArticlesFromFirebase,
   fetchSupportTicketsFromFirebase,
+  migrateLegacyRestOfWorldCountryInFirestore,
   normalizeExternalImageUrl,
   processAndUploadKnowledgeImage,
   resolveSupportTicketInFirebase,
+  saveHomepageFeaturedArticleIds,
   saveKnowledgeArticleToFirebase,
   signOutStaffPortalSession,
   updateCustomerOrderInFirebase,
@@ -668,6 +671,10 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
   const [pendingDeleteArticle, setPendingDeleteArticle] =
     useState<KnowledgeArticleRecord | null>(null);
   const [isDeletingArticle, setIsDeletingArticle] = useState<boolean>(false);
+  const [featuredHomeArticleIds, setFeaturedHomeArticleIds] = useState<string[]>([]);
+  const [savingFeaturedArticleId, setSavingFeaturedArticleId] = useState<string | null>(
+    null
+  );
   const cmsCardTopRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -937,6 +944,7 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
         fetchedCharters,
         fetchedSupport,
         fetchedArticles,
+        fetchedFeaturedHomeIds,
         fetchedResearchTickets,
         fetchedAuditTrail,
         fetchedKashafiOrders,
@@ -946,6 +954,7 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
         fetchCharterRequestsFromFirebase(),
         fetchSupportTicketsFromFirebase(),
         fetchKnowledgeArticlesFromFirebase(),
+        fetchHomepageFeaturedArticleIds().catch(() => []),
         fetchAllResearchTicketsForStaff(),
         fetchAllLegalAuditTrailForStaff(),
         fetchAllKashafiOrdersForStaff().catch(() => []),
@@ -956,6 +965,7 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
       setCharterRequests(fetchedCharters);
       setSupportTickets(fetchedSupport);
       setKnowledgeArticles(fetchedArticles);
+      setFeaturedHomeArticleIds(fetchedFeaturedHomeIds);
       setResearchTicketsCount(fetchedResearchTickets.length);
       setKashafiOpenOrdersCount(
         fetchedKashafiOrders.filter(
@@ -964,6 +974,11 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
       );
       setResearchTicketsList(fetchedResearchTickets);
       setLegalAuditTrailList(fetchedAuditTrail);
+
+      // Silent one-time background migration for legacy "باقي الدول" records -> "بقية العالم"
+      if (loggedInMember && isSovereignExecutiveRole(loggedInMember.role)) {
+        void migrateLegacyRestOfWorldCountryInFirestore().catch(() => {});
+      }
     } catch (err) {
       console.warn('[AdminStaffPortal] refresh warning:', err);
     } finally {
@@ -1961,6 +1976,14 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
       const targetArt = knowledgeArticles.find((a) => a.id === articleId);
       await deleteKnowledgeArticleFromFirebase(articleId);
       setKnowledgeArticles((prev) => prev.filter((a) => a.id !== articleId));
+      if (featuredHomeArticleIds.includes(articleId)) {
+        const cleanedFeatured = featuredHomeArticleIds.filter((id) => id !== articleId);
+        setFeaturedHomeArticleIds(cleanedFeatured);
+        void saveHomepageFeaturedArticleIds(cleanedFeatured, {
+          name: loggedInMember?.name,
+          role: normalizeRole(effectiveHubRole),
+        }).catch(() => {});
+      }
       setPendingDeleteArticle(null);
       void logTeamAction({
         action_type: 'DELETE',
@@ -1980,6 +2003,68 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
       triggerToast('تعذر حذف الموضوع.');
     } finally {
       setIsDeletingArticle(false);
+    }
+  };
+
+  const handleToggleHomepageFeaturedArticle = async (
+    article: KnowledgeArticleRecord
+  ) => {
+    if (!isSovereignExecutiveRole(effectiveHubRole)) return;
+    if (article.status === 'draft') {
+      triggerToast('لا يمكن تثبيت مسودة في الصفحة الرئيسية — يرجى نشر المقال أولاً.');
+      return;
+    }
+
+    const activePublishedIds = new Set(
+      knowledgeArticles.filter((a) => a.status !== 'draft').map((a) => a.id)
+    );
+    const cleanedCurrent = featuredHomeArticleIds.filter((id) =>
+      activePublishedIds.has(id)
+    );
+    const isCurrentlySelected = cleanedCurrent.includes(article.id);
+
+    if (!isCurrentlySelected && cleanedCurrent.length >= 3) {
+      triggerToast(
+        'تم اختيار الحد الأقصى (3 مقالات) للعرض في الصفحة الرئيسية — يرجى إلغاء اختيار أحد المقالات أولاً.'
+      );
+      return;
+    }
+
+    const nextIds = isCurrentlySelected
+      ? cleanedCurrent.filter((id) => id !== article.id)
+      : [...cleanedCurrent, article.id].slice(0, 3);
+
+    setSavingFeaturedArticleId(article.id);
+    setFeaturedHomeArticleIds(nextIds);
+    try {
+      await saveHomepageFeaturedArticleIds(nextIds, {
+        name: loggedInMember?.name,
+        role: normalizeRole(effectiveHubRole),
+      });
+      void logTeamAction({
+        action_type: 'UPDATE',
+        module_key: 'CMS',
+        module_label_ar: 'تحرير المركز المعرفي',
+        target_ref: article.id,
+        summary_ar: isCurrentlySelected
+          ? `إزالة مقال من مختارات الصفحة الرئيسية: ${article.title}`
+          : `اعتماد مقال للعرض في الصفحة الرئيسية (${nextIds.length}/3): ${article.title}`,
+        details: {
+          articleId: article.id,
+          articleTitle: article.title,
+          selectedOrder: nextIds,
+        },
+      });
+      triggerToast(
+        isCurrentlySelected
+          ? `تمت إزالة "${article.title}" من مختارات الصفحة الرئيسية.`
+          : `تم اختيار "${article.title}" للعرض في الصفحة الرئيسية (${nextIds.length}/3) ✓`
+      );
+    } catch {
+      setFeaturedHomeArticleIds(cleanedCurrent);
+      triggerToast('تعذر تحديث مختارات الصفحة الرئيسية في قاعدة البيانات.');
+    } finally {
+      setSavingFeaturedArticleId(null);
     }
   };
 
@@ -6138,7 +6223,44 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
                             {article.publishDate || 'غير محدد'}
                           </td>
                           <td className="p-4">
-                            <div className="flex items-center gap-2">
+                            <div className="flex flex-wrap items-center gap-2">
+                              {isSovereignExecutiveRole(effectiveHubRole) &&
+                                article.status !== 'draft' && (() => {
+                                  const validFeaturedIds = featuredHomeArticleIds.filter(
+                                    (id) =>
+                                      knowledgeArticles.some(
+                                        (a) => a.id === id && a.status !== 'draft'
+                                      )
+                                  );
+                                  const featuredPos = validFeaturedIds.indexOf(article.id);
+                                  const isSelectedForHome = featuredPos !== -1;
+                                  const isUpdating = savingFeaturedArticleId === article.id;
+                                  return (
+                                    <button
+                                      type="button"
+                                      disabled={isUpdating}
+                                      onClick={() =>
+                                        handleToggleHomepageFeaturedArticle(article)
+                                      }
+                                      className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg transition-colors text-xs font-bold cursor-pointer whitespace-nowrap disabled:opacity-60 ${
+                                        isSelectedForHome
+                                          ? 'bg-[#C26D4A] hover:bg-[#A95A3A] text-[#FAF6EE] border border-[#C26D4A]'
+                                          : 'bg-[#FAF6EE] hover:bg-[#F4E6DC] text-[#5C4736] border border-[#DFD1BE]'
+                                      }`}
+                                      title={
+                                        isSelectedForHome
+                                          ? 'إزالة من مختارات الصفحة الرئيسية'
+                                          : 'اعتماد هذا المقال للعرض في الصفحة الرئيسية (بحد أقصى 3 مقالات)'
+                                      }
+                                    >
+                                      <span>
+                                        {isSelectedForHome
+                                          ? `★ مختار للرئيسية (${featuredPos + 1}/3)`
+                                          : '☆ عرض بالرئيسية'}
+                                      </span>
+                                    </button>
+                                  );
+                                })()}
                               <button
                                 type="button"
                                 onClick={() => openEditArticleModal(article)}

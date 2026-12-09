@@ -55,11 +55,15 @@ export const KNOWLEDGE_BASE_SECTIONS: Record<
 interface KnowledgeCenterViewProps {
   articles?: KnowledgeArticleRecord[];
   onBackHome?: () => void;
+  initialArticleId?: string | null;
+  onConsumeInitialArticle?: () => void;
 }
 
 export const KnowledgeCenterView: React.FC<KnowledgeCenterViewProps> = ({
   articles: externalArticles,
   onBackHome,
+  initialArticleId,
+  onConsumeInitialArticle,
 }) => {
   const [activeSection, setActiveSection] = useState<string>('الروايات والذاكرة');
   const [activeFilter, setActiveFilter] = useState<string>('عام');
@@ -154,6 +158,18 @@ export const KnowledgeCenterView: React.FC<KnowledgeCenterViewProps> = ({
       }
     };
   }, [externalArticles]);
+
+  useEffect(() => {
+    if (!initialArticleId || articles.length === 0) return;
+    const match = articles.find((a) => a.id === initialArticleId);
+    if (match) {
+      if (match.section && KNOWLEDGE_BASE_SECTIONS[match.section]) {
+        setActiveSection(match.section);
+      }
+      setSelectedArticle(match);
+      onConsumeInitialArticle?.();
+    }
+  }, [initialArticleId, articles, onConsumeInitialArticle]);
 
   const handleSectionChange = (sec: string) => {
     setActiveSection(sec);

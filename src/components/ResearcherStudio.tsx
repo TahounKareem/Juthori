@@ -642,7 +642,7 @@ const RESEARCHER_ARAB_COUNTRIES = [
   'الجزائر',
   'المغرب',
   'موريتانيا',
-  'باقي الدول',
+  'بقية العالم',
 ];
 
 const ARC_CODE_OPTIONS: Array<{

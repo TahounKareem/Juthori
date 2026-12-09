@@ -84,6 +84,40 @@ service cloud.firestore {
         );
     }
 
+    // Strict GM / Maestro check (excludes non-executive staff even on corporate domain)
+    function isStrictGeneralManagerOrMaestro() {
+      return isSignedIn()
+        && (
+          (
+            isActiveTeamMemberUid()
+            && get(/databases/$(database)/documents/team_members/$(request.auth.uid)).data.role in ['المدير العام', 'المايسترو', 'مدير عام']
+          )
+          || (
+            !exists(/databases/$(database)/documents/team_members/$(request.auth.uid))
+            && request.auth.token.email != null
+            && request.auth.token.email is string
+            && request.auth.token.email.lower() in [
+              'kareem@adamresearchcenter.net',
+              'gm@adamresearchcenter.net',
+              'jamharahapplication@gmail.com'
+            ]
+          )
+        );
+    }
+
+    function isValidHomepageFeaturedArticles(data) {
+      return data.keys().hasAll(['articleIds', 'updatedAt'])
+        && data.keys().hasOnly(['articleIds', 'updatedAt', 'updatedBy', 'updatedByRole'])
+        && data.articleIds is list
+        && data.articleIds.size() <= 3
+        && (data.articleIds.size() == 0 || (data.articleIds[0] is string && data.articleIds[0].size() > 0 && data.articleIds[0].size() <= 128))
+        && (data.articleIds.size() <= 1 || (data.articleIds[1] is string && data.articleIds[1].size() > 0 && data.articleIds[1].size() <= 128))
+        && (data.articleIds.size() <= 2 || (data.articleIds[2] is string && data.articleIds[2].size() > 0 && data.articleIds[2].size() <= 128))
+        && data.updatedAt is string && data.updatedAt.size() > 0 && data.updatedAt.size() <= 60
+        && (!('updatedBy' in data) || (data.updatedBy is string && data.updatedBy.size() <= 140))
+        && (!('updatedByRole' in data) || (data.updatedByRole is string && data.updatedByRole.size() <= 80));
+    }
+
     // Exclusive Compliance & Legal Governance gatekeeper: ONLY المدير العام, المايسترو, مدير الشئون القانونية
     function isComplianceDirectorOrSovereign() {
       return isSignedIn()
@@ -2095,6 +2129,17 @@ service cloud.firestore {
         && isComplianceDirectorOrSovereign()
         && isValidComplianceStaffFile(incoming(), fileId);
       allow delete: if isValidId(fileId) && isComplianceDirectorOrSovereign();
+    }
+
+    // Public site configuration — Homepage Featured Knowledge Articles (Exclusive GM / Maestro write)
+    match /site_settings/{settingId} {
+      allow get: if isValidId(settingId) && settingId == 'homepage_featured_articles';
+      allow list: if false;
+      allow create, update: if isValidId(settingId)
+        && settingId == 'homepage_featured_articles'
+        && isStrictGeneralManagerOrMaestro()
+        && isValidHomepageFeaturedArticles(incoming());
+      allow delete: if false;
     }
 
     match /test/{docId} {

@@ -1,11 +1,43 @@
 import { ArabCountryInfo } from '../types/juthori';
 import { JUTHORI_MEDIA } from '../assets/media';
 
+export const REST_OF_WORLD_COUNTRY = 'بقية العالم';
+
+const LEGACY_REST_OF_WORLD_SET = new Set([
+  'باقي الدول',
+  'باقي الدول والمهجر',
+  'دولة أخرى (خارج العالم العربي)',
+  'دولة أخرى',
+  'دول أخرى',
+  'بقية العالم',
+  'بقية العالم والمهجر',
+  'global',
+  'rest of the world',
+  'other',
+]);
+
+/**
+ * Normalizes any legacy Rest-of-World label (e.g. "باقي الدول" or "دولة أخرى (خارج العالم العربي)")
+ * to the canonical "بقية العالم" so display, filters, and researcher geographic jurisdiction always match.
+ */
+export function normalizeCountryName(raw?: string | null): string {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) return '';
+  if (
+    LEGACY_REST_OF_WORLD_SET.has(trimmed.toLowerCase()) ||
+    trimmed.includes('باقي الدول') ||
+    trimmed.includes('دولة أخرى')
+  ) {
+    return REST_OF_WORLD_COUNTRY;
+  }
+  return trimmed;
+}
+
 export const GENERAL_DIASPORA_COUNTRY_INFO: ArabCountryInfo = {
   code: 'GLOBAL',
-  name: 'باقي الدول',
+  name: REST_OF_WORLD_COUNTRY,
   capital: 'المهجر',
-  regionLabel: 'باقي الدول والمهجر',
+  regionLabel: 'بقية العالم والمهجر',
   slogan: 'جذورك العربية وأصالة نسبك.. إرثٌ حيّ يجمع العائلة أينما كنت',
   heritageNote: 'بوابتك الموثوقة لاكتشاف عمود النسب وبناء وحفظ شجرة عائلتك عبر الأجيال.',
   heroImageUrl:
@@ -241,21 +273,22 @@ export const PORTAL_COUNTRY_SWITCHER_OPTIONS: ArabCountryInfo[] = [
 
 export const ORIGIN_COUNTRY_OPTIONS: string[] = [
   ...ARAB_COUNTRIES_22.map((c) => c.name),
-  'باقي الدول',
+  REST_OF_WORLD_COUNTRY,
 ];
 
 export function getCountryInfoByName(countryName: string): ArabCountryInfo {
+  const normalized = normalizeCountryName(countryName);
   if (
-    !countryName ||
-    countryName.includes('باقي الدول') ||
-    countryName.includes('المهجر') ||
-    countryName.includes('عام') ||
-    countryName === 'GLOBAL'
+    !normalized ||
+    normalized === REST_OF_WORLD_COUNTRY ||
+    normalized.includes('المهجر') ||
+    normalized.includes('عام') ||
+    normalized === 'GLOBAL'
   ) {
     return GENERAL_DIASPORA_COUNTRY_INFO;
   }
   const found = ARAB_COUNTRIES_22.find(
-    (c) => c.name === countryName || c.code.toUpperCase() === countryName.toUpperCase()
+    (c) => c.name === normalized || c.code.toUpperCase() === normalized.toUpperCase()
   );
   return found ?? GENERAL_DIASPORA_COUNTRY_INFO;
 }
@@ -295,7 +328,7 @@ export function resolveVisitorCountryName(
     const byCode = ARAB_COUNTRIES_22.find((c) => c.code.toUpperCase() === cleanCode);
     if (byCode) return byCode.name;
     if (/^[A-Z]{2}$/.test(cleanCode) && cleanCode !== 'XX' && cleanCode !== 'ZZ') {
-      return 'باقي الدول';
+      return REST_OF_WORLD_COUNTRY;
     }
   }
   if (ipCountryName) {

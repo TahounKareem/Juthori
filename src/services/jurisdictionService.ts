@@ -16,6 +16,10 @@ import {
   isSovereignExecutiveRole,
   normalizeRole,
 } from '../constants/rolesRegistry';
+import {
+  REST_OF_WORLD_COUNTRY,
+  normalizeCountryName,
+} from '../data/arabCountries';
 
 // =============================================================================
 // 1. STRICT EXECUTIVE VISIBILITY HELPER (المدير العام & المايسترو فقط)
@@ -51,7 +55,7 @@ export const JURISDICTION_GEO_COUNTRIES: string[] = [
   'الجزائر',
   'المغرب',
   'موريتانيا',
-  'باقي الدول',
+  REST_OF_WORLD_COUNTRY,
 ];
 
 export const DEFAULT_FULL_JURISDICTION_SCOPE: ResearcherJurisdictionScope = {
@@ -100,7 +104,13 @@ export function normalizeJurisdictionScope(
     return { ...DEFAULT_FULL_JURISDICTION_SCOPE };
   }
   const geoList = Array.isArray(raw.geo_countries)
-    ? Array.from(new Set(raw.geo_countries.map((s) => String(s).trim()).filter(Boolean)))
+    ? Array.from(
+        new Set(
+          raw.geo_countries
+            .map((s) => normalizeCountryName(String(s)))
+            .filter(Boolean)
+        )
+      )
     : [];
   const mmList = Array.isArray(raw.mm_codes)
     ? Array.from(new Set(raw.mm_codes.map((s) => String(s).trim()).filter(Boolean)))
@@ -334,10 +344,14 @@ function normalizeArabicGeoToken(raw?: string | null): string {
 export function normalizeCountryToJurisdictionBucket(
   rawGeo?: string | null
 ): string {
-  const norm = normalizeArabicGeoToken(rawGeo);
+  const canonical = normalizeCountryName(rawGeo);
+  if (canonical === REST_OF_WORLD_COUNTRY) {
+    return REST_OF_WORLD_COUNTRY;
+  }
+  const norm = normalizeArabicGeoToken(canonical);
   if (!norm) return '';
   for (const c of JURISDICTION_GEO_COUNTRIES) {
-    if (c === 'باقي الدول') continue;
+    if (c === REST_OF_WORLD_COUNTRY) continue;
     const cn = normalizeArabicGeoToken(c);
     if (norm === cn || norm.includes(cn) || cn.includes(norm)) {
       return c;
@@ -361,7 +375,7 @@ export function normalizeCountryToJurisdictionBucket(
   if (norm.includes('عمان') && !norm.includes('الاردن')) {
     return 'سلطنة عمان';
   }
-  return 'باقي الدول';
+  return REST_OF_WORLD_COUNTRY;
 }
 
 export function inferMmCodeFromLineageContext(contextText?: string | null): string {

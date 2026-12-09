@@ -46,6 +46,10 @@ import {
   resetStaffSilentAuthGuard,
 } from './firebase';
 import {
+  REST_OF_WORLD_COUNTRY,
+  normalizeCountryName,
+} from '../data/arabCountries';
+import {
   DashboardStateMode,
   KashafiDiscoveryClue,
   KashafiDiscoveryClueType,
@@ -208,6 +212,7 @@ const PUBLIC_READ_COLLECTIONS = new Set([
   'site_guestbook',
   'legal_documents',
   'legal_document_versions',
+  'site_settings',
   'test',
 ]);
 
@@ -331,7 +336,11 @@ function canWriteOnAuth(
   if (root === 'kinship_circles' && pathSegments[1]) {
     return currentUser.uid === pathSegments[1] || isStaff;
   }
-  if (root === 'team_members' || root === 'knowledge_articles') {
+  if (
+    root === 'team_members' ||
+    root === 'knowledge_articles' ||
+    root === 'site_settings'
+  ) {
     return (
       Boolean(
         root === 'team_members' &&
@@ -3815,9 +3824,14 @@ export async function fetchAllCustomerOrdersFromFirebase(): Promise<CustomerOrde
     upsertCustomerOrderInFirebase(synthesizedOrder).catch(() => {});
   }
 
-  return Array.from(byCustomerKey.values()).sort((a, b) =>
-    (b.createdAt || '').localeCompare(a.createdAt || '')
-  );
+  return Array.from(byCustomerKey.values())
+    .map((item) => ({
+      ...item,
+      originCountry: item.originCountry
+        ? normalizeCountryName(item.originCountry)
+        : item.originCountry,
+    }))
+    .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
 }
 
 export async function updateCustomerOrderInFirebase(
@@ -8153,6 +8167,319 @@ export async function deleteKnowledgeArticleFromFirebase(
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent('juthori-knowledge-articles-updated'));
   }
+}
+
+// =============================================================================
+// 8B. HOMEPAGE FEATURED KNOWLEDGE ARTICLES CURATION (site_settings/homepage_featured_articles)
+// =============================================================================
+export const HOMEPAGE_FEATURED_ARTICLES_SYNC_EVENT =
+  'juthori-homepage-featured-articles-updated';
+const HOMEPAGE_FEATURED_LOCAL_KEY = 'juthori_homepage_featured_articles_v1';
+
+export interface HomepageFeaturedArticlesConfig {
+  articleIds: string[];
+  updatedAt: string;
+  updatedBy?: string;
+  updatedByRole?: string;
+}
+
+function readLocalHomepageFeaturedIds(): string[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(HOMEPAGE_FEATURED_LOCAL_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      return Array.from(
+        new Set<string>(parsed.map((x: unknown) => String(x || '').trim()).filter(Boolean))
+      ).slice(0, 3);
+    }
+    if (parsed && Array.isArray(parsed.articleIds)) {
+      return Array.from(
+        new Set<string>(
+          (parsed.articleIds as unknown[])
+            .map((x: unknown) => String(x || '').trim())
+            .filter(Boolean)
+        )
+      ).slice(0, 3);
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return [];
+}
+
+function writeLocalHomepageFeaturedIds(ids: string[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(
+      HOMEPAGE_FEATURED_LOCAL_KEY,
+      JSON.stringify({ articleIds: ids.slice(0, 3), updatedAt: new Date().toISOString() })
+    );
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export async function fetchHomepageFeaturedArticleIds(): Promise<string[]> {
+  try {
+    const res = await dualGetDocWithStatus<HomepageFeaturedArticlesConfig>(
+      ['site_settings', 'homepage_featured_articles'],
+      4000
+    );
+    if (res.status === 'found' && res.data && Array.isArray(res.data.articleIds)) {
+      const cleanIds = Array.from(
+        new Set(
+          res.data.articleIds
+            .map((id) => String(id || '').trim())
+            .filter(Boolean)
+        )
+      ).slice(0, 3);
+      writeLocalHomepageFeaturedIds(cleanIds);
+      return cleanIds;
+    }
+    if (res.status === 'not_found') {
+      return readLocalHomepageFeaturedIds();
+    }
+  } catch {
+    // fallback to local cache gracefully
+  }
+  return readLocalHomepageFeaturedIds();
+}
+
+export async function saveHomepageFeaturedArticleIds(
+  articleIds: string[],
+  actor?: { name?: string; role?: string }
+): Promise<HomepageFeaturedArticlesConfig> {
+  const cleanIds = Array.from(
+    new Set((articleIds || []).map((id) => String(id || '').trim()).filter(Boolean))
+  ).slice(0, 3);
+
+  const payload: HomepageFeaturedArticlesConfig = {
+    articleIds: cleanIds,
+    updatedAt: new Date().toISOString(),
+    updatedBy: (actor?.name || 'المدير العام').trim().slice(0, 140),
+    updatedByRole: (actor?.role || 'المدير العام').trim().slice(0, 80),
+  };
+
+  writeLocalHomepageFeaturedIds(cleanIds);
+
+  await dualSetDoc(
+    ['site_settings', 'homepage_featured_articles'],
+    payload as unknown as Record<string, unknown>,
+    5000
+  );
+
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(
+      new CustomEvent(HOMEPAGE_FEATURED_ARTICLES_SYNC_EVENT, {
+        detail: payload,
+      })
+    );
+  }
+
+  return payload;
+}
+
+/**
+ * Resolves the 3 articles displayed in the Homepage Knowledge Center section:
+ * 1. Selected featured articles (in exact GM/Maestro order), excluding drafts or deleted IDs.
+ * 2. Smart Fallback: fills any remaining slots up to 3 from the latest published articles
+ *    sorted descending by publishDate / createdAt without duplicates.
+ */
+export function resolveHomepageSelectedArticles(
+  allArticles: KnowledgeArticleRecord[],
+  featuredIds: string[]
+): KnowledgeArticleRecord[] {
+  const published = (allArticles || []).filter(
+    (art) => art && art.id && art.status !== 'draft'
+  );
+  if (published.length === 0) return [];
+
+  const byId = new Map<string, KnowledgeArticleRecord>();
+  published.forEach((art) => byId.set(art.id, art));
+
+  const picked: KnowledgeArticleRecord[] = [];
+  const pickedIds = new Set<string>();
+
+  for (const id of featuredIds || []) {
+    const clean = String(id || '').trim();
+    if (!clean || pickedIds.has(clean)) continue;
+    const match = byId.get(clean);
+    if (match) {
+      picked.push(match);
+      pickedIds.add(match.id);
+      if (picked.length >= 3) return picked;
+    }
+  }
+
+  const latestPublished = [...published].sort((a, b) => {
+    const dateA = (a.publishDate || a.createdAt || '').trim();
+    const dateB = (b.publishDate || b.createdAt || '').trim();
+    const cmp = dateB.localeCompare(dateA);
+    if (cmp !== 0) return cmp;
+    return (b.createdAt || '').localeCompare(a.createdAt || '');
+  });
+
+  for (const art of latestPublished) {
+    if (pickedIds.has(art.id)) continue;
+    picked.push(art);
+    pickedIds.add(art.id);
+    if (picked.length >= 3) break;
+  }
+
+  return picked;
+}
+
+// =============================================================================
+// 8C. ONE-TIME SILENT MIGRATION: "باقي الدول" -> "بقية العالم"
+// =============================================================================
+const REST_OF_WORLD_MIGRATION_FLAG = 'juthori_rest_of_world_migration_v1_done';
+let restOfWorldMigrationPromise: Promise<number> | null = null;
+
+function isLegacyRestOfWorldValue(val: unknown): boolean {
+  if (typeof val !== 'string') return false;
+  const trimmed = val.trim();
+  if (!trimmed || trimmed === REST_OF_WORLD_COUNTRY) return false;
+  return normalizeCountryName(trimmed) === REST_OF_WORLD_COUNTRY;
+}
+
+export async function migrateLegacyRestOfWorldCountryInFirestore(): Promise<number> {
+  if (typeof window !== 'undefined') {
+    try {
+      if (window.localStorage.getItem(REST_OF_WORLD_MIGRATION_FLAG) === '1') {
+        return 0;
+      }
+    } catch {
+      // ignore storage read error
+    }
+  }
+  if (restOfWorldMigrationPromise) {
+    return restOfWorldMigrationPromise;
+  }
+
+  restOfWorldMigrationPromise = (async () => {
+    let migratedCount = 0;
+    try {
+      const [users, orders, tickets, teamMembers] = await Promise.all([
+        dualGetCollection<UserProfileData & { id?: string }>('users', 6000).catch(
+          () => []
+        ),
+        dualGetCollection<CustomerOrderRecord>('customer_orders', 6000).catch(
+          () => []
+        ),
+        dualGetCollection<ResearchTicketData>('research_tickets', 6000).catch(
+          () => []
+        ),
+        dualGetCollection<TeamMemberRecord>('team_members', 6000).catch(() => []),
+      ]);
+
+      const tasks: Promise<unknown>[] = [];
+
+      for (const u of users) {
+        if (!u) continue;
+        const docId = u.userId || u.id;
+        if (!docId) continue;
+        const needsOrigin = isLegacyRestOfWorldValue(u.originCountry);
+        const needsDefault = isLegacyRestOfWorldValue(u.defaultCountry);
+        if (needsOrigin || needsDefault) {
+          migratedCount += 1;
+          tasks.push(
+            dualSetDoc(
+              ['users', docId],
+              {
+                ...u,
+                ...(needsOrigin ? { originCountry: REST_OF_WORLD_COUNTRY } : {}),
+                ...(needsDefault ? { defaultCountry: REST_OF_WORLD_COUNTRY } : {}),
+                updatedAt: new Date().toISOString(),
+              } as unknown as Record<string, unknown>,
+              4500
+            ).catch(() => {})
+          );
+        }
+      }
+
+      for (const o of orders) {
+        if (!o?.id) continue;
+        if (isLegacyRestOfWorldValue(o.originCountry)) {
+          migratedCount += 1;
+          tasks.push(
+            dualSetDoc(
+              ['customer_orders', o.id],
+              {
+                ...o,
+                originCountry: REST_OF_WORLD_COUNTRY,
+              } as unknown as Record<string, unknown>,
+              4500
+            ).catch(() => {})
+          );
+        }
+      }
+
+      for (const t of tickets) {
+        if (!t?.id) continue;
+        if (isLegacyRestOfWorldValue(t.originCountry)) {
+          migratedCount += 1;
+          tasks.push(
+            dualSetDoc(
+              ['research_tickets', t.id],
+              {
+                ...t,
+                originCountry: REST_OF_WORLD_COUNTRY,
+                updatedAt: new Date().toISOString(),
+              } as unknown as Record<string, unknown>,
+              4500
+            ).catch(() => {})
+          );
+        }
+      }
+
+      for (const m of teamMembers) {
+        if (!m?.id || !m.jurisdictionScope) continue;
+        const geos = Array.isArray(m.jurisdictionScope.geo_countries)
+          ? m.jurisdictionScope.geo_countries
+          : [];
+        if (geos.some((g) => isLegacyRestOfWorldValue(g))) {
+          migratedCount += 1;
+          const normalizedGeos = Array.from(
+            new Set(geos.map((g) => normalizeCountryName(g)).filter(Boolean))
+          );
+          tasks.push(
+            dualSetDoc(
+              ['team_members', m.id],
+              {
+                ...m,
+                jurisdictionScope: {
+                  ...m.jurisdictionScope,
+                  geo_countries: normalizedGeos,
+                },
+              } as unknown as Record<string, unknown>,
+              4500
+            ).catch(() => {})
+          );
+        }
+      }
+
+      if (tasks.length > 0) {
+        await Promise.allSettled(tasks);
+      }
+
+      if (typeof window !== 'undefined') {
+        try {
+          window.localStorage.setItem(REST_OF_WORLD_MIGRATION_FLAG, '1');
+        } catch {
+          // ignore
+        }
+      }
+    } catch {
+      // silent background migration
+    } finally {
+      restOfWorldMigrationPromise = null;
+    }
+    return migratedCount;
+  })();
+
+  return restOfWorldMigrationPromise;
 }
 
 export async function subscribeToNewsletterInFirebase(
