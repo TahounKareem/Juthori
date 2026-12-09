@@ -1487,6 +1487,134 @@
         "updatedAt": { "type": "string", "maxLength": 60 }
       },
       "required": ["id", "bookTitle", "normalizedTitleKey", "s3Url", "updatedByName", "updatedAt"]
+    },
+    "LegalDocument": {
+      "title": "LegalDocument",
+      "description": "Master legal contract or policy record (Client/Public or Internal Team/Researcher) tracking the active published version, SHA-256 hash, and re-consent policy.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 80 },
+        "docCode": {
+          "type": "string",
+          "enum": [
+            "TEAM_SERVICE_AGREEMENT",
+            "TEAM_NDA_CONFIDENTIALITY",
+            "TERMS_OF_USE",
+            "PRIVACY_POLICY",
+            "SUBSCRIPTION_MSA",
+            "RESEARCH_SLA",
+            "KEEPER_CHARTER",
+            "POSTER_IP_LICENSE",
+            "COOKIE_CMP"
+          ]
+        },
+        "audience": { "type": "string", "enum": ["STAFF", "CLIENT"] },
+        "titleAr": { "type": "string", "maxLength": 240 },
+        "subtitleAr": { "type": "string", "maxLength": 400 },
+        "currentVersion": { "type": "string", "maxLength": 32 },
+        "currentHash": { "type": "string", "maxLength": 128 },
+        "contentAr": { "type": "string", "maxLength": 120000 },
+        "changelogAr": { "type": "string", "maxLength": 1000 },
+        "requiresReconsent": { "type": "boolean" },
+        "isMandatory": { "type": "boolean" },
+        "isActive": { "type": "boolean" },
+        "publishedByName": { "type": "string", "maxLength": 140 },
+        "publishedByRole": { "type": "string", "maxLength": 80 },
+        "publishedAtUtc": { "type": "string", "maxLength": 60 },
+        "updatedAtUtc": { "type": "string", "maxLength": 60 }
+      },
+      "required": ["id", "docCode", "audience", "titleAr", "currentVersion", "currentHash", "contentAr", "requiresReconsent", "isMandatory", "isActive", "publishedByName", "publishedAtUtc", "updatedAtUtc"]
+    },
+    "LegalDocumentVersion": {
+      "title": "LegalDocumentVersion",
+      "description": "Immutable archived snapshot of a legal contract version with its verbatim text, changelog, and SHA-256 digest.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "docCode": { "type": "string", "maxLength": 80 },
+        "audience": { "type": "string", "enum": ["STAFF", "CLIENT"] },
+        "titleAr": { "type": "string", "maxLength": 240 },
+        "version": { "type": "string", "maxLength": 32 },
+        "upgradeKind": { "type": "string", "enum": ["INITIAL", "MINOR", "MAJOR"] },
+        "docHash": { "type": "string", "maxLength": 128 },
+        "contentAr": { "type": "string", "maxLength": 120000 },
+        "changelogAr": { "type": "string", "maxLength": 1000 },
+        "requiresReconsent": { "type": "boolean" },
+        "isCurrent": { "type": "boolean" },
+        "isArchived": { "type": "boolean" },
+        "publishedByName": { "type": "string", "maxLength": 140 },
+        "publishedByRole": { "type": "string", "maxLength": 80 },
+        "publishedAtUtc": { "type": "string", "maxLength": 60 }
+      },
+      "required": ["id", "docCode", "audience", "titleAr", "version", "upgradeKind", "docHash", "contentAr", "requiresReconsent", "isCurrent", "isArchived", "publishedByName", "publishedAtUtc"]
+    },
+    "ComplianceConsentLog": {
+      "title": "ComplianceConsentLog",
+      "description": "Forensic immutable consent and e-signature record for both clients and internal staff/researchers (NDA & Service Contracts).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "consentId": { "type": "string", "maxLength": 128 },
+        "consentScope": { "type": "string", "enum": ["CLIENT", "STAFF"] },
+        "userId": { "type": "string", "maxLength": 128 },
+        "userFullName": { "type": "string", "maxLength": 150 },
+        "userEmail": { "type": "string", "maxLength": 120 },
+        "userPhone": { "type": "string", "maxLength": 40 },
+        "staffRole": { "type": "string", "maxLength": 80 },
+        "typedLegalSignature": { "type": "string", "maxLength": 160 },
+        "nationalOrEmployeeId": { "type": "string", "maxLength": 80 },
+        "docCode": { "type": "string", "maxLength": 80 },
+        "docTitleAr": { "type": "string", "maxLength": 240 },
+        "docVersion": { "type": "string", "maxLength": 32 },
+        "docHash": { "type": "string", "maxLength": 128 },
+        "capturePoint": { "type": "string", "maxLength": 80 },
+        "capturePointLabelAr": { "type": "string", "maxLength": 140 },
+        "consentStatementAr": { "type": "string", "maxLength": 1200 },
+        "stripeReferenceId": { "type": "string", "maxLength": 160 },
+        "orderReference": { "type": "string", "maxLength": 100 },
+        "ipAddress": { "type": "string", "maxLength": 80 },
+        "ipCountry": { "type": "string", "maxLength": 80 },
+        "userAgent": { "type": "string", "maxLength": 500 },
+        "forensicStampHmac": { "type": "string", "maxLength": 160 },
+        "forensicStampIssuer": { "type": "string", "maxLength": 120 },
+        "signedAtUtc": { "type": "string", "maxLength": 60 },
+        "signedAtLocal": { "type": "string", "maxLength": 80 },
+        "visitorId": { "type": "string", "maxLength": 128 },
+        "attachedDocumentUrl": { "type": "string", "maxLength": 450000 },
+        "attachedDocumentName": { "type": "string", "maxLength": 200 },
+        "attachedDocumentType": { "type": "string", "maxLength": 80 },
+        "attachedDocumentAddedAt": { "type": "string", "maxLength": 60 },
+        "attachedDocumentAddedBy": { "type": "string", "maxLength": 140 },
+        "status": { "type": "string", "enum": ["SEALED", "SUPERSEDED"] }
+      },
+      "required": ["id", "consentId", "consentScope", "userId", "userFullName", "userEmail", "docCode", "docTitleAr", "docVersion", "docHash", "capturePoint", "consentStatementAr", "ipAddress", "userAgent", "signedAtUtc", "status"]
+    },
+    "CookieConsentLog": {
+      "title": "CookieConsentLog",
+      "description": "GDPR / ePrivacy visitor and customer cookie preference audit record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "visitorId": { "type": "string", "maxLength": 128 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "userEmail": { "type": "string", "maxLength": 120 },
+        "userFullName": { "type": "string", "maxLength": 150 },
+        "necessary": { "type": "boolean" },
+        "functional": { "type": "boolean" },
+        "analytics": { "type": "boolean" },
+        "marketing": { "type": "boolean" },
+        "choiceMode": { "type": "string", "enum": ["ACCEPT_ALL", "NECESSARY_ONLY", "CUSTOM"] },
+        "policyVersion": { "type": "string", "maxLength": 32 },
+        "docHash": { "type": "string", "maxLength": 128 },
+        "forensicStampHmac": { "type": "string", "maxLength": 160 },
+        "ipAddress": { "type": "string", "maxLength": 80 },
+        "ipCountry": { "type": "string", "maxLength": 80 },
+        "userAgent": { "type": "string", "maxLength": 500 },
+        "createdAtUtc": { "type": "string", "maxLength": 60 },
+        "updatedAtUtc": { "type": "string", "maxLength": 60 },
+        "linkedAtUtc": { "type": "string", "maxLength": 60 }
+      },
+      "required": ["id", "visitorId", "necessary", "functional", "analytics", "marketing", "choiceMode", "policyVersion", "createdAtUtc", "updatedAtUtc"]
     }
   },
   "firestore": {
@@ -1601,6 +1729,22 @@
     "/master_source_links/{linkId}": {
       "schema": { "$ref": "entities/MasterSourceLink" },
       "description": "One-time AWS S3 book document URL bindings for the Hybrid Source Reader."
+    },
+    "/legal_documents/{docCode}": {
+      "schema": { "$ref": "entities/LegalDocument" },
+      "description": "Master registry of Juthori active legal contracts and policies (Clients & Internal Staff)."
+    },
+    "/legal_document_versions/{versionId}": {
+      "schema": { "$ref": "entities/LegalDocumentVersion" },
+      "description": "Immutable historical archive of published legal contract versions with SHA-256 digests."
+    },
+    "/compliance_consent_logs/{consentId}": {
+      "schema": { "$ref": "entities/ComplianceConsentLog" },
+      "description": "Forensic immutable log of client consents and mandatory staff/researcher NDA & service signatures."
+    },
+    "/cookie_consent_logs/{cookieLogId}": {
+      "schema": { "$ref": "entities/CookieConsentLog" },
+      "description": "GDPR / ePrivacy cookie preference logs linked to visitor IDs and customer accounts."
     }
   }
 }

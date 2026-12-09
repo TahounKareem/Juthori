@@ -73,6 +73,7 @@ import {
   RECORD_KEEPER_CONTRACT_VERSION,
 } from '../data/recordKeeperContractData';
 import { RecordKeeperContractModal } from './RecordKeeperContractModal';
+import { recordComplianceConsent } from '../services/complianceService';
 import { KashafiHubView } from './KashafiHubView';
 import { fetchCustomerKashafiItems } from '../services/kashafiService';
 import {
@@ -2633,7 +2634,24 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({
     if (!alreadyExecutedAtomically) {
       handleExecuteCheckoutPayment(order, paymentMethod).catch(() => {});
     }
-    void invoiceNumber;
+    const activeUid =
+      userId || auth.currentUser?.uid || canonicalCustomerEmailUid(userEmail);
+    const fullClientName =
+      [result.clientName, result.fatherName, result.grandfatherName, result.familyName]
+        .filter((s) => s && s !== '—')
+        .join(' ') || 'عميل منصة جذوري';
+    recordComplianceConsent({
+      consentScope: 'CLIENT',
+      userId: activeUid,
+      userFullName: fullClientName,
+      userEmail,
+      userPhone: editPhone || undefined,
+      docCode: 'SUBSCRIPTION_MSA',
+      capturePoint: 'STRIPE_CHECKOUT',
+      stripeReferenceId: invoiceNumber || undefined,
+      orderReference: `${order.title} ($${order.amountUsd})`,
+      consentStatementAr: `أوافق على عقد تقديم الخدمة والاشتراكات وسياسة الاسترداد عند إتمام السداد لطلب «${order.title}» بقيمة $${order.amountUsd} عبر ${paymentMethod}.`,
+    }).catch(() => {});
     setActiveCheckoutOrder(null);
     setActiveUtilityDrawer(null);
 

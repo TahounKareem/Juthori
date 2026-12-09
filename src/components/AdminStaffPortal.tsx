@@ -41,6 +41,7 @@ import {
   Receipt,
   RefreshCw,
   RotateCcw,
+  Scale,
   Search,
   Send,
   ShieldCheck,
@@ -115,6 +116,8 @@ import { MaestroSovereignApprovalView } from './MaestroSovereignApprovalView';
 import { KashafiAdminStudio } from './KashafiAdminStudio';
 import { AdminSubscriptionsLedgerTab } from './AdminSubscriptionsLedgerTab';
 import { AccountingManagementTab } from './AccountingManagementTab';
+import { ComplianceManagementTab } from './ComplianceManagementTab';
+import { StaffComplianceGateModal } from './StaffComplianceGateModal';
 import { ExecutiveReportsSuite } from './ExecutiveReportsSuite';
 import { LiveBackendEndpointInspectorModal } from './LiveBackendEndpointInspectorModal';
 import {
@@ -122,6 +125,14 @@ import {
   fetchAccountingEntries,
   isAccountingAuthorizedRole,
 } from '../services/accountingService';
+import {
+  COMPLIANCE_SYNC_EVENT,
+  StaffComplianceGateStatus,
+  checkStaffMemberComplianceStatus,
+  fetchAllComplianceConsentLogs,
+  fetchAllLegalDocuments,
+  isComplianceAuthorizedRole,
+} from '../services/complianceService';
 import {
   AdminBillingLedgerRow,
   AdminBillingLedgerSummary,
@@ -172,6 +183,7 @@ export type AdminModuleTab =
   | 'kashafi_studio'
   | 'billing_subscriptions'
   | 'accounting_management'
+  | 'compliance_management'
   | 'executive_reports';
 
 interface AdminStaffPortalProps {
@@ -371,6 +383,7 @@ function buildCmsPaginationRange(
 const ALL_TEAM_ROLES: TeamRoleType[] = [
   'المايسترو',
   'مدير عام',
+  'مدير الشئون القانونية',
   'أمين المكتبة',
   'مدير البحوث',
   'باحث مختص',
@@ -382,6 +395,7 @@ const ALL_TEAM_ROLES: TeamRoleType[] = [
 const TEAM_ROLE_SELECT_LABELS: Record<TeamRoleType, string> = {
   المايسترو: '👑 المايسترو (صلاحيات سيادية كاملة)',
   'مدير عام': '🏛️ مدير عام (إدارة كاملة للنظام والمكتبة)',
+  'مدير الشئون القانونية': '⚖️ مدير الشئون القانونية (إدارة الإمتثال والعقود)',
   'أمين المكتبة': '📚 أمين المكتبة (إدارة مكتبة المصادر والطبعات)',
   'مدير البحوث': '🧭 مدير البحوث والأنساب',
   'باحث مختص': '🔎 باحث مختص',
@@ -396,6 +410,13 @@ function normalizeTeamRoleAlias(role?: string | null): TeamRoleType {
   }
   if (role === 'accounting_manager' || role === 'مدير المحاسبة') {
     return 'مدير المحاسبة';
+  }
+  if (
+    role === 'legal_director' ||
+    role === 'مدير الشئون القانونية' ||
+    role === 'مدير الشؤون القانونية'
+  ) {
+    return 'مدير الشئون القانونية';
   }
   if (ALL_TEAM_ROLES.includes(role as TeamRoleType)) {
     return role as TeamRoleType;
@@ -417,11 +438,14 @@ function getAllowedTabsForRole(role: TeamRoleType | string): AdminModuleTab[] {
         'direct_search_inspection',
         'maestro_sovereign_approval',
         'accounting_management',
+        'compliance_management',
         'knowledge_cms',
         'executive_reports',
         'users_rbac',
         'kashafi_studio',
       ];
+    case 'مدير الشئون القانونية':
+      return ['command_hub', 'compliance_management'];
     case 'أمين المكتبة':
       return ['command_hub', 'central_library'];
     case 'مدير البحوث':
@@ -551,6 +575,12 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
     if (loggedInMember?.role === 'مدير المحاسبة') {
       return 'accounting_management';
     }
+    if (
+      loggedInMember &&
+      normalizeTeamRoleAlias(loggedInMember.role) === 'مدير الشئون القانونية'
+    ) {
+      return 'compliance_management';
+    }
     return 'command_hub';
   });
 
@@ -563,6 +593,9 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
             ? 'central_library'
             : effectiveActiveRole === 'مدير المحاسبة'
             ? 'accounting_management'
+            : normalizeTeamRoleAlias(effectiveActiveRole) ===
+              'مدير الشئون القانونية'
+            ? 'compliance_management'
             : 'command_hub'
         );
       }
@@ -730,6 +763,80 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
     return () => {
       cancelled = true;
       window.removeEventListener(ACCOUNTING_SYNC_EVENT, onAccountingSync);
+    };
+  }, [loggedInMember, effectiveActiveRole]);
+
+  // Compliance Live Summary Counter + Staff Mandatory NDA & Service Gate
+  const [complianceStats, setComplianceStats] = useState<{
+    activeContractsCount: number;
+    totalVerifiedConsents: number;
+  }>({
+    activeContractsCount: 9,
+    totalVerifiedConsents: 0,
+  });
+
+  const [staffGateStatus, setStaffGateStatus] =
+    useState<StaffComplianceGateStatus | null>(null);
+
+  const recheckStaffGate = useCallback(async () => {
+    if (!loggedInMember) {
+      setStaffGateStatus(null);
+      return;
+    }
+    const normalizedRole = normalizeTeamRoleAlias(loggedInMember.role);
+    if (normalizedRole === 'المايسترو') {
+      setStaffGateStatus(null);
+      return;
+    }
+    try {
+      const status = await checkStaffMemberComplianceStatus({
+        id: loggedInMember.id,
+        email: loggedInMember.email,
+        role: normalizedRole,
+      });
+      setStaffGateStatus(status);
+    } catch {
+      // Non-fatal check failure
+    }
+  }, [loggedInMember]);
+
+  useEffect(() => {
+    void recheckStaffGate();
+  }, [recheckStaffGate]);
+
+  useEffect(() => {
+    if (!loggedInMember || !isComplianceAuthorizedRole(effectiveActiveRole)) {
+      return;
+    }
+    let cancelled = false;
+    const syncComplianceStats = async () => {
+      try {
+        const [docs, logs] = await Promise.all([
+          fetchAllLegalDocuments({
+            autoSeedIfEmpty: true,
+            actorName: loggedInMember.name,
+            actorRole: effectiveActiveRole || loggedInMember.role,
+          }),
+          fetchAllComplianceConsentLogs({ maxDocs: 400 }),
+        ]);
+        if (!cancelled) {
+          setComplianceStats({
+            activeContractsCount: docs.length || 9,
+            totalVerifiedConsents: logs.length,
+          });
+        }
+      } catch {
+        // Non-fatal background compliance summary sync
+      }
+    };
+    void syncComplianceStats();
+    const onComplianceSync = () => {
+      void syncComplianceStats();
+    };
+    window.addEventListener(COMPLIANCE_SYNC_EVENT, onComplianceSync);
+    return () => {
+      cancelled = true;
+      window.removeEventListener(COMPLIANCE_SYNC_EVENT, onComplianceSync);
     };
   }, [loggedInMember, effectiveActiveRole]);
 
@@ -1298,6 +1405,8 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
           ? 'central_library'
           : normalizedRole === 'مدير المحاسبة'
           ? 'accounting_management'
+          : normalizedRole === 'مدير الشئون القانونية'
+          ? 'compliance_management'
           : normalizedRole === 'مدير البحوث' || normalizedRole === 'باحث مختص'
           ? 'research_studio'
           : 'command_hub'
@@ -1356,6 +1465,7 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
   const handleTeamLogout = () => {
     signOutStaffPortalSession().catch(() => {});
     setLoggedInMember(null);
+    setStaffGateStatus(null);
     setPreviewRoleOverride(null);
     setActiveTab('command_hub');
     setLoginPassword('');
@@ -1795,6 +1905,8 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
   const roleDisplayBadgeLabel =
     effectiveHubRole === 'المايسترو' || effectiveHubRole === 'مدير عام'
       ? 'المايسترو / المدير العام'
+      : effectiveHubRole === 'مدير الشئون القانونية'
+      ? '⚖️ مدير الشئون القانونية'
       : effectiveHubRole === 'أمين المكتبة'
       ? '📚 أمين المكتبة'
       : effectiveHubRole === 'مدير المحاسبة'
@@ -1934,6 +2046,15 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
           : 'السجل المالي الحي',
     },
     {
+      id: 'compliance_management',
+      icon: Scale,
+      title: 'إدارة الإمتثال',
+      description:
+        'حوكمة عقود العملاء وعقود سرية وخدمة الفريق (NDA)، إدارة الإصدارات القانونية، سجل التدقيق الجنائي (Audit Trail)، وامتثال الكوكيز.',
+      liveCounterLabel: 'العقود والتوثيق الجنائي',
+      liveCounterValue: `${complianceStats.activeContractsCount} عقود · ${complianceStats.totalVerifiedConsents.toLocaleString('ar-EG')} توثيق`,
+    },
+    {
       id: 'executive_reports',
       icon: BarChart3,
       title: 'التقارير والتحليلات العليا',
@@ -1970,8 +2091,8 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
     (w): w is (typeof ALL_WORKSPACE_WINDOWS)[number] => Boolean(w)
   );
 
-  // Level 2: 4 Independent Operational & Financial Standalone Cards
-  const STANDALONE_OPERATIONAL_META: Array<{
+  // Row 1: 3-Column Core Administrative Operations (Right: Orders & Support, Center: Accounting, Left: Compliance)
+  const TOP_ROW_CORE_META: Array<{
     id: Exclude<AdminModuleTab, 'command_hub' | 'billing_subscriptions'>;
     accentBorderClass: string;
     hoverBorderClass: string;
@@ -1986,13 +2107,6 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
       watermarkColorClass: 'text-[#C26D4A]',
     },
     {
-      id: 'research_studio',
-      accentBorderClass: 'border-r-[#B57B45]',
-      hoverBorderClass: 'hover:border-[#B57B45]/65',
-      iconBoxClass: 'bg-[#F8F1E7] border-[#E7D8C5] text-[#B57B45]',
-      watermarkColorClass: 'text-[#B57B45]',
-    },
-    {
       id: 'accounting_management',
       accentBorderClass: 'border-r-[#9E7B46]',
       hoverBorderClass: 'hover:border-[#9E7B46]/65',
@@ -2000,23 +2114,29 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
       watermarkColorClass: 'text-[#9E7B46]',
     },
     {
-      id: 'knowledge_cms',
-      accentBorderClass: 'border-r-[#6E7A58]',
-      hoverBorderClass: 'hover:border-[#6E7A58]/65',
-      iconBoxClass: 'bg-[#F2F4EC] border-[#D8DEC9] text-[#6E7A58]',
-      watermarkColorClass: 'text-[#6E7A58]',
+      id: 'compliance_management',
+      accentBorderClass: 'border-r-[#3E2B1C]',
+      hoverBorderClass: 'hover:border-[#3E2B1C]/60',
+      iconBoxClass: 'bg-[#F4EAE1] border-[#DFCBB8] text-[#2C221E]',
+      watermarkColorClass: 'text-[#2C221E]',
     },
   ];
-  const standaloneOperationalCards = STANDALONE_OPERATIONAL_META.map((meta) => {
+  const topRowCoreCards = TOP_ROW_CORE_META.map((meta) => {
     const win = findVisibleWindow(meta.id);
     return win ? { ...meta, win } : null;
   }).filter(
     (
       item
-    ): item is (typeof STANDALONE_OPERATIONAL_META)[number] & {
+    ): item is (typeof TOP_ROW_CORE_META)[number] & {
       win: (typeof ALL_WORKSPACE_WINDOWS)[number];
     } => Boolean(item)
   );
+
+  // Row 2: Full-width Panoramic Standalone Row — Knowledge CMS
+  const knowledgeCmsWindow = findVisibleWindow('knowledge_cms');
+
+  // Row 3: Full-width Flagship Standalone Row — Research Studio (directly above Juthori Prime Ultra)
+  const researchStudioWindow = findVisibleWindow('research_studio');
 
   // Level 3: «جذوري برايم» Reference & Adam Tree Container (3-col)
   const JUTHORI_PRIME_WINDOW_IDS: Array<
@@ -2232,6 +2352,45 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
           badgeText: 'عدسة التحقيق 👁️',
           badgeColor: 'bg-[#F5F1E8] text-[#D97757] border-[#D97757]/60',
           onClick: () => setActiveTab('central_library'),
+        },
+      ];
+    }
+
+    if (effectiveHubRole === 'مدير الشئون القانونية') {
+      return [
+        {
+          title: 'العقود القانونية المعتمدة',
+          value: `${complianceStats.activeContractsCount} عقود`,
+          subLabel: 'عقود الفريق والباحثين (NDA) وعقود العملاء والإصدارات المؤرشفة',
+          progressPercent: 100,
+          badgeText: 'حوكمة العقود ⚖️',
+          badgeColor: 'bg-[#F4EAE1] text-[#2C221E] border-[#DFCBB8]',
+          arcStrokeColor: '#3E2B1C',
+          onClick: () => setActiveTab('compliance_management'),
+          actionTooltip: 'فتح لوحة إدارة الإمتثال',
+        },
+        {
+          title: 'التوقيعات والموافقات الموثقة',
+          value: `${complianceStats.totalVerifiedConsents.toLocaleString('ar-EG')} سجل`,
+          subLabel: 'سجل التدقيق الجنائي الموثق بالبصمة SHA-256 وختم HMAC',
+          progressPercent: Math.min(
+            100,
+            Math.max(20, complianceStats.totalVerifiedConsents * 5)
+          ),
+          badgeText: 'سجل جنائي حي',
+          badgeColor: 'bg-[#FAF6EE] text-[#C26D4A] border-[#C26D4A]/45',
+          arcStrokeColor: '#C26D4A',
+          onClick: () => setActiveTab('compliance_management'),
+        },
+        {
+          title: 'حوكمة الفريق وبوابة NDA',
+          value: `${activeStaffCount} عضو نشط`,
+          subLabel: 'متابعة التوقيع الإلزامي لعقد الخدمة واتفاقية سرية البيانات',
+          progressPercent: 100,
+          badgeText: 'سرية البيانات',
+          badgeColor: 'bg-[#F6EFE4] text-[#5C4736] border-[#D8C7B2]',
+          arcStrokeColor: '#9E7B46',
+          onClick: () => setActiveTab('compliance_management'),
         },
       ];
     }
@@ -2652,6 +2811,7 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
     publishedArticlesCount,
     draftArticlesCount,
     accountingEntriesCount,
+    complianceStats,
   ]);
 
   // ===========================================================================
@@ -2907,11 +3067,15 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
                   className={`inline-flex items-center gap-1 text-[11px] sm:text-xs font-display font-bold ${
                     effectiveHubRole === 'مدير المحاسبة'
                       ? 'text-[#2D6A4F]'
+                      : effectiveHubRole === 'مدير الشئون القانونية'
+                      ? 'text-[#3E2B1C]'
                       : 'text-[#D97757]'
                   }`}
                 >
                   {effectiveHubRole === 'مدير المحاسبة' ? (
                     <Receipt className="w-3.5 h-3.5 text-[#2D6A4F] shrink-0" />
+                  ) : effectiveHubRole === 'مدير الشئون القانونية' ? (
+                    <Scale className="w-3.5 h-3.5 text-[#3E2B1C] shrink-0" />
                   ) : (
                     <Crown className="w-3.5 h-3.5 text-[#D97757] shrink-0" />
                   )}
@@ -2954,11 +3118,15 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
               className={`inline-flex items-center gap-1 text-[11px] font-display font-bold ${
                 effectiveHubRole === 'مدير المحاسبة'
                   ? 'text-[#2D6A4F]'
+                  : effectiveHubRole === 'مدير الشئون القانونية'
+                  ? 'text-[#3E2B1C]'
                   : 'text-[#D97757]'
               }`}
             >
               {effectiveHubRole === 'مدير المحاسبة' ? (
                 <Receipt className="w-3.5 h-3.5 text-[#2D6A4F] shrink-0" />
+              ) : effectiveHubRole === 'مدير الشئون القانونية' ? (
+                <Scale className="w-3.5 h-3.5 text-[#3E2B1C] shrink-0" />
               ) : (
                 <Crown className="w-3.5 h-3.5 text-[#D97757] shrink-0" />
               )}
@@ -3109,41 +3277,115 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
                 };
 
                 return (
-                  <div className="space-y-7">
-                    {/* LEVEL 1: Standalone Operational & Financial Cards (Direct on Page, No Outer Box/Header) */}
-                    {standaloneOperationalCards.length > 0 && (
+                  <div className="space-y-6">
+                    {/* ROW 1: 3-Column Standalone Core Operations (Right: Orders & Support, Center: Accounting, Left: Compliance) */}
+                    {topRowCoreCards.length > 0 && (
                       <div
                         data-testid="hub-standalone-operational-grid"
-                        className={`grid gap-6 items-stretch ${
-                          standaloneOperationalCards.length === 1
+                        className={`grid gap-5 items-stretch ${
+                          topRowCoreCards.length === 1
                             ? 'grid-cols-1'
-                            : 'grid-cols-1 md:grid-cols-2'
+                            : topRowCoreCards.length === 2
+                            ? 'grid-cols-1 md:grid-cols-2'
+                            : 'grid-cols-1 lg:grid-cols-3'
                         }`}
                       >
-                        {standaloneOperationalCards.map((item, idx) => {
+                        {topRowCoreCards.map((item) => {
                           const { win } = item;
                           const IconComp = win.icon;
-                          const isKnowledgeSingleHero =
-                            win.id === 'knowledge_cms' &&
-                            visibleWorkspaceWindows.length === 1;
-                          const spanFullOnOddTail =
-                            standaloneOperationalCards.length === 3 &&
-                            idx === 2;
+                          const isComplianceCard =
+                            win.id === 'compliance_management';
 
                           return (
                             <div
                               key={win.id}
                               data-testid={`launchpad-window-card-${win.id}`}
                               onClick={() => setActiveTab(win.id)}
-                              className={`group h-full rounded-3xl bg-[#FCF9F4] border border-[#E4D6C5] border-r-4 ${item.accentBorderClass} ${item.hoverBorderClass} shadow-sm hover:shadow-md hover:-translate-y-0.5 transition-all duration-300 p-6 relative overflow-hidden cursor-pointer flex flex-col justify-between gap-4 ${
-                                spanFullOnOddTail ? 'md:col-span-2' : ''
-                              }`}
+                              className={`group h-full rounded-3xl bg-[#FCF9F4] border border-[#E4D6C5] border-r-4 ${item.accentBorderClass} ${item.hoverBorderClass} shadow-sm hover:shadow-md hover:-translate-y-0.5 transition-all duration-300 p-6 relative overflow-hidden cursor-pointer flex flex-col justify-between gap-4`}
                             >
-                              {/* Expressive Subtle Card Watermark */}
-                              <IconComp
-                                aria-hidden="true"
-                                className={`w-36 h-36 absolute -bottom-6 -left-6 opacity-[0.045] pointer-events-none select-none transition-transform duration-500 group-hover:scale-105 ${item.watermarkColorClass}`}
-                              />
+                              {/* Bespoke Subtle Card Watermark */}
+                              {isComplianceCard ? (
+                                <svg
+                                  aria-hidden="true"
+                                  viewBox="0 0 220 180"
+                                  fill="none"
+                                  className="w-44 h-36 absolute -bottom-3 -left-3 opacity-[0.045] pointer-events-none select-none transition-transform duration-500 group-hover:scale-105"
+                                >
+                                  {/* Sovereign Circular Legal Seal */}
+                                  <circle
+                                    cx="110"
+                                    cy="92"
+                                    r="68"
+                                    stroke="#2C221E"
+                                    strokeWidth="2.5"
+                                    strokeDasharray="6 5"
+                                  />
+                                  <circle
+                                    cx="110"
+                                    cy="92"
+                                    r="54"
+                                    stroke="#C26D4A"
+                                    strokeWidth="2"
+                                  />
+                                  {/* Justice Scale Pillar & Beam */}
+                                  <line
+                                    x1="110"
+                                    y1="38"
+                                    x2="110"
+                                    y2="132"
+                                    stroke="#2C221E"
+                                    strokeWidth="4"
+                                    strokeLinecap="round"
+                                  />
+                                  <line
+                                    x1="60"
+                                    y1="62"
+                                    x2="160"
+                                    y2="62"
+                                    stroke="#2C221E"
+                                    strokeWidth="3.5"
+                                    strokeLinecap="round"
+                                  />
+                                  <circle cx="110" cy="40" r="6" fill="#C26D4A" />
+                                  {/* Left & Right Balance Pans */}
+                                  <path
+                                    d="M66 62 L52 100 H80 L66 62 Z"
+                                    stroke="#2C221E"
+                                    strokeWidth="2.2"
+                                    strokeLinejoin="round"
+                                  />
+                                  <path
+                                    d="M50 100 C54 112 78 112 82 100"
+                                    stroke="#C26D4A"
+                                    strokeWidth="3"
+                                    strokeLinecap="round"
+                                  />
+                                  <path
+                                    d="M154 62 L140 100 H168 L154 62 Z"
+                                    stroke="#2C221E"
+                                    strokeWidth="2.2"
+                                    strokeLinejoin="round"
+                                  />
+                                  <path
+                                    d="M138 100 C142 112 166 112 170 100"
+                                    stroke="#C26D4A"
+                                    strokeWidth="3"
+                                    strokeLinecap="round"
+                                  />
+                                  {/* Base Pedestal */}
+                                  <path
+                                    d="M84 132 H136 M92 140 H128"
+                                    stroke="#2C221E"
+                                    strokeWidth="4"
+                                    strokeLinecap="round"
+                                  />
+                                </svg>
+                              ) : (
+                                <IconComp
+                                  aria-hidden="true"
+                                  className={`w-36 h-36 absolute -bottom-6 -left-6 opacity-[0.045] pointer-events-none select-none transition-transform duration-500 group-hover:scale-105 ${item.watermarkColorClass}`}
+                                />
+                              )}
 
                               <div className="relative z-10 space-y-2.5">
                                 <div className="flex items-center gap-3 min-w-0">
@@ -3172,38 +3414,336 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
                                   </span>
                                 </div>
 
-                                <div className="flex items-center gap-2">
-                                  {isKnowledgeSingleHero && (
-                                    <button
-                                      type="button"
-                                      data-testid="hero-quick-add-article-btn"
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        openNewArticleModal();
-                                      }}
-                                      className="flex-1 py-2 px-3 rounded-xl bg-white hover:bg-[#F3ECE1] text-[#C26D4A] border border-[#C26D4A]/50 text-xs font-extrabold transition-colors cursor-pointer whitespace-nowrap"
-                                    >
-                                      + إضافة مادة جديدة
-                                    </button>
-                                  )}
-                                  <button
-                                    type="button"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      setActiveTab(win.id);
-                                    }}
-                                    className="flex-1 py-2 px-3.5 rounded-xl bg-[#C26D4A] hover:bg-[#AB5C3B] text-[#FAF6EE] text-xs font-extrabold transition-colors flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
-                                  >
-                                    <span>فتح اللوحة</span>
-                                    <ChevronLeft className="w-3.5 h-3.5" />
-                                  </button>
-                                </div>
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setActiveTab(win.id);
+                                  }}
+                                  className="w-full py-2 px-3.5 rounded-xl bg-[#C26D4A] hover:bg-[#AB5C3B] text-[#FAF6EE] text-xs font-extrabold transition-colors flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+                                >
+                                  <span>فتح اللوحة</span>
+                                  <ChevronLeft className="w-3.5 h-3.5" />
+                                </button>
                               </div>
                             </div>
                           );
                         })}
                       </div>
                     )}
+
+                    {/* ROW 2: Full-Width Panoramic Standalone Row — إدارة تحرير المركز المعرفي */}
+                    {knowledgeCmsWindow && (() => {
+                      const KnowledgeIcon = knowledgeCmsWindow.icon;
+                      const isKnowledgeSingleHero =
+                        visibleWorkspaceWindows.length === 1;
+                      return (
+                        <div
+                          data-testid="launchpad-window-card-knowledge_cms"
+                          onClick={() => setActiveTab('knowledge_cms')}
+                          className="group w-full rounded-3xl bg-[#FCF9F4] border border-[#E4D6C5] border-r-4 border-r-[#6E7A58] hover:border-[#6E7A58]/70 shadow-sm hover:shadow-md hover:-translate-y-0.5 transition-all duration-300 p-6 relative overflow-hidden cursor-pointer"
+                        >
+                          {/* Wide Left-Side Artistic Editorial Watermark: Heritage Quill + Open Verified Manuscript + Publishing Ornament */}
+                          <svg
+                            aria-hidden="true"
+                            viewBox="0 0 420 170"
+                            fill="none"
+                            className="w-[340px] sm:w-[420px] h-40 absolute -bottom-2 -left-4 opacity-[0.055] pointer-events-none select-none transition-transform duration-500 group-hover:scale-[1.03]"
+                          >
+                            {/* Open Verified Manuscript Pages */}
+                            <path
+                              d="M36 42 C82 32 126 36 154 52 V146 C126 132 82 128 36 138 V42 Z"
+                              stroke="#5B6647"
+                              strokeWidth="2.6"
+                              strokeLinejoin="round"
+                            />
+                            <path
+                              d="M272 42 C226 32 182 36 154 52 V146 C182 132 226 128 272 138 V42 Z"
+                              stroke="#5B6647"
+                              strokeWidth="2.6"
+                              strokeLinejoin="round"
+                            />
+                            {/* Manuscript Spine & Ornament */}
+                            <line
+                              x1="154"
+                              y1="44"
+                              x2="154"
+                              y2="152"
+                              stroke="#3E2B1C"
+                              strokeWidth="2.2"
+                            />
+                            {/* Calligraphy Text Lines (Left & Right Pages) */}
+                            <path
+                              d="M58 66 H132 M58 82 H136 M58 98 H126 M58 114 H134"
+                              stroke="#3E2B1C"
+                              strokeWidth="2.2"
+                              strokeLinecap="round"
+                            />
+                            <path
+                              d="M176 66 H250 M176 82 H244 M176 98 H252 M176 114 H232"
+                              stroke="#3E2B1C"
+                              strokeWidth="2.2"
+                              strokeLinecap="round"
+                            />
+                            {/* Editorial Ornament Medallion */}
+                            <circle
+                              cx="95"
+                              cy="127"
+                              r="6"
+                              stroke="#5B6647"
+                              strokeWidth="1.8"
+                            />
+                            <path
+                              d="M78 127 H86 M104 127 H112"
+                              stroke="#5B6647"
+                              strokeWidth="1.8"
+                              strokeLinecap="round"
+                            />
+                            {/* Heritage Investigator Quill Pen */}
+                            <path
+                              d="M388 18 C340 24 300 54 276 102 C266 122 258 138 248 150 C274 142 304 132 332 108 C362 82 380 50 388 18 Z"
+                              stroke="#3E2B1C"
+                              strokeWidth="2.8"
+                              strokeLinejoin="round"
+                            />
+                            <path
+                              d="M384 22 C346 58 308 98 248 150"
+                              stroke="#5B6647"
+                              strokeWidth="2.4"
+                              strokeLinecap="round"
+                            />
+                            <path
+                              d="M348 44 L334 38 M326 66 L308 60 M302 90 L282 86"
+                              stroke="#5B6647"
+                              strokeWidth="1.8"
+                              strokeLinecap="round"
+                            />
+                            {/* Subtle Flourish Scroll under Manuscript */}
+                            <path
+                              d="M110 156 C132 166 176 166 198 156"
+                              stroke="#3E2B1C"
+                              strokeWidth="2"
+                              strokeLinecap="round"
+                            />
+                          </svg>
+
+                          <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+                            <div className="space-y-2 min-w-0 flex-1">
+                              <div className="flex items-center gap-3 min-w-0">
+                                <div className="w-11 h-11 rounded-2xl bg-[#F2F4EC] border border-[#D8DEC9] text-[#6E7A58] flex items-center justify-center shrink-0">
+                                  <KnowledgeIcon className="w-5 h-5" />
+                                </div>
+                                <h4 className="text-[15px] sm:text-base font-extrabold font-display text-[#3E2B1C] group-hover:text-[#C26D4A] transition-colors leading-snug">
+                                  {knowledgeCmsWindow.title}
+                                </h4>
+                              </div>
+                              <p className="text-xs text-[#6B5744] leading-relaxed max-w-3xl">
+                                {knowledgeCmsWindow.description}
+                              </p>
+                            </div>
+
+                            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 shrink-0">
+                              <div className="flex items-center justify-between sm:justify-start gap-2.5 px-3.5 py-2 rounded-xl bg-white/90 border border-[#E7DCCB]">
+                                <span className="text-[11px] font-semibold text-[#7A6653] whitespace-nowrap">
+                                  {knowledgeCmsWindow.liveCounterLabel}
+                                </span>
+                                <span className="text-[11.5px] font-extrabold text-[#3E2B1C] tabular-nums whitespace-nowrap">
+                                  {knowledgeCmsWindow.liveCounterValue}
+                                </span>
+                              </div>
+
+                              <div className="flex items-center gap-2">
+                                {isKnowledgeSingleHero && (
+                                  <button
+                                    type="button"
+                                    data-testid="hero-quick-add-article-btn"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      openNewArticleModal();
+                                    }}
+                                    className="py-2 px-3.5 rounded-xl bg-white hover:bg-[#F3ECE1] text-[#C26D4A] border border-[#C26D4A]/50 text-xs font-extrabold transition-colors cursor-pointer whitespace-nowrap"
+                                  >
+                                    + إضافة مادة جديدة
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setActiveTab('knowledge_cms');
+                                  }}
+                                  className="py-2 px-4 rounded-xl bg-[#C26D4A] hover:bg-[#AB5C3B] text-[#FAF6EE] text-xs font-extrabold transition-colors flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+                                >
+                                  <span>فتح اللوحة</span>
+                                  <ChevronLeft className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })()}
+
+                    {/* ROW 3: Full-Width Flagship Standalone Row — مرصد البحوث (Directly above جذوري برايم ألترا) */}
+                    {researchStudioWindow && (() => {
+                      const ResearchIcon = researchStudioWindow.icon;
+                      return (
+                        <div
+                          data-testid="launchpad-window-card-research_studio"
+                          onClick={() => setActiveTab('research_studio')}
+                          className="group w-full rounded-3xl bg-gradient-to-l from-[#FCF9F4] to-[#F7EFE4] border border-[#E2D1BC] border-r-4 border-r-[#C26D4A] hover:border-[#C26D4A]/75 shadow-sm hover:shadow-md hover:-translate-y-0.5 transition-all duration-300 p-6 relative overflow-hidden cursor-pointer"
+                        >
+                          {/* Wide Left-Side Geometric Heritage Watermark: Scientific Lens + Verification Compass + Connected Lineage Root Nodes */}
+                          <svg
+                            aria-hidden="true"
+                            viewBox="0 0 460 175"
+                            fill="none"
+                            className="w-[360px] sm:w-[460px] h-44 absolute -bottom-3 -left-5 opacity-[0.06] pointer-events-none select-none transition-transform duration-500 group-hover:scale-[1.03]"
+                          >
+                            {/* Verification Compass Rose */}
+                            <circle
+                              cx="92"
+                              cy="88"
+                              r="58"
+                              stroke="#2C221E"
+                              strokeWidth="2.2"
+                              strokeDasharray="5 5"
+                            />
+                            <circle
+                              cx="92"
+                              cy="88"
+                              r="42"
+                              stroke="#C26D4A"
+                              strokeWidth="2"
+                            />
+                            <path
+                              d="M92 26 L102 78 L154 88 L102 98 L92 150 L82 98 L30 88 L82 78 Z"
+                              stroke="#2C221E"
+                              strokeWidth="2"
+                              strokeLinejoin="round"
+                            />
+                            <circle cx="92" cy="88" r="7" fill="#C26D4A" />
+
+                            {/* Connected Ancestral Lineage Root Nodes & Paths */}
+                            <path
+                              d="M150 88 H212 M212 88 C236 88 242 48 268 48 H318 M212 88 C236 88 242 128 268 128 H318 M268 88 H344"
+                              stroke="#C26D4A"
+                              strokeWidth="2.4"
+                              strokeLinecap="round"
+                            />
+                            <circle
+                              cx="212"
+                              cy="88"
+                              r="7"
+                              fill="#FCF9F4"
+                              stroke="#2C221E"
+                              strokeWidth="2.6"
+                            />
+                            <circle
+                              cx="268"
+                              cy="48"
+                              r="6"
+                              fill="#C26D4A"
+                            />
+                            <circle
+                              cx="268"
+                              cy="128"
+                              r="6"
+                              fill="#C26D4A"
+                            />
+                            <circle
+                              cx="318"
+                              cy="48"
+                              r="5"
+                              fill="#FCF9F4"
+                              stroke="#2C221E"
+                              strokeWidth="2.4"
+                            />
+                            <circle
+                              cx="318"
+                              cy="128"
+                              r="5"
+                              fill="#FCF9F4"
+                              stroke="#2C221E"
+                              strokeWidth="2.4"
+                            />
+                            <circle
+                              cx="344"
+                              cy="88"
+                              r="8"
+                              fill="#FCF9F4"
+                              stroke="#C26D4A"
+                              strokeWidth="2.8"
+                            />
+
+                            {/* Scientific Inspection Lens Framing the Terminal Lineage Node */}
+                            <circle
+                              cx="344"
+                              cy="88"
+                              r="36"
+                              stroke="#2C221E"
+                              strokeWidth="3.2"
+                            />
+                            <circle
+                              cx="344"
+                              cy="88"
+                              r="26"
+                              stroke="#C26D4A"
+                              strokeWidth="1.6"
+                              strokeDasharray="4 4"
+                            />
+                            <line
+                              x1="370"
+                              y1="114"
+                              x2="412"
+                              y2="156"
+                              stroke="#2C221E"
+                              strokeWidth="7"
+                              strokeLinecap="round"
+                            />
+                          </svg>
+
+                          <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+                            <div className="space-y-2 min-w-0 flex-1">
+                              <div className="flex items-center gap-3 min-w-0">
+                                <div className="w-11 h-11 rounded-2xl bg-[#F8EFE8] border border-[#E8D5C5] text-[#C26D4A] flex items-center justify-center shrink-0 shadow-2xs">
+                                  <ResearchIcon className="w-5 h-5" />
+                                </div>
+                                <h4 className="text-[15px] sm:text-base font-extrabold font-display text-[#3E2B1C] group-hover:text-[#C26D4A] transition-colors leading-snug">
+                                  {researchStudioWindow.title}
+                                </h4>
+                              </div>
+                              <p className="text-xs text-[#6B5744] leading-relaxed max-w-3xl">
+                                {researchStudioWindow.description}
+                              </p>
+                            </div>
+
+                            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 shrink-0">
+                              <div className="flex items-center justify-between sm:justify-start gap-2.5 px-3.5 py-2 rounded-xl bg-white/90 border border-[#E5D6C3]">
+                                <span className="text-[11px] font-semibold text-[#7A6653] whitespace-nowrap">
+                                  {researchStudioWindow.liveCounterLabel}
+                                </span>
+                                <span className="text-[11.5px] font-extrabold text-[#3E2B1C] tabular-nums whitespace-nowrap">
+                                  {researchStudioWindow.liveCounterValue}
+                                </span>
+                              </div>
+
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setActiveTab('research_studio');
+                                }}
+                                className="py-2 px-4 rounded-xl bg-[#C26D4A] hover:bg-[#AB5C3B] text-[#FAF6EE] text-xs font-extrabold transition-colors flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+                              >
+                                <span>فتح اللوحة</span>
+                                <ChevronLeft className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })()}
 
                     {/* LEVEL 2: «جذوري برايم ألترا» Heritage Olive Container (3 Cards) */}
                     {juthoriPrimeWindows.length > 0 && (
@@ -3580,6 +4120,13 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
                                   <span>المحاسبة</span>
                                 </span>
                               )}
+                              {normalizeTeamRoleAlias(st.role) ===
+                                'مدير الشئون القانونية' && (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#F4EAE1] border border-[#DFCBB8] text-[#2C221E] text-[10px] font-bold">
+                                  <Scale className="w-3 h-3" />
+                                  <span>الشئون القانونية</span>
+                                </span>
+                              )}
                             </div>
                           </td>
                           <td
@@ -3739,6 +4286,23 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
               actorEmail={loggedInMember.email}
               actorRole={effectiveHubRole}
               onTotalCountChange={(count) => setAccountingEntriesCount(count)}
+            />
+          )}
+
+        {/* =====================================================================
+            PANEL 1.48: إدارة الإمتثال والشئون القانونية (حصرية للمايسترو والمدير العام ومدير الشئون القانونية فقط)
+           ===================================================================== */}
+        {activeTab === 'compliance_management' &&
+          allowedTabs.includes('compliance_management') &&
+          loggedInMember && (
+            <ComplianceManagementTab
+              actorName={loggedInMember.name}
+              actorEmail={loggedInMember.email}
+              actorRole={effectiveHubRole}
+              staffList={staffList}
+              legacyAuditTrailList={legalAuditTrailList}
+              onStatsChange={(stats) => setComplianceStats(stats)}
+              onToast={triggerToast}
             />
           )}
 
@@ -6722,6 +7286,27 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
           </div>
         </div>
       )}
+
+      {/* Mandatory Staff NDA & Service Agreement Blocking Gate (non-Maestro staff) */}
+      {loggedInMember &&
+        normalizeTeamRoleAlias(loggedInMember.role) !== 'المايسترو' &&
+        staffGateStatus &&
+        !staffGateStatus.isCompliant && (
+          <StaffComplianceGateModal
+            member={{
+              id: loggedInMember.id,
+              fullName: loggedInMember.name,
+              email: loggedInMember.email,
+              role: normalizeTeamRoleAlias(loggedInMember.role),
+            }}
+            gateStatus={staffGateStatus}
+            onComplianceSigned={async () => {
+              await recheckStaffGate();
+              triggerToast('تم توثيق توقيعك الإلكتروني على عقود الخدمة والسرية بنجاح ✓');
+            }}
+            onSignOut={handleTeamLogout}
+          />
+        )}
     </div>
   );
 };

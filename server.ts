@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import crypto from 'crypto';
 import express from 'express';
 import http from 'http';
 import path from 'path';
@@ -2424,6 +2425,79 @@ ${emailText ? `Additional confirmation email / notes text provided by user:\n"""
         detail: msg,
       });
     }
+  });
+
+  // =========================================================================
+  // Legal Compliance Forensic Stamp (HMAC-SHA256 + Authoritative UTC & Client IP)
+  // =========================================================================
+  app.get('/api/v1/juthori/compliance/forensic-stamp', async (req, res) => {
+    const rawHash = String(req.query.doc_hash || '').trim().slice(0, 128);
+    const forwardedFor = String(req.headers['x-forwarded-for'] || '')
+      .split(',')[0]
+      .trim();
+    const fallbackIp =
+      forwardedFor ||
+      String(req.headers['cf-connecting-ip'] || '').trim() ||
+      req.socket?.remoteAddress ||
+      '127.0.0.1';
+    const fallbackCountry =
+      String(req.headers['cf-ipcountry'] || req.headers['x-vercel-ip-country'] || '').trim() ||
+      '';
+
+    // 1. Attempt upstream authoritative German backend first
+    try {
+      const upstreamUrl = `${JUTHORI_ENGINE_BASE_URL}/api/v1/juthori/compliance/forensic-stamp?doc_hash=${encodeURIComponent(rawHash)}`;
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 3500);
+      try {
+        const upstreamRes = await fetch(upstreamUrl, {
+          method: 'GET',
+          headers: {
+            Accept: 'application/json',
+            ...(forwardedFor ? { 'X-Forwarded-For': forwardedFor } : {}),
+          },
+          signal: controller.signal,
+        });
+        if (upstreamRes.ok) {
+          const ct = (upstreamRes.headers.get('content-type') || '').toLowerCase();
+          if (ct.includes('application/json')) {
+            const upstreamJson = await upstreamRes.json();
+            if (upstreamJson && typeof upstreamJson === 'object') {
+              res.status(200).json({
+                ok: true,
+                ...upstreamJson,
+              });
+              return;
+            }
+          }
+        }
+      } finally {
+        clearTimeout(timer);
+      }
+    } catch {
+      // Seamless local cryptographic fallback below
+    }
+
+    // 2. Cryptographic HMAC-SHA256 Server Forensic Stamp
+    const serverTimestampUtc = new Date().toISOString();
+    const hmacSecret =
+      process.env.JUTHORI_COMPLIANCE_HMAC_SECRET ||
+      'juthori-genealab-sovereign-compliance-seal-v1';
+    const signingPayload = `${rawHash || 'NO_HASH'}|${serverTimestampUtc}|${fallbackIp}`;
+    const hmacSignature = crypto
+      .createHmac('sha256', hmacSecret)
+      .update(signingPayload)
+      .digest('hex');
+
+    res.status(200).json({
+      ok: true,
+      doc_hash: rawHash,
+      server_timestamp_utc: serverTimestampUtc,
+      client_ip: fallbackIp,
+      ip_country: fallbackCountry,
+      hmac_signature: `HMAC-SHA256:${hmacSignature}`,
+      stamp_issuer: 'GeneaLab / Juthori Forensic Notary',
+    });
   });
 
   if (process.env.NODE_ENV !== 'production') {

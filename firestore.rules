@@ -84,6 +84,192 @@ service cloud.firestore {
         );
     }
 
+    // Exclusive Compliance & Legal Governance gatekeeper: ONLY المايسترو, مدير عام, مدير الشئون القانونية
+    function isComplianceDirectorOrSovereign() {
+      return isSignedIn()
+        && (
+          (
+            isActiveTeamMemberUid()
+            && get(/databases/$(database)/documents/team_members/$(request.auth.uid)).data.role in ['المايسترو', 'مدير عام', 'مدير الشئون القانونية']
+          )
+          || (
+            !exists(/databases/$(database)/documents/team_members/$(request.auth.uid))
+            && request.auth.token.email != null
+            && request.auth.token.email is string
+            && request.auth.token.email.lower() in [
+              'kareem@adamresearchcenter.net',
+              'gm@adamresearchcenter.net',
+              'legal@adamresearchcenter.net',
+              'jamharahapplication@gmail.com'
+            ]
+          )
+        );
+    }
+
+    function isValidLegalDocument(data, docCode) {
+      return data.keys().hasAll([
+          'id', 'docCode', 'audience', 'titleAr', 'currentVersion', 'currentHash',
+          'contentAr', 'requiresReconsent', 'isMandatory', 'isActive',
+          'publishedByName', 'publishedAtUtc', 'updatedAtUtc'
+        ])
+        && data.keys().hasOnly([
+          'id', 'docCode', 'audience', 'titleAr', 'subtitleAr', 'currentVersion',
+          'currentHash', 'contentAr', 'changelogAr', 'requiresReconsent',
+          'isMandatory', 'isActive', 'publishedByName', 'publishedByRole',
+          'publishedAtUtc', 'updatedAtUtc'
+        ])
+        && data.id == docCode
+        && data.docCode == docCode
+        && data.docCode in [
+          'TEAM_SERVICE_AGREEMENT',
+          'TEAM_NDA_CONFIDENTIALITY',
+          'TERMS_OF_USE',
+          'PRIVACY_POLICY',
+          'SUBSCRIPTION_MSA',
+          'RESEARCH_SLA',
+          'KEEPER_CHARTER',
+          'POSTER_IP_LICENSE',
+          'COOKIE_CMP'
+        ]
+        && data.audience in ['STAFF', 'CLIENT']
+        && data.titleAr is string && data.titleAr.size() > 0 && data.titleAr.size() <= 240
+        && (!('subtitleAr' in data) || (data.subtitleAr is string && data.subtitleAr.size() <= 400))
+        && data.currentVersion is string && data.currentVersion.size() > 0 && data.currentVersion.size() <= 32
+        && data.currentHash is string && data.currentHash.size() >= 16 && data.currentHash.size() <= 128
+        && data.contentAr is string && data.contentAr.size() > 20 && data.contentAr.size() <= 120000
+        && (!('changelogAr' in data) || (data.changelogAr is string && data.changelogAr.size() <= 1000))
+        && data.requiresReconsent is bool
+        && data.isMandatory is bool
+        && data.isActive is bool
+        && data.publishedByName is string && data.publishedByName.size() > 0 && data.publishedByName.size() <= 140
+        && (!('publishedByRole' in data) || (data.publishedByRole is string && data.publishedByRole.size() <= 80))
+        && data.publishedAtUtc is string && data.publishedAtUtc.size() <= 60
+        && data.updatedAtUtc is string && data.updatedAtUtc.size() <= 60;
+    }
+
+    function isValidLegalDocumentVersion(data, versionId) {
+      return data.keys().hasAll([
+          'id', 'docCode', 'audience', 'titleAr', 'version', 'upgradeKind',
+          'docHash', 'contentAr', 'requiresReconsent', 'isCurrent', 'isArchived',
+          'publishedByName', 'publishedAtUtc'
+        ])
+        && data.keys().hasOnly([
+          'id', 'docCode', 'audience', 'titleAr', 'version', 'upgradeKind',
+          'docHash', 'contentAr', 'changelogAr', 'requiresReconsent',
+          'isCurrent', 'isArchived', 'publishedByName', 'publishedByRole',
+          'publishedAtUtc'
+        ])
+        && data.id == versionId
+        && data.docCode in [
+          'TEAM_SERVICE_AGREEMENT',
+          'TEAM_NDA_CONFIDENTIALITY',
+          'TERMS_OF_USE',
+          'PRIVACY_POLICY',
+          'SUBSCRIPTION_MSA',
+          'RESEARCH_SLA',
+          'KEEPER_CHARTER',
+          'POSTER_IP_LICENSE',
+          'COOKIE_CMP'
+        ]
+        && data.audience in ['STAFF', 'CLIENT']
+        && data.titleAr is string && data.titleAr.size() > 0 && data.titleAr.size() <= 240
+        && data.version is string && data.version.size() > 0 && data.version.size() <= 32
+        && data.upgradeKind in ['INITIAL', 'MINOR', 'MAJOR']
+        && data.docHash is string && data.docHash.size() >= 16 && data.docHash.size() <= 128
+        && data.contentAr is string && data.contentAr.size() > 20 && data.contentAr.size() <= 120000
+        && (!('changelogAr' in data) || (data.changelogAr is string && data.changelogAr.size() <= 1000))
+        && data.requiresReconsent is bool
+        && data.isCurrent is bool
+        && data.isArchived is bool
+        && data.publishedByName is string && data.publishedByName.size() > 0 && data.publishedByName.size() <= 140
+        && (!('publishedByRole' in data) || (data.publishedByRole is string && data.publishedByRole.size() <= 80))
+        && data.publishedAtUtc is string && data.publishedAtUtc.size() <= 60;
+    }
+
+    function isValidComplianceConsentLog(data, consentId) {
+      return data.keys().hasAll([
+          'id', 'consentId', 'consentScope', 'userId', 'userFullName', 'userEmail',
+          'docCode', 'docTitleAr', 'docVersion', 'docHash', 'capturePoint',
+          'consentStatementAr', 'ipAddress', 'userAgent', 'signedAtUtc', 'status'
+        ])
+        && data.keys().hasOnly([
+          'id', 'consentId', 'consentScope', 'userId', 'userFullName', 'userEmail',
+          'userPhone', 'staffRole', 'typedLegalSignature', 'nationalOrEmployeeId',
+          'docCode', 'docTitleAr', 'docVersion', 'docHash', 'capturePoint',
+          'capturePointLabelAr', 'consentStatementAr', 'stripeReferenceId',
+          'orderReference', 'ipAddress', 'ipCountry', 'userAgent',
+          'forensicStampHmac', 'forensicStampIssuer', 'signedAtUtc',
+          'signedAtLocal', 'visitorId', 'attachedDocumentUrl',
+          'attachedDocumentName', 'attachedDocumentType',
+          'attachedDocumentAddedAt', 'attachedDocumentAddedBy', 'status'
+        ])
+        && data.id == consentId
+        && data.consentId is string && data.consentId.size() > 0 && data.consentId.size() <= 128
+        && data.consentScope in ['CLIENT', 'STAFF']
+        && data.userId is string && data.userId.size() > 0 && data.userId.size() <= 128
+        && data.userFullName is string && data.userFullName.size() > 0 && data.userFullName.size() <= 150
+        && data.userEmail is string && data.userEmail.size() > 0 && data.userEmail.size() <= 120
+        && (!('userPhone' in data) || (data.userPhone is string && data.userPhone.size() <= 40))
+        && (!('staffRole' in data) || (data.staffRole is string && data.staffRole.size() <= 80))
+        && (!('typedLegalSignature' in data) || (data.typedLegalSignature is string && data.typedLegalSignature.size() <= 160))
+        && (!('nationalOrEmployeeId' in data) || (data.nationalOrEmployeeId is string && data.nationalOrEmployeeId.size() <= 80))
+        && data.docCode is string && data.docCode.size() > 0 && data.docCode.size() <= 80
+        && data.docTitleAr is string && data.docTitleAr.size() > 0 && data.docTitleAr.size() <= 240
+        && data.docVersion is string && data.docVersion.size() > 0 && data.docVersion.size() <= 32
+        && data.docHash is string && data.docHash.size() >= 16 && data.docHash.size() <= 128
+        && data.capturePoint is string && data.capturePoint.size() > 0 && data.capturePoint.size() <= 80
+        && (!('capturePointLabelAr' in data) || (data.capturePointLabelAr is string && data.capturePointLabelAr.size() <= 140))
+        && data.consentStatementAr is string && data.consentStatementAr.size() > 0 && data.consentStatementAr.size() <= 1200
+        && (!('stripeReferenceId' in data) || (data.stripeReferenceId is string && data.stripeReferenceId.size() <= 160))
+        && (!('orderReference' in data) || (data.orderReference is string && data.orderReference.size() <= 100))
+        && data.ipAddress is string && data.ipAddress.size() > 0 && data.ipAddress.size() <= 80
+        && (!('ipCountry' in data) || (data.ipCountry is string && data.ipCountry.size() <= 80))
+        && data.userAgent is string && data.userAgent.size() > 0 && data.userAgent.size() <= 500
+        && (!('forensicStampHmac' in data) || (data.forensicStampHmac is string && data.forensicStampHmac.size() <= 160))
+        && (!('forensicStampIssuer' in data) || (data.forensicStampIssuer is string && data.forensicStampIssuer.size() <= 120))
+        && data.signedAtUtc is string && data.signedAtUtc.size() > 0 && data.signedAtUtc.size() <= 60
+        && (!('signedAtLocal' in data) || (data.signedAtLocal is string && data.signedAtLocal.size() <= 80))
+        && (!('visitorId' in data) || (data.visitorId is string && data.visitorId.size() <= 128))
+        && (!('attachedDocumentUrl' in data) || (data.attachedDocumentUrl is string && data.attachedDocumentUrl.size() <= 450000))
+        && (!('attachedDocumentName' in data) || (data.attachedDocumentName is string && data.attachedDocumentName.size() <= 200))
+        && (!('attachedDocumentType' in data) || (data.attachedDocumentType is string && data.attachedDocumentType.size() <= 80))
+        && (!('attachedDocumentAddedAt' in data) || (data.attachedDocumentAddedAt is string && data.attachedDocumentAddedAt.size() <= 60))
+        && (!('attachedDocumentAddedBy' in data) || (data.attachedDocumentAddedBy is string && data.attachedDocumentAddedBy.size() <= 140))
+        && data.status in ['SEALED', 'SUPERSEDED'];
+    }
+
+    function isValidCookieConsentLog(data, cookieLogId) {
+      return data.keys().hasAll([
+          'id', 'visitorId', 'necessary', 'functional', 'analytics',
+          'marketing', 'choiceMode', 'policyVersion', 'createdAtUtc', 'updatedAtUtc'
+        ])
+        && data.keys().hasOnly([
+          'id', 'visitorId', 'userId', 'userEmail', 'userFullName',
+          'necessary', 'functional', 'analytics', 'marketing', 'choiceMode',
+          'policyVersion', 'docHash', 'forensicStampHmac', 'ipAddress',
+          'ipCountry', 'userAgent', 'createdAtUtc', 'updatedAtUtc', 'linkedAtUtc'
+        ])
+        && data.id == cookieLogId
+        && data.visitorId is string && data.visitorId.size() >= 6 && data.visitorId.size() <= 128
+        && (!('userId' in data) || (data.userId is string && data.userId.size() <= 128))
+        && (!('userEmail' in data) || (data.userEmail is string && data.userEmail.size() <= 120))
+        && (!('userFullName' in data) || (data.userFullName is string && data.userFullName.size() <= 150))
+        && data.necessary == true
+        && data.functional is bool
+        && data.analytics is bool
+        && data.marketing is bool
+        && data.choiceMode in ['ACCEPT_ALL', 'NECESSARY_ONLY', 'CUSTOM']
+        && data.policyVersion is string && data.policyVersion.size() > 0 && data.policyVersion.size() <= 32
+        && (!('docHash' in data) || (data.docHash is string && data.docHash.size() <= 128))
+        && (!('forensicStampHmac' in data) || (data.forensicStampHmac is string && data.forensicStampHmac.size() <= 160))
+        && (!('ipAddress' in data) || (data.ipAddress is string && data.ipAddress.size() <= 80))
+        && (!('ipCountry' in data) || (data.ipCountry is string && data.ipCountry.size() <= 80))
+        && (!('userAgent' in data) || (data.userAgent is string && data.userAgent.size() <= 500))
+        && data.createdAtUtc is string && data.createdAtUtc.size() > 0 && data.createdAtUtc.size() <= 60
+        && data.updatedAtUtc is string && data.updatedAtUtc.size() > 0 && data.updatedAtUtc.size() <= 60
+        && (!('linkedAtUtc' in data) || (data.linkedAtUtc is string && data.linkedAtUtc.size() <= 60));
+    }
+
     // Strict Isolation Wall: Block `/team` & corporate staff emails/IDs from ever entering `/users`
     function isForbiddenStaffCustomerRecord(userId, email) {
       return userId.matches('^team_.*')
@@ -1524,7 +1710,7 @@ service cloud.firestore {
         )
         && incoming().name is string && incoming().name.size() <= 120
         && incoming().email is string && incoming().email.size() <= 120
-        && incoming().role in ['المايسترو', 'مدير عام', 'أمين المكتبة', 'مدير البحوث', 'باحث مختص', 'مدير المحاسبة', 'مدير إدارة الطلبات وخدمة العملاء', 'مدير تحرير المركز المعرفي'];
+        && incoming().role in ['المايسترو', 'مدير عام', 'مدير الشئون القانونية', 'أمين المكتبة', 'مدير البحوث', 'باحث مختص', 'مدير المحاسبة', 'مدير إدارة الطلبات وخدمة العملاء', 'مدير تحرير المركز المعرفي'];
       allow delete: if isValidId(memberId) && isStaffOrAdmin();
     }
 
@@ -1756,6 +1942,121 @@ service cloud.firestore {
         && isValidMasterSourceLink(incoming())
         && incoming().id == linkId;
       allow delete: if isValidId(linkId) && isSovereignMaestroOrGeneralManager();
+    }
+
+    // =========================================================================
+    // MATCH 8: LEGAL COMPLIANCE, CONTRACTS VERSIONING & GDPR COOKIE LOGS
+    // =========================================================================
+    match /legal_documents/{docCode} {
+      allow get: if isValidId(docCode) && (existing().isActive == true || isComplianceDirectorOrSovereign());
+      allow list: if existing().isActive == true || isComplianceDirectorOrSovereign();
+      allow create, update: if isValidId(docCode)
+        && isComplianceDirectorOrSovereign()
+        && isValidLegalDocument(incoming(), docCode);
+      allow delete: if false;
+    }
+
+    match /legal_document_versions/{versionId} {
+      allow get: if isValidId(versionId) && (existing().isCurrent == true || existing().isArchived == true || isComplianceDirectorOrSovereign());
+      allow list: if existing().isCurrent == true || existing().isArchived == true || isComplianceDirectorOrSovereign();
+      allow create: if isValidId(versionId)
+        && isComplianceDirectorOrSovereign()
+        && isValidLegalDocumentVersion(incoming(), versionId);
+      allow update: if isValidId(versionId)
+        && isComplianceDirectorOrSovereign()
+        && isValidLegalDocumentVersion(incoming(), versionId)
+        && incoming().id == existing().id
+        && incoming().docCode == existing().docCode
+        && incoming().version == existing().version
+        && incoming().docHash == existing().docHash
+        && incoming().contentAr == existing().contentAr
+        && incoming().publishedAtUtc == existing().publishedAtUtc
+        && incoming().diff(existing()).affectedKeys().hasOnly(['isCurrent', 'isArchived']);
+      allow delete: if false;
+    }
+
+    match /compliance_consent_logs/{consentId} {
+      allow get: if isValidId(consentId)
+        && isSignedIn()
+        && (
+          existing().userId == request.auth.uid
+          || (request.auth.token.email != null && existing().userEmail.lower() == request.auth.token.email.lower())
+          || isComplianceDirectorOrSovereign()
+        );
+      allow list: if isSignedIn()
+        && (
+          existing().userId == request.auth.uid
+          || (request.auth.token.email != null && existing().userEmail.lower() == request.auth.token.email.lower())
+          || isComplianceDirectorOrSovereign()
+        );
+      allow create: if isValidId(consentId)
+        && isSignedIn()
+        && isValidComplianceConsentLog(incoming(), consentId)
+        && (
+          incoming().userId == request.auth.uid
+          || (request.auth.token.email != null && incoming().userEmail.lower() == request.auth.token.email.lower())
+          || isComplianceDirectorOrSovereign()
+        );
+      allow update: if isValidId(consentId)
+        && isComplianceDirectorOrSovereign()
+        && isValidComplianceConsentLog(incoming(), consentId)
+        && incoming().id == existing().id
+        && incoming().userId == existing().userId
+        && incoming().docCode == existing().docCode
+        && incoming().docVersion == existing().docVersion
+        && incoming().docHash == existing().docHash
+        && incoming().signedAtUtc == existing().signedAtUtc
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'attachedDocumentUrl',
+          'attachedDocumentName',
+          'attachedDocumentType',
+          'attachedDocumentAddedAt',
+          'attachedDocumentAddedBy'
+        ]);
+      allow delete: if false;
+    }
+
+    match /cookie_consent_logs/{cookieLogId} {
+      allow get: if isValidId(cookieLogId)
+        && (
+          isComplianceDirectorOrSovereign()
+          || (isSignedIn() && 'userId' in existing() && existing().userId == request.auth.uid)
+        );
+      allow list: if isComplianceDirectorOrSovereign()
+        || (isSignedIn() && 'userId' in existing() && existing().userId == request.auth.uid);
+      allow create: if isValidId(cookieLogId)
+        && isValidCookieConsentLog(incoming(), cookieLogId);
+      allow update: if isValidId(cookieLogId)
+        && isSignedIn()
+        && isValidCookieConsentLog(incoming(), cookieLogId)
+        && incoming().id == existing().id
+        && incoming().visitorId == existing().visitorId
+        && incoming().createdAtUtc == existing().createdAtUtc
+        && (
+          isComplianceDirectorOrSovereign()
+          || (
+            'userId' in incoming()
+            && incoming().userId == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'userId',
+              'userEmail',
+              'userFullName',
+              'linkedAtUtc',
+              'updatedAtUtc',
+              'necessary',
+              'functional',
+              'analytics',
+              'marketing',
+              'choiceMode',
+              'policyVersion',
+              'docHash',
+              'forensicStampHmac',
+              'ipAddress',
+              'ipCountry'
+            ])
+          )
+        );
+      allow delete: if false;
     }
 
     match /test/{docId} {

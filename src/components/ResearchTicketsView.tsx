@@ -49,6 +49,7 @@ import {
   clearPendingTicketDraft,
   PendingResearchTicketDraft,
 } from '../utils/handoffStorage';
+import { recordComplianceConsent } from '../services/complianceService';
 
 interface ResearchTicketsViewProps {
   result: LineageSearchResult;
@@ -482,6 +483,17 @@ export const ResearchTicketsView: React.FC<ResearchTicketsViewProps> = ({
         'فتح بعثة تحقيق نسبي جديدة',
         `تم فتح التذكرة #${created.ticketNumber} عبر كشّافي وإحالتها إلى مرصد البحوث`
       );
+      recordComplianceConsent({
+        consentScope: 'CLIENT',
+        userId: currentUid,
+        userFullName: buildDefaultFullName(),
+        userEmail,
+        userPhone: userPhone || undefined,
+        docCode: 'RESEARCH_SLA',
+        capturePoint: 'RESEARCH_TICKET_SUBMISSION',
+        orderReference: created.ticketNumber,
+        consentStatementAr: `أوافق على عقد تكليف البحث النسبي وإخلاء المسؤولية العلمية لفتح تذكرة التحقيق رقم ${created.ticketNumber} لأسرة ${result.familyName || 'العائلة'}.`,
+      }).catch(() => {});
     } finally {
       setIsCreatingTicket(false);
     }

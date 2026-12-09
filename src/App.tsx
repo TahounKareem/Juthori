@@ -93,6 +93,11 @@ import {
   PortalLoginSuccessPayload,
   PublicFamilyMicrositePage,
 } from './components/PublicFamilyMicrositePage';
+import { GdprCookieBanner } from './components/GdprCookieBanner';
+import {
+  linkVisitorCookieConsentToUser,
+  recordComplianceConsent,
+} from './services/complianceService';
 import {
   clearAllPortalSessionUnlocks,
   resolveCustomerTierStateMode,
@@ -598,6 +603,31 @@ export function App() {
       subscription.userName ||
       'مشترك جذوري';
 
+    // Record forensic SUBSCRIPTION_MSA legal consent in compliance_consent_logs
+    if (effectiveUid && effectiveEmail) {
+      recordComplianceConsent({
+        consentScope: 'CLIENT',
+        userId: effectiveUid,
+        userFullName: effectiveName,
+        userEmail: effectiveEmail,
+        docCode: 'SUBSCRIPTION_MSA',
+        capturePoint: 'STRIPE_CHECKOUT',
+        stripeReferenceId:
+          subscription.stripeSessionId ||
+          subscription.referenceId ||
+          subscription.activationChannel ||
+          undefined,
+        orderReference: getPlanCycleArabicLabel(
+          subscription.planTier,
+          subscription.billingCycle
+        ),
+        consentStatementAr: `أوافق على عقد تقديم الخدمة والاشتراكات وسياسة الاسترداد لتفعيل ${getPlanCycleArabicLabel(
+          subscription.planTier,
+          subscription.billingCycle
+        )} عبر منصة جذوري.`,
+      }).catch(() => {});
+    }
+
     if (effectiveUid || effectiveEmail) {
       persistVerifiedSubscriptionToFirestore({
         userId: effectiveUid,
@@ -749,6 +779,32 @@ export function App() {
       cancelled = true;
     };
   }, [hasActiveSession, userId, form.email, pendingStripeReturn]);
+
+  // Link anonymous visitor GDPR cookie consent to the customer account upon login
+  useEffect(() => {
+    if (!hasActiveSession || activeView === 'staff_portal') return;
+    const uid = userId || auth.currentUser?.uid || '';
+    const email = form.email || auth.currentUser?.email || '';
+    if (!uid || !email) return;
+    const fullName =
+      [form.firstName, form.fatherName, form.grandfatherName, form.familyName]
+        .filter((s) => s && s !== '—')
+        .join(' ') || undefined;
+    linkVisitorCookieConsentToUser({
+      userId: uid,
+      userEmail: email,
+      userFullName: fullName,
+    }).catch(() => {});
+  }, [
+    hasActiveSession,
+    activeView,
+    userId,
+    form.email,
+    form.firstName,
+    form.fatherName,
+    form.grandfatherName,
+    form.familyName,
+  ]);
 
   // Silent IP Geolocation Capture in background + Auto-Detect Country for Hero & Search Form
   useEffect(() => {
@@ -4836,6 +4892,21 @@ export function App() {
         clientName={pendingEmailVerification?.clientName}
         familyName={pendingEmailVerification?.familyName}
         onClose={() => setPendingEmailVerification(null)}
+      />
+
+      <GdprCookieBanner
+        hidden={activeView === 'staff_portal'}
+        userId={hasActiveSession ? userId || auth.currentUser?.uid || '' : undefined}
+        userEmail={
+          hasActiveSession ? form.email || auth.currentUser?.email || '' : undefined
+        }
+        userFullName={
+          hasActiveSession
+            ? [form.firstName, form.fatherName, form.familyName]
+                .filter((s) => s && s !== '—')
+                .join(' ') || undefined
+            : undefined
+        }
       />
     </>
   );

@@ -201,6 +201,8 @@ const PUBLIC_READ_COLLECTIONS = new Set([
   'public_site_directory',
   'knowledge_articles',
   'site_guestbook',
+  'legal_documents',
+  'legal_document_versions',
   'test',
 ]);
 
@@ -210,6 +212,7 @@ const PUBLIC_WRITE_COLLECTIONS = new Set([
   'enrichment_requests',
   'tree_enrichment_requests',
   'site_guestbook',
+  'cookie_consent_logs',
 ]);
 
 const TEAM_PORTAL_SESSION_STORAGE_KEY = 'juthori_team_authenticated_session';
@@ -678,6 +681,7 @@ async function dualGetCollection<T extends { id?: string }>(
 export type TeamRoleType =
   | 'المايسترو'
   | 'مدير عام'
+  | 'مدير الشئون القانونية'
   | 'أمين المكتبة'
   | 'مدير البحوث'
   | 'باحث مختص'
@@ -689,6 +693,7 @@ export function resolveStaffRbacRole(
   role?: TeamRoleType | string | null
 ):
   | 'super_admin'
+  | 'legal_director'
   | 'librarian'
   | 'research_manager'
   | 'researcher'
@@ -698,6 +703,10 @@ export function resolveStaffRbacRole(
     case 'المايسترو':
     case 'مدير عام':
       return 'super_admin';
+    case 'مدير الشئون القانونية':
+    case 'مدير الشؤون القانونية':
+    case 'legal_director':
+      return 'legal_director';
     case 'أمين المكتبة':
     case 'librarian':
       return 'librarian';
@@ -1442,10 +1451,17 @@ export function getPermissionsForTeamRole(role: TeamRoleType): string[] {
     case 'المايسترو':
     case 'مدير عام':
       return [
-        'فتح كافة لوحات التحكم الإدارية والبحثية والمالية ومكتبة المصادر المركزية',
-        'إضافة ودعوة أعضاء الفريق وتعيين أمناء المكتبة ومدراء البحوث والباحثين',
-        'اعتماد إثراء ودمج شجرة آدم وإدارة التقارير العليا',
+        'فتح كافة لوحات التحكم الإدارية والبحثية والمالية والقانونية ومكتبة المصادر المركزية',
+        'إضافة ودعوة أعضاء الفريق وتعيين مدير الشئون القانونية وأمناء المكتبة ومدراء البحوث والباحثين',
+        'اعتماد إثراء ودمج شجرة آدم وإدارة الامتثال والتقارير العليا',
         'إدارة التسعير والطلبات والمركز المعرفي والكتالوج الموحد',
+      ];
+    case 'مدير الشئون القانونية':
+      return [
+        'إدارة لوحة الامتثال القانوني وحوكمة العقود التسعة (عقود العملاء وعقود سرية وخدمة الفريق NDA)',
+        'نشر إصدارات قانونية جديدة غير قابلة للتلاعب (Minor / Major) مع حساب SHA-256 وتفعيل إعادة الموافقة',
+        'مراجعة سجل التدقيق الجنائي للعملاء والفريق وإرفاق نسخ الهوية/العقود الورقية الموقعة',
+        'تصدير ملفات الإثبات القانوني (PDF / JSON Dossier) ومراقبة سجل الكوكيز الأوروبي (GDPR)',
       ];
     case 'أمين المكتبة':
       return [
@@ -8230,6 +8246,53 @@ export async function recordLegalAuditTrailInFirebase(params: {
       entry as unknown as Record<string, unknown>
     ),
   ]);
+
+  // 3. Mirror into Forensic Compliance Consent Logs (`compliance_consent_logs`) asynchronously
+  import('./complianceService')
+    .then(({ recordComplianceConsent }) => {
+      if (params.eventType === 'RECORD_KEEPER_CONTRACT_SIGNATURE') {
+        void recordComplianceConsent({
+          consentScope: 'CLIENT',
+          userId: safeUid,
+          userFullName: entry.userFullName,
+          userEmail: entry.userEmail,
+          docCode: 'KEEPER_CHARTER',
+          docTitleAr: entry.documentTitle,
+          docVersion: entry.documentVersion || 'v1.0',
+          capturePoint: 'RECORD_KEEPER_CHARTER',
+          consentStatementAr: entry.consentStatement,
+          orderReference: entry.orderReference,
+          ipAddress: entry.ipAddress,
+          ipCountry: entry.ipCountry,
+        });
+      } else {
+        void recordComplianceConsent({
+          consentScope: 'CLIENT',
+          userId: safeUid,
+          userFullName: entry.userFullName,
+          userEmail: entry.userEmail,
+          docCode: 'TERMS_OF_USE',
+          capturePoint: 'ACCOUNT_REGISTRATION',
+          consentStatementAr: entry.consentStatement,
+          orderReference: entry.orderReference,
+          ipAddress: entry.ipAddress,
+          ipCountry: entry.ipCountry,
+        });
+        void recordComplianceConsent({
+          consentScope: 'CLIENT',
+          userId: safeUid,
+          userFullName: entry.userFullName,
+          userEmail: entry.userEmail,
+          docCode: 'PRIVACY_POLICY',
+          capturePoint: 'ACCOUNT_REGISTRATION',
+          consentStatementAr: entry.consentStatement,
+          orderReference: entry.orderReference,
+          ipAddress: entry.ipAddress,
+          ipCountry: entry.ipCountry,
+        });
+      }
+    })
+    .catch(() => {});
 
   return entry;
 }
