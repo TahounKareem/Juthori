@@ -1,10 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Bell,
-  Check,
   CheckCircle2,
   Crown,
-  Route,
   ShieldCheck,
   Sparkles,
 } from 'lucide-react';
@@ -420,69 +418,6 @@ export const CustomerHomeOverview: React.FC<CustomerHomeOverviewProps> = ({
     ? 'الباقة الأساسية'
     : 'الباقة المجانية';
 
-  // Interactive 5-Milestone Family Legacy Journey (Aligned with 3-Tier Product-Led Pivot)
-  const legacyMilestones = useMemo(() => {
-    const list: Array<{
-      id: string;
-      stepNum: number;
-      label: string;
-      completed: boolean;
-      tab: DashboardTab;
-    }> = [
-      {
-        id: 'tree',
-        stepNum: 1,
-        label: 'تأسيس المشجرة',
-        completed: displayedTreeMembersCount > 0,
-        tab: DashboardTab.MyTree,
-      },
-      {
-        id: 'vault',
-        stepNum: 2,
-        label: 'إيداع الخزانة',
-        completed: vaultState.itemsCount > 0,
-        tab: DashboardTab.MyVault,
-      },
-      {
-        id: 'root',
-        stepNum: 3,
-        label: 'ربط عمود النسب',
-        completed: Boolean(isLineageRootRevealed && result.matched),
-        tab: DashboardTab.Lineage,
-      },
-      {
-        id: 'site',
-        stepNum: 4,
-        label: 'تدشين بوابة موقعي',
-        completed: siteInfo.isPublished,
-        tab: DashboardTab.MySite,
-      },
-      {
-        id: 'community',
-        stepNum: 5,
-        label: 'دعوة أقارب لدوائري',
-        completed: relativesCount > 0,
-        tab: DashboardTab.MyCommunity,
-      },
-    ];
-    return list;
-  }, [
-    displayedTreeMembersCount,
-    vaultState.itemsCount,
-    isLineageRootRevealed,
-    result.matched,
-    siteInfo.isPublished,
-    relativesCount,
-  ]);
-
-  const completedMilestonesCount = legacyMilestones.filter(
-    (m) => m.completed
-  ).length;
-  const legacyCompletionPercent = Math.round(
-    (completedMilestonesCount / legacyMilestones.length) * 100
-  );
-  const nextPendingMilestoneId =
-    legacyMilestones.find((m) => !m.completed)?.id || null;
 
   const latestThreeAlerts = useMemo(
     () => (dashboardNotifications || []).slice(0, 3),
@@ -514,7 +449,7 @@ export const CustomerHomeOverview: React.FC<CustomerHomeOverviewProps> = ({
         {/* Shared Masked Heritage Filigree Watermark, Specular Gold Crest & Micro Corner Filigrees */}
         <HeritagePlaqueOrnamentLayer scale="hero" />
 
-        <div className="relative z-10 p-5 sm:p-7 space-y-6">
+        <div className="relative z-10 p-5 sm:p-6">
           {/* Top Row: Pure Greeting + Royal Role/Family Badge | Active Plan Capsule & Upgrade CTA */}
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
             <div className="inline-flex items-center flex-wrap gap-3 min-w-0">
@@ -556,100 +491,6 @@ export const CustomerHomeOverview: React.FC<CustomerHomeOverviewProps> = ({
                 <Sparkles className="w-3.5 h-3.5 shrink-0" />
                 <span>{isPremiumPlan ? 'إدارة اشتراكي' : 'ترقية الباقة ✦'}</span>
               </button>
-            </div>
-          </div>
-
-          {/* Interactive Family Legacy Milestones Compass */}
-          <div className="pt-4 border-t border-[#D8C7B2]/60 space-y-3.5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-xs">
-                <Route className="w-3.5 h-3.5 text-[#D97757]" />
-                <span className="font-display font-bold text-[#1F1F1C]">
-                  مسار اكتمال صرح العائلة
-                </span>
-                <span className="text-[#1F1F1C]/70 hidden sm:inline">
-                  — انقر على أي محطة للانتقال المباشر وإنجازها
-                </span>
-              </div>
-              <div className="flex items-center gap-2 text-xs tabular-nums">
-                <span className="text-[#1F1F1C]/70">
-                  {completedMilestonesCount} من {legacyMilestones.length} محطات
-                </span>
-                <span className="font-mono font-bold text-[#D97757]">
-                  {legacyCompletionPercent}%
-                </span>
-              </div>
-            </div>
-
-            {/* 5 Connected Golden Milestones */}
-            <div className="relative">
-              {/* Connecting golden horizontal line (visible on md+) */}
-              <div
-                aria-hidden="true"
-                className="hidden md:block absolute top-4.5 inset-x-10 h-[2px] bg-[#D8C7B2]"
-              >
-                <div
-                  className="h-full bg-gradient-to-l from-[#D97757] to-[#D97757] transition-all duration-500"
-                  style={{ width: `${legacyCompletionPercent}%` }}
-                />
-              </div>
-
-              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2.5">
-                {legacyMilestones.map((m) => {
-                  const isNext = m.id === nextPendingMilestoneId;
-                  return (
-                    <button
-                      key={m.id}
-                      type="button"
-                      onClick={() => onNavigateTab(m.tab)}
-                      className={`group relative z-10 rounded-xl px-3 py-2.5 flex md:flex-col items-center gap-2 text-right md:text-center transition-all duration-300 cursor-pointer border ${
-                        m.completed
-                          ? 'bg-[#F5F1E8]/85 border-[#D8C7B2]/65 hover:border-[#D97757]'
-                          : isNext
-                          ? 'bg-[#F5F1E8] border-[#D8C7B2] shadow-xs ring-2 ring-[#D8C7B2]/30 hover:-translate-y-0.5'
-                          : 'bg-[#F5F1E8]/55 border-[#D8C7B2]/75 hover:bg-[#F5F1E8]/85 hover:border-[#D8C7B2]'
-                      }`}
-                    >
-                      <div
-                        className={`w-7 h-7 rounded-full flex items-center justify-center text-[11px] font-mono font-bold shrink-0 transition-transform duration-300 group-hover:scale-105 ${
-                          m.completed
-                            ? 'bg-[#D97757] text-[#F5F1E8] shadow-xs'
-                            : isNext
-                            ? 'bg-[#E8DED2] text-[#D97757] border-2 border-[#D97757] ring-4 ring-[#D8C7B2]/35'
-                            : 'bg-[#E8DED2] text-[#1F1F1C]/70'
-                        }`}
-                      >
-                        {m.completed ? (
-                          <Check className="w-3.5 h-3.5" />
-                        ) : (
-                          m.stepNum
-                        )}
-                      </div>
-
-                      <div className="min-w-0">
-                        <div
-                          className={`text-[11px] font-display font-bold truncate ${
-                            m.completed
-                              ? 'text-[#1F1F1C]'
-                              : isNext
-                              ? 'text-[#D97757]'
-                              : 'text-[#1F1F1C]/70'
-                          }`}
-                        >
-                          {m.label}
-                        </div>
-                        <div className="text-[10px] text-[#1F1F1C]/70 hidden sm:block">
-                          {m.completed
-                            ? 'مكتمل ✓'
-                            : isNext
-                            ? 'الخطوة التالية'
-                            : 'بانتظار الإنجاز'}
-                        </div>
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
             </div>
           </div>
         </div>
