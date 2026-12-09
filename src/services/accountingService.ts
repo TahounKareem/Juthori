@@ -567,13 +567,17 @@ export interface SettleWithProofPayload {
  * the Smart Management Accounting workspace.
  */
 export function isAccountingAuthorizedRole(role?: string | null): boolean {
-  const normalized = String(role || '').trim();
+  const clean = String(role || '').trim().toLowerCase();
+  if (!clean) return false;
   return (
-    normalized === 'المايسترو' ||
-    normalized === 'مدير عام' ||
-    normalized === 'المدير العام' ||
-    normalized === 'مدير المحاسبة' ||
-    normalized === 'accounting_manager'
+    clean.includes('مايسترو') ||
+    clean.includes('مدير عام') ||
+    clean.includes('المدير العام') ||
+    clean.includes('المحاسبة') ||
+    clean === 'maestro' ||
+    clean === 'general_manager' ||
+    clean === 'accounting_manager' ||
+    clean === 'accounting_director'
   );
 }
 

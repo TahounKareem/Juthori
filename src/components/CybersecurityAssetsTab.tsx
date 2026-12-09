@@ -8,7 +8,6 @@ import {
   HardDrive,
   Lock,
   Plus,
-  RefreshCw,
   Shield,
   ShieldAlert,
   ShieldCheck,
@@ -25,6 +24,7 @@ import {
   triggerSovereignBackup,
 } from '../services/enterpriseExpansionService';
 import { AutoTelemetryMissionStrip } from './AutoTelemetryMissionStrip';
+import { JuthoriUnifiedPageHeader } from './common/JuthoriUnifiedPageHeader';
 
 interface CybersecurityAssetsTabProps {
   activeAdminId?: string;
@@ -250,81 +250,18 @@ export const CybersecurityAssetsTab: React.FC<CybersecurityAssetsTabProps> = ({
   const activeIpBlocksCount = overview.ip_watchlist.filter((r) => r.is_active).length;
 
   return (
-    <div className="space-y-6" dir="rtl" data-testid="cybersecurity-assets-tab">
-      {/* Unified Calm Warm Heritage Header with Integrated Sub-Tabs */}
-      <div className="rounded-3xl bg-[#FCF9F4] border border-[#E4D6C5] px-5 py-4 shadow-xs">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="w-11 h-11 rounded-2xl bg-[#2C221E] text-[#FAF6EE] border border-[#C26D4A]/40 flex items-center justify-center shrink-0">
-              <ShieldCheck className="w-5 h-5 text-[#C26D4A]" />
-            </div>
-            <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <h2 className="text-base sm:text-lg font-extrabold font-display text-[#2C221E] truncate">
-                  إدارة الأمن السيبراني وحماية الأصول
-                </h2>
-                <span
-                  title={overview.connected ? 'متصل بالسيرفر الحي' : 'تعذر الاتصال'}
-                  className={`w-2 h-2 rounded-full shrink-0 ${
-                    overview.connected ? 'bg-[#5E7052]' : 'bg-[#8E352B]'
-                  }`}
-                />
-              </div>
-              <p className="text-xs text-[#6B5744] mt-0.5">
-                التشيك ليست الأمني اليومي الإلزامي، خزنة النسخ الاحتياطي السيادي، نزاهة الملفات (SHA-256)، ودرع مقاومة الـ Scraping
-              </p>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="inline-flex flex-wrap items-center p-1 rounded-2xl bg-[#F3ECE1] border border-[#E4D6C5] gap-1">
-              <button
-                type="button"
-                onClick={() => setSubTab('daily_checklist')}
-                className={`px-3.5 py-2 rounded-xl text-xs font-extrabold transition-colors cursor-pointer whitespace-nowrap ${
-                  subTab === 'daily_checklist'
-                    ? 'bg-[#C26D4A] text-[#FAF6EE] shadow-2xs'
-                    : 'text-[#5C4736] hover:text-[#2C221E]'
-                }`}
-              >
-                التشيك ليست اليومي وصحة الأصول
-              </button>
-              <button
-                type="button"
-                onClick={() => setSubTab('backups_integrity')}
-                className={`px-3.5 py-2 rounded-xl text-xs font-extrabold transition-colors cursor-pointer whitespace-nowrap ${
-                  subTab === 'backups_integrity'
-                    ? 'bg-[#C26D4A] text-[#FAF6EE] shadow-2xs'
-                    : 'text-[#5C4736] hover:text-[#2C221E]'
-                }`}
-              >
-                خزنة النسخ ونزاهة الملفات
-              </button>
-              <button
-                type="button"
-                onClick={() => setSubTab('anti_scraping_shield')}
-                className={`px-3.5 py-2 rounded-xl text-xs font-extrabold transition-colors cursor-pointer whitespace-nowrap ${
-                  subTab === 'anti_scraping_shield'
-                    ? 'bg-[#C26D4A] text-[#FAF6EE] shadow-2xs'
-                    : 'text-[#5C4736] hover:text-[#2C221E]'
-                }`}
-              >
-                درع مقاومة الـ Scraping وحظر الشبكات
-              </button>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => void loadData()}
-              disabled={isLoading}
-              title="تحديث القياسات الأمنية الحية"
-              className="w-9 h-9 rounded-xl bg-white border border-[#E4D6C5] hover:border-[#C26D4A] text-[#5C4736] hover:text-[#C26D4A] flex items-center justify-center transition-colors cursor-pointer disabled:opacity-50"
-            >
-              <RefreshCw className={`w-4 h-4 ${isLoading ? 'animate-spin' : ''}`} />
-            </button>
-          </div>
-        </div>
-      </div>
+    <div className="space-y-5" dir="rtl" data-testid="cybersecurity-assets-tab">
+      <JuthoriUnifiedPageHeader
+        title="إدارة الأمن السيبراني"
+        icon={ShieldCheck}
+        tabs={[
+          { id: 'daily_checklist', label: 'التشيك ليست اليومي وصحة الأصول' },
+          { id: 'backups_integrity', label: 'خزنة النسخ ونزاهة الملفات' },
+          { id: 'anti_scraping_shield', label: 'درع مقاومة الـ Scraping' },
+        ]}
+        activeTabId={subTab}
+        onTabChange={(id) => setSubTab(id as CyberSubTab)}
+      />
 
       {inlineNotice && (
         <div

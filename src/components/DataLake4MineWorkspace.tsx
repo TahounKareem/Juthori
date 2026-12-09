@@ -51,6 +51,7 @@ import {
 import { CorroboratingAlphaEvidence } from '../types/juthori';
 import { MasterSourceLinkRecord } from '../services/masterSourceLinksService';
 import { ResearchSourceInspectorDrawer } from './ResearchSourceInspectorDrawer';
+import { JuthoriUnifiedPageHeader } from './common/JuthoriUnifiedPageHeader';
 import { TeamMemberRecord } from '../services/firestoreService';
 import { stageAdamTreeProposal } from '../services/adamSovereignFirewallService';
 import {
@@ -846,248 +847,93 @@ export const DataLake4MineWorkspace: React.FC<DataLake4MineWorkspaceProps> = ({
   return (
     <div dir="rtl" className="w-full space-y-5 text-right">
       {/* =====================================================================
-          1. LIVE FACTORY MONITORING HEADER & KPI GRID
+          1. UNIFIED INSTITUTIONAL PAGE HEADER
          ===================================================================== */}
-      <section className="rounded-3xl bg-[#FAF7F2] border border-[#D8C7B2] p-5 sm:p-6 space-y-4">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div className="space-y-1.5 min-w-0">
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#1F1F1C]/65">
-              <span className="font-display font-bold text-[#2E5239]">
-                منجم التفريغ الآلي · Data Lake 4
-              </span>
-              <span aria-hidden="true">·</span>
-              <span>تقشير محلي بتكلفة 0$ (PyMuPDF + Tesseract OCR)</span>
-              <span aria-hidden="true">·</span>
-              <span>تجميع متعدد المصادر بالعائلة</span>
-            </div>
-            <h2
-              className={`${
-                compactMode ? 'text-lg sm:text-xl' : 'text-xl sm:text-2xl'
-              } font-display font-extrabold text-[#1F1F1C] tracking-tight`}
-            >
-              ⛏️ منجم Data Lake 4 — التفريغ الآلي والتذاكر المجمّعة متعددة المصادر
-            </h2>
-            <p className="text-xs sm:text-[13px] text-[#1F1F1C]/70 max-w-3xl leading-relaxed">
-              يحصد المحرك آلياً كنوز المكتبة المرقمنة ويجمع كل الشواهد المستقلة
-              لكل عائلة في عنقود واحد مرتب حسب التواطؤ المرجعي والثقة؛ ليراجعها
-              الباحث بالعدسة في 45 ثانية ويرفع المعتمد منها لبوابة التصديق السيادي.
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
+      <JuthoriUnifiedPageHeader
+        title="منجم التفريغ الآلي"
+        icon={Pickaxe}
+        actions={
+          allowHarvestTrigger ? (
             <button
               type="button"
-              onClick={() => {
-                void loadStats();
-                void loadClusters();
-              }}
-              disabled={loadingStats || loadingClusters}
-              className="min-h-[40px] px-3.5 py-2 rounded-xl bg-[#F5F1E8] hover:bg-[#E8DED2] border border-[#D8C7B2] text-[#1F1F1C] text-xs font-display font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap disabled:opacity-60"
+              disabled={runningBatch}
+              onClick={handleRunHarvestBatchNow}
+              className="h-10 px-4 rounded-xl bg-[#C26D4A] hover:bg-[#AA5B3B] text-[#FAF6EE] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors shadow-xs whitespace-nowrap disabled:opacity-60"
             >
-              <RefreshCw
-                className={`w-3.5 h-3.5 text-[#9A6B2F] ${
-                  loadingStats || loadingClusters ? 'animate-spin' : ''
-                }`}
-              />
-              <span>تحديث المصنع</span>
+              {runningBatch ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Zap className="w-3.5 h-3.5" />
+              )}
+              <span>
+                {runningBatch
+                  ? 'جارٍ تشغيل وجبة الحصاد...'
+                  : 'تشغيل وجبة حصاد فورية'}
+              </span>
             </button>
+          ) : undefined
+        }
+      />
 
-            {allowHarvestTrigger && (
+      {/* Constitutional Firewall Bar */}
+      <div className="rounded-2xl bg-[#FCF9F4] border border-[#E2D5C3] px-4 py-2.5 flex flex-wrap items-center justify-between gap-2.5 text-xs">
+        <div className="flex items-center gap-2 text-[#2C221E]/85 min-w-0">
+          <ShieldCheck className="w-4 h-4 text-[#C26D4A] shrink-0" />
+          <span className="leading-relaxed">
+            <strong className="font-display text-[#2C221E]">
+              ضمان دستوري صارم:
+            </strong>{' '}
+            لا يمس منجم Data Lake 4 شجرة آدم مباشرةً أبداً — كل عنقود يُعتمد هنا
+            يُرحَّل بشواهده المتعددة إلى طابور{' '}
+            <strong className="text-[#C26D4A]">
+              التصديق السيادي لإثراء شجرة آدم
+            </strong>
+            .
+          </span>
+        </div>
+        {onOpenSovereignApproval && (
+          <button
+            type="button"
+            onClick={onOpenSovereignApproval}
+            className="h-8 px-3 rounded-xl bg-[#F4E6DC] hover:bg-[#EAD4C4] border border-[#E5C9B6] text-[#2C221E] text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
+          >
+            <Crown className="w-3.5 h-3.5 text-[#C26D4A]" />
+            <span>فتح بوابة التصديق السيادي</span>
+          </button>
+        )}
+      </div>
+
+      {/* Inline Feedback Banner */}
+      {inlineBanner && (
+        <div
+          className={`rounded-xl px-4 py-2.5 text-xs font-bold border flex flex-wrap items-center justify-between gap-3 ${
+            inlineBanner.type === 'success'
+              ? 'bg-[#FCF9F4] border-[#C26D4A]/45 text-[#2C221E]'
+              : 'bg-[#FDF1EE] border-[#C26D4A]/55 text-[#8E352B]'
+          }`}
+        >
+          <span>{inlineBanner.text}</span>
+          <div className="flex items-center gap-2">
+            {inlineBanner.showSovereignCta && onOpenSovereignApproval && (
               <button
                 type="button"
-                disabled={runningBatch}
-                onClick={handleRunHarvestBatchNow}
-                className="min-h-[40px] px-4 py-2 rounded-xl bg-[#2E5239] hover:bg-[#23412C] text-[#FAF7F2] text-xs font-display font-extrabold inline-flex items-center gap-1.5 cursor-pointer transition-colors shadow-xs whitespace-nowrap disabled:opacity-60"
+                onClick={onOpenSovereignApproval}
+                className="px-2.5 py-1 rounded-lg bg-[#2C221E] text-[#FAF6EE] text-[11px] font-bold cursor-pointer whitespace-nowrap"
               >
-                {runningBatch ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                ) : (
-                  <Zap className="w-3.5 h-3.5 text-[#F6C86E]" />
-                )}
-                <span>
-                  {runningBatch
-                    ? 'جارٍ تشغيل وجبة الحصاد والتقشير...'
-                    : '⚡ تشغيل وجبة حصاد فورية الآن'}
-                </span>
+                مراجعة في التصديق السيادي
               </button>
             )}
-          </div>
-        </div>
-
-        {/* Constitutional Firewall Bar */}
-        <div className="rounded-2xl bg-[#F5F1E8] border border-[#D8C7B2] px-4 py-2.5 flex flex-wrap items-center justify-between gap-2.5 text-xs">
-          <div className="flex items-center gap-2 text-[#1F1F1C]/85 min-w-0">
-            <ShieldCheck className="w-4 h-4 text-[#9A6B2F] shrink-0" />
-            <span className="leading-relaxed">
-              <strong className="font-display text-[#1F1F1C]">
-                ضمان دستوري صارم:
-              </strong>{' '}
-              لا يمس منجم Data Lake 4 شجرة آدم مباشرةً أبداً — كل عنقود يُعتمد هنا
-              يُرحَّل بشواهده المتعددة إلى طابور{' '}
-              <strong className="text-[#9A6B2F]">
-                «👑 التصديق السيادي لإثراء شجرة آدم»
-              </strong>
-              .
-            </span>
-          </div>
-          {onOpenSovereignApproval && (
             <button
               type="button"
-              onClick={onOpenSovereignApproval}
-              className="px-3 py-1 rounded-lg bg-[#FAF5E8] hover:bg-[#EFE4CC] border border-[#C8943A]/70 text-[#8C5A14] text-[11px] font-display font-extrabold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
+              onClick={() => setInlineBanner(null)}
+              aria-label="إغلاق"
+              className="p-0.5 cursor-pointer opacity-70 hover:opacity-100"
             >
-              <Crown className="w-3.5 h-3.5" />
-              <span>
-                فتح بوابة التصديق السيادي ({formatNum(stats.sent_to_sovereign_approval)})
-              </span>
+              <X className="w-3.5 h-3.5" />
             </button>
-          )}
-        </div>
-
-        {/* Inline Feedback Banner */}
-        {inlineBanner && (
-          <div
-            className={`rounded-xl px-4 py-2.5 text-xs font-bold border flex flex-wrap items-center justify-between gap-3 ${
-              inlineBanner.type === 'success'
-                ? 'bg-[#EDF5F0] border-[#2E5239]/35 text-[#2E5239]'
-                : 'bg-[#FDF1EE] border-[#D97757]/45 text-[#A84327]'
-            }`}
-          >
-            <span>{inlineBanner.text}</span>
-            <div className="flex items-center gap-2">
-              {inlineBanner.showSovereignCta && onOpenSovereignApproval && (
-                <button
-                  type="button"
-                  onClick={onOpenSovereignApproval}
-                  className="px-2.5 py-1 rounded-lg bg-[#2E5239] text-[#FAF7F2] text-[11px] font-extrabold cursor-pointer whitespace-nowrap"
-                >
-                  👑 مراجعة في التصديق السيادي
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => setInlineBanner(null)}
-                aria-label="إغلاق"
-                className="p-0.5 cursor-pointer opacity-70 hover:opacity-100"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* Live Factory Monitoring KPI Cards (6 Balanced Metrics) */}
-        <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-2.5">
-          {/* KPI 1: Queued Volumes Total */}
-          <div className="rounded-2xl p-3.5 bg-[#F5F1E8] border border-[#D8C7B2]">
-            <div className="text-[11px] font-display font-bold text-[#1F1F1C]/65 flex items-center justify-between gap-1">
-              <span>الكنوز في خط الإنتاج</span>
-              <Database className="w-3.5 h-3.5 text-[#9A6B2F]" />
-            </div>
-            <div className="text-xl font-mono font-extrabold tabular-nums text-[#1F1F1C] mt-1">
-              {stats.queued_volumes_total > 0
-                ? formatNum(stats.queued_volumes_total)
-                : '6,198+'}
-            </div>
-            <div className="text-[10.5px] text-[#1F1F1C]/55 mt-0.5 tabular-nums">
-              أُنجز {formatNum(stats.completed_volumes)} · جارٍ{' '}
-              {formatNum(stats.in_progress_volumes)}
-            </div>
-          </div>
-
-          {/* KPI 2: Pages Peeled */}
-          <div className="rounded-2xl p-3.5 bg-[#F5F1E8] border border-[#D8C7B2]">
-            <div className="text-[11px] font-display font-bold text-[#1F1F1C]/65 flex items-center justify-between gap-1">
-              <span>الصفحات المقشرة آلياً</span>
-              <Layers className="w-3.5 h-3.5 text-[#9A6B2F]" />
-            </div>
-            <div className="text-xl font-mono font-extrabold tabular-nums text-[#1F1F1C] mt-1">
-              {formatNum(stats.total_pages_peeled)}
-            </div>
-            <div className="text-[10.5px] text-[#1F1F1C]/55 mt-0.5">
-              PyMuPDF + OCR محلي
-            </div>
-          </div>
-
-          {/* KPI 3: Raw Mentions */}
-          <div className="rounded-2xl p-3.5 bg-[#F5F1E8] border border-[#D8C7B2]">
-            <div className="text-[11px] font-display font-bold text-[#1F1F1C]/65 flex items-center justify-between gap-1">
-              <span>الشواهد المستخرجة</span>
-              <BookOpen className="w-3.5 h-3.5 text-[#D97757]" />
-            </div>
-            <div className="text-xl font-mono font-extrabold tabular-nums text-[#1F1F1C] mt-1">
-              {formatNum(stats.total_raw_mentions)}
-            </div>
-            <div className="text-[10.5px] text-[#1F1F1C]/55 mt-0.5 tabular-nums">
-              مجمّعة في {formatNum(stats.total_clustered_families)} عائلة
-            </div>
-          </div>
-
-          {/* KPI 4: Multi-Source Corroborated Clusters (Golden Prominent Highlight!) */}
-          <button
-            type="button"
-            onClick={() => {
-              setMultiSourceOnly((prev) => !prev);
-              setOffset(0);
-            }}
-            className={`rounded-2xl p-3.5 text-right border-2 transition-colors cursor-pointer ${
-              multiSourceOnly
-                ? 'bg-[#FDF3DC] border-[#B47D22] shadow-xs'
-                : 'bg-[#FAF3E1] hover:bg-[#F5E8C8] border-[#C8943A]'
-            }`}
-          >
-            <div className="text-[11px] font-display font-extrabold text-[#8C5A14] flex items-center justify-between gap-1">
-              <span>💎 متواطئة في مصدرين+</span>
-              <Gem className="w-3.5 h-3.5 text-[#9A6B2F]" />
-            </div>
-            <div className="text-xl font-mono font-extrabold tabular-nums text-[#8C5A14] mt-1">
-              {formatNum(stats.multi_source_corroborated_clusters)}
-            </div>
-            <div className="text-[10.5px] text-[#8C5A14]/80 mt-0.5 font-bold">
-              {multiSourceOnly ? '✓ الفلتر الذهبي مفعّل' : 'انقر للتصفية الفورية'}
-            </div>
-          </button>
-
-          {/* KPI 5: Adam Linkable Clusters */}
-          <button
-            type="button"
-            onClick={() => {
-              setAdamLinkedOnly((prev) => !prev);
-              setOffset(0);
-            }}
-            className={`rounded-2xl p-3.5 text-right border transition-colors cursor-pointer ${
-              adamLinkedOnly
-                ? 'bg-[#EDF5F0] border-[#2E5239]'
-                : 'bg-[#F5F1E8] hover:bg-[#EFE7DA] border-[#D8C7B2]'
-            }`}
-          >
-            <div className="text-[11px] font-display font-bold text-[#2E5239] flex items-center justify-between gap-1">
-              <span>🌳 جاهزة للربط بآدم</span>
-              <GitBranch className="w-3.5 h-3.5 text-[#2E5239]" />
-            </div>
-            <div className="text-xl font-mono font-extrabold tabular-nums text-[#2E5239] mt-1">
-              {formatNum(stats.adam_linkable_clusters)}
-            </div>
-            <div className="text-[10.5px] text-[#1F1F1C]/60 mt-0.5">
-              {adamLinkedOnly ? '✓ فلتر عقد آدم مفعّل' : 'مرصود لها عقدة أم'}
-            </div>
-          </button>
-
-          {/* KPI 6: Ready Tickets & Sovereign Approvals */}
-          <div className="rounded-2xl p-3.5 bg-[#F5F1E8] border border-[#D8C7B2]">
-            <div className="text-[11px] font-display font-bold text-[#1F1F1C]/65 flex items-center justify-between gap-1">
-              <span>تذاكر جاهزة / للتصديق</span>
-              <Crown className="w-3.5 h-3.5 text-[#9A6B2F]" />
-            </div>
-            <div className="text-xl font-mono font-extrabold tabular-nums text-[#D97757] mt-1">
-              {formatNum(stats.ready_proactive_tickets)}
-            </div>
-            <div className="text-[10.5px] text-[#2E5239] font-bold mt-0.5 tabular-nums">
-              رُفع للتصديق: {formatNum(stats.sent_to_sovereign_approval)}
-            </div>
           </div>
         </div>
-      </section>
+      )}
 
       {/* Zero-Trust Auto-Telemetry Mission Strip (System-Locked Read-Only) */}
       <AutoTelemetryMissionStrip

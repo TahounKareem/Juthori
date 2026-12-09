@@ -16,6 +16,8 @@ import {
   StaffComplianceGateStatus,
   recordComplianceConsent,
 } from '../services/complianceService';
+import { logTeamAction } from '../utils/teamAuditLogger';
+import { normalizeRole } from '../constants/rolesRegistry';
 
 interface StaffComplianceGateModalProps {
   member: {
@@ -100,7 +102,7 @@ export const StaffComplianceGateModal: React.FC<StaffComplianceGateModalProps> =
           userId: member.id,
           userFullName: cleanTypedName,
           userEmail: member.email,
-          staffRole: member.role,
+          staffRole: normalizeRole(member.role),
           typedLegalSignature: cleanTypedName,
           nationalOrEmployeeId: nationalOrEmployeeId.trim() || undefined,
           docCode: docRec.docCode,
@@ -111,6 +113,24 @@ export const StaffComplianceGateModal: React.FC<StaffComplianceGateModalProps> =
           consentStatementAr: statement,
         });
       }
+
+      void logTeamAction({
+        action_type: 'APPROVE',
+        module_key: 'COMPLIANCE',
+        module_label_ar: 'الإمتثال والشئون القانونية',
+        target_ref: member.email,
+        summary_ar: `توقيع عضو الفريق "${cleanTypedName}" على عقود الخدمة والسرية (NDA)`,
+        details: {
+          memberId: member.id,
+          signedDocs: pendingDocs.map((d) => `${d.docCode}@${d.currentVersion}`),
+        },
+        actorOverride: {
+          uid: member.id,
+          displayName: cleanTypedName,
+          email: member.email,
+          role: normalizeRole(member.role),
+        },
+      });
 
       await onComplianceSigned();
     } catch (err) {

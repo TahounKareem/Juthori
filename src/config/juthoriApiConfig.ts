@@ -180,6 +180,12 @@ export const JUTHORI_TELEMETRY_EVALUATE_CHECKLIST_URL = `${JUTHORI_BACKEND_HTTPS
 export const JUTHORI_TELEMETRY_TEAM_HEATMAPS_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/telemetry/team-heatmaps`;
 export const JUTHORI_TELEMETRY_WAIVE_RED_DAY_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/telemetry/waive-red-day`;
 
+// Stage 13 — Unified System Audit, Master Institutional Stats & Team Activity Log
+export const JUTHORI_SYSTEM_AUDIT_LOG_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/system-audit/log`;
+export const JUTHORI_SYSTEM_AUDIT_LOGS_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/system-audit/logs`;
+export const JUTHORI_SYSTEM_AUDIT_MASTER_STATS_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/system-audit/master-stats`;
+export const JUTHORI_SYSTEM_AUDIT_EXPORT_XLSX_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/system-audit/export.xlsx`;
+
 export interface SafeJsonResult<T = unknown> {
   ok: boolean;
   status: number;
@@ -253,9 +259,36 @@ export async function safeParseJsonResponse<T = Record<string, unknown>>(
   }
 }
 
+function readTeamSessionActorHeaders(): Record<string, string> {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = window.sessionStorage.getItem('juthori_team_authenticated_session');
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as {
+      name?: string;
+      email?: string;
+      role?: string;
+    };
+    const out: Record<string, string> = {};
+    if (parsed?.name && parsed.name.trim()) {
+      out['X-Actor-Name'] = encodeURIComponent(parsed.name.trim());
+    }
+    if (parsed?.email && parsed.email.trim()) {
+      out['X-Actor-Email'] = encodeURIComponent(parsed.email.trim().toLowerCase());
+    }
+    if (parsed?.role && parsed.role.trim()) {
+      out['X-Actor-Role'] = encodeURIComponent(parsed.role.trim());
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
 /**
  * Executes a `fetch` request protected by an `AbortController` timeout (default 12s)
- * and optional external `AbortSignal`. Never throws unhandled abort exceptions if `swallowErrors` is used.
+ * and optional external `AbortSignal`. Automatically attaches encoded `X-Actor-*`
+ * headers on Juthori backend requests so server audit middleware attributes every action.
  */
 export async function fetchJuthoriWithTimeout(
   url: string,
@@ -285,9 +318,24 @@ export async function fetchJuthoriWithTimeout(
     controller.abort();
   }, timeoutMs);
 
+  let mergedHeaders = fetchInit.headers;
+  if (url.includes('/api/v1/juthori/')) {
+    const actorHeaders = readTeamSessionActorHeaders();
+    if (Object.keys(actorHeaders).length > 0) {
+      const headersObj = new Headers(fetchInit.headers || undefined);
+      for (const [k, v] of Object.entries(actorHeaders)) {
+        if (!headersObj.has(k)) {
+          headersObj.set(k, v);
+        }
+      }
+      mergedHeaders = headersObj;
+    }
+  }
+
   try {
     return await fetch(url, {
       ...fetchInit,
+      headers: mergedHeaders,
       signal: controller.signal,
     });
   } finally {

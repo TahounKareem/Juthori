@@ -1134,12 +1134,15 @@ export function resolveMemberRoleKpiProfile(
     return 'MARKETING_GROWTH';
   }
 
-  // 2C. Partnerships & Institutional Licensing Director
+  // 2C. Public Relations & Institutional Partnerships Director (`مدير العلاقات العامة` / legacy `مدير الشراكات والتراخيص`)
   if (
+    role.includes('العلاقات العامة') ||
+    role.includes('علاقات عامة') ||
     role.includes('الشراكات') ||
     role.includes('شراكات') ||
     role.includes('التراخيص') ||
     role.includes('تراخيص') ||
+    role.includes('pr_director') ||
     role.includes('partnerships') ||
     role.includes('licensing') ||
     role.includes('b2b')

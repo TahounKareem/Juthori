@@ -79,18 +79,18 @@ service cloud.firestore {
           isCorporateStaffToken()
           || (
             isActiveTeamMemberUid()
-            && get(/databases/$(database)/documents/team_members/$(request.auth.uid)).data.role in ['المايسترو', 'مدير عام']
+            && get(/databases/$(database)/documents/team_members/$(request.auth.uid)).data.role in ['المدير العام', 'المايسترو', 'مدير عام']
           )
         );
     }
 
-    // Exclusive Compliance & Legal Governance gatekeeper: ONLY المايسترو, مدير عام, مدير الشئون القانونية
+    // Exclusive Compliance & Legal Governance gatekeeper: ONLY المدير العام, المايسترو, مدير الشئون القانونية
     function isComplianceDirectorOrSovereign() {
       return isSignedIn()
         && (
           (
             isActiveTeamMemberUid()
-            && get(/databases/$(database)/documents/team_members/$(request.auth.uid)).data.role in ['المايسترو', 'مدير عام', 'مدير الشئون القانونية']
+            && get(/databases/$(database)/documents/team_members/$(request.auth.uid)).data.role in ['المدير العام', 'المايسترو', 'مدير عام', 'مدير الشئون القانونية']
           )
           || (
             !exists(/databases/$(database)/documents/team_members/$(request.auth.uid))
@@ -1739,7 +1739,7 @@ service cloud.firestore {
         )
         && incoming().name is string && incoming().name.size() <= 120
         && incoming().email is string && incoming().email.size() <= 120
-        && incoming().role in ['المايسترو', 'مدير عام', 'مدير الشئون القانونية', 'مدير التسويق', 'مدير الشراكات والتراخيص', 'مدير الأمن السيبراني', 'أمين المكتبة', 'مدير البحوث', 'باحث مختص', 'مدير المحاسبة', 'مدير إدارة الطلبات وخدمة العملاء', 'مدير تحرير المركز المعرفي'];
+        && incoming().role in ['المدير العام', 'المايسترو', 'مدير عام', 'مدير الشئون القانونية', 'مدير التسويق', 'مدير العلاقات العامة', 'مدير الشراكات والتراخيص', 'مدير الأمن السيبراني', 'مدير البحوث', 'باحث مختص', 'أمين المكتبة', 'مدير المحاسبة', 'مدير إدارة الطلبات وخدمة العملاء', 'مدير تحرير المركز المعرفي'];
       allow delete: if isValidId(memberId) && isStaffOrAdmin();
     }
 

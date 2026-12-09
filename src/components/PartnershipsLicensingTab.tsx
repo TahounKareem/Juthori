@@ -9,7 +9,6 @@ import {
   KeyRound,
   Lock,
   Plus,
-  RefreshCw,
   RotateCw,
   ShieldCheck,
 } from 'lucide-react';
@@ -25,6 +24,7 @@ import {
   saveInboundHeritagePartner,
 } from '../services/enterpriseExpansionService';
 import { AutoTelemetryMissionStrip } from './AutoTelemetryMissionStrip';
+import { JuthoriUnifiedPageHeader } from './common/JuthoriUnifiedPageHeader';
 
 interface PartnershipsLicensingTabProps {
   activeAdminId?: string;
@@ -327,132 +327,18 @@ export const PartnershipsLicensingTab: React.FC<PartnershipsLicensingTabProps> =
   const summary = overview.summary;
 
   return (
-    <div className="space-y-6" dir="rtl" data-testid="partnerships-licensing-tab">
-      {/* Unified Calm Warm Heritage Header with Integrated Sub-Tabs */}
-      <div className="rounded-3xl bg-[#FCF9F4] border border-[#E4D6C5] px-5 py-4 shadow-xs">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="w-11 h-11 rounded-2xl bg-[#F4EAE1] border border-[#DFCBB8] text-[#2C221E] flex items-center justify-center shrink-0">
-              <Handshake className="w-5 h-5" />
-            </div>
-            <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <h2 className="text-base sm:text-lg font-extrabold font-display text-[#2C221E] truncate">
-                  إدارة الشراكات والتراخيص المؤسسية
-                </h2>
-                <span
-                  title={overview.connected ? 'متصل بالسيرفر الحي' : 'تعذر الاتصال'}
-                  className={`w-2 h-2 rounded-full shrink-0 ${
-                    overview.connected ? 'bg-[#5E7052]' : 'bg-[#8E352B]'
-                  }`}
-                />
-              </div>
-              <p className="text-xs text-[#6B5744] mt-0.5">
-                تراخيص البيانات السنوية وبوابة الشركاء (B2B)، استقطاب خزائن ودواوين العائلات، ورقابة العلامات المائية (Canary)
-              </p>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="inline-flex flex-wrap items-center p-1 rounded-2xl bg-[#F3ECE1] border border-[#E4D6C5] gap-1">
-              <button
-                type="button"
-                onClick={() => setSubTab('b2b_licenses')}
-                className={`px-3.5 py-2 rounded-xl text-xs font-extrabold transition-colors cursor-pointer whitespace-nowrap ${
-                  subTab === 'b2b_licenses'
-                    ? 'bg-[#C26D4A] text-[#FAF6EE] shadow-2xs'
-                    : 'text-[#5C4736] hover:text-[#2C221E]'
-                }`}
-              >
-                تراخيص البيانات وبوابة الشركاء (B2B)
-              </button>
-              <button
-                type="button"
-                onClick={() => setSubTab('inbound_heritage')}
-                className={`px-3.5 py-2 rounded-xl text-xs font-extrabold transition-colors cursor-pointer whitespace-nowrap ${
-                  subTab === 'inbound_heritage'
-                    ? 'bg-[#C26D4A] text-[#FAF6EE] shadow-2xs'
-                    : 'text-[#5C4736] hover:text-[#2C221E]'
-                }`}
-              >
-                استقطاب الخزائن والدواوين
-              </button>
-              <button
-                type="button"
-                onClick={() => setSubTab('canary_audit')}
-                className={`px-3.5 py-2 rounded-xl text-xs font-extrabold transition-colors cursor-pointer whitespace-nowrap ${
-                  subTab === 'canary_audit'
-                    ? 'bg-[#C26D4A] text-[#FAF6EE] shadow-2xs'
-                    : 'text-[#5C4736] hover:text-[#2C221E]'
-                }`}
-              >
-                رقابة استعلامات الشركاء (Canary)
-              </button>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => void loadData()}
-              disabled={isLoading}
-              title="تحديث البيانات الحية"
-              className="w-9 h-9 rounded-xl bg-white border border-[#E4D6C5] hover:border-[#C26D4A] text-[#5C4736] hover:text-[#C26D4A] flex items-center justify-center transition-colors cursor-pointer disabled:opacity-50"
-            >
-              <RefreshCw className={`w-4 h-4 ${isLoading ? 'animate-spin' : ''}`} />
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {/* 4 Summary KPI Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="rounded-2xl bg-white border border-[#E4D6C5] p-5 shadow-2xs">
-          <div className="text-xs font-bold text-[#7A6653]">
-            التراخيص المؤسسية النشطة (B2B)
-          </div>
-          <div className="mt-2 text-2xl font-extrabold font-display text-[#2C221E] tabular-nums">
-            {summary.active_b2b_licenses.toLocaleString('en-US')}
-          </div>
-          <div className="mt-1 text-[11px] text-[#6B5744]">
-            شركاء جامعيون ومنصات بحثية
-          </div>
-        </div>
-
-        <div className="rounded-2xl bg-white border border-[#E4D6C5] p-5 shadow-2xs">
-          <div className="text-xs font-bold text-[#7A6653]">
-            قيمة عقود التراخيص السنوية (ARR)
-          </div>
-          <div className="mt-2 text-2xl font-extrabold font-display text-[#C26D4A] tabular-nums">
-            ${summary.annual_b2b_arr_usd.toLocaleString('en-US', { maximumFractionDigits: 2 })}
-          </div>
-          <div className="mt-1 text-[11px] text-[#6B5744]">
-            إيراد مؤسسي متكرر سنوياً
-          </div>
-        </div>
-
-        <div className="rounded-2xl bg-white border border-[#E4D6C5] p-5 shadow-2xs">
-          <div className="text-xs font-bold text-[#7A6653]">
-            الدواوين والخزائن المستقطبة
-          </div>
-          <div className="mt-2 text-2xl font-extrabold font-display text-[#2C221E] tabular-nums">
-            {summary.inbound_partners_count.toLocaleString('en-US')}
-          </div>
-          <div className="mt-1 text-[11px] text-[#6B5744]">
-            خزائن عائلية ونسّابون مستقلون
-          </div>
-        </div>
-
-        <div className="rounded-2xl bg-[#FCF9F4] border border-[#E2D1BC] p-5 shadow-2xs">
-          <div className="text-xs font-bold text-[#7A6653]">
-            المخطوطات المودعة في المنجم
-          </div>
-          <div className="mt-2 text-2xl font-extrabold font-display text-[#2C221E] tabular-nums">
-            {summary.manuscripts_ingested_total.toLocaleString('en-US')}
-          </div>
-          <div className="mt-1 text-[11px] text-[#6B5744]">
-            مخطوطات ووثائق دخلت Lake 4
-          </div>
-        </div>
-      </div>
+    <div className="space-y-5" dir="rtl" data-testid="partnerships-licensing-tab">
+      <JuthoriUnifiedPageHeader
+        title="إدارة العلاقات العامة والشراكات"
+        icon={Handshake}
+        tabs={[
+          { id: 'b2b_licenses', label: 'تراخيص البيانات وبوابة الشركاء' },
+          { id: 'inbound_heritage', label: 'استقطاب الخزائن والدواوين' },
+          { id: 'canary_audit', label: 'رقابة استعلامات الشركاء' },
+        ]}
+        activeTabId={subTab}
+        onTabChange={(id) => setSubTab(id as PartnershipsSubTab)}
+      />
 
       {/* Zero-Trust Auto-Telemetry Mission Strip (System-Locked Read-Only) */}
       <AutoTelemetryMissionStrip

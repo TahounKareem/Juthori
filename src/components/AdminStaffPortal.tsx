@@ -122,10 +122,23 @@ import { ComplianceManagementTab } from './ComplianceManagementTab';
 import { MarketingGrowthTab } from './MarketingGrowthTab';
 import { PartnershipsLicensingTab } from './PartnershipsLicensingTab';
 import { CybersecurityAssetsTab } from './CybersecurityAssetsTab';
+import { StatsAndTeamAuditTab } from './StatsAndTeamAuditTab';
 import { StaffComplianceGateModal } from './StaffComplianceGateModal';
 import { ExecutiveReportsSuite } from './ExecutiveReportsSuite';
 import { AutoTelemetryMissionStrip } from './AutoTelemetryMissionStrip';
 import { LiveBackendEndpointInspectorModal } from './LiveBackendEndpointInspectorModal';
+import { JuthoriUnifiedPageHeader } from './common/JuthoriUnifiedPageHeader';
+import {
+  OFFICIAL_ROLE_TITLES,
+  isSovereignExecutiveRole,
+  normalizeRole,
+} from '../constants/rolesRegistry';
+import { fetchUnifiedStaffMembers } from '../hooks/useUnifiedStaffMembers';
+import {
+  clearActiveAuditActor,
+  logTeamAction,
+  setActiveAuditActor,
+} from '../utils/teamAuditLogger';
 import {
   ENTERPRISE_EXPANSION_SYNC_EVENT,
   fetchCybersecurityOverview,
@@ -200,7 +213,8 @@ export type AdminModuleTab =
   | 'marketing_growth'
   | 'partnerships_licensing'
   | 'cybersecurity_assets'
-  | 'executive_reports';
+  | 'executive_reports'
+  | 'stats_team_audit';
 
 interface AdminStaffPortalProps {
   currentClientResult: LineageSearchResult;
@@ -396,79 +410,15 @@ function buildCmsPaginationRange(
   return pages;
 }
 
-const ALL_TEAM_ROLES: TeamRoleType[] = [
-  'المايسترو',
-  'مدير عام',
-  'مدير الشئون القانونية',
-  'مدير التسويق',
-  'مدير الشراكات والتراخيص',
-  'مدير الأمن السيبراني',
-  'أمين المكتبة',
-  'مدير البحوث',
-  'باحث مختص',
-  'مدير المحاسبة',
-  'مدير إدارة الطلبات وخدمة العملاء',
-  'مدير تحرير المركز المعرفي',
-];
-
-const TEAM_ROLE_SELECT_LABELS: Record<TeamRoleType, string> = {
-  المايسترو: '👑 المايسترو (صلاحيات سيادية كاملة)',
-  'مدير عام': '🏛️ مدير عام (إدارة كاملة للنظام والمكتبة)',
-  'مدير الشئون القانونية': '⚖️ مدير الشئون القانونية (إدارة الإمتثال والعقود)',
-  'مدير التسويق': '📈 مدير التسويق (إدارة التسويق والنمو والحملات)',
-  'مدير الشراكات والتراخيص': '🤝 مدير الشراكات والتراخيص (الخزائن وبوابة الشركاء B2B)',
-  'مدير الأمن السيبراني': '🛡️ مدير الأمن السيبراني (حماية الأصول والنسخ الاحتياطي)',
-  'أمين المكتبة': '📚 أمين المكتبة (إدارة مكتبة المصادر والطبعات)',
-  'مدير البحوث': '🧭 مدير البحوث والأنساب',
-  'باحث مختص': '🔎 باحث مختص',
-  'مدير المحاسبة': '💼 مدير المحاسبة (إدارة المحاسبة والمصروفات)',
-  'مدير إدارة الطلبات وخدمة العملاء': '💬 مدير إدارة الطلبات وخدمة العملاء',
-  'مدير تحرير المركز المعرفي': '✍️ مدير تحرير المركز المعرفي',
-};
+const ALL_TEAM_ROLES: TeamRoleType[] = [...OFFICIAL_ROLE_TITLES];
 
 function normalizeTeamRoleAlias(role?: string | null): TeamRoleType {
-  if (role === 'librarian' || role === 'أمين المكتبة') {
-    return 'أمين المكتبة';
-  }
-  if (role === 'accounting_manager' || role === 'مدير المحاسبة') {
-    return 'مدير المحاسبة';
-  }
-  if (
-    role === 'legal_director' ||
-    role === 'مدير الشئون القانونية' ||
-    role === 'مدير الشؤون القانونية'
-  ) {
-    return 'مدير الشئون القانونية';
-  }
-  if (
-    role === 'marketing_director' ||
-    role === 'مدير التسويق' ||
-    role === 'مدير التسويق والنمو'
-  ) {
-    return 'مدير التسويق';
-  }
-  if (
-    role === 'partnerships_director' ||
-    role === 'مدير الشراكات والتراخيص' ||
-    role === 'مدير الشراكات'
-  ) {
-    return 'مدير الشراكات والتراخيص';
-  }
-  if (
-    role === 'cybersecurity_director' ||
-    role === 'مدير الأمن السيبراني' ||
-    role === 'الأمن السيبراني'
-  ) {
-    return 'مدير الأمن السيبراني';
-  }
-  if (ALL_TEAM_ROLES.includes(role as TeamRoleType)) {
-    return role as TeamRoleType;
-  }
-  return 'باحث مختص';
+  return normalizeRole(role);
 }
 
 function getAllowedTabsForRole(role: TeamRoleType | string): AdminModuleTab[] {
   switch (normalizeTeamRoleAlias(role)) {
+    case 'المدير العام':
     case 'المايسترو':
     case 'مدير عام':
       return [
@@ -486,18 +436,20 @@ function getAllowedTabsForRole(role: TeamRoleType | string): AdminModuleTab[] {
         'maestro_sovereign_approval',
         'direct_search_inspection',
         'executive_reports',
-        'users_rbac',
         'cybersecurity_assets',
+        'stats_team_audit',
+        'users_rbac',
         'kashafi_studio',
       ];
     case 'مدير الشئون القانونية':
       return ['command_hub', 'compliance_management'];
     case 'مدير التسويق':
       return ['command_hub', 'marketing_growth'];
+    case 'مدير العلاقات العامة':
     case 'مدير الشراكات والتراخيص':
       return ['command_hub', 'partnerships_licensing'];
     case 'مدير الأمن السيبراني':
-      return ['command_hub', 'cybersecurity_assets'];
+      return ['command_hub', 'cybersecurity_assets', 'stats_team_audit'];
     case 'أمين المكتبة':
       return ['command_hub', 'central_library'];
     case 'مدير البحوث':
@@ -571,11 +523,26 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
     if (typeof window === 'undefined') return null;
     try {
       const saved = sessionStorage.getItem(TEAM_SESSION_KEY);
-      return saved ? (JSON.parse(saved) as TeamMemberRecord) : null;
+      if (!saved) return null;
+      const parsed = JSON.parse(saved) as TeamMemberRecord;
+      return { ...parsed, role: normalizeRole(parsed.role) };
     } catch {
       return null;
     }
   });
+
+  useEffect(() => {
+    if (loggedInMember) {
+      setActiveAuditActor({
+        uid: loggedInMember.id,
+        displayName: loggedInMember.name,
+        email: loggedInMember.email,
+        role: normalizeRole(loggedInMember.role),
+      });
+    } else {
+      clearActiveAuditActor();
+    }
+  }, [loggedInMember]);
 
   const [lastLoginTimestamp, setLastLoginTimestamp] = useState<string>(() => {
     if (typeof window === 'undefined') return formatArabicLoginTimestamp();
@@ -609,10 +576,9 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
 
   // 2. Active Module Tab (governed strictly by RBAC, defaults to 'command_hub')
   const effectiveActiveRole: TeamRoleType | null = loggedInMember
-    ? (loggedInMember.role === 'المايسترو' || loggedInMember.role === 'مدير عام') &&
-      previewRoleOverride
+    ? isSovereignExecutiveRole(loggedInMember.role) && previewRoleOverride
       ? previewRoleOverride
-      : loggedInMember.role
+      : normalizeRole(loggedInMember.role)
     : null;
 
   const allowedTabs = useMemo<AdminModuleTab[]>(
@@ -627,7 +593,7 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
     if (norm === 'مدير المحاسبة') return 'accounting_management';
     if (norm === 'مدير الشئون القانونية') return 'compliance_management';
     if (norm === 'مدير التسويق') return 'marketing_growth';
-    if (norm === 'مدير الشراكات والتراخيص') return 'partnerships_licensing';
+    if (norm === 'مدير العلاقات العامة') return 'partnerships_licensing';
     if (norm === 'مدير الأمن السيبراني') return 'cybersecurity_assets';
     return 'command_hub';
   });
@@ -646,7 +612,7 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
             ? 'compliance_management'
             : norm === 'مدير التسويق'
             ? 'marketing_growth'
-            : norm === 'مدير الشراكات والتراخيص'
+            : norm === 'مدير العلاقات العامة'
             ? 'partnerships_licensing'
             : norm === 'مدير الأمن السيبراني'
             ? 'cybersecurity_assets'
@@ -850,16 +816,13 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
     if (!loggedInMember) return;
     const roleNorm = normalizeTeamRoleAlias(effectiveActiveRole || loggedInMember.role);
     const canSeeMarketing =
-      roleNorm === 'المايسترو' ||
-      roleNorm === 'مدير عام' ||
+      isSovereignExecutiveRole(roleNorm) ||
       roleNorm === 'مدير التسويق';
     const canSeePartnerships =
-      roleNorm === 'المايسترو' ||
-      roleNorm === 'مدير عام' ||
-      roleNorm === 'مدير الشراكات والتراخيص';
+      isSovereignExecutiveRole(roleNorm) ||
+      roleNorm === 'مدير العلاقات العامة';
     const canSeeCyber =
-      roleNorm === 'المايسترو' ||
-      roleNorm === 'مدير عام' ||
+      isSovereignExecutiveRole(roleNorm) ||
       roleNorm === 'مدير الأمن السيبراني';
     if (!canSeeMarketing && !canSeePartnerships && !canSeeCyber) return;
 
@@ -978,7 +941,7 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
         fetchedAuditTrail,
         fetchedKashafiOrders,
       ] = await Promise.all([
-        fetchAllTeamMembersFromFirebase(),
+        fetchUnifiedStaffMembers(),
         fetchAllCustomerOrdersFromFirebase(),
         fetchCharterRequestsFromFirebase(),
         fetchSupportTicketsFromFirebase(),
@@ -1009,7 +972,7 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
   };
 
   useEffect(() => {
-    fetchAllTeamMembersFromFirebase()
+    fetchUnifiedStaffMembers()
       .then((fetched) => {
         if (fetched && fetched.length > 0) {
           setStaffList(fetched);
@@ -1504,23 +1467,42 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
 
     const completeLoginRedirect = (authenticatedMember: TeamMemberRecord) => {
       const nowStr = formatArabicLoginTimestamp();
-      if (typeof window !== 'undefined') {
-        sessionStorage.setItem(
-          TEAM_SESSION_KEY,
-          JSON.stringify(authenticatedMember)
-        );
-        localStorage.setItem(TEAM_LAST_LOGIN_TS_KEY, nowStr);
-      }
-      const nextQuoteOffset = incrementWisdomLoginCounter();
-      setWisdomLoginOffset(nextQuoteOffset);
-      setLastLoginTimestamp(nowStr);
-      setPreviewRoleOverride(null);
-      setPreviewKnowledgeCenter(false);
       const normalizedRole = normalizeTeamRoleAlias(authenticatedMember.role);
       const normalizedMember: TeamMemberRecord = {
         ...authenticatedMember,
         role: normalizedRole,
       };
+      if (typeof window !== 'undefined') {
+        sessionStorage.setItem(
+          TEAM_SESSION_KEY,
+          JSON.stringify(normalizedMember)
+        );
+        localStorage.setItem(TEAM_LAST_LOGIN_TS_KEY, nowStr);
+      }
+      setActiveAuditActor({
+        uid: normalizedMember.id,
+        displayName: normalizedMember.name,
+        email: normalizedMember.email,
+        role: normalizedRole,
+      });
+      void logTeamAction({
+        action_type: 'LOGIN',
+        module_key: 'SYSTEM_AUDIT',
+        module_label_ar: 'بوابة الإدارة',
+        target_ref: normalizedMember.email,
+        summary_ar: `تسجيل دخول عضو الفريق (${normalizedMember.name}) بصلاحية ${normalizedRole}`,
+        actorOverride: {
+          uid: normalizedMember.id,
+          displayName: normalizedMember.name,
+          email: normalizedMember.email,
+          role: normalizedRole,
+        },
+      });
+      const nextQuoteOffset = incrementWisdomLoginCounter();
+      setWisdomLoginOffset(nextQuoteOffset);
+      setLastLoginTimestamp(nowStr);
+      setPreviewRoleOverride(null);
+      setPreviewKnowledgeCenter(false);
       setActiveTab(
         normalizedRole === 'أمين المكتبة'
           ? 'central_library'
@@ -1530,7 +1512,7 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
           ? 'compliance_management'
           : normalizedRole === 'مدير التسويق'
           ? 'marketing_growth'
-          : normalizedRole === 'مدير الشراكات والتراخيص'
+          : normalizedRole === 'مدير العلاقات العامة'
           ? 'partnerships_licensing'
           : normalizedRole === 'مدير الأمن السيبراني'
           ? 'cybersecurity_assets'
@@ -1590,6 +1572,22 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
   };
 
   const handleTeamLogout = () => {
+    if (loggedInMember) {
+      void logTeamAction({
+        action_type: 'LOGOUT',
+        module_key: 'SYSTEM_AUDIT',
+        module_label_ar: 'بوابة الإدارة',
+        target_ref: loggedInMember.email,
+        summary_ar: `تسجيل خروج عضو الفريق (${loggedInMember.name})`,
+        actorOverride: {
+          uid: loggedInMember.id,
+          displayName: loggedInMember.name,
+          email: loggedInMember.email,
+          role: normalizeRole(loggedInMember.role),
+        },
+      });
+    }
+    clearActiveAuditActor();
     signOutStaffPortalSession().catch(() => {});
     setLoggedInMember(null);
     setStaffGateStatus(null);
@@ -1682,7 +1680,19 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
         const filtered = prev.filter(
           (m) => m.email.trim().toLowerCase() !== member.email.trim().toLowerCase()
         );
-        return [...filtered, member];
+        return [...filtered, { ...member, role: normalizeRole(member.role) }];
+      });
+      void logTeamAction({
+        action_type: 'CREATE',
+        module_key: 'USERS_RBAC',
+        module_label_ar: 'المستخدمين والصلاحيات',
+        target_ref: member.email,
+        summary_ar: `إضافة عضو فريق جديد: ${member.name} بدور ${normalizeRole(member.role)}`,
+        details: {
+          memberId: member.id,
+          email: member.email,
+          role: normalizeRole(member.role),
+        },
       });
       setNewStaffName('');
       setNewStaffEmail('');
@@ -1694,8 +1704,8 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
         emailDispatched
           ? `تم تسجيل "${member.name}" في Firebase Authentication + Firestore وإرسال دعوة عبر info@Juthori.com ✓`
           : registeredInAuth
-          ? `تم تسجيل "${member.name}" (${member.role}) في Firebase Authentication وقاعدة بيانات Firestore بنجاح ✓`
-          : `تم إنشاء حساب "${member.name}" (${member.role}) وحفظه في Firebase بنجاح ✓`
+          ? `تم تسجيل "${member.name}" (${normalizeRole(member.role)}) في Firebase Authentication وقاعدة بيانات Firestore بنجاح ✓`
+          : `تم إنشاء حساب "${member.name}" (${normalizeRole(member.role)}) وحفظه في Firebase بنجاح ✓`
       );
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -1773,6 +1783,15 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
       );
     }
     triggerToast(`تم تحديث حالة حساب "${member.name}" إلى (${nextStatus}).`);
+    void logTeamAction({
+      action_type: 'STATUS_CHANGE',
+      module_key: 'USERS_RBAC',
+      module_label_ar: 'المستخدمين والصلاحيات',
+      target_ref: member.email,
+      summary_ar: `تغيير حالة حساب "${member.name}" إلى ${nextStatus}`,
+      details: { memberId: member.id, previousStatus: member.status, nextStatus },
+      severity: 'WARNING',
+    });
   };
 
   const handleChangeStaffRole = async (
@@ -1783,28 +1802,44 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
       triggerToast('لا يمكن تعديل دور الحساب السيادي التأسيسي للمايسترو.');
       return;
     }
-    if (member.role === nextRole) return;
-    await updateTeamMemberRoleInFirebase(member.id, nextRole);
+    const cleanNextRole = normalizeRole(nextRole);
+    const cleanPrevRole = normalizeRole(member.role);
+    if (cleanPrevRole === cleanNextRole) return;
+    await updateTeamMemberRoleInFirebase(member.id, cleanNextRole, member);
     let nextScope = member.jurisdictionScope;
-    if (nextRole === 'مدير البحوث' && !nextScope) {
+    if (cleanNextRole === 'مدير البحوث' && !nextScope) {
       nextScope = { ...DEFAULT_FULL_JURISDICTION_SCOPE };
       await updateTeamMemberJurisdictionInFirebase(member.id, nextScope);
     }
-    if (nextRole === 'مدير البحوث' && nextScope) {
+    if (cleanNextRole === 'مدير البحوث' && nextScope) {
       void upsertResearcherJurisdictionOnServer(
-        { ...member, role: nextRole },
+        { ...member, role: cleanNextRole },
         nextScope
       );
     }
     setStaffList((prev) =>
       prev.map((m) =>
         m.id === member.id
-          ? { ...m, role: nextRole, jurisdictionScope: nextScope }
+          ? { ...m, role: cleanNextRole, jurisdictionScope: nextScope }
           : m
       )
     );
+    void logTeamAction({
+      action_type: 'PERMISSION_CHANGE',
+      module_key: 'USERS_RBAC',
+      module_label_ar: 'المستخدمين والصلاحيات',
+      target_ref: member.email,
+      summary_ar: `تغيير دور "${member.name}" من ${cleanPrevRole} إلى ${cleanNextRole}`,
+      details: {
+        memberId: member.id,
+        email: member.email,
+        previousRole: cleanPrevRole,
+        nextRole: cleanNextRole,
+      },
+      severity: 'WARNING',
+    });
     triggerToast(
-      `تم تحديث دور "${member.name}" إلى (${TEAM_ROLE_SELECT_LABELS[nextRole] || nextRole}) في قاعدة البيانات ✓`
+      `تم تحديث دور "${member.name}" إلى ${cleanNextRole} في قاعدة البيانات ✓`
     );
   };
 
@@ -1821,6 +1856,19 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
           m.email.trim().toLowerCase() !== member.email.trim().toLowerCase()
       )
     );
+    void logTeamAction({
+      action_type: 'DELETE',
+      module_key: 'USERS_RBAC',
+      module_label_ar: 'المستخدمين والصلاحيات',
+      target_ref: member.email,
+      summary_ar: `حذف حساب عضو الفريق "${member.name}" (${normalizeRole(member.role)})`,
+      details: {
+        deletedMemberId: member.id,
+        deletedEmail: member.email,
+        deletedRole: normalizeRole(member.role),
+      },
+      severity: 'CRITICAL',
+    });
     triggerToast(`تم حذف حساب "${member.name}" من قاعدة بيانات Firestore نهائياً ✓`);
   };
 
@@ -1881,6 +1929,20 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
         })
         .catch(() => {});
 
+      void logTeamAction({
+        action_type: editingArticleId ? 'UPDATE' : 'CREATE',
+        module_key: 'CMS',
+        module_label_ar: 'تحرير المركز المعرفي',
+        target_ref: saved.id,
+        summary_ar: editingArticleId
+          ? `تحديث مادة معرفية: ${saved.title}`
+          : `إنشاء مادة معرفية جديدة: ${saved.title}`,
+        details: {
+          articleId: saved.id,
+          section: saved.section,
+          status: saved.status,
+        },
+      });
       setIsArticleModalOpen(false);
       setEditingArticleId(null);
       triggerToast(
@@ -1896,9 +1958,23 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
   const handleDeleteKnowledgeArticle = async (articleId: string) => {
     setIsDeletingArticle(true);
     try {
+      const targetArt = knowledgeArticles.find((a) => a.id === articleId);
       await deleteKnowledgeArticleFromFirebase(articleId);
       setKnowledgeArticles((prev) => prev.filter((a) => a.id !== articleId));
       setPendingDeleteArticle(null);
+      void logTeamAction({
+        action_type: 'DELETE',
+        module_key: 'CMS',
+        module_label_ar: 'تحرير المركز المعرفي',
+        target_ref: articleId,
+        summary_ar: `حذف مادة معرفية: ${targetArt?.title || articleId}`,
+        details: {
+          deletedArticleId: articleId,
+          deletedTitle: targetArt?.title || '',
+          section: targetArt?.section || '',
+        },
+        severity: 'CRITICAL',
+      });
       triggerToast('تم حذف الموضوع من المركز المعرفي.');
     } catch {
       triggerToast('تعذر حذف الموضوع.');
@@ -2014,13 +2090,12 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
   // ===========================================================================
   // DERIVED ROLE & RADAR METRICS (Computed unconditionally before early return)
   // ===========================================================================
-  const currentMemberRole: TeamRoleType = loggedInMember?.role || 'المايسترو';
-  const isMaestroOrGeneralManager =
-    currentMemberRole === 'المايسترو' || currentMemberRole === 'مدير عام';
+  const currentMemberRole: TeamRoleType = normalizeRole(loggedInMember?.role || 'المايسترو');
+  const isMaestroOrGeneralManager = isSovereignExecutiveRole(currentMemberRole);
 
   const effectiveHubRole: TeamRoleType =
     isMaestroOrGeneralManager && previewRoleOverride
-      ? previewRoleOverride
+      ? normalizeRole(previewRoleOverride)
       : currentMemberRole;
 
   const researcherKpi = loadResearcherKpiTelemetry();
@@ -2029,16 +2104,7 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
     (researcherKpi.completedTodayP2 || 0) +
     (researcherKpi.completedTodayP3 || 0);
 
-  const roleDisplayBadgeLabel =
-    effectiveHubRole === 'المايسترو' || effectiveHubRole === 'مدير عام'
-      ? 'المايسترو / المدير العام'
-      : effectiveHubRole === 'مدير الشئون القانونية'
-      ? '⚖️ مدير الشئون القانونية'
-      : effectiveHubRole === 'أمين المكتبة'
-      ? '📚 أمين المكتبة'
-      : effectiveHubRole === 'مدير المحاسبة'
-      ? '💼 مدير المحاسبة'
-      : effectiveHubRole;
+  const roleDisplayBadgeLabel = normalizeRole(effectiveHubRole);
 
   const ALL_WORKSPACE_WINDOWS: Array<{
     id: Exclude<AdminModuleTab, 'command_hub' | 'billing_subscriptions'>;
@@ -2193,7 +2259,7 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
     {
       id: 'partnerships_licensing',
       icon: Handshake,
-      title: 'إدارة الشراكات والتراخيص المؤسسية',
+      title: 'إدارة العلاقات العامة والشراكات',
       description:
         'استقطاب خزائن ودواوين العائلات لمنجم التفريغ، وإدارة تراخيص البيانات السنوية وبوابة الشركاء (B2B API & Portal).',
       liveCounterLabel: 'التراخيص والخزائن',
@@ -2217,6 +2283,15 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
       liveCounterLabel: 'مؤشرات الأداء والعُقد الموثقة',
       liveCounterValue: `474,949+ عقدة · ${researchTicketsCount} تذكرة`,
     },
+    {
+      id: 'stats_team_audit',
+      icon: Activity,
+      title: 'الإحصائيات وسجلات الفريق',
+      description:
+        'المرصد الإحصائي المجمع لكافة قطاعات المنصة، والسجل الرقابي التفصيلي لحركات وعمليات أعضاء الفريق.',
+      liveCounterLabel: 'المرصد الإحصائي والرقابة',
+      liveCounterValue: `${staffList.length} عضو فريق · سجل حي`,
+    },
   ];
 
   const authorizedHubWindowIds = getAllowedTabsForRole(effectiveHubRole).filter(
@@ -2232,15 +2307,16 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
     id: Exclude<AdminModuleTab, 'command_hub' | 'billing_subscriptions'>
   ) => visibleWorkspaceWindows.find((w) => w.id === id);
 
-  // Level 5: Sovereign Governance Container (no text header bar — includes Cybersecurity)
+  // Level 5: Sovereign Governance Container (6 Balanced Cards in 3x2 grid)
   const SOVEREIGN_WINDOW_IDS: Array<
     Exclude<AdminModuleTab, 'command_hub' | 'billing_subscriptions'>
   > = [
     'maestro_sovereign_approval',
     'direct_search_inspection',
     'executive_reports',
-    'users_rbac',
     'cybersecurity_assets',
+    'stats_team_audit',
+    'users_rbac',
   ];
   const sovereignWindows = SOVEREIGN_WINDOW_IDS.map(findVisibleWindow).filter(
     (w): w is (typeof ALL_WORKSPACE_WINDOWS)[number] => Boolean(w)
@@ -2367,7 +2443,7 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
     const p3Done = researcherKpi.completedTodayP3 || 0;
     const totalDoneToday = p1Done + p2Done + p3Done;
 
-    if (effectiveHubRole === 'المايسترو' || effectiveHubRole === 'مدير عام') {
+    if (isSovereignExecutiveRole(effectiveHubRole)) {
       const totalActiveItems =
         orders.length + researchTicketsCount + metrics.openSupportCount;
       const completionRate = 94;
@@ -2620,7 +2696,7 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
       ];
     }
 
-    if (effectiveHubRole === 'مدير الشراكات والتراخيص') {
+    if (effectiveHubRole === 'مدير العلاقات العامة') {
       return [
         {
           title: 'الشركاء المؤسسيون المرخّصون',
@@ -2631,7 +2707,7 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
           badgeColor: 'bg-[#FAF6EE] text-[#C26D4A] border-[#C26D4A]/45',
           arcStrokeColor: '#C26D4A',
           onClick: () => setActiveTab('partnerships_licensing'),
-          actionTooltip: 'فتح إدارة الشراكات والتراخيص',
+          actionTooltip: 'فتح إدارة العلاقات العامة والشراكات',
         },
         {
           title: 'المخطوطات والأصول المورّدة',
@@ -4173,11 +4249,74 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
                                   </button>
                                 </div>
                               </div>
+                            ) : win.id === 'stats_team_audit' ? (
+                              <div
+                                key={win.id}
+                                data-testid={`launchpad-window-card-${win.id}`}
+                                onClick={() => setActiveTab(win.id)}
+                                className="group h-full bg-[#FFFFFF] rounded-2xl p-5 border border-[#E5DEC9] hover:border-[#C26D4A]/70 shadow-[0_2px_10px_-2px_rgba(62,43,28,0.05)] hover:shadow-[0_10px_24px_-8px_rgba(62,43,28,0.11)] hover:-translate-y-0.5 transition-all duration-300 cursor-pointer flex flex-col justify-between gap-4 relative overflow-hidden"
+                              >
+                                {/* Pulse / Audit Timeline Watermark */}
+                                <svg
+                                  aria-hidden="true"
+                                  viewBox="0 0 180 140"
+                                  fill="none"
+                                  className="w-36 h-28 absolute -bottom-2 -left-2 opacity-[0.06] pointer-events-none select-none transition-transform duration-500 group-hover:scale-105"
+                                >
+                                  <path
+                                    d="M10 92 H46 L62 44 L82 110 L102 64 L118 92 H170"
+                                    stroke="#C26D4A"
+                                    strokeWidth="3.2"
+                                    strokeLinecap="round"
+                                    strokeLinejoin="round"
+                                  />
+                                  <circle cx="62" cy="44" r="4.5" fill="#2C221E" />
+                                  <circle cx="102" cy="64" r="4.5" fill="#C26D4A" />
+                                  <line x1="18" y1="122" x2="162" y2="122" stroke="#2C221E" strokeWidth="1.5" strokeDasharray="4 4" />
+                                </svg>
+
+                                <div className="relative z-10 space-y-2.5">
+                                  <div className="flex items-center gap-3 min-w-0">
+                                    <div className="w-10 h-10 rounded-xl bg-[#F4E6DC] border border-[#E5C9B6] text-[#C26D4A] flex items-center justify-center shrink-0">
+                                      <Activity className="w-5 h-5" />
+                                    </div>
+                                    <h4 className="text-sm sm:text-[15px] font-extrabold font-display text-[#3E2B1C] group-hover:text-[#C26D4A] transition-colors leading-snug">
+                                      {win.title}
+                                    </h4>
+                                  </div>
+                                  <p className="text-xs text-[#6B5744] leading-relaxed line-clamp-2 min-h-[2.45rem]">
+                                    {win.description}
+                                  </p>
+                                </div>
+
+                                <div className="relative z-10 mt-auto space-y-2.5 pt-3 border-t border-[#EFE7DA]">
+                                  <div className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-[#FAF6EE] border border-[#EAE0D0]">
+                                    <span className="text-[11px] font-semibold text-[#7A6653] truncate">
+                                      {win.liveCounterLabel}
+                                    </span>
+                                    <span className="text-[11px] font-extrabold text-[#3E2B1C] tabular-nums whitespace-nowrap">
+                                      {win.liveCounterValue}
+                                    </span>
+                                  </div>
+
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setActiveTab(win.id);
+                                    }}
+                                    className="w-full py-2 px-3.5 rounded-xl bg-[#C26D4A] hover:bg-[#AB5C3B] text-[#FAF6EE] text-xs font-extrabold transition-colors flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+                                  >
+                                    <span>فتح اللوحة</span>
+                                    <ChevronLeft className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              </div>
                             ) : (
                               renderContainerInnerCard(
                                 win,
-                                'hover:border-[#4A6358]/70',
-                                'bg-[#F4F6F4] border-[#D6DFDA] text-[#4A6358]'
+                                'hover:border-[#C26D4A]/70',
+                                'bg-[#F4E6DC] border-[#E5C9B6] text-[#C26D4A]'
                               )
                             )
                           )}
@@ -4426,29 +4565,27 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
             PANEL 1: لوحة إدارة المستخدمين والصلاحيات (Users & RBAC)
            ===================================================================== */}
         {activeTab === 'users_rbac' && allowedTabs.includes('users_rbac') && (
-          <div className="space-y-6">
-            <div className="bg-[#F5F1E8] rounded-2xl border border-[#D8C7B2] p-6 shadow-sm">
-              <div className="flex flex-wrap items-center justify-between gap-4 mb-6">
-                <div>
-                  <h2 className="text-lg font-bold text-[#1F1F1C]">
-                    إدارة المستخدمين وصلاحيات الفريق
-                  </h2>
-                </div>
-
+          <div className="space-y-4">
+            <JuthoriUnifiedPageHeader
+              title="إدارة المستخدمين وصلاحيات الفريق"
+              icon={Users}
+              actions={
                 <button
                   type="button"
                   onClick={() => setShowAddStaffModal(true)}
-                  className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#D97757] hover:bg-[#D97757]/90 text-[#F5F1E8] text-xs font-bold cursor-pointer transition shadow-sm"
+                  className="h-10 px-4 rounded-xl bg-[#C26D4A] hover:bg-[#AA5B3B] text-[#FAF6EE] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition shadow-xs whitespace-nowrap"
                 >
                   <UserPlus className="w-4 h-4" />
                   <span>إضافة عضو فريق جديد</span>
                 </button>
-              </div>
+              }
+            />
 
+            <div className="bg-[#FCF9F4] rounded-2xl border border-[#E2D5C3] p-5 shadow-2xs">
               <div className="overflow-x-auto">
                 <table className="w-full min-w-[780px] text-right border-collapse">
                   <thead>
-                    <tr className="bg-[#F5F1E8] border-b border-[#D8C7B2] text-[11px] font-bold text-[#1F1F1C]/70">
+                    <tr className="bg-[#FAF6EE] border-b border-[#E2D5C3] text-[11px] font-bold text-[#5C4736]">
                       <th className="py-3 px-4">اسم العضو</th>
                       <th className="py-3 px-4">البريد الإلكتروني</th>
                       <th className="py-3 px-4">الصلاحية</th>
@@ -4457,32 +4594,17 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
                       <th className="py-3 px-4">إجراءات</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-[#D8C7B2] text-xs">
+                  <tbody className="divide-y divide-[#EFE6D8] text-xs">
                     {staffList.map((st) => {
                       const isResearchMgr = isResearchManagerRole(st.role);
+                      const cleanRole = normalizeTeamRoleAlias(st.role);
                       return (
-                        <tr key={st.id} className="hover:bg-[#F5F1E8]">
-                          <td className="py-3.5 px-4 font-bold text-[#1F1F1C]">
-                            <div className="flex items-center gap-2">
-                              <span>{st.name}</span>
-                              {normalizeTeamRoleAlias(st.role) ===
-                                'مدير المحاسبة' && (
-                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#2D6A4F]/12 border border-[#2D6A4F]/30 text-[#2D6A4F] text-[10px] font-bold">
-                                  <Receipt className="w-3 h-3" />
-                                  <span>المحاسبة</span>
-                                </span>
-                              )}
-                              {normalizeTeamRoleAlias(st.role) ===
-                                'مدير الشئون القانونية' && (
-                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#F4EAE1] border border-[#DFCBB8] text-[#2C221E] text-[10px] font-bold">
-                                  <Scale className="w-3 h-3" />
-                                  <span>الشئون القانونية</span>
-                                </span>
-                              )}
-                            </div>
+                        <tr key={st.id} className="hover:bg-[#FAF6EE]">
+                          <td className="py-3.5 px-4 font-bold text-[#2C221E]">
+                            <span>{st.name}</span>
                           </td>
                           <td
-                            className="py-3.5 px-4 font-mono text-[11px] text-[#1F1F1C]/70"
+                            className="py-3.5 px-4 font-mono text-[11px] text-[#5C4736]"
                             dir="ltr"
                           >
                             {st.email}
@@ -4491,26 +4613,24 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
                             {st.id !== FOUNDING_MAESTRO_MEMBER.id ? (
                               <select
                                 aria-label={`تعديل دور ${st.name}`}
-                                value={normalizeTeamRoleAlias(st.role)}
+                                value={cleanRole}
                                 onChange={(e) =>
                                   void handleChangeStaffRole(
                                     st,
                                     e.target.value as TeamRoleType
                                   )
                                 }
-                                className="max-w-[260px] px-2.5 py-1.5 rounded-xl bg-[#FAF7F2] text-[#1F1F1C] border border-[#D8C7B2] focus:border-[#D97757] focus:outline-none font-bold text-[11px] cursor-pointer"
+                                className="max-w-[260px] px-3 py-1.5 rounded-xl bg-white text-[#2C221E] border border-[#DFD1BE] focus:border-[#C26D4A] focus:outline-none font-semibold text-xs cursor-pointer"
                               >
                                 {ALL_TEAM_ROLES.map((r) => (
                                   <option key={r} value={r}>
-                                    {TEAM_ROLE_SELECT_LABELS[r]}
+                                    {r}
                                   </option>
                                 ))}
                               </select>
                             ) : (
-                              <span className="inline-flex items-center gap-1 font-bold text-[11px] text-[#D97757]">
-                                {TEAM_ROLE_SELECT_LABELS[
-                                  normalizeTeamRoleAlias(st.role)
-                                ] || st.role}
+                              <span className="inline-flex items-center font-bold text-xs text-[#C26D4A]">
+                                {cleanRole}
                               </span>
                             )}
                           </td>
@@ -4907,158 +5027,27 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
         {activeTab === 'orders_support' &&
           allowedTabs.includes('orders_support') &&
           (() => {
-            const approvedChartersCount = charterRequests.filter(
-              (c) => c.status !== 'بانتظار الاعتماد'
-            ).length;
-            const totalActiveSubs =
-              liveBillingSummary?.totalActiveSubscribers ?? liveBillingRows.length;
-            const stripeSubsCount = liveBillingSummary?.stripePaidSubscribers ?? 0;
-            const inviteSubsCount = liveBillingSummary?.inviteCodeSubscribers ?? 0;
-            const planBreakdown = liveBillingSummary?.breakdown ?? {
-              basic_monthly: 0,
-              basic_yearly: 0,
-              premium_monthly: 0,
-              premium_yearly: 0,
-            };
-            const chartersSupportTotal =
-              charterRequests.length + supportTickets.length;
-            const chartersSupportPending =
-              metrics.pendingChartersCount + metrics.openSupportCount;
-
             return (
               <div
                 data-testid="unified-orders-subscriptions-workspace"
-                className="space-y-5"
+                className="space-y-4"
               >
-                {/* Compact Unified KPI Strip (4 balanced operational cards in 1 row — zero financial totals) */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5">
-                  {/* KPI 1: Total Customers & Registered Orders */}
-                  <div className="bg-[#FFFEFA] rounded-2xl border border-[#D8C7B2] p-4 flex flex-col justify-between">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-bold text-[#1F1F1C]/75">
-                        إجمالي العملاء والطلبات المسجلة
-                      </span>
-                      <span className="w-8 h-8 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] flex items-center justify-center text-[#1C2A3A] shrink-0">
-                        <Users className="w-4 h-4" />
-                      </span>
-                    </div>
-                    <div className="mt-3">
-                      <div className="flex items-baseline justify-between gap-2">
-                        <span className="text-2xl font-black text-[#1F1F1C] tabular-nums">
-                          {orders.length.toLocaleString('en-US')}
-                        </span>
-                        <span className="text-[11px] font-extrabold text-[#1C2A3A] bg-[#F5F1E8] border border-[#D8C7B2] px-2 py-0.5 rounded-md tabular-nums">
-                          {totalActiveSubs} مشترك نشط
-                        </span>
-                      </div>
-                      <div className="text-[11px] font-semibold text-[#1F1F1C]/60 mt-1">
-                        سجل الطلبات المتزامن مع حالة الاشتراكات الحية
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* KPI 2: Stripe Active Subscriptions Count (Operational Only) */}
-                  <div className="bg-[#FFFEFA] rounded-2xl border border-[#D8C7B2] p-4 flex flex-col justify-between">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-extrabold text-[#2E5239]">
-                        💳 مفعّل — اشتراك Stripe
-                      </span>
-                      <span className="w-8 h-8 rounded-xl bg-[#EEF5F0] border border-[#C7DFCE] flex items-center justify-center text-[#2E5239] shrink-0">
-                        <CreditCard className="w-4 h-4" />
-                      </span>
-                    </div>
-                    <div className="mt-3">
-                      <div className="flex items-baseline justify-between gap-2">
-                        <span className="text-2xl font-black text-[#1F1F1C] tabular-nums">
-                          {stripeSubsCount.toLocaleString('en-US')}
-                        </span>
-                        <span className="text-[11px] font-extrabold text-[#2E5239] bg-[#EEF5F0] border border-[#C7DFCE] px-2.5 py-0.5 rounded-md">
-                          مفعّل — Stripe
-                        </span>
-                      </div>
-                      <div className="text-[11px] font-semibold text-[#1F1F1C]/60 mt-1">
-                        حسابات مشتركين مفعّلة بنجاح عبر بوابة Stripe
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* KPI 3: Invite Code Subscribers + 4-Plan Breakdown */}
-                  <div className="bg-[#FFFEFA] rounded-2xl border border-[#D8C7B2] p-4 flex flex-col justify-between">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-extrabold text-[#8B5E1A]">
-                        🎟️ مشتركون عبر كود الدعوة المجاني
-                      </span>
-                      <span className="w-8 h-8 rounded-xl bg-[#FBF3E4] border border-[#E6CFA6] flex items-center justify-center text-[#8B5E1A] shrink-0">
-                        <Ticket className="w-4 h-4" />
-                      </span>
-                    </div>
-                    <div className="mt-2.5 space-y-2">
-                      <div className="text-2xl font-black text-[#1F1F1C] tabular-nums leading-none">
-                        {inviteSubsCount.toLocaleString('en-US')}
-                      </div>
-                      <div className="grid grid-cols-2 gap-1 text-[10px] font-bold">
-                        <span className="rounded-md bg-[#F5F1E8] border border-[#E5D8C6] px-1.5 py-0.5 flex items-center justify-between text-[#1F1F1C]/80">
-                          <span>أساسية شهري</span>
-                          <span className="font-black tabular-nums">
-                            {planBreakdown.basic_monthly}
-                          </span>
-                        </span>
-                        <span className="rounded-md bg-[#F5F1E8] border border-[#E5D8C6] px-1.5 py-0.5 flex items-center justify-between text-[#1F1F1C]/80">
-                          <span>أساسية سنوي</span>
-                          <span className="font-black tabular-nums">
-                            {planBreakdown.basic_yearly}
-                          </span>
-                        </span>
-                        <span className="rounded-md bg-[#FBF3E4] border border-[#E6CFA6] px-1.5 py-0.5 flex items-center justify-between text-[#8B5E1A]">
-                          <span>مميزة شهري</span>
-                          <span className="font-black tabular-nums">
-                            {planBreakdown.premium_monthly}
-                          </span>
-                        </span>
-                        <span className="rounded-md bg-[#FBF3E4] border border-[#E6CFA6] px-1.5 py-0.5 flex items-center justify-between text-[#8B5E1A]">
-                          <span>مميزة سنوي</span>
-                          <span className="font-black tabular-nums">
-                            {planBreakdown.premium_yearly}
-                          </span>
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* KPI 4: Charters & Open Support Tickets */}
-                  <div className="bg-[#FFFEFA] rounded-2xl border border-[#D8C7B2] p-4 flex flex-col justify-between">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-bold text-[#1F1F1C]/75">
-                        🛡️ مواثيق أمين السجل وتذاكر الدعم
-                      </span>
-                      <span className="w-8 h-8 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] flex items-center justify-center text-[#D97757] shrink-0">
-                        <ShieldCheck className="w-4 h-4" />
-                      </span>
-                    </div>
-                    <div className="mt-3">
-                      <div className="flex items-baseline justify-between gap-2">
-                        <span className="text-2xl font-black text-[#1F1F1C] tabular-nums">
-                          {approvedChartersCount}
-                          <span className="text-sm font-bold text-[#1F1F1C]/45">
-                            /{charterRequests.length}
-                          </span>
-                        </span>
-                        <span
-                          className={`text-[11px] font-extrabold px-2 py-0.5 rounded-md border tabular-nums ${
-                            metrics.openSupportCount > 0
-                              ? 'bg-[#FDEEE9] text-[#B85030] border-[#F0C2B2]'
-                              : 'bg-[#EEF5F0] text-[#2E5239] border-[#C7DFCE]'
-                          }`}
-                        >
-                          {metrics.openSupportCount} تذكرة مفتوحة
-                        </span>
-                      </div>
-                      <div className="text-[11px] font-semibold text-[#1F1F1C]/60 mt-1">
-                        مواثيق معتمدة وتذاكر الدعم الفني النشطة
-                      </div>
-                    </div>
-                  </div>
-                </div>
+                {/* Unified Institutional Header with Integrated 3 Workspace Tabs */}
+                <JuthoriUnifiedPageHeader
+                  title="إدارة الطلبات وخدمة العملاء"
+                  icon={Headset}
+                  tabs={[
+                    { id: 'orders_subs', label: 'الطلبات والاشتراكات' },
+                    { id: 'billing_ledger', label: 'سجل الاشتراكات' },
+                    { id: 'charters_support', label: 'المواثيق والدعم الفني' },
+                  ]}
+                  activeTabId={ordersWorkspaceTab}
+                  onTabChange={(id) =>
+                    setOrdersWorkspaceTab(
+                      id as 'orders_subs' | 'billing_ledger' | 'charters_support'
+                    )
+                  }
+                />
 
                 {/* Zero-Trust Auto-Telemetry Mission Strip (ORDERS_SUPPORT) */}
                 {loggedInMember && (() => {
@@ -5099,104 +5088,6 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
                     />
                   );
                 })()}
-
-                {/* 3 Clean Workspace Tabs */}
-                <div className="bg-[#FFFEFA] rounded-2xl border border-[#D8C7B2] p-1.5 flex flex-wrap items-center justify-between gap-2">
-                  <div
-                    role="tablist"
-                    className="flex flex-wrap items-center gap-1.5"
-                  >
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={ordersWorkspaceTab === 'orders_subs'}
-                      onClick={() => setOrdersWorkspaceTab('orders_subs')}
-                      className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-extrabold transition-colors cursor-pointer whitespace-nowrap ${
-                        ordersWorkspaceTab === 'orders_subs'
-                          ? 'bg-[#D97757] text-[#F5F1E8]'
-                          : 'text-[#1F1F1C]/75 hover:bg-[#F5F1E8]'
-                      }`}
-                    >
-                      <span>📋 سجل طلبات واشتراكات العملاء</span>
-                      <span
-                        className={`px-2 py-0.5 rounded-md text-[11px] tabular-nums ${
-                          ordersWorkspaceTab === 'orders_subs'
-                            ? 'bg-white/20 text-white'
-                            : 'bg-[#F5F1E8] text-[#1F1F1C]'
-                        }`}
-                      >
-                        {filteredOrderEntries.length}
-                      </span>
-                    </button>
-
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={ordersWorkspaceTab === 'billing_ledger'}
-                      onClick={() => setOrdersWorkspaceTab('billing_ledger')}
-                      className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-extrabold transition-colors cursor-pointer whitespace-nowrap ${
-                        ordersWorkspaceTab === 'billing_ledger'
-                          ? 'bg-[#D97757] text-[#F5F1E8]'
-                          : 'text-[#1F1F1C]/75 hover:bg-[#F5F1E8]'
-                      }`}
-                    >
-                      <span>💳 سجل الاشتراكات وحالة التفعيل</span>
-                      <span
-                        className={`px-2 py-0.5 rounded-md text-[11px] tabular-nums ${
-                          ordersWorkspaceTab === 'billing_ledger'
-                            ? 'bg-white/20 text-white'
-                            : 'bg-[#F5F1E8] text-[#1F1F1C]'
-                        }`}
-                      >
-                        {totalActiveSubs}
-                      </span>
-                    </button>
-
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={ordersWorkspaceTab === 'charters_support'}
-                      onClick={() => setOrdersWorkspaceTab('charters_support')}
-                      className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-extrabold transition-colors cursor-pointer whitespace-nowrap ${
-                        ordersWorkspaceTab === 'charters_support'
-                          ? 'bg-[#D97757] text-[#F5F1E8]'
-                          : 'text-[#1F1F1C]/75 hover:bg-[#F5F1E8]'
-                      }`}
-                    >
-                      <span>🛡️ مواثيق أمين السجل وتذاكر الدعم الفني</span>
-                      <span
-                        className={`px-2 py-0.5 rounded-md text-[11px] tabular-nums ${
-                          ordersWorkspaceTab === 'charters_support'
-                            ? 'bg-white/20 text-white'
-                            : chartersSupportPending > 0
-                            ? 'bg-[#FDEEE9] text-[#B85030]'
-                            : 'bg-[#F5F1E8] text-[#1F1F1C]'
-                        }`}
-                      >
-                        {chartersSupportTotal}
-                      </span>
-                    </button>
-                  </div>
-
-                  {ordersWorkspaceTab === 'orders_subs' && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        void syncLiveBillingLedger();
-                        void refreshAllFirebaseData();
-                      }}
-                      disabled={isRefreshingBillingLedger}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#1C2A3A] hover:bg-[#13202E] text-white text-xs font-extrabold transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap"
-                    >
-                      <RefreshCw
-                        className={`w-3.5 h-3.5 ${
-                          isRefreshingBillingLedger ? 'animate-spin' : ''
-                        }`}
-                      />
-                      <span>تحديث حي</span>
-                    </button>
-                  )}
-                </div>
 
                 {/* TAB 1: Unified Customer Orders & Live Subscriptions */}
                 {ordersWorkspaceTab === 'orders_subs' && (
@@ -5521,6 +5412,13 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
                                       currentClientStateMode,
                                       AccountLegalType.RecordKeeper
                                     );
+                                    void logTeamAction({
+                                      action_type: 'APPROVE',
+                                      module_key: 'ORDERS_SUPPORT',
+                                      module_label_ar: 'الطلبات وخدمة العملاء',
+                                      target_ref: req.id,
+                                      summary_ar: `اعتماد ميثاق أمين السجل للعميل "${req.clientName}"`,
+                                    });
                                     triggerToast(
                                       `تم اعتماد ميثاق أمين السجل للعميل "${req.clientName}" ✓`
                                     );
@@ -5583,6 +5481,13 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
                                           : item
                                       )
                                     );
+                                    void logTeamAction({
+                                      action_type: 'STATUS_CHANGE',
+                                      module_key: 'ORDERS_SUPPORT',
+                                      module_label_ar: 'الطلبات وخدمة العملاء',
+                                      target_ref: t.id,
+                                      summary_ar: `إغلاق تذكرة الدعم الفني للعميل "${t.clientName}"`,
+                                    });
                                     triggerToast(
                                       `تم إغلاق تذكرة الدعم (${t.id}) ✓`
                                     );
@@ -5832,7 +5737,36 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
           ).length;
 
           return (
-          <div className="space-y-5">
+          <div className="space-y-4">
+            <JuthoriUnifiedPageHeader
+              title="إدارة تحرير المركز المعرفي"
+              icon={BookOpen}
+              actions={
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setPreviewKnowledgeCenter((v) => !v)}
+                    className="h-10 px-3.5 rounded-xl bg-white hover:bg-[#FAF6EE] text-[#2C221E] border border-[#DFD1BE] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    <Eye className="w-3.5 h-3.5 text-[#C26D4A]" />
+                    <span>
+                      {previewKnowledgeCenter
+                        ? 'إخفاء المعاينة'
+                        : 'معاينة المركز المعرفي'}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openNewArticleModal()}
+                    className="h-10 px-4 bg-[#C26D4A] hover:bg-[#AA5B3B] text-[#FAF6EE] rounded-xl transition-colors text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shadow-xs whitespace-nowrap"
+                  >
+                    <Plus className="w-4 h-4" />
+                    <span>إضافة مادة جديدة</span>
+                  </button>
+                </>
+              }
+            />
+
             {/* Zero-Trust Auto-Telemetry Mission Strip (CMS_EDITORIAL) */}
             {loggedInMember && (
               <AutoTelemetryMissionStrip
@@ -5855,38 +5789,9 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
 
             <div
               ref={cmsCardTopRef}
-              className="bg-[#F5F1E8] rounded-2xl shadow-sm border border-[#D8C7B2] overflow-hidden"
+              className="bg-[#FCF9F4] rounded-2xl shadow-2xs border border-[#E2D5C3] overflow-hidden"
             >
-              <div className="p-5 sm:p-6 border-b border-[#D8C7B2] space-y-4">
-                <div className="flex flex-wrap justify-between items-center gap-3">
-                  <div>
-                    <h3 className="text-lg font-bold text-[#1F1F1C]">
-                      إدارة المقالات والمركز المعرفي
-                    </h3>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setPreviewKnowledgeCenter((v) => !v)}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#F5F1E8] hover:bg-[#E8DED2] text-[#1F1F1C] border border-[#D97757]/50 text-xs font-bold transition-colors cursor-pointer"
-                    >
-                      <Eye className="w-3.5 h-3.5 text-[#D97757]" />
-                      <span>
-                        {previewKnowledgeCenter
-                          ? 'إخفاء معاينة المركز المعرفي'
-                          : 'معاينة المركز المعرفي للزوار'}
-                      </span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => openNewArticleModal()}
-                      className="flex items-center gap-2 px-4 py-2 bg-[#D97757] hover:bg-[#D97757]/90 text-[#F5F1E8] rounded-xl transition-colors text-xs sm:text-sm font-bold cursor-pointer shadow-xs"
-                    >
-                      <Plus className="w-4 h-4" />
-                      <span>إضافة موضوع</span>
-                    </button>
-                  </div>
-                </div>
+              <div className="p-4 sm:p-5 border-b border-[#E2D5C3] space-y-4">
 
                 {/* شريط البحث السريع + عداد النتائج + الفلاتر الشاملة */}
                 <div className="rounded-xl bg-[#F5F1E8]/80 border border-[#D8C7B2] p-3.5 space-y-3">
@@ -6417,6 +6322,20 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
               />
             </div>
           )}
+
+        {/* =====================================================================
+            PANEL 6: الإحصائيات وسجلات الفريق (Sovereign Master Stats & Team Audit Trail)
+           ===================================================================== */}
+        {activeTab === 'stats_team_audit' &&
+          allowedTabs.includes('stats_team_audit') &&
+          loggedInMember && (
+            <StatsAndTeamAuditTab
+              staffMembers={staffList}
+              activeStaffName={loggedInMember.name}
+              activeStaffEmail={loggedInMember.email}
+              activeStaffRole={effectiveHubRole}
+            />
+          )}
       </main>
 
       {/* Quiet Editorial Footer (Matches Platform Homepage Footer) */}
@@ -6535,7 +6454,7 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
 
               <div>
                 <label className="block text-xs font-bold text-[#1F1F1C]/70 mb-1">
-                  الدور الوظيفي (يحدد اللوحات المسموح بفتحها حصراً)
+                  الدور الوظيفي
                 </label>
                 <select
                   value={newStaffRole}
@@ -6544,7 +6463,7 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
                 >
                   {ALL_TEAM_ROLES.map((r) => (
                     <option key={r} value={r}>
-                      {TEAM_ROLE_SELECT_LABELS[r]}
+                      {r}
                     </option>
                   ))}
                 </select>
@@ -6709,6 +6628,17 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
                             }
                           : null
                       );
+                      void logTeamAction({
+                        action_type: 'UPDATE',
+                        module_key: 'ORDERS_SUPPORT',
+                        module_label_ar: 'الطلبات وخدمة العملاء',
+                        target_ref: selectedOrderForModal.id,
+                        summary_ar: `تحديث باقة العميل "${selectedOrderForModal.fullName}" إلى ${tier.label}`,
+                        details: {
+                          orderId: selectedOrderForModal.id,
+                          accountStatus: nextAccStatus,
+                        },
+                      });
                       triggerToast(
                         `تم تحديث باقة العميل "${selectedOrderForModal.fullName}" في Firebase ✓`
                       );

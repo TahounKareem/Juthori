@@ -10,14 +10,10 @@ import {
 } from '../config/juthoriApiConfig';
 import { emitLake3WorkbenchSync } from './researchCompassService';
 
+import { isSovereignExecutiveRole } from '../constants/rolesRegistry';
+
 export function isSovereignDispatchAuthorized(role: string): boolean {
-  const clean = (role || '').trim().toLowerCase();
-  return (
-    clean.includes('مايسترو') ||
-    clean.includes('maestro') ||
-    clean.includes('مدير عام') ||
-    clean.includes('general_manager')
-  );
+  return isSovereignExecutiveRole(role);
 }
 
 export const LAKE4_HARVEST_SYNC_EVENT = 'juthori-lake4-harvest-sync';

@@ -19,6 +19,7 @@ import {
   FolderGit2,
   Gem,
   Layers,
+  Library,
   Link2,
   Loader2,
   MapPin,
@@ -37,6 +38,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { CorroboratingAlphaEvidence } from '../types/juthori';
+import { JuthoriUnifiedPageHeader } from './common/JuthoriUnifiedPageHeader';
 import {
   CentralLibraryActorRole,
   CentralLibraryFileItem,
@@ -904,133 +906,54 @@ export const CentralSourcesLibraryTab: React.FC<
   return (
     <div dir="rtl" className="w-full max-w-7xl mx-auto space-y-5 text-right">
       {/* =====================================================================
-          1. SOVEREIGN HEADER & BIDIRECTIONAL SYNC CONTROLS
+          1. UNIFIED INSTITUTIONAL PAGE HEADER
          ===================================================================== */}
-      <section className="rounded-3xl bg-[#FAF7F2] border border-[#D8C7B2] p-5 sm:p-6 space-y-5">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div className="space-y-1.5 min-w-0">
-            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-[#1F1F1C]/65">
-              <span className="font-display font-bold text-[#9A6B2F]">
-                مكتبة المصادر المركزية · الإصدار الشامل آدم برايم
-              </span>
-              <span aria-hidden="true">·</span>
-              <span>مزامنة ثنائية PostgreSQL RDS + Amazon S3</span>
-              <span aria-hidden="true">·</span>
-              <span className="tabular-nums">
-                آخر مزامنة: {formatSyncTimestamp(syncMeta.last_synced_at)}
-              </span>
-            </div>
-            <h1 className="text-xl sm:text-2xl font-display font-extrabold text-[#1F1F1C] tracking-tight">
-              🏛️ مكتبة المصادر المركزية الموحدة
-            </h1>
-            <p className="text-xs sm:text-[13px] text-[#1F1F1C]/70 max-w-3xl leading-relaxed">
-              كتالوج شامل يغطي 100% من جداول «آدم برايم» بأغلفة الكتب الأصلية،
-              والنطاقات الجغرافية، والوسوم، وترميز القبائل والعائلات لتغذية بوصلة
-              الاستقصاء العميق، مع رفع مباشر للـ PDF والأغلفة إلى Amazon S3.
-            </p>
-          </div>
-
-          {canManage && (
-            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+      <JuthoriUnifiedPageHeader
+        title="مكتبة مصادر جذوري"
+        icon={Library}
+        tabs={[
+          { id: 'genealogy', label: 'الأنساب والتراث' },
+          { id: 'epigraphy_archive', label: 'أرشيف النقوش' },
+          { id: 'all', label: 'الكل' },
+        ]}
+        activeTabId={scope}
+        onTabChange={(id) => {
+          setScope(id as CentralLibraryScope);
+          setPage(1);
+        }}
+        actions={
+          canManage ? (
+            <>
               <button
                 type="button"
                 disabled={isSyncing}
                 onClick={handleSyncWithAdamPrime}
-                className="min-h-[42px] px-4 py-2 rounded-xl bg-[#F5F1E8] hover:bg-[#E8DED2] border border-[#D8C7B2] text-[#1F1F1C] text-xs font-display font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors disabled:opacity-55 whitespace-nowrap"
+                className="h-10 px-3.5 rounded-xl bg-white hover:bg-[#FAF6EE] border border-[#DFD1BE] text-[#2C221E] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors disabled:opacity-55 whitespace-nowrap"
               >
                 <RefreshCw
-                  className={`w-3.5 h-3.5 text-[#9A6B2F] ${
+                  className={`w-3.5 h-3.5 text-[#C26D4A] ${
                     isSyncing ? 'animate-spin' : ''
                   }`}
                 />
                 <span>
-                  {isSyncing
-                    ? 'جارٍ المزامنة مع آدم برايم...'
-                    : '🔄 مزامنة فورية مع آدم برايم'}
+                  {isSyncing ? 'جارٍ المزامنة...' : 'مزامنة آدم برايم'}
                 </span>
               </button>
 
               <button
                 type="button"
                 onClick={openCreateModal}
-                className="min-h-[42px] px-4 py-2 rounded-xl bg-[#D97757] hover:bg-[#C46546] text-[#FAF7F2] text-xs font-display font-extrabold inline-flex items-center gap-1.5 cursor-pointer transition-colors shadow-xs whitespace-nowrap"
+                className="h-10 px-4 rounded-xl bg-[#C26D4A] hover:bg-[#AA5B3B] text-[#FAF6EE] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors shadow-xs whitespace-nowrap"
               >
                 <Plus className="w-4 h-4" />
-                <span>➕ إضافة مصدر جديد ورفع PDF</span>
+                <span>إضافة مصدر جديد</span>
               </button>
-            </div>
-          )}
-        </div>
+            </>
+          ) : undefined
+        }
+      />
 
-        {/* Calm Scope Switcher: Genealogy Default vs Isolated DASI Epigraphy Archive vs All */}
-        <div className="flex flex-wrap items-center justify-between gap-2.5 pt-1">
-          <div
-            role="tablist"
-            aria-label="نطاق مكتبة المصادر"
-            className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl bg-[#EFE7DA] border border-[#D8C7B2]"
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={scope === 'genealogy'}
-              onClick={() => {
-                setScope('genealogy');
-                setPage(1);
-              }}
-              className={`px-3.5 py-1.5 rounded-lg text-xs font-display font-extrabold transition-colors cursor-pointer whitespace-nowrap ${
-                scope === 'genealogy'
-                  ? 'bg-[#FAF7F2] text-[#1F1F1C] shadow-xs'
-                  : 'text-[#1F1F1C]/65 hover:text-[#1F1F1C]'
-              }`}
-            >
-              📚 مكتبة الأنساب والتراث (الافتراضي)
-            </button>
-
-            <button
-              type="button"
-              role="tab"
-              aria-selected={scope === 'epigraphy_archive'}
-              onClick={() => {
-                setScope('epigraphy_archive');
-                setPage(1);
-              }}
-              className={`px-3.5 py-1.5 rounded-lg text-xs font-display font-bold transition-colors cursor-pointer whitespace-nowrap tabular-nums ${
-                scope === 'epigraphy_archive'
-                  ? 'bg-[#FAF7F2] text-[#1F1F1C] shadow-xs'
-                  : 'text-[#1F1F1C]/65 hover:text-[#1F1F1C]'
-              }`}
-            >
-              🪨 أرشيف النقوش القديمة المعزول (
-              {formatNumber(stats.isolated_epigraphy_count)})
-            </button>
-
-            <button
-              type="button"
-              role="tab"
-              aria-selected={scope === 'all'}
-              onClick={() => {
-                setScope('all');
-                setPage(1);
-              }}
-              className={`px-3.5 py-1.5 rounded-lg text-xs font-display font-bold transition-colors cursor-pointer whitespace-nowrap tabular-nums ${
-                scope === 'all'
-                  ? 'bg-[#FAF7F2] text-[#1F1F1C] shadow-xs'
-                  : 'text-[#1F1F1C]/65 hover:text-[#1F1F1C]'
-              }`}
-            >
-              الكل
-              {stats.total_all_db ? ` (${formatNumber(stats.total_all_db)})` : ''}
-            </button>
-          </div>
-
-          {scope === 'genealogy' && (stats.isolated_epigraphy_count || 0) > 0 && (
-            <span className="text-[11px] text-[#1F1F1C]/60 tabular-nums">
-              معزول تلقائياً: {formatNumber(stats.isolated_epigraphy_count)} نقش
-              حجري أجنبي (DASI) خارج مسار الباحثين
-            </span>
-          )}
-        </div>
-
+      <section className="space-y-4">
         {/* Inline Feedback Banner */}
         {inlineBanner && (
           <div

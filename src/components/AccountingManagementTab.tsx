@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AutoTelemetryMissionStrip } from './AutoTelemetryMissionStrip';
+import { JuthoriUnifiedPageHeader } from './common/JuthoriUnifiedPageHeader';
 import {
   AlertTriangle,
   ArrowDownLeft,
@@ -3148,92 +3149,31 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
       )}
 
       {/* =====================================================================
-          1. WORKSPACE HEADER BAR + INTEGRATED ARCHITECTURAL DUAL-LEDGER SWITCHER
+          1. UNIFIED INSTITUTIONAL PAGE HEADER
          ===================================================================== */}
-      <div className="bg-[#FFFFFF] rounded-2xl border border-[#E5D9C8] px-5 py-3.5 flex flex-wrap items-center justify-between gap-4">
-        {/* Right: Title & Icon */}
-        <div className="flex items-center gap-3 min-w-0">
-          <div className="w-10 h-10 rounded-xl bg-[#FAF6EE] border border-[#E5D9C8] text-[#C26D4A] flex items-center justify-center shrink-0">
-            <Receipt className="w-5 h-5" />
-          </div>
-          <h2 className="text-base sm:text-lg font-extrabold font-display text-[#3E2B1C] truncate">
-            إدارة المحاسبة والماليات
-          </h2>
-        </div>
-
-        {/* Center: Clean Architectural Dual-Ledger Switcher (No Count Badges) */}
-        <div
-          role="tablist"
-          aria-label="أقسام إدارة المحاسبة والماليات"
-          className="inline-flex items-center p-1 rounded-2xl bg-[#EFE6D8]/90 border border-[#DFD1BE] shadow-inner"
-        >
-          <button
-            type="button"
-            role="tab"
-            data-testid="accounting-tab-expenses"
-            aria-selected={activeSection === 'expenses'}
-            onClick={() => setActiveSection('expenses')}
-            className={`inline-flex items-center gap-2 text-xs sm:text-[13px] cursor-pointer whitespace-nowrap ${
-              activeSection === 'expenses'
-                ? 'bg-[#C26D4A] text-[#FAF6EE] shadow-sm rounded-xl px-4 py-1.5 font-semibold transition-all duration-200'
-                : 'text-[#5C4736] hover:text-[#2C221E] hover:bg-white/60 rounded-xl px-4 py-1.5 font-medium transition-all'
-            }`}
-          >
-            <ArrowUpRight className="w-3.5 h-3.5 shrink-0" />
-            <span>المصروفات</span>
-          </button>
-
-          <button
-            type="button"
-            role="tab"
-            data-testid="accounting-tab-revenues"
-            aria-selected={activeSection === 'revenues'}
-            onClick={() => setActiveSection('revenues')}
-            className={`inline-flex items-center gap-2 text-xs sm:text-[13px] cursor-pointer whitespace-nowrap ${
-              activeSection === 'revenues'
-                ? 'bg-[#C26D4A] text-[#FAF6EE] shadow-sm rounded-xl px-4 py-1.5 font-semibold transition-all duration-200'
-                : 'text-[#5C4736] hover:text-[#2C221E] hover:bg-white/60 rounded-xl px-4 py-1.5 font-medium transition-all'
-            }`}
-          >
-            <ArrowDownLeft className="w-3.5 h-3.5 shrink-0" />
-            <span>الإيرادات</span>
-          </button>
-        </div>
-
-        {/* Left: Refresh + Manual Add */}
-        <div className="flex items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={() => {
-              void loadEntries();
-              void loadRevenues();
-            }}
-            disabled={isLoading || isLoadingRevenues}
-            title="تحديث البيانات"
-            aria-label="تحديث البيانات"
-            className="w-10 h-10 rounded-xl bg-[#FAF6EE] hover:bg-[#F3ECE1] border border-[#E5D9C8] text-[#3E2B1C] flex items-center justify-center cursor-pointer transition shrink-0 disabled:opacity-50"
-          >
-            <RefreshCw
-              className={`w-4 h-4 ${
-                isLoading || isLoadingRevenues ? 'animate-spin' : ''
-              }`}
-            />
-          </button>
-
-          {activeSection === 'expenses' && (
+      <JuthoriUnifiedPageHeader
+        title="إدارة المحاسبة والماليات"
+        icon={Receipt}
+        tabs={[
+          { id: 'expenses', label: 'المصروفات' },
+          { id: 'revenues', label: 'الإيرادات' },
+        ]}
+        activeTabId={activeSection}
+        onTabChange={(id) => setActiveSection(id as 'expenses' | 'revenues')}
+        actions={
+          activeSection === 'expenses' ? (
             <button
               type="button"
               data-testid="accounting-manual-add-btn"
               onClick={openManualAddModal}
-              title="إضافة قيد يدوي"
-              aria-label="إضافة قيد يدوي"
-              className="w-10 h-10 rounded-xl bg-[#C26D4A] hover:bg-[#AD5D3B] text-white flex items-center justify-center cursor-pointer transition shrink-0 shadow-2xs"
+              className="h-10 px-4 rounded-xl bg-[#C26D4A] hover:bg-[#AD5D3B] text-[#FAF6EE] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition shrink-0 shadow-xs whitespace-nowrap"
             >
               <Plus className="w-4 h-4" />
+              <span>إضافة قيد يدوي</span>
             </button>
-          )}
-        </div>
-      </div>
+          ) : undefined
+        }
+      />
 
       {/* =====================================================================
           TAB 1: MANAGEMENT EXPENSES (ULTRA-COMPACT AI OCR INTAKE + FILTER BAR + LEDGER)

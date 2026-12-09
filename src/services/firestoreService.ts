@@ -70,6 +70,11 @@ import {
   readPendingReferralCode,
   resolveClientPublicAppBaseUrl,
 } from '../config/referralAndSiteConfig';
+import {
+  OfficialRoleTitle,
+  isRecognizedStaffRoleValue,
+  normalizeRole,
+} from '../constants/rolesRegistry';
 
 export { buildDeterministicReferralCode };
 
@@ -679,18 +684,9 @@ async function dualGetCollection<T extends { id?: string }>(
 }
 
 export type TeamRoleType =
-  | 'المايسترو'
+  | OfficialRoleTitle
   | 'مدير عام'
-  | 'مدير الشئون القانونية'
-  | 'مدير التسويق'
-  | 'مدير الشراكات والتراخيص'
-  | 'مدير الأمن السيبراني'
-  | 'أمين المكتبة'
-  | 'مدير البحوث'
-  | 'باحث مختص'
-  | 'مدير المحاسبة'
-  | 'مدير إدارة الطلبات وخدمة العملاء'
-  | 'مدير تحرير المركز المعرفي';
+  | 'مدير الشراكات والتراخيص';
 
 export function resolveStaffRbacRole(
   role?: TeamRoleType | string | null
@@ -705,35 +701,25 @@ export function resolveStaffRbacRole(
   | 'researcher'
   | 'accounting_manager'
   | 'customer' {
-  switch (role) {
+  switch (normalizeRole(role)) {
+    case 'المدير العام':
     case 'المايسترو':
-    case 'مدير عام':
       return 'super_admin';
     case 'مدير الشئون القانونية':
-    case 'مدير الشؤون القانونية':
-    case 'legal_director':
       return 'legal_director';
     case 'مدير التسويق':
-    case 'مدير التسويق والنمو':
-    case 'marketing_director':
       return 'marketing_director';
-    case 'مدير الشراكات والتراخيص':
-    case 'مدير الشراكات':
-    case 'partnerships_director':
+    case 'مدير العلاقات العامة':
       return 'partnerships_director';
     case 'مدير الأمن السيبراني':
-    case 'الأمن السيبراني':
-    case 'cybersecurity_director':
       return 'cybersecurity_director';
     case 'أمين المكتبة':
-    case 'librarian':
       return 'librarian';
     case 'مدير البحوث':
       return 'research_manager';
     case 'باحث مختص':
       return 'researcher';
     case 'مدير المحاسبة':
-    case 'accounting_manager':
       return 'accounting_manager';
     default:
       return 'customer';
@@ -1371,16 +1357,16 @@ export const DEFAULT_GENERAL_MANAGER_MEMBER: TeamMemberRecord = {
   name: 'حسن العامري',
   email: 'hassan.alamri@adamresearchcenter.net',
   passwordHash: '123456',
-  role: 'مدير عام',
+  role: 'المدير العام',
   status: 'نشط',
   assignedTickets: 0,
   completedTickets: 0,
   avgCompletionTime: 'فوري',
   permissions: [
-    'فتح كافة لوحات التحكم الخمس',
+    'فتح كافة لوحات التحكم الإدارية والسيادية',
     'إضافة ودعوة أعضاء الفريق عبر Resend',
     'اعتماد إثراء ودمج شجرة آدم',
-    'إدارة الطلبات والمركز المعرفي والتقارير',
+    'إدارة الطلبات والمركز المعرفي والتقارير والرقابة',
   ],
   createdAt: '2026-01-01T00:00:00.000Z',
 };
@@ -1464,22 +1450,22 @@ export const DEFAULT_LIBRARIAN_MEMBER: TeamMemberRecord = {
   createdAt: '2026-02-10T00:00:00.000Z',
 };
 
-export function getPermissionsForTeamRole(role: TeamRoleType): string[] {
-  switch (role) {
+export function getPermissionsForTeamRole(role: TeamRoleType | string): string[] {
+  switch (normalizeRole(role)) {
+    case 'المدير العام':
     case 'المايسترو':
-    case 'مدير عام':
       return [
-        'فتح كافة لوحات التحكم الإدارية والبحثية والمالية والقانونية ومكتبة المصادر المركزية',
-        'إضافة ودعوة أعضاء الفريق وتعيين مدير الشئون القانونية وأمناء المكتبة ومدراء البحوث والباحثين',
+        'فتح كافة لوحات التحكم الإدارية والبحثية والمالية والقانونية والسيادية',
+        'إضافة ودعوة أعضاء الفريق وتعديل الصلاحيات ومتابعة سجل حركات الفريق',
         'اعتماد إثراء ودمج شجرة آدم وإدارة الامتثال والتقارير العليا',
         'إدارة التسعير والطلبات والمركز المعرفي والكتالوج الموحد',
       ];
     case 'مدير الشئون القانونية':
       return [
-        'إدارة لوحة الامتثال القانوني وحوكمة العقود التسعة (عقود العملاء وعقود سرية وخدمة الفريق NDA)',
-        'نشر إصدارات قانونية جديدة غير قابلة للتلاعب (Minor / Major) مع حساب SHA-256 وتفعيل إعادة الموافقة',
-        'مراجعة سجل التدقيق الجنائي للعملاء والفريق وإرفاق نسخ الهوية/العقود الورقية الموقعة',
-        'تصدير ملفات الإثبات القانوني (PDF / JSON Dossier) ومراقبة سجل الكوكيز الأوروبي (GDPR)',
+        'إدارة لوحة الامتثال القانوني وحوكمة العقود التسعة وعقود الفريق',
+        'نشر إصدارات قانونية جديدة غير قابلة للتلاعب مع حساب SHA-256 وتفعيل إعادة الموافقة',
+        'مراجعة سجل التدقيق الجنائي للعملاء والفريق وإرفاق نسخ الهوية والعقود الموقعة',
+        'تصدير ملفات الإثبات القانوني ومراقبة سجل الكوكيز الأوروبي GDPR',
       ];
     case 'أمين المكتبة':
       return [
@@ -1490,10 +1476,10 @@ export function getPermissionsForTeamRole(role: TeamRoleType): string[] {
       ];
     case 'مدير البحوث':
       return [
-        'لوحة قيادة مدير البحوث والأنساب (طابور الجذور، كشّافي، رادار المجاني، صندوق الاعتماد، جمهرة المصادر)',
+        'لوحة قيادة مدير البحوث: طابور الجذور، كشّافي، رادار المجاني، صندوق الاعتماد، وجمهرة المصادر',
         'إسناد الملفات للباحثين ومراجعة واعتماد النشر للعملاء',
-        'إدارة شجرة آدم للأجداد وبوصلة الجذور',
-        'عزل تام عن التسعير المالي والفواتير وحسابات المدراء العامين',
+        'إدارة شجرة آدم للأجداد ومنجم التفريغ الآلي',
+        'عزل تام عن التسعير المالي والفواتير وحسابات الإدارة العليا',
       ];
     case 'باحث مختص':
       return [
@@ -1503,10 +1489,10 @@ export function getPermissionsForTeamRole(role: TeamRoleType): string[] {
       ];
     case 'مدير المحاسبة':
       return [
-        'لوحة تحكم إدارة المحاسبة والمصروفات التشغيلية حصراً',
+        'لوحة تحكم إدارة المحاسبة والمصروفات والإيرادات التشغيلية حصراً',
         'الإدخال الذكي للفواتير وإيميلات الاشتراكات واستخراج القيود تلقائياً',
-        'إدارة السجل المحاسبي الموحد (17 عموداً) وتحديث القوائم المنسدلة والمرفقات',
-        'تصدير تقارير الإكسل (.xlsx) المفلترة ومتابعة نسب السداد والتوثيق',
+        'إدارة السجل المحاسبي الموحد وتحديث القوائم المنسدلة والمرفقات',
+        'تصدير تقارير الإكسل المفلترة ومتابعة نسب السداد والتوثيق',
       ];
     case 'مدير إدارة الطلبات وخدمة العملاء':
       return [
@@ -1516,24 +1502,24 @@ export function getPermissionsForTeamRole(role: TeamRoleType): string[] {
       ];
     case 'مدير التسويق':
       return [
-        'لوحة إدارة التسويق والنمو واقتصاديات التحويل (CAC / ROAS)',
-        'بناء وإدارة حملات الاستحواذ وروابط التتبع (UTM) وقياس المشتركين المدفوعين',
+        'لوحة إدارة التسويق والنمو واقتصاديات التحويل',
+        'بناء وإدارة حملات الاستحواذ وروابط التتبع وقياس المشتركين المدفوعين',
         'إدارة برنامج سفراء العائلات وإصدار ومتابعة أكواد الخصم الترويجية',
         'التحكم بشريط الإعلانات والتنبيهات الترويجية في الموقع العام',
       ];
-    case 'مدير الشراكات والتراخيص':
+    case 'مدير العلاقات العامة':
       return [
-        'إدارة تراخيص البيانات المؤسسية (B2B API & Partner Portal) وضبط الصلاحيات الحبيبية (Entitlements)',
-        'إدارة استقطاب خزائن ودواوين العائلات والنسابين المستقلين لمنجم التفريغ (Inbound Heritage CRM)',
-        'إصدار وتدوير مفاتيح الشركاء وفرض قيد السرية (NDA) وتقييد الشبكات (IP Whitelist)',
-        'مراقبة سجل تدقيق استعلامات الشركاء والعلامات المائية الرقمية (Canary Watermark Audit)',
+        'إدارة العلاقات العامة وتراخيص البيانات المؤسسية وبوابة الشركاء',
+        'إدارة استقطاب خزائن ودواوين العائلات والنسابين المستقلين لمنجم التفريغ',
+        'إصدار وتدوير مفاتيح الشركاء وفرض قيد السرية وتقييد الشبكات',
+        'مراقبة سجل تدقيق استعلامات الشركاء والعلامات المائية الرقمية',
       ];
     case 'مدير الأمن السيبراني':
       return [
         'اعتماد وتوقيع التشيك ليست الأمني اليومي ومراقبة الامتثال الشهري وصحة الخادم',
-        'إدارة خزنة النسخ الاحتياطي السيادي (Sovereign Backups) وفحوصات الاستعادة (PRAGMA / SHA-256)',
-        'مراقبة نزاهة ملفات النظام البرمجية واعتماد خط الأساس الأمني (File Integrity Baseline)',
-        'إدارة درع مقاومة الـ Scraping وقائمة حظر الشبكات والمصائد (Tarpit / Hard Block)',
+        'إدارة خزنة النسخ الاحتياطي السيادي وفحوصات الاستعادة',
+        'مراقبة نزاهة ملفات النظام البرمجية واعتماد خط الأساس الأمني',
+        'إدارة درع مقاومة الـ Scraping والاطلاع الرقابي على سجل حركات الفريق',
       ];
     case 'مدير تحرير المركز المعرفي':
       return [
@@ -7034,12 +7020,48 @@ export async function fetchAllTeamMembersFromFirebase(): Promise<TeamMemberRecor
   if (!byEmailMap.has(maestroKey)) {
     byEmailMap.set(maestroKey, FOUNDING_MAESTRO_MEMBER);
   }
+  const gmKey = DEFAULT_GENERAL_MANAGER_MEMBER.email.toLowerCase();
+  if (!byEmailMap.has(gmKey)) {
+    byEmailMap.set(gmKey, DEFAULT_GENERAL_MANAGER_MEMBER);
+  }
   const knowledgeEditorKey = DEFAULT_KNOWLEDGE_EDITOR_MEMBER.email.toLowerCase();
   if (!byEmailMap.has(knowledgeEditorKey)) {
     byEmailMap.set(knowledgeEditorKey, DEFAULT_KNOWLEDGE_EDITOR_MEMBER);
   }
 
-  const dedupedList = Array.from(byEmailMap.values());
+  // Also inspect `users` collection for any non-customer docs carrying a staff role field
+  try {
+    const usersDocs = await dualGetCollection<Record<string, unknown>>('users');
+    for (const u of usersDocs) {
+      const rawEmail = String(u?.email || '').trim().toLowerCase();
+      const rawRole = String(u?.role || '').trim();
+      if (!rawEmail || !rawRole || !isRecognizedStaffRoleValue(rawRole)) continue;
+      if (byEmailMap.has(rawEmail)) continue;
+      const canonicalId = getTeamMemberDocIdByEmail(rawEmail);
+      const normRole = normalizeRole(rawRole);
+      byEmailMap.set(rawEmail, {
+        id: canonicalId,
+        name: String(u?.fullName || u?.name || rawEmail.split('@')[0]).trim(),
+        email: rawEmail,
+        passwordHash: '',
+        role: normRole,
+        status: 'نشط',
+        assignedTickets: 0,
+        completedTickets: 0,
+        avgCompletionTime: 'جديد',
+        permissions: getPermissionsForTeamRole(normRole),
+        createdAt: String(u?.createdAt || new Date().toISOString()),
+      });
+    }
+  } catch {
+    // Non-blocking fallback when users read is unavailable
+  }
+
+  // Normalize all member roles to the 12 official clean Arabic titles
+  const dedupedList = Array.from(byEmailMap.values()).map((m) => ({
+    ...m,
+    role: normalizeRole(m.role),
+  }));
 
   return dedupedList;
 }
@@ -7587,23 +7609,44 @@ export async function updateTeamMemberStatusInFirebase(
 
 export async function updateTeamMemberRoleInFirebase(
   memberId: string,
-  nextRole: TeamRoleType
+  nextRole: TeamRoleType,
+  fallbackMember?: Partial<TeamMemberRecord>
 ): Promise<void> {
   const safeId = memberId.replace(/[^a-zA-Z0-9_-]/g, '_');
   if (!safeId || safeId === FOUNDING_MAESTRO_MEMBER.id) return;
+  const cleanRole = normalizeRole(nextRole);
   try {
-    const existing = await dualGetDoc<TeamMemberRecord>(['team_members', safeId]);
-    if (!existing) return;
-    const updatedMember: TeamMemberRecord = {
-      ...existing,
-      role: nextRole,
-      permissions: getPermissionsForTeamRole(nextRole),
-    };
+    let existing = await dualGetDoc<TeamMemberRecord>(['team_members', safeId]);
+    if (!existing && fallbackMember?.email) {
+      const canonicalId = getTeamMemberDocIdByEmail(fallbackMember.email);
+      existing = await dualGetDoc<TeamMemberRecord>(['team_members', canonicalId]);
+    }
+    const targetDocId = existing?.id || (fallbackMember?.email ? getTeamMemberDocIdByEmail(fallbackMember.email) : safeId);
+    const updatedMember: TeamMemberRecord = existing
+      ? {
+          ...existing,
+          role: cleanRole,
+          permissions: getPermissionsForTeamRole(cleanRole),
+        }
+      : {
+          id: targetDocId,
+          name: String(fallbackMember?.name || fallbackMember?.email || 'عضو فريق').trim(),
+          email: String(fallbackMember?.email || '').trim().toLowerCase(),
+          passwordHash: fallbackMember?.passwordHash || 'Juthori@2026',
+          role: cleanRole,
+          status: fallbackMember?.status || 'نشط',
+          assignedTickets: fallbackMember?.assignedTickets || 0,
+          completedTickets: fallbackMember?.completedTickets || 0,
+          avgCompletionTime: fallbackMember?.avgCompletionTime || 'جديد',
+          permissions: getPermissionsForTeamRole(cleanRole),
+          createdAt: fallbackMember?.createdAt || new Date().toISOString(),
+        };
+    if (!updatedMember.email) return;
     await dualSetDoc(
-      ['team_members', safeId],
+      ['team_members', targetDocId],
       updatedMember as unknown as Record<string, unknown>
     );
-    invalidateTeamEmailCache(existing.email);
+    invalidateTeamEmailCache(updatedMember.email);
   } catch (err) {
     console.warn('[updateTeamMemberRoleInFirebase] warning:', err);
   }

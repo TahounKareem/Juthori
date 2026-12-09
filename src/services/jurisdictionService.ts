@@ -12,30 +12,20 @@ import {
   updateTeamMemberJurisdictionInFirebase,
 } from './firestoreService';
 
+import {
+  isSovereignExecutiveRole,
+  normalizeRole,
+} from '../constants/rolesRegistry';
+
 // =============================================================================
 // 1. STRICT EXECUTIVE VISIBILITY HELPER (المدير العام & المايسترو فقط)
 // =============================================================================
 export function isExecutiveMaestroOrGM(role?: string | null): boolean {
-  const clean = (role || '').trim().toLowerCase();
-  return (
-    clean === 'المايسترو' ||
-    clean === 'مدير عام' ||
-    clean.includes('مايسترو') ||
-    clean.includes('maestro') ||
-    clean.includes('مدير عام') ||
-    clean.includes('general_manager')
-  );
+  return isSovereignExecutiveRole(role);
 }
 
 export function isResearchManagerRole(role?: string | null): boolean {
-  const clean = (role || '').trim().toLowerCase();
-  return (
-    clean === 'مدير البحوث' ||
-    clean === 'مدير بحوث' ||
-    clean.includes('مدير البحوث') ||
-    clean.includes('مدير بحوث') ||
-    clean === 'research_manager'
-  );
+  return normalizeRole(role) === 'مدير البحوث';
 }
 
 // =============================================================================

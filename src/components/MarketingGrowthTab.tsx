@@ -6,7 +6,6 @@ import {
   Link2,
   Megaphone,
   Plus,
-  RefreshCw,
   Tag,
   TrendingUp,
   Users,
@@ -24,6 +23,7 @@ import {
   saveMarketingSiteBanner,
 } from '../services/enterpriseExpansionService';
 import { AutoTelemetryMissionStrip } from './AutoTelemetryMissionStrip';
+import { JuthoriUnifiedPageHeader } from './common/JuthoriUnifiedPageHeader';
 
 interface MarketingGrowthTabProps {
   activeAdminId?: string;
@@ -339,81 +339,18 @@ export const MarketingGrowthTab: React.FC<MarketingGrowthTabProps> = ({
   const safePreviewBannerUrl = sanitizeSafeActionUrl(bannerCtaUrl);
 
   return (
-    <div className="space-y-6" dir="rtl" data-testid="marketing-growth-tab">
-      {/* Unified Calm Warm Heritage Header with Integrated Sub-Tabs */}
-      <div className="rounded-3xl bg-[#FCF9F4] border border-[#E4D6C5] px-5 py-4 shadow-xs">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="w-11 h-11 rounded-2xl bg-[#F8EFE8] border border-[#E8D5C5] text-[#C26D4A] flex items-center justify-center shrink-0">
-              <TrendingUp className="w-5 h-5" />
-            </div>
-            <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <h2 className="text-base sm:text-lg font-extrabold font-display text-[#2C221E] truncate">
-                  إدارة التسويق والنمو
-                </h2>
-                <span
-                  title={overview.connected ? 'متصل بالسيرفر الحي' : 'تعذر الاتصال'}
-                  className={`w-2 h-2 rounded-full shrink-0 ${
-                    overview.connected ? 'bg-[#5E7052]' : 'bg-[#8E352B]'
-                  }`}
-                />
-              </div>
-              <p className="text-xs text-[#6B5744] mt-0.5">
-                حملات الاستحواذ وروابط UTM، سفراء العائلات وأكواد الخصم، واقتصاديات التحويل (CAC / ROAS)
-              </p>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="inline-flex flex-wrap items-center p-1 rounded-2xl bg-[#F3ECE1] border border-[#E4D6C5] gap-1">
-              <button
-                type="button"
-                onClick={() => setSubTab('funnel_campaigns')}
-                className={`px-3.5 py-2 rounded-xl text-xs font-extrabold transition-colors cursor-pointer whitespace-nowrap ${
-                  subTab === 'funnel_campaigns'
-                    ? 'bg-[#C26D4A] text-[#FAF6EE] shadow-2xs'
-                    : 'text-[#5C4736] hover:text-[#2C221E]'
-                }`}
-              >
-                قمع النمو والحملات (UTM & ROAS)
-              </button>
-              <button
-                type="button"
-                onClick={() => setSubTab('ambassadors')}
-                className={`px-3.5 py-2 rounded-xl text-xs font-extrabold transition-colors cursor-pointer whitespace-nowrap ${
-                  subTab === 'ambassadors'
-                    ? 'bg-[#C26D4A] text-[#FAF6EE] shadow-2xs'
-                    : 'text-[#5C4736] hover:text-[#2C221E]'
-                }`}
-              >
-                سفراء العائلات وأكواد الخصم
-              </button>
-              <button
-                type="button"
-                onClick={() => setSubTab('site_banner')}
-                className={`px-3.5 py-2 rounded-xl text-xs font-extrabold transition-colors cursor-pointer whitespace-nowrap ${
-                  subTab === 'site_banner'
-                    ? 'bg-[#C26D4A] text-[#FAF6EE] shadow-2xs'
-                    : 'text-[#5C4736] hover:text-[#2C221E]'
-                }`}
-              >
-                شريط الإعلانات الترويجي
-              </button>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => void loadData()}
-              disabled={isLoading}
-              title="تحديث البيانات الحية"
-              className="w-9 h-9 rounded-xl bg-white border border-[#E4D6C5] hover:border-[#C26D4A] text-[#5C4736] hover:text-[#C26D4A] flex items-center justify-center transition-colors cursor-pointer disabled:opacity-50"
-            >
-              <RefreshCw className={`w-4 h-4 ${isLoading ? 'animate-spin' : ''}`} />
-            </button>
-          </div>
-        </div>
-      </div>
+    <div className="space-y-5" dir="rtl" data-testid="marketing-growth-tab">
+      <JuthoriUnifiedPageHeader
+        title="إدارة التسويق والنمو"
+        icon={TrendingUp}
+        tabs={[
+          { id: 'funnel_campaigns', label: 'قمع النمو والحملات' },
+          { id: 'ambassadors', label: 'سفراء العائلات وأكواد الخصم' },
+          { id: 'site_banner', label: 'شريط الإعلانات الترويجي' },
+        ]}
+        activeTabId={subTab}
+        onTabChange={(id) => setSubTab(id as MarketingSubTab)}
+      />
 
       {inlineNotice && (
         <div
@@ -438,58 +375,7 @@ export const MarketingGrowthTab: React.FC<MarketingGrowthTabProps> = ({
           SUB-TAB 1: قمع النمو والحملات (UTM & ROAS)
          ===================================================================== */}
       {subTab === 'funnel_campaigns' && (
-        <div className="space-y-6">
-          {/* 4 Live Economics KPI Cards */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <div className="rounded-2xl bg-white border border-[#E4D6C5] p-5 shadow-2xs">
-              <div className="text-xs font-bold text-[#7A6653]">
-                الإنفاق التسويقي الفعلي
-              </div>
-              <div className="mt-2 text-2xl font-extrabold font-display text-[#2C221E] tabular-nums">
-                ${econ.effective_marketing_spend_usd.toLocaleString('en-US', { maximumFractionDigits: 2 })}
-              </div>
-              <div className="mt-1.5 text-[11px] text-[#6B5744]">
-                من المحاسبة: ${econ.accounting_marketing_spend_usd.toLocaleString('en-US')}
-              </div>
-            </div>
-
-            <div className="rounded-2xl bg-white border border-[#E4D6C5] p-5 shadow-2xs">
-              <div className="text-xs font-bold text-[#7A6653]">
-                المشتركون المدفوعون
-              </div>
-              <div className="mt-2 text-2xl font-extrabold font-display text-[#2C221E] tabular-nums">
-                {econ.paid_subscribers_count.toLocaleString('en-US')}
-              </div>
-              <div className="mt-1.5 text-[11px] text-[#6B5744]">
-                إيراد منسوب: ${econ.attributed_revenue_usd.toLocaleString('en-US', { maximumFractionDigits: 2 })}
-              </div>
-            </div>
-
-            <div className="rounded-2xl bg-white border border-[#E4D6C5] p-5 shadow-2xs">
-              <div className="text-xs font-bold text-[#7A6653]">
-                تكلفة الاستحواذ (CAC)
-              </div>
-              <div className="mt-2 text-2xl font-extrabold font-display text-[#C26D4A] tabular-nums">
-                ${econ.cac_usd.toLocaleString('en-US', { maximumFractionDigits: 2 })}
-              </div>
-              <div className="mt-1.5 text-[11px] text-[#6B5744]">
-                متوسط تكلفة المشترك المدفوع
-              </div>
-            </div>
-
-            <div className="rounded-2xl bg-[#FCF9F4] border border-[#E2D1BC] p-5 shadow-2xs">
-              <div className="text-xs font-bold text-[#7A6653]">
-                العائد على الإنفاق (ROAS)
-              </div>
-              <div className="mt-2 text-2xl font-extrabold font-display text-[#2C221E] tabular-nums">
-                {econ.roas_multiplier.toFixed(2)}x
-              </div>
-              <div className="mt-1.5 text-[11px] text-[#6B5744]">
-                تفعيلات الأكواد: {econ.promo_activations_count.toLocaleString('en-US')}
-              </div>
-            </div>
-          </div>
-
+        <div className="space-y-5">
           {/* Zero-Trust Auto-Telemetry Mission Strip (System-Locked Read-Only) */}
           <AutoTelemetryMissionStrip
             roleProfileKey="MARKETING_GROWTH"

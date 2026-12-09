@@ -24,6 +24,7 @@ import {
   Maximize2,
   MessageSquare,
   MessageSquareMore,
+  Microscope,
   Minimize2,
   Palette,
   PanelRightClose,
@@ -39,6 +40,7 @@ import {
   SlidersHorizontal,
   Sparkles,
   Star,
+  Trees,
   Type,
   UploadCloud,
   UserCheck,
@@ -47,6 +49,9 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
+import { JuthoriUnifiedPageHeader } from './common/JuthoriUnifiedPageHeader';
+import { logTeamAction } from '../utils/teamAuditLogger';
+import { normalizeRole } from '../constants/rolesRegistry';
 import { JUTHORI_SERVICE_ICONS } from '../config/serviceIcons';
 import {
   WORKSPACE_ICON_ACTIVE_BTN_CLASS,
@@ -8918,6 +8923,20 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
         adamNodeId: newAdamNodeId,
         verifiedSources: selectedCitations.join(' | '),
       });
+      void logTeamAction({
+        action_type: isExecutiveUser ? 'APPROVE' : 'STATUS_CHANGE',
+        module_key: 'RESEARCH',
+        module_label_ar: 'مرصد البحوث',
+        target_ref: resolvedFirestoreDocId,
+        summary_ar: isExecutiveUser
+          ? `اعتماد وتوثيق ربط عائلة (${ticket.familyName}) في شجرة آدم`
+          : `رفع مسودة توثيق عائلة (${ticket.familyName}) للمراجعة السيادية`,
+        details: {
+          ticketId: resolvedFirestoreDocId,
+          familyName: ticket.familyName,
+          nextStage: nextFirestoreStage,
+        },
+      });
       if (isExecutiveUser) {
         await updateTicketLifecycleAndResolutionByStaff({
           ticketId: resolvedFirestoreDocId,
@@ -9333,6 +9352,13 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
         researchFindings: summaryText,
         verifiedSources: selectedCitations.join(' | '),
       });
+      void logTeamAction({
+        action_type: 'STATUS_CHANGE',
+        module_key: 'RESEARCH',
+        module_label_ar: 'مرصد البحوث',
+        target_ref: docId,
+        summary_ar: `رفع تجهيز تذكرة عائلة (${ticket.familyName}) إلى مدير البحوث`,
+      });
     } catch {
       // keep local state synchronized
     }
@@ -9362,13 +9388,15 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
     for (const m of researchManagersList || []) {
       if (m.status !== 'موقوف' && !merged.has(m.id)) merged.set(m.id, m);
     }
-    return Array.from(merged.values()).filter(
-      (m) =>
-        m.role === 'باحث مختص' ||
-        m.role === 'مدير البحوث' ||
-        m.role === 'مدير عام' ||
-        m.role === 'المايسترو'
-    );
+    return Array.from(merged.values()).filter((m) => {
+      const r = normalizeRole(m.role);
+      return (
+        r === 'باحث مختص' ||
+        r === 'مدير البحوث' ||
+        r === 'المدير العام' ||
+        r === 'المايسترو'
+      );
+    });
   }, [staffList, researchManagersList]);
 
   const handleQuickAssignTicketToResearcher = async (
@@ -9389,6 +9417,18 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
         status: 'IN_REVIEW',
         lifecycleStage: 'IN_REVIEW',
       }).catch(() => {});
+      void logTeamAction({
+        action_type: 'UPDATE',
+        module_key: 'RESEARCH',
+        module_label_ar: 'مرصد البحوث',
+        target_ref: docId,
+        summary_ar: `إسناد تذكرة عائلة (${ticket.familyName}) إلى ${targetMember.name}`,
+        details: {
+          ticketId: docId,
+          assignedResearcherId: targetMember.id,
+          assignedResearcherName: targetMember.name,
+        },
+      });
 
       const meta = resolveTicketEffectiveJurisdiction(ticket);
       const savedWf = await upsertTicketWorkflowState({
@@ -9737,54 +9777,28 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
         =================================================================== */}
         {activeSubTab === 'direct_search' && (
           <div className="space-y-6 bg-[#F5F1E8] text-[#1F1F1C]">
-            {/* ===============================================================
-                OFFICIAL "بوصلة الجذور" IDENTITY HEADER BANNER
-                (Unified Platform Warm Heritage Ivory, Gold & Terracotta Identity)
-            =============================================================== */}
-            <div
-              data-testid="boslet-alansab-identity-header"
-              className="bg-gradient-to-l from-[#F5F1E8] via-[#F5F1E8] to-[#E8DED2]/80 text-[#1F1F1C] rounded-3xl p-5 border-2 border-[#D97757]/70 shadow-sm flex flex-wrap items-center justify-between gap-4"
-            >
-              <div className="flex items-center gap-4">
-                <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-full bg-[#F5F1E8] p-1.5 shadow-sm border-2 border-[#D97757] shrink-0 flex items-center justify-center overflow-hidden">
-                  <img
-                    src="/assets/aistudio/Logo_Boslet_Alansab_8349b12d.jpg"
-                    alt="محاكي بحث الجذور"
-                    className="w-full h-full object-cover rounded-full"
-                  />
-                </div>
-                <div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="px-2.5 py-0.5 rounded-full bg-[#F5F1E8] border border-[#D97757]/60 text-[#D97757] text-[10px] font-extrabold tracking-wider">
-                      محاكي بحث الجذور
-                    </span>
-                  </div>
-                  <h2 className="text-lg sm:text-xl font-extrabold font-display mt-1 text-[#1F1F1C]">
-                    محاكي بحث الجذور
-                  </h2>
-                  <p className="text-xs text-[#1F1F1C]/70 mt-0.5 font-medium">
-                    محاكاة حية لتجربة بحث العميل عن الجذور، وفحص المسارات النسبية وتتبع المصادر في شجرة آدم.
-                  </p>
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setAllBosletSections(true)}
-                  className="px-3.5 py-2 rounded-xl bg-[#D97757] hover:bg-[#D97757]/90 text-[#F5F1E8] text-xs font-extrabold transition-all cursor-pointer shadow-2xs"
-                >
-                  فتح وإبراز كافة الأقسام
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setAllBosletSections(false)}
-                  className="px-3.5 py-2 rounded-xl bg-[#F5F1E8] hover:bg-[#E8DED2] text-[#D97757] border border-[#D97757]/50 text-xs font-bold transition-all cursor-pointer"
-                >
-                  طي كافة الأقسام
-                </button>
-              </div>
-            </div>
+            <JuthoriUnifiedPageHeader
+              title="محاكي بحث الجذور"
+              icon={Compass}
+              actions={
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setAllBosletSections(true)}
+                    className="h-10 px-4 rounded-xl bg-[#C26D4A] hover:bg-[#AA5B3B] text-[#FAF6EE] text-xs font-bold transition-colors cursor-pointer shadow-xs whitespace-nowrap"
+                  >
+                    فتح كافة الأقسام
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAllBosletSections(false)}
+                    className="h-10 px-3.5 rounded-xl bg-white hover:bg-[#FAF6EE] text-[#2C221E] border border-[#DFD1BE] text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    طي الأقسام
+                  </button>
+                </>
+              }
+            />
 
             {/* ===============================================================
                 INDEPENDENT COLLAPSIBLE BOX 0: محرك استعلام بوصلة الجذور
@@ -12936,50 +12950,10 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
             COMPACT IDENTITY HEADER: "مرصد البحوث" (Direct Tickets Workspace — Zero Distracting Tabs)
         =================================================================== */}
         {activeSubTab === 'ticket_inbox' && (
-          <div
-            data-testid="research-observatory-identity-header"
-            className="bg-[#FAF7F2] text-[#1F1F1C] rounded-2xl px-4 py-3 border border-[#D8C7B2] shadow-2xs flex flex-wrap items-center justify-between gap-3 mb-3"
-          >
-            <div className="flex items-center gap-3 min-w-0">
-              <div className="w-10 h-10 rounded-full bg-[#F5F1E8] p-0.5 shadow-2xs border-2 border-[#D97757] shrink-0 flex items-center justify-center overflow-hidden">
-                <img
-                  src="/assets/aistudio/Logo_Boslet_Alansab_8349b12d.jpg"
-                  alt="كشّاف الأنساب"
-                  className="w-full h-full object-cover rounded-full"
-                />
-              </div>
-              <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-2">
-                  <h2 className="text-sm sm:text-base font-extrabold font-display text-[#1F1F1C] truncate">
-                    مرصد البحوث — غرفة عمليات الباحثين
-                  </h2>
-                  <span className="text-[11px] font-bold text-[#D97757]">
-                    كشّاف الأنساب
-                  </span>
-                  {activeStaffMember?.role && (
-                    <>
-                      <span
-                        aria-hidden="true"
-                        className="text-[#D8C7B2] text-xs"
-                      >
-                        ·
-                      </span>
-                      <span className="text-[11px] font-semibold text-[#1F1F1C]/70">
-                        {activeStaffMember.role}
-                      </span>
-                    </>
-                  )}
-                </div>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-2 text-[11.5px] font-semibold text-[#1F1F1C]/70 shrink-0">
-              <span>إجمالي التذاكر النشطة:</span>
-              <span className="font-mono font-extrabold tabular-nums text-[#D97757]">
-                {activeVisibleTickets.length}
-              </span>
-            </div>
-          </div>
+          <JuthoriUnifiedPageHeader
+            title="مرصد البحوث"
+            icon={Microscope}
+          />
         )}
 
         {/* ===================================================================
@@ -15119,34 +15093,10 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
         =================================================================== */}
         {activeSubTab === 'adam_tree_explorer' && (
           <div className="space-y-6">
-            {/* Official شجرة آدم للأجداد Identity Banner (Unified Platform Warm Heritage Identity) */}
-            <div
-              data-testid="adam-tree-identity-header"
-              className="bg-gradient-to-l from-[#F5F1E8] via-[#F5F1E8] to-[#E8DED2]/80 text-[#1F1F1C] rounded-3xl p-5 border-2 border-[#D97757]/70 shadow-sm flex flex-wrap items-center justify-between gap-4"
-            >
-              <div className="flex items-center gap-4">
-                <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-full bg-[#F5F1E8] p-1.5 shadow-sm border-2 border-[#D97757] shrink-0 flex items-center justify-center overflow-hidden">
-                  <img
-                    src="/assets/aistudio/Adam-Ancestral-Tree-Logo.209224b_dd7396cf.png"
-                    alt="شجرة آدم للأجداد"
-                    className="w-full h-full object-contain"
-                  />
-                </div>
-                <div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="px-2.5 py-0.5 rounded-full bg-[#F5F1E8] border border-[#D97757]/60 text-[#D97757] text-[10px] font-extrabold tracking-wider">
-                      شجرة آدم للأجداد
-                    </span>
-                  </div>
-                  <h2 className="text-lg sm:text-xl font-extrabold font-display mt-1 text-[#1F1F1C]">
-                    إدارة وعرض وتحرير شجرة آدم
-                  </h2>
-                  <p className="text-xs text-[#1F1F1C]/70 mt-0.5 font-medium">
-                    قاعدة البيانات المركزية للقبائل والعائلات والأفراد ({adamTreeStats.totalNodes.toLocaleString('en-US')} عقدة موثقة)
-                  </p>
-                </div>
-              </div>
-            </div>
+            <JuthoriUnifiedPageHeader
+              title="شجرة آدم للأجداد"
+              icon={Trees}
+            />
 
             {/* Adam Tree Sovereign Sandbox Status Strip (Warm Heritage Ivory — Zero Dark Backgrounds) */}
             {(!isMaestroDirectAdamWrite ||

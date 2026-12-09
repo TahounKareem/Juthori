@@ -15,7 +15,6 @@ import {
   Loader2,
   Lock,
   MapPin,
-  RefreshCw,
   RotateCcw,
   Search,
   ShieldCheck,
@@ -48,6 +47,7 @@ import {
 import { CorroboratingAlphaEvidence } from '../types/juthori';
 import { MasterSourceLinkRecord } from '../services/masterSourceLinksService';
 import { ResearchSourceInspectorDrawer } from './ResearchSourceInspectorDrawer';
+import { JuthoriUnifiedPageHeader } from './common/JuthoriUnifiedPageHeader';
 import { upsertTicketWorkflowState } from '../services/jurisdictionService';
 
 export interface MaestroSovereignApprovalViewProps {
@@ -501,59 +501,20 @@ export const MaestroSovereignApprovalView: React.FC<
   return (
     <div className="w-full max-w-7xl mx-auto space-y-5 text-right">
       {/* =====================================================================
-          1. SOVEREIGN ACHIEVEMENT & PURITY BAR (TOP ANCHOR)
+          1. UNIFIED INSTITUTIONAL PAGE HEADER
       ====================================================================== */}
-      <section className="rounded-3xl bg-gradient-to-l from-[#FAF6EE] via-[#FDFBF7] to-[#F5EFE4] border border-[#D8C7B2] p-6 shadow-[0_3px_20px_rgba(31,31,28,0.035)] space-y-5 relative overflow-hidden">
-        <div className="pointer-events-none absolute inset-x-0 top-0 h-[3px] bg-gradient-to-l from-[#D97757] via-[#D8C7B2] to-transparent" />
-
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div className="flex items-start gap-3.5 min-w-0">
-            <div className="w-12 h-12 rounded-2xl bg-[#E8DED2] border border-[#D8C7B2] text-[#D97757] flex items-center justify-center shrink-0 shadow-2xs">
-              <Crown className="w-6 h-6" />
-            </div>
-            <div className="space-y-1 min-w-0">
-              <div className="flex flex-wrap items-center gap-2 text-xs text-[#D97757] font-display font-bold">
-                <span>بوابة المايسترو السيادية الحصرية</span>
-                <span aria-hidden="true">·</span>
-                <span className="text-[#1F1F1C]/65">
-                  عزل تام لبحيرة المشاريع (Lake 3) وحماية شجرة آدم 100%
-                </span>
-              </div>
-              <h1 className="text-xl sm:text-2xl font-display font-extrabold text-[#1F1F1C] tracking-tight">
-                التصديق السيادي لإثراء شجرة آدم
-              </h1>
-              <p className="text-xs sm:text-[13px] text-[#1F1F1C]/65 max-w-2xl leading-relaxed">
-                مراجعة مقترحات الإثراء الموثقة بالمخطوطات القادمة من بحيرة
-                المشاريع (Lake 3) وتعديلات فريق البحوث قبل حقنها رسمياً داخل عقد
-                شجرة آدم المرجعية.
-              </p>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-            <button
-              type="button"
-              onClick={() => {
-                void loadProposals();
-                void loadLake3SovereignQueue();
-              }}
-              className="px-3.5 py-2.5 rounded-xl bg-[#F5F1E8] hover:bg-[#E8DED2] border border-[#D8C7B2] text-[#1F1F1C] text-xs font-display font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
-            >
-              <RefreshCw
-                className={`w-3.5 h-3.5 text-[#9A6B2F] ${
-                  loadingLake3 ? 'animate-spin' : ''
-                }`}
-              />
-              <span>تحديث الطابور</span>
-            </button>
-
+      <JuthoriUnifiedPageHeader
+        title="التصديق السيادي"
+        icon={Crown}
+        actions={
+          <>
             {onOpenAdamTree && (
               <button
                 type="button"
                 onClick={onOpenAdamTree}
-                className="px-4 py-2.5 rounded-xl bg-[#F5F1E8] hover:bg-[#E8DED2] border border-[#D8C7B2] text-[#1F1F1C] text-xs font-display font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                className="h-10 px-4 rounded-xl bg-white hover:bg-[#FAF6EE] border border-[#DFD1BE] text-[#2C221E] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
               >
-                <GitBranch className="w-4 h-4 text-[#D97757]" />
+                <GitBranch className="w-4 h-4 text-[#C26D4A]" />
                 <span>معاينة شجرة آدم</span>
               </button>
             )}
@@ -563,19 +524,21 @@ export const MaestroSovereignApprovalView: React.FC<
                 type="button"
                 disabled={approvingAll}
                 onClick={handleApproveAll}
-                className="px-5 py-2.5 rounded-xl bg-[#D97757] hover:bg-[#C46546] disabled:opacity-45 text-[#F5F1E8] text-xs sm:text-[13px] font-display font-extrabold inline-flex items-center gap-2 cursor-pointer transition-all shadow-[0_4px_16px_rgba(217,119,87,0.28)]"
+                className="h-10 px-4 rounded-xl bg-[#C26D4A] hover:bg-[#AA5B3B] disabled:opacity-45 text-[#FAF6EE] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-all shadow-xs whitespace-nowrap"
               >
                 <CheckCheck className="w-4 h-4 shrink-0" />
                 <span>
                   {approvingAll
-                    ? 'جارٍ التصديق والدمج الجماعي...'
-                    : `✦ تصديق مسودات الشجرة (${pendingProposals.length})`}
+                    ? 'جارٍ التصديق الجماعي...'
+                    : `تصديق مسودات الشجرة (${pendingProposals.length})`}
                 </span>
               </button>
             )}
-          </div>
-        </div>
+          </>
+        }
+      />
 
+      <section className="rounded-2xl bg-[#FCF9F4] border border-[#E2D5C3] p-4 sm:p-5 space-y-4">
         {/* Adam Tree Purity & Growth Progress Strip */}
         <div className="rounded-2xl bg-[#F5F1E8]/90 border border-[#D8C7B2]/80 p-4 space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-3 text-xs">

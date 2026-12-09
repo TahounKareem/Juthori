@@ -1,5 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AutoTelemetryMissionStrip } from './AutoTelemetryMissionStrip';
+import { JuthoriUnifiedPageHeader } from './common/JuthoriUnifiedPageHeader';
+import { logTeamAction } from '../utils/teamAuditLogger';
+import { normalizeRole } from '../constants/rolesRegistry';
 import {
   AlertCircle,
   CheckCircle2,
@@ -1013,6 +1016,19 @@ export const ComplianceManagementTab: React.FC<ComplianceManagementTabProps> = (
         actorName,
         actorRole,
       });
+      void logTeamAction({
+        action_type: 'UPDATE',
+        module_key: 'COMPLIANCE',
+        module_label_ar: 'الإمتثال القانوني',
+        target_ref: `${updatedDoc.docCode}@${updatedDoc.currentVersion}`,
+        summary_ar: `نشر إصدار جديد (${updatedDoc.currentVersion}) للوثيقة القانونية «${updatedDoc.titleAr}»`,
+        details: {
+          docCode: updatedDoc.docCode,
+          version: updatedDoc.currentVersion,
+          upgradeKind: editUpgradeKind,
+          changelog: editChangelogAr,
+        },
+      });
       onToast?.(
         `تم نشر الإصدار ${updatedDoc.currentVersion} من «${updatedDoc.titleAr}» وحفظه في الأرشيف المحصّن ✓`
       );
@@ -1119,54 +1135,18 @@ export const ComplianceManagementTab: React.FC<ComplianceManagementTabProps> = (
 
   return (
     <div dir="rtl" className="space-y-5">
-      {/* =====================================================================
-          CLEAN HEADER: TITLE ONLY + 4 INTEGRATED TABS (ZERO SUBTITLE / ZERO REFRESH BUTTON)
-         ===================================================================== */}
-      <div className="rounded-3xl bg-[#FCF9F4] border border-[#E2D4C0] shadow-xs px-5 py-3.5 flex flex-wrap items-center justify-between gap-4">
-        {/* Right: Main Title Only */}
-        <div className="flex items-center gap-3 min-w-0">
-          <div className="w-10 h-10 rounded-2xl bg-[#F4EAE1] border border-[#DFCBB8] text-[#2C221E] flex items-center justify-center shrink-0">
-            <Scale className="w-5 h-5" />
-          </div>
-          <h2 className="text-base sm:text-lg font-extrabold font-display text-[#2C221E] truncate">
-            إدارة الإمتثال والشئون القانونية
-          </h2>
-        </div>
-
-        {/* Left/Center: 4 Integrated Tabs (Active = Terracotta #C26D4A, Zero Count Badges) */}
-        <div
-          role="tablist"
-          aria-label="أقسام لوحة إدارة الإمتثال"
-          className="flex flex-wrap items-center gap-1 p-1 rounded-2xl bg-[#F3ECE1] border border-[#E2D4C0]"
-        >
-          {(
-            [
-              { id: 'clients_audit', label: 'امتثال العملاء' },
-              { id: 'staff_nda', label: 'عقود وسرية الفريق والباحثين' },
-              { id: 'contracts_versioning', label: 'إدارة العقود والإصدارات' },
-              { id: 'cookies_gdpr', label: 'سجل الكوكيز والزوار' },
-            ] as Array<{ id: ComplianceSubTab; label: string }>
-          ).map((tab) => {
-            const isActive = activeSubTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                role="tab"
-                aria-selected={isActive}
-                onClick={() => setActiveSubTab(tab.id)}
-                className={`px-3.5 py-2 rounded-xl text-xs font-extrabold transition-all cursor-pointer whitespace-nowrap shrink-0 ${
-                  isActive
-                    ? 'bg-[#C26D4A] text-[#FAF6EE] shadow-sm'
-                    : 'text-[#5C4736] hover:text-[#2C221E] hover:bg-white/60'
-                }`}
-              >
-                {tab.label}
-              </button>
-            );
-          })}
-        </div>
-      </div>
+      <JuthoriUnifiedPageHeader
+        title="إدارة الإمتثال والشئون القانونية"
+        icon={Scale}
+        tabs={[
+          { id: 'clients_audit', label: 'امتثال العملاء' },
+          { id: 'staff_nda', label: 'عقود وسرية الفريق والباحثين' },
+          { id: 'contracts_versioning', label: 'إدارة العقود والإصدارات' },
+          { id: 'cookies_gdpr', label: 'سجل الكوكيز والزوار' },
+        ]}
+        activeTabId={activeSubTab}
+        onTabChange={(id) => setActiveSubTab(id as ComplianceSubTab)}
+      />
 
       {/* Zero-Trust Auto-Telemetry Mission Strip (System-Locked Read-Only) */}
       <AutoTelemetryMissionStrip
@@ -1539,7 +1519,7 @@ export const ComplianceManagementTab: React.FC<ComplianceManagementTabProps> = (
                                 )}
                               </div>
                               <div className="text-[11px] font-bold text-[#C26D4A]">
-                                {row.member.role}
+                                {normalizeRole(row.member.role)}
                               </div>
                               <div
                                 className="text-[10px] font-mono text-[#7A6653]"
@@ -2204,47 +2184,6 @@ export const ComplianceManagementTab: React.FC<ComplianceManagementTabProps> = (
                   </div>
                 )}
               </div>
-
-              {/* 3. 4-Category Summary Row MOVED BELOW the Logs Table */}
-              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
-                {[
-                  {
-                    label: 'الضرورية (Strictly Necessary)',
-                    count: cookieStats.necessary,
-                    sub: 'مفعّلة دائماً لضمان أمن الجلسات',
-                  },
-                  {
-                    label: 'الوظيفية (Functional)',
-                    count: cookieStats.functional,
-                    sub: 'حفظ تفضيلات التصفح واللغة',
-                  },
-                  {
-                    label: 'التحليلية (Analytics)',
-                    count: cookieStats.analytics,
-                    sub: 'تحسين أداء وسرعة المنصة',
-                  },
-                  {
-                    label: 'التسويقية (Marketing)',
-                    count: cookieStats.marketing,
-                    sub: `حسابات عملاء مرتبطة: ${cookieStats.linkedAccounts}`,
-                  },
-                ].map((stat, i) => (
-                  <div
-                    key={i}
-                    className="rounded-2xl bg-[#FCF9F4] border border-[#E2D4C0] p-4 space-y-1"
-                  >
-                    <div className="text-[11px] font-bold text-[#6B5744]">
-                      {stat.label}
-                    </div>
-                    <div className="text-xl font-extrabold font-mono text-[#2C221E] tabular-nums">
-                      {stat.count.toLocaleString('ar-EG')}
-                    </div>
-                    <div className="text-[10.5px] text-[#7A6653]">
-                      {stat.sub}
-                    </div>
-                  </div>
-                ))}
-              </div>
             </div>
           )}
         </>
@@ -2491,7 +2430,7 @@ export const ComplianceManagementTab: React.FC<ComplianceManagementTabProps> = (
                   مرفقات العقود والهوية — {viewingAttachmentsRow.member.name}
                 </h3>
                 <p className="text-[11px] text-[#6B5744]">
-                  {viewingAttachmentsRow.member.role} ·{' '}
+                  {normalizeRole(viewingAttachmentsRow.member.role)} ·{' '}
                   <span dir="ltr" className="font-mono">
                     {viewingAttachmentsRow.member.email}
                   </span>{' '}

@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertCircle,
   Award,
+  BarChart3,
   BookOpen,
   Calendar,
   CheckCircle2,
@@ -15,7 +16,6 @@ import {
   Loader2,
   MapPin,
   Plus,
-  RefreshCw,
   Scale,
   Search,
   Send,
@@ -28,6 +28,8 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
+import { JuthoriUnifiedPageHeader } from './common/JuthoriUnifiedPageHeader';
+import { normalizeRole } from '../constants/rolesRegistry';
 import {
   AdamStagingProposalRecord,
   fetchAdamStagingProposals,
@@ -141,13 +143,13 @@ const PERIOD_PRESETS: Array<{ id: ExecutivePeriodPreset; label: string }> = [
 ];
 
 const WORKSPACE_TABS: Array<{ id: ExecutiveWorkspaceTab; label: string }> = [
-  { id: 'pulse', label: 'النبض التنفيذي الشامل' },
+  { id: 'pulse', label: 'النبض التنفيذي' },
   {
     id: 'team_governance',
-    label: 'تقييم الفريق والمكافآت والخصومات (Score & Tier)',
+    label: 'تقييم الفريق والمكافآت',
   },
-  { id: 'scientific_factory', label: 'جودة شجرة آدم ومصنع التفريغ' },
-  { id: 'finance_ops', label: 'كفاءة الماليات والتشغيل' },
+  { id: 'scientific_factory', label: 'شجرة آدم ومصنع التفريغ' },
+  { id: 'finance_ops', label: 'الماليات والتشغيل' },
 ];
 
 const TIER_FILTERS: Array<'ALL' | PerformanceTier> = [
@@ -994,166 +996,82 @@ export const ExecutiveReportsSuite: React.FC<ExecutiveReportsSuiteProps> = ({
       )}
 
       {/* =====================================================================
-          1. UNIFIED CALM EXECUTIVE HEADER & PERIOD CONTROL BAR
+          1. UNIFIED INSTITUTIONAL PAGE HEADER (WITH INTEGRATED WORKSPACE TABS)
          ===================================================================== */}
-      <div className="bg-[#FAF6EE] rounded-2xl border border-[#E5D9C8] p-4 sm:p-5 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          {/* Right: Clean Title + Quiet Connection Status Dot */}
-          <div className="flex items-center gap-2.5 min-w-0">
-            <h2 className="text-base sm:text-lg font-display font-extrabold text-[#3E2B1C] tracking-tight">
-              التقارير والتحليلات العليا
-            </h2>
-            <button
-              type="button"
-              onClick={canInspectServer ? onOpenServerInspector : undefined}
-              disabled={!canInspectServer}
-              title={
-                overview.connected
-                  ? 'متصل بخادم التحليلات العليا (اضغط للتشخيص)'
-                  : 'وضع القراءة المباشرة من Firestore (اضغط لفحص الخادم)'
-              }
-              aria-label={
-                overview.connected
-                  ? 'متصل بخادم التحليلات العليا'
-                  : 'فحص اتصال الخادم'
-              }
-              className={`inline-flex items-center gap-1.5 text-[11px] font-medium px-1.5 py-0.5 rounded-md transition ${
-                canInspectServer
-                  ? 'hover:bg-[#EFE7DA] cursor-pointer'
-                  : 'cursor-default'
-              }`}
-            >
-              <span
-                className={`w-2 h-2 rounded-full shrink-0 ${
-                  overview.connected
-                    ? 'bg-[#2D6A4F]'
-                    : isLoadingOverview
-                    ? 'bg-[#C26D4A]'
-                    : 'bg-[#B5652E]'
+      <JuthoriUnifiedPageHeader
+        title="التقارير والتحليلات العليا"
+        icon={BarChart3}
+        tabs={WORKSPACE_TABS}
+        activeTabId={activeTab}
+        onTabChange={(id) => setActiveTab(id as ExecutiveWorkspaceTab)}
+        actions={
+          <button
+            type="button"
+            data-testid="executive-export-scorecard-btn"
+            onClick={handleExportScorecard}
+            disabled={isExportingScorecard}
+            title="تصدير كشف التقييم الشهري بصيغة Excel"
+            className="h-10 px-4 rounded-xl inline-flex items-center gap-2 bg-[#2C221E] hover:bg-[#1F1815] text-[#FAF6EE] text-xs font-bold shadow-xs transition-colors shrink-0 cursor-pointer whitespace-nowrap disabled:opacity-65"
+          >
+            {isExportingScorecard ? (
+              <Loader2 className="w-4 h-4 text-[#FAF6EE] animate-spin" />
+            ) : (
+              <FileSpreadsheet className="w-4 h-4 text-[#C26D4A]" />
+            )}
+            <span>تصدير كشف التقييم Excel</span>
+          </button>
+        }
+      />
+
+      {/* Period & Payroll Cycle Selector Row */}
+      <div className="bg-[#FCF9F4] rounded-2xl border border-[#E2D5C3] px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {PERIOD_PRESETS.map((preset) => {
+            const active = periodPreset === preset.id;
+            return (
+              <button
+                key={preset.id}
+                type="button"
+                onClick={() => setPeriodPreset(preset.id)}
+                className={`h-9 px-3 rounded-xl text-xs font-semibold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                  active
+                    ? 'bg-[#2C221E] text-[#FAF6EE] shadow-2xs'
+                    : 'bg-[#FFFFFF] text-[#5C4736] border border-[#E5D9C8] hover:border-[#C26D4A]/50 hover:text-[#2C221E]'
                 }`}
-              />
-              <span className="text-[#6B5744] hidden sm:inline">
-                {overview.connected
-                  ? 'متصل حي'
-                  : isLoadingOverview
-                  ? 'جارٍ المزامنة'
-                  : 'مزامنة Firestore'}
-              </span>
-            </button>
-          </div>
+              >
+                {preset.label}
+              </button>
+            );
+          })}
 
-          {/* Left: Refresh + Prominent Emerald Scorecard Excel Export */}
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => void loadExecutiveData()}
-              disabled={isLoadingOverview}
-              title="تحديث البيانات الحية"
-              aria-label="تحديث البيانات الحية"
-              className="h-10 w-10 rounded-xl bg-[#FFFFFF] hover:bg-[#F3ECE1] border border-[#E5D9C8] text-[#6B5744] hover:text-[#3E2B1C] flex items-center justify-center transition cursor-pointer disabled:opacity-60"
-            >
-              <RefreshCw
-                className={`w-4 h-4 ${isLoadingOverview ? 'animate-spin' : ''}`}
-              />
-            </button>
-
-            <button
-              type="button"
-              data-testid="executive-export-scorecard-btn"
-              onClick={handleExportScorecard}
-              disabled={isExportingScorecard}
-              title="تصدير كشف التقييم الشهري بصيغة Excel"
-              className="h-10 px-4 rounded-xl inline-flex items-center gap-2 bg-[#2D6A4F] hover:bg-[#23533D] active:scale-[0.99] text-[#FAF6EE] border border-[#23533D]/20 text-xs sm:text-[13px] font-semibold shadow-sm hover:shadow transition-all shrink-0 cursor-pointer whitespace-nowrap disabled:opacity-65"
-            >
-              {isExportingScorecard ? (
-                <Loader2 className="w-4 h-4 text-[#E6F2EC] animate-spin" />
-              ) : (
-                <FileSpreadsheet className="w-4 h-4 text-[#E6F2EC]" />
-              )}
-              <span>تصدير كشف التقييم Excel</span>
-            </button>
-          </div>
-        </div>
-
-        {/* Period & Payroll Cycle Selector Row */}
-        <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-[#E5D9C8]/80">
-          <div className="flex flex-wrap items-center gap-1.5">
-            {PERIOD_PRESETS.map((preset) => {
-              const active = periodPreset === preset.id;
-              return (
-                <button
-                  key={preset.id}
-                  type="button"
-                  onClick={() => setPeriodPreset(preset.id)}
-                  className={`h-9 px-3 rounded-xl text-xs font-semibold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
-                    active
-                      ? 'bg-[#3E2B1C] text-[#FAF6EE] shadow-2xs'
-                      : 'bg-[#FFFFFF] text-[#5C4736] border border-[#E5D9C8] hover:border-[#C26D4A]/50 hover:text-[#3E2B1C]'
-                  }`}
-                >
-                  {preset.label}
-                </button>
-              );
-            })}
-
-            <label className="inline-flex items-center gap-1.5 h-9 px-2.5 rounded-xl bg-[#FFFFFF] border border-[#E5D9C8] focus-within:border-[#C26D4A] text-xs text-[#5C4736]">
-              <Calendar className="w-3.5 h-3.5 text-[#8A735E] shrink-0" />
-              <input
-                type="month"
-                aria-label="اختيار شهر محدد"
-                value={
-                  periodPreset === 'custom_month'
-                    ? customMonth
-                    : periodRange.period_month
+          <label className="inline-flex items-center gap-1.5 h-9 px-2.5 rounded-xl bg-[#FFFFFF] border border-[#E5D9C8] focus-within:border-[#C26D4A] text-xs text-[#5C4736]">
+            <Calendar className="w-3.5 h-3.5 text-[#8A735E] shrink-0" />
+            <input
+              type="month"
+              aria-label="اختيار شهر محدد"
+              value={
+                periodPreset === 'custom_month'
+                  ? customMonth
+                  : periodRange.period_month
+              }
+              onChange={(e) => {
+                const val = e.target.value;
+                if (val) {
+                  setCustomMonth(val);
+                  setPeriodPreset('custom_month');
                 }
-                onChange={(e) => {
-                  const val = e.target.value;
-                  if (val) {
-                    setCustomMonth(val);
-                    setPeriodPreset('custom_month');
-                  }
-                }}
-                className="bg-transparent focus:outline-none font-mono text-xs text-[#3E2B1C] cursor-pointer"
-              />
-            </label>
-          </div>
-
-          <div className="text-[11px] font-mono tabular-nums text-[#7A634A] flex items-center gap-1.5">
-            <span>النطاق:</span>
-            <span dir="ltr" className="font-semibold text-[#3E2B1C]">
-              {periodRange.start_date} → {periodRange.end_date}
-            </span>
-          </div>
+              }}
+              className="bg-transparent focus:outline-none font-mono text-xs text-[#2C221E] cursor-pointer"
+            />
+          </label>
         </div>
-      </div>
 
-      {/* =====================================================================
-          2. FOUR SEPARATED WORKSPACE TABS (PREVENT VERTICAL OVERCROWDING)
-         ===================================================================== */}
-      <div
-        role="tablist"
-        aria-label="مساحات عمل التقارير العليا"
-        className="flex items-center gap-1.5 p-1.5 rounded-2xl bg-[#F3ECE1] border border-[#E5D9C8] overflow-x-auto"
-      >
-        {WORKSPACE_TABS.map((tab) => {
-          const isActive = activeTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              role="tab"
-              aria-selected={isActive}
-              onClick={() => setActiveTab(tab.id)}
-              className={`flex-1 min-w-fit h-10 px-4 rounded-xl text-xs sm:text-[13px] font-bold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
-                isActive
-                  ? 'bg-[#FFFFFF] text-[#3E2B1C] shadow-xs border border-[#E5D9C8]'
-                  : 'text-[#6B5744] hover:text-[#3E2B1C] hover:bg-[#FAF6EE]/70'
-              }`}
-            >
-              {tab.label}
-            </button>
-          );
-        })}
+        <div className="text-[11px] font-mono tabular-nums text-[#7A634A] flex items-center gap-1.5">
+          <span>النطاق:</span>
+          <span dir="ltr" className="font-semibold text-[#2C221E]">
+            {periodRange.start_date} → {periodRange.end_date}
+          </span>
+        </div>
       </div>
 
       {/* =====================================================================
@@ -1562,7 +1480,7 @@ export const ExecutiveReportsSuite: React.FC<ExecutiveReportsSuiteProps> = ({
                           </div>
                           <div className="text-[11px] text-[#7A634A] flex items-center gap-1.5 truncate">
                             <span className="font-semibold text-[#5C4736]">
-                              {card.member.role}
+                              {normalizeRole(card.member.role)}
                             </span>
                             <span aria-hidden="true">·</span>
                             <span className="text-[#C26D4A] truncate">
