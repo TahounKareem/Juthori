@@ -12,14 +12,12 @@ import {
   Award,
   BarChart3,
   BookOpen,
-  Calendar,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Compass,
   CreditCard,
   Crown,
-  Edit2,
   Eye,
   FileSignature,
   FileText,
@@ -37,6 +35,7 @@ import {
   MessageSquare,
   Microscope,
   PenTool,
+  Pencil,
   Pickaxe,
   Plus,
   Receipt,
@@ -46,6 +45,7 @@ import {
   Search,
   Send,
   ShieldCheck,
+  Star,
   Target,
   Ticket,
   Trash2,
@@ -5173,10 +5173,24 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
                   <button
                     type="button"
                     onClick={() => setPreviewKnowledgeCenter((v) => !v)}
-                    className="h-10 px-3.5 rounded-xl bg-white hover:bg-[#FAF6EE] text-[#2C221E] border border-[#DFD1BE] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                    title={
+                      previewKnowledgeCenter
+                        ? 'إخفاء المعاينة'
+                        : 'معاينة المركز المعرفي'
+                    }
+                    aria-label={
+                      previewKnowledgeCenter
+                        ? 'إخفاء المعاينة'
+                        : 'معاينة المركز المعرفي'
+                    }
+                    className={`w-10 h-10 rounded-xl flex items-center justify-center transition-colors cursor-pointer group relative border ${
+                      previewKnowledgeCenter
+                        ? 'bg-[#F4E6DC] border-[#C26D4A]/45 text-[#C26D4A]'
+                        : 'bg-white hover:bg-[#F4E6DC] border-[#DFD1BE] text-[#2C221E]'
+                    }`}
                   >
-                    <Eye className="w-3.5 h-3.5 text-[#C26D4A]" />
-                    <span>
+                    <Eye className="w-4 h-4" />
+                    <span className="pointer-events-none absolute -top-9 left-1/2 -translate-x-1/2 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity duration-150 bg-[#2C221E] text-[#FAF6EE] text-[11px] font-medium px-2.5 py-1 rounded-lg whitespace-nowrap shadow-md z-30">
                       {previewKnowledgeCenter
                         ? 'إخفاء المعاينة'
                         : 'معاينة المركز المعرفي'}
@@ -5185,252 +5199,199 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
                   <button
                     type="button"
                     onClick={() => openNewArticleModal()}
-                    className="h-10 px-4 bg-[#C26D4A] hover:bg-[#AA5B3B] text-[#FAF6EE] rounded-xl transition-colors text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shadow-xs whitespace-nowrap"
+                    title="إضافة مادة جديدة"
+                    aria-label="إضافة مادة جديدة"
+                    className="w-10 h-10 rounded-xl bg-[#C26D4A] hover:bg-[#A85A3A] text-[#FAF6EE] shadow-sm flex items-center justify-center transition-colors cursor-pointer group relative"
                   >
                     <Plus className="w-4 h-4" />
-                    <span>إضافة مادة جديدة</span>
+                    <span className="pointer-events-none absolute -top-9 left-1/2 -translate-x-1/2 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity duration-150 bg-[#2C221E] text-[#FAF6EE] text-[11px] font-medium px-2.5 py-1 rounded-lg whitespace-nowrap shadow-md z-30">
+                      إضافة مادة جديدة
+                    </span>
                   </button>
                 </>
               }
             />
 
+            {/* شريط البحث السريع + الفلاتر السبعة + العدّاد الرقمي في صف أفقي واحد */}
             <div
               ref={cmsCardTopRef}
-              className="bg-[#FCF9F4] rounded-2xl shadow-2xs border border-[#E2D5C3] overflow-hidden"
+              className="bg-[#FCF9F4] border border-[#E2D5C3] rounded-2xl px-3.5 py-2.5 mb-4 flex items-center gap-2 flex-nowrap overflow-x-auto xl:overflow-visible"
             >
-              <div className="p-4 sm:p-5 border-b border-[#E2D5C3] space-y-4">
-
-                {/* شريط البحث السريع + عداد النتائج + الفلاتر الشاملة */}
-                <div className="rounded-xl bg-[#F5F1E8]/80 border border-[#D8C7B2] p-3.5 space-y-3">
-                  {/* الصف الأول: البحث اللحظي بالعنوان وبجانبه عداد النتائج وزر مسح الفلاتر */}
-                  <div className="flex flex-col lg:flex-row lg:items-center gap-2.5">
-                    <div className="flex-1 relative">
-                      <Search className="w-4 h-4 text-[#D97757] absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                      <input
-                        type="text"
-                        value={cmsSearchQuery}
-                        onChange={(e) => setCmsSearchQuery(e.target.value)}
-                        placeholder="ابحث سريعاً بكتابة الحروف الأولى من عنوان المقال..."
-                        aria-label="البحث السريع في عناوين المقالات"
-                        className="w-full pr-10 pl-9 py-2.5 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] focus:border-[#D97757] focus:ring-2 focus:ring-[#D97757]/25 outline-none text-xs sm:text-sm font-medium text-[#1F1F1C] placeholder:text-[#1F1F1C]/70 transition"
-                      />
-                      {cmsSearchQuery && (
-                        <button
-                          type="button"
-                          onClick={() => setCmsSearchQuery('')}
-                          className="absolute left-2.5 top-1/2 -translate-y-1/2 p-1 rounded-md text-[#1F1F1C]/70 hover:text-[#1F1F1C] hover:bg-[#F5F1E8] transition cursor-pointer"
-                          title="مسح نص البحث"
-                          aria-label="مسح نص البحث"
-                        >
-                          <X className="w-3.5 h-3.5" />
-                        </button>
-                      )}
-                    </div>
-
-                    {/* عداد النتائج المطابقة + زر مسح الفلاتر بجانب شريط البحث */}
-                    <div className="flex flex-wrap items-center gap-2 shrink-0">
-                      <div className="inline-flex items-center gap-2 px-3 py-2 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] text-xs font-bold text-[#1F1F1C]">
-                        <Filter className="w-3.5 h-3.5 text-[#D97757]" />
-                        <span>
-                          النتائج المطابقة:{' '}
-                          <span className="text-[#D97757] font-extrabold">
-                            {totalFilteredCount}
-                          </span>
-                          <span className="text-[#1F1F1C]/70 font-semibold">
-                            {' '}
-                            من أصل {knowledgeArticles.length} مقال
-                          </span>
-                        </span>
-                        {activeFiltersCount > 0 && (
-                          <span className="px-1.5 py-0.5 rounded bg-[#D97757]/15 text-[#D97757] text-[10px] font-extrabold">
-                            {activeFiltersCount} فلتر
-                          </span>
-                        )}
-                      </div>
-
-                      {hasAnyActiveFilter && (
-                        <button
-                          type="button"
-                          onClick={resetAllCmsFilters}
-                          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#F5F1E8] hover:bg-[#E8DED2]/60 text-[#D97757] border border-[#D97757]/55 text-xs font-bold transition cursor-pointer"
-                          title="مسح جميع الفلاتر والعودة لعرض كل المقالات"
-                        >
-                          <RotateCcw className="w-3.5 h-3.5" />
-                          <span>مسح الفلاتر</span>
-                        </button>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* الصف الثاني: فلاتر حقول المقال السبعة */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-7 gap-2.5">
-                    {/* نوع الموضوع */}
-                    <label className="block space-y-1">
-                      <span className="block text-[11px] font-bold text-[#1F1F1C]/70">
-                        نوع الموضوع
-                      </span>
-                      <select
-                        value={cmsTypeFilter}
-                        onChange={(e) =>
-                          setCmsTypeFilter(
-                            e.target.value as 'ALL' | KnowledgeContentType
-                          )
-                        }
-                        className="w-full px-2.5 py-2 rounded-lg bg-[#F5F1E8] border border-[#D8C7B2] focus:border-[#D97757] outline-none text-xs font-semibold text-[#1F1F1C] cursor-pointer"
-                      >
-                        <option value="ALL">الكل</option>
-                        <option value="مقال">مقال</option>
-                        <option value="فيديو">فيديو</option>
-                      </select>
-                    </label>
-
-                    {/* القسم الرئيسي */}
-                    <label className="block space-y-1">
-                      <span className="block text-[11px] font-bold text-[#1F1F1C]/70">
-                        القسم الرئيسي
-                      </span>
-                      <select
-                        value={cmsSectionFilter}
-                        onChange={(e) =>
-                          handleSectionFilterChange(e.target.value)
-                        }
-                        className="w-full px-2.5 py-2 rounded-lg bg-[#F5F1E8] border border-[#D8C7B2] focus:border-[#D97757] outline-none text-xs font-semibold text-[#1F1F1C] cursor-pointer"
-                      >
-                        <option value="ALL">كل الأقسام</option>
-                        {sectionOptions.map((sec) => (
-                          <option key={sec} value={sec}>
-                            {sec}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-
-                    {/* القسم الفرعي (مع فصل بصري واضح بين الدول وباقي الأقسام الفرعية) */}
-                    <label className="block space-y-1">
-                      <span className="block text-[11px] font-bold text-[#1F1F1C]/70">
-                        القسم الفرعي
-                      </span>
-                      <select
-                        value={cmsSubFilter}
-                        onChange={(e) => setCmsSubFilter(e.target.value)}
-                        className="w-full px-2.5 py-2 rounded-lg bg-[#F5F1E8] border border-[#D8C7B2] focus:border-[#D97757] outline-none text-xs font-semibold text-[#1F1F1C] cursor-pointer"
-                      >
-                        <option value="ALL">الكل</option>
-                        {otherSubFilterOptions.length > 0 && (
-                          <optgroup label="── الأقسام والتصنيفات ──">
-                            {otherSubFilterOptions.map((flt) => (
-                              <option key={`other-${flt}`} value={flt}>
-                                {flt}
-                              </option>
-                            ))}
-                          </optgroup>
-                        )}
-                        {countrySubFilterOptions.length > 0 && (
-                          <optgroup label="── الدول ──">
-                            {countrySubFilterOptions.map((country) => (
-                              <option key={`country-${country}`} value={country}>
-                                {country}
-                              </option>
-                            ))}
-                          </optgroup>
-                        )}
-                      </select>
-                    </label>
-
-                    {/* حالة النشر */}
-                    <label className="block space-y-1">
-                      <span className="block text-[11px] font-bold text-[#1F1F1C]/70">
-                        حالة النشر
-                      </span>
-                      <select
-                        value={cmsStatusFilter}
-                        onChange={(e) =>
-                          setCmsStatusFilter(
-                            e.target.value as 'ALL' | 'published' | 'draft'
-                          )
-                        }
-                        className="w-full px-2.5 py-2 rounded-lg bg-[#F5F1E8] border border-[#D8C7B2] focus:border-[#D97757] outline-none text-xs font-semibold text-[#1F1F1C] cursor-pointer"
-                      >
-                        <option value="ALL">الكل</option>
-                        <option value="published">منشور للجمهور</option>
-                        <option value="draft">مسودة تحريرية</option>
-                      </select>
-                    </label>
-
-                    {/* تاريخ إدخال / نشر المقال */}
-                    <div className="space-y-1">
-                      <span className="flex items-center justify-between text-[11px] font-bold text-[#1F1F1C]/70">
-                        <span className="inline-flex items-center gap-1">
-                          <Calendar className="w-3 h-3 text-[#D97757]" />
-                          <span>تاريخ المقال</span>
-                        </span>
-                        {cmsDateFilter && (
-                          <button
-                            type="button"
-                            onClick={() => setCmsDateFilter('')}
-                            className="text-[10px] text-[#D97757] hover:underline cursor-pointer"
-                          >
-                            مسح
-                          </button>
-                        )}
-                      </span>
-                      <input
-                        type="date"
-                        dir="ltr"
-                        value={cmsDateFilter}
-                        onChange={(e) => setCmsDateFilter(e.target.value)}
-                        aria-label="تصفية حسب تاريخ إدخال أو نشر المقال"
-                        className="w-full px-2.5 py-1.5 rounded-lg bg-[#F5F1E8] border border-[#D8C7B2] focus:border-[#D97757] outline-none text-xs font-mono text-[#1F1F1C] cursor-pointer"
-                      />
-                    </div>
-
-                    {/* الكاتب / المنتج */}
-                    <label className="block space-y-1">
-                      <span className="block text-[11px] font-bold text-[#1F1F1C]/70">
-                        الكاتب / المنتج
-                      </span>
-                      <select
-                        value={cmsAuthorFilter}
-                        onChange={(e) => setCmsAuthorFilter(e.target.value)}
-                        className="w-full px-2.5 py-2 rounded-lg bg-[#F5F1E8] border border-[#D8C7B2] focus:border-[#D97757] outline-none text-xs font-semibold text-[#1F1F1C] cursor-pointer"
-                      >
-                        <option value="ALL">الكل</option>
-                        {authorOptions.map((authorName) => (
-                          <option key={authorName} value={authorName}>
-                            {authorName}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-
-                    {/* تحرير */}
-                    <label className="block space-y-1">
-                      <span className="block text-[11px] font-bold text-[#1F1F1C]/70">
-                        تحرير
-                      </span>
-                      <select
-                        value={cmsEditorFilter}
-                        onChange={(e) => setCmsEditorFilter(e.target.value)}
-                        className="w-full px-2.5 py-2 rounded-lg bg-[#F5F1E8] border border-[#D8C7B2] focus:border-[#D97757] outline-none text-xs font-semibold text-[#1F1F1C] cursor-pointer"
-                      >
-                        <option value="ALL">الكل</option>
-                        {editorOptions.map((editorName) => (
-                          <option key={editorName} value={editorName}>
-                            {editorName}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                  </div>
-                </div>
+              {/* يميناً: البحث السريع */}
+              <div className="relative flex-1 min-w-[200px]">
+                <Search className="w-3.5 h-3.5 text-[#C26D4A] absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={cmsSearchQuery}
+                  onChange={(e) => setCmsSearchQuery(e.target.value)}
+                  placeholder="ابحث بعنوان المقال..."
+                  aria-label="البحث السريع في عناوين المقالات"
+                  className="w-full h-9 pr-9 pl-7 rounded-xl bg-white border border-[#DFD1BE] focus:border-[#C26D4A] focus:ring-2 focus:ring-[#C26D4A]/20 outline-none text-xs font-medium text-[#2C221E] placeholder:text-[#7A6857] transition"
+                />
+                {cmsSearchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setCmsSearchQuery('')}
+                    className="absolute left-2 top-1/2 -translate-y-1/2 p-0.5 rounded-md text-[#7A6857] hover:text-[#2C221E] hover:bg-[#F4E6DC] transition cursor-pointer"
+                    title="مسح نص البحث"
+                    aria-label="مسح نص البحث"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
               </div>
 
-              <div className="overflow-x-auto">
+              {/* وسطاً: الفلاتر السبعة المدمجة بدون عناوين فوقية */}
+              <select
+                value={cmsTypeFilter}
+                onChange={(e) =>
+                  setCmsTypeFilter(
+                    e.target.value as 'ALL' | KnowledgeContentType
+                  )
+                }
+                title="نوع الموضوع"
+                aria-label="نوع الموضوع"
+                className="h-9 rounded-xl border border-[#DFD1BE] bg-white px-2.5 text-xs font-medium text-[#2C221E] focus:border-[#C26D4A] outline-none shrink-0 cursor-pointer"
+              >
+                <option value="ALL">النوع</option>
+                <option value="مقال">مقال</option>
+                <option value="فيديو">فيديو</option>
+              </select>
+
+              <select
+                value={cmsSectionFilter}
+                onChange={(e) => handleSectionFilterChange(e.target.value)}
+                title="القسم الرئيسي"
+                aria-label="القسم الرئيسي"
+                className="h-9 max-w-[132px] rounded-xl border border-[#DFD1BE] bg-white px-2.5 text-xs font-medium text-[#2C221E] focus:border-[#C26D4A] outline-none shrink-0 cursor-pointer truncate"
+              >
+                <option value="ALL">القسم</option>
+                {sectionOptions.map((sec) => (
+                  <option key={sec} value={sec}>
+                    {sec}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                value={cmsSubFilter}
+                onChange={(e) => setCmsSubFilter(e.target.value)}
+                title="القسم الفرعي"
+                aria-label="القسم الفرعي"
+                className="h-9 max-w-[124px] rounded-xl border border-[#DFD1BE] bg-white px-2.5 text-xs font-medium text-[#2C221E] focus:border-[#C26D4A] outline-none shrink-0 cursor-pointer truncate"
+              >
+                <option value="ALL">الفرعي</option>
+                {otherSubFilterOptions.length > 0 && (
+                  <optgroup label="── الأقسام والتصنيفات ──">
+                    {otherSubFilterOptions.map((flt) => (
+                      <option key={`other-${flt}`} value={flt}>
+                        {flt}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+                {countrySubFilterOptions.length > 0 && (
+                  <optgroup label="── الدول ──">
+                    {countrySubFilterOptions.map((country) => (
+                      <option key={`country-${country}`} value={country}>
+                        {country}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+              </select>
+
+              <select
+                value={cmsStatusFilter}
+                onChange={(e) =>
+                  setCmsStatusFilter(
+                    e.target.value as 'ALL' | 'published' | 'draft'
+                  )
+                }
+                title="حالة النشر"
+                aria-label="حالة النشر"
+                className="h-9 rounded-xl border border-[#DFD1BE] bg-white px-2.5 text-xs font-medium text-[#2C221E] focus:border-[#C26D4A] outline-none shrink-0 cursor-pointer"
+              >
+                <option value="ALL">الحالة</option>
+                <option value="published">منشور للجمهور</option>
+                <option value="draft">مسودة تحريرية</option>
+              </select>
+
+              <input
+                type="date"
+                dir="ltr"
+                value={cmsDateFilter}
+                onChange={(e) => setCmsDateFilter(e.target.value)}
+                title="تاريخ المقال"
+                aria-label="تاريخ المقال"
+                className="h-9 w-[126px] rounded-xl border border-[#DFD1BE] bg-white px-2.5 text-xs font-mono text-[#2C221E] focus:border-[#C26D4A] outline-none shrink-0 cursor-pointer"
+              />
+
+              <select
+                value={cmsAuthorFilter}
+                onChange={(e) => setCmsAuthorFilter(e.target.value)}
+                title="الكاتب / المنتج"
+                aria-label="الكاتب / المنتج"
+                className="h-9 max-w-[120px] rounded-xl border border-[#DFD1BE] bg-white px-2.5 text-xs font-medium text-[#2C221E] focus:border-[#C26D4A] outline-none shrink-0 cursor-pointer truncate"
+              >
+                <option value="ALL">الكاتب</option>
+                {authorOptions.map((authorName) => (
+                  <option key={authorName} value={authorName}>
+                    {authorName}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                value={cmsEditorFilter}
+                onChange={(e) => setCmsEditorFilter(e.target.value)}
+                title="تحرير"
+                aria-label="تحرير"
+                className="h-9 max-w-[120px] rounded-xl border border-[#DFD1BE] bg-white px-2.5 text-xs font-medium text-[#2C221E] focus:border-[#C26D4A] outline-none shrink-0 cursor-pointer truncate"
+              >
+                <option value="ALL">التحرير</option>
+                {editorOptions.map((editorName) => (
+                  <option key={editorName} value={editorName}>
+                    {editorName}
+                  </option>
+                ))}
+              </select>
+
+              {/* أقصى اليسار: العدّاد الرقمي الصافي + زر المسح المختصر عند تفعيل فلتر */}
+              <div
+                title="عدد النتائج المطابقة"
+                aria-label={`عدد النتائج المطابقة: ${totalFilteredCount}`}
+                className="h-9 px-3 rounded-xl bg-[#EFE6D8] border border-[#DFD1BE] text-xs font-bold font-mono tabular-nums text-[#2C221E] flex items-center justify-center shrink-0 group relative cursor-default"
+              >
+                <span>{totalFilteredCount}</span>
+                <span className="pointer-events-none absolute -top-9 left-1/2 -translate-x-1/2 opacity-0 group-hover:opacity-100 transition-opacity duration-150 bg-[#2C221E] text-[#FAF6EE] text-[11px] font-medium px-2.5 py-1 rounded-lg whitespace-nowrap shadow-md z-30">
+                  عدد النتائج المطابقة
+                </span>
+              </div>
+
+              {hasAnyActiveFilter && (
+                <button
+                  type="button"
+                  onClick={resetAllCmsFilters}
+                  title="مسح الفلاتر"
+                  aria-label="مسح الفلاتر"
+                  className="w-9 h-9 rounded-xl bg-white hover:bg-[#FCEEEB] border border-[#DFD1BE] hover:border-[#EABCB2] text-[#9E3B28] flex items-center justify-center shrink-0 transition-colors cursor-pointer group relative"
+                >
+                  <X className="w-4 h-4" />
+                  <span className="pointer-events-none absolute -top-9 left-1/2 -translate-x-1/2 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity duration-150 bg-[#2C221E] text-[#FAF6EE] text-[11px] font-medium px-2.5 py-1 rounded-lg whitespace-nowrap shadow-md z-30">
+                    مسح الفلاتر
+                  </span>
+                </button>
+              )}
+            </div>
+
+            <div className="bg-[#FCF9F4] rounded-2xl shadow-2xs border border-[#E2D5C3]">
+              <div className="overflow-x-auto xl:overflow-visible">
                 <table className="w-full min-w-[720px] text-right border-collapse">
                   <thead className="bg-[#F5F1E8] border-b border-[#D8C7B2] text-[#1F1F1C]/70 text-xs font-bold">
                     <tr>
-                      <th className="p-4">العنوان</th>
-                      <th className="p-4">النوع</th>
+                      <th className="p-4 rounded-tr-2xl">العنوان</th>
+                      <th className="p-4 text-center">النوع</th>
                       <th className="p-4">القسم / القسم الفرعي</th>
                       <th className="p-4 whitespace-nowrap">
                         <button
@@ -5450,10 +5411,10 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
                               ? 'تاريخ النشر (الأحدث أولاً) — اضغط لعكس الترتيب'
                               : 'تاريخ النشر (الأقدم أولاً) — اضغط لعكس الترتيب'
                           }
-                          className="inline-flex items-center gap-1.5 text-[#1F1F1C] hover:text-[#D97757] transition-colors cursor-pointer group"
+                          className="inline-flex items-center gap-1.5 text-[#1F1F1C] hover:text-[#C26D4A] transition-colors cursor-pointer group"
                         >
                           <span>تاريخ النشر</span>
-                          <span className="inline-flex items-center justify-center w-5 h-5 rounded-md bg-[#F5F1E8] border border-[#D8C7B2] group-hover:border-[#D97757] text-[#D97757] transition-colors">
+                          <span className="inline-flex items-center justify-center w-5 h-5 rounded-md bg-[#F5F1E8] border border-[#D8C7B2] group-hover:border-[#C26D4A] text-[#C26D4A] transition-colors">
                             {cmsSortOrder === 'newest' ? (
                               <ArrowDown className="w-3.5 h-3.5" />
                             ) : (
@@ -5462,7 +5423,9 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
                           </span>
                         </button>
                       </th>
-                      <th className="p-4">إجراءات</th>
+                      <th className="p-4 rounded-tl-2xl whitespace-nowrap">
+                        إجراءات
+                      </th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#D8C7B2] text-xs sm:text-sm">
@@ -5470,6 +5433,9 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
                       const artType = article.type || 'مقال';
                       const artSection = article.section || 'الروايات والذاكرة';
                       const artFilter = article.filter || 'عام';
+                      const isStudyType =
+                        String(artType).includes('دراس') ||
+                        String(artType).includes('بحث');
                       return (
                         <tr
                           key={article.id}
@@ -5516,20 +5482,22 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
                               </div>
                             </div>
                           </td>
-                          <td className="p-4">
+                          <td className="p-4 text-center">
                             <span
-                              className={`px-2.5 py-1 rounded-full text-xs font-bold inline-flex items-center gap-1 whitespace-nowrap ${
-                                artType === 'مقال'
-                                  ? 'bg-[#F5F1E8] text-[#D97757] border border-[#D97757]/50'
-                                  : 'bg-[#D97757]/15 text-[#D97757] border border-[#D97757]/30'
-                              }`}
+                              title={artType}
+                              aria-label={artType}
+                              className="w-8 h-8 rounded-lg bg-[#F5EFE6] border border-[#E4D7C5] text-[#6E5A48] flex items-center justify-center mx-auto group relative cursor-default"
                             >
                               {artType === 'فيديو' ? (
-                                <Video className="w-3 h-3" />
+                                <Video className="w-4 h-4" />
+                              ) : isStudyType ? (
+                                <BookOpen className="w-4 h-4" />
                               ) : (
-                                <FileText className="w-3 h-3" />
+                                <FileText className="w-4 h-4" />
                               )}
-                              <span>{artType}</span>
+                              <span className="pointer-events-none absolute -top-9 left-1/2 -translate-x-1/2 opacity-0 group-hover:opacity-100 transition-opacity duration-150 bg-[#2C221E] text-[#FAF6EE] text-[11px] font-medium px-2.5 py-1 rounded-lg whitespace-nowrap shadow-md z-30">
+                                {artType}
+                              </span>
                             </span>
                           </td>
                           <td className="p-4 text-[#1F1F1C]/70">
@@ -5544,8 +5512,8 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
                           >
                             {article.publishDate || 'غير محدد'}
                           </td>
-                          <td className="p-4">
-                            <div className="flex flex-wrap items-center gap-2">
+                          <td className="p-4 whitespace-nowrap">
+                            <div className="inline-flex items-center gap-1.5 flex-nowrap">
                               {isSovereignExecutiveRole(effectiveHubRole) &&
                                 article.status !== 'draft' && (() => {
                                   const validFeaturedIds = featuredHomeArticleIds.filter(
@@ -5557,6 +5525,9 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
                                   const featuredPos = validFeaturedIds.indexOf(article.id);
                                   const isSelectedForHome = featuredPos !== -1;
                                   const isUpdating = savingFeaturedArticleId === article.id;
+                                  const starTooltip = isSelectedForHome
+                                    ? 'مختار للرئيسية — إلغاء'
+                                    : 'عرض بالرئيسية';
                                   return (
                                     <button
                                       type="button"
@@ -5564,21 +5535,20 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
                                       onClick={() =>
                                         handleToggleHomepageFeaturedArticle(article)
                                       }
-                                      className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg transition-colors text-xs font-bold cursor-pointer whitespace-nowrap disabled:opacity-60 ${
+                                      title={starTooltip}
+                                      aria-label={starTooltip}
+                                      className={`w-8 h-8 rounded-lg flex items-center justify-center transition-colors cursor-pointer disabled:opacity-60 group relative shrink-0 ${
                                         isSelectedForHome
-                                          ? 'bg-[#C26D4A] hover:bg-[#A95A3A] text-[#FAF6EE] border border-[#C26D4A]'
-                                          : 'bg-[#FAF6EE] hover:bg-[#F4E6DC] text-[#5C4736] border border-[#DFD1BE]'
+                                          ? 'bg-[#C26D4A] hover:bg-[#A85A3A] text-[#FAF6EE] shadow-xs'
+                                          : 'bg-[#FAF6EE] hover:bg-[#F4E6DC] border border-[#DFD1BE] text-[#6E5A48]'
                                       }`}
-                                      title={
-                                        isSelectedForHome
-                                          ? 'إزالة من مختارات الصفحة الرئيسية'
-                                          : 'اعتماد هذا المقال للعرض في الصفحة الرئيسية (بحد أقصى 3 مقالات)'
-                                      }
                                     >
-                                      <span>
-                                        {isSelectedForHome
-                                          ? `★ مختار للرئيسية (${featuredPos + 1}/3)`
-                                          : '☆ عرض بالرئيسية'}
+                                      <Star
+                                        className="w-4 h-4"
+                                        fill={isSelectedForHome ? 'currentColor' : 'none'}
+                                      />
+                                      <span className="pointer-events-none absolute -top-9 left-1/2 -translate-x-1/2 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity duration-150 bg-[#2C221E] text-[#FAF6EE] text-[11px] font-medium px-2.5 py-1 rounded-lg whitespace-nowrap shadow-md z-30">
+                                        {starTooltip}
                                       </span>
                                     </button>
                                   );
@@ -5586,20 +5556,26 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
                               <button
                                 type="button"
                                 onClick={() => openEditArticleModal(article)}
-                                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[#D97757] hover:bg-[#F5F1E8] border border-[#D97757]/40 rounded-lg transition-colors text-xs font-bold cursor-pointer"
                                 title="تعديل"
+                                aria-label="تعديل"
+                                className="w-8 h-8 rounded-lg bg-white hover:bg-[#F4E6DC] border border-[#DFD1BE] text-[#2C221E] flex items-center justify-center transition-colors cursor-pointer group relative shrink-0"
                               >
-                                <Edit2 className="w-3.5 h-3.5" />
-                                <span>تعديل</span>
+                                <Pencil className="w-3.5 h-3.5" />
+                                <span className="pointer-events-none absolute -top-9 left-1/2 -translate-x-1/2 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity duration-150 bg-[#2C221E] text-[#FAF6EE] text-[11px] font-medium px-2.5 py-1 rounded-lg whitespace-nowrap shadow-md z-30">
+                                  تعديل
+                                </span>
                               </button>
                               <button
                                 type="button"
                                 onClick={() => setPendingDeleteArticle(article)}
-                                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[#D97757] hover:bg-[#F5F1E8] border border-[#D8C7B2] rounded-lg transition-colors text-xs font-bold cursor-pointer"
                                 title="حذف"
+                                aria-label="حذف"
+                                className="w-8 h-8 rounded-lg bg-white hover:bg-[#FCEEEB] border border-[#DFD1BE] hover:border-[#EABCB2] text-[#9E3B28] flex items-center justify-center transition-colors cursor-pointer group relative shrink-0"
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
-                                <span>حذف</span>
+                                <span className="pointer-events-none absolute -top-9 left-1/2 -translate-x-1/2 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity duration-150 bg-[#2C221E] text-[#FAF6EE] text-[11px] font-medium px-2.5 py-1 rounded-lg whitespace-nowrap shadow-md z-30">
+                                  حذف
+                                </span>
                               </button>
                             </div>
                           </td>
@@ -5636,7 +5612,7 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
 
               {/* تذييل الجدول: عداد العرض + أزرار التنقل بين الصفحات (10 مقالات في الصفحة) */}
               {totalFilteredCount > 0 && (
-                <div className="px-5 py-3.5 bg-[#F5F1E8] border-t border-[#D8C7B2] flex flex-wrap items-center justify-between gap-3">
+                <div className="px-5 py-3.5 bg-[#F5F1E8] border-t border-[#D8C7B2] rounded-b-2xl flex flex-wrap items-center justify-between gap-3">
                   <div className="text-xs font-bold text-[#1F1F1C]/70">
                     عرض{' '}
                     <span className="text-[#1F1F1C] font-extrabold font-mono">
