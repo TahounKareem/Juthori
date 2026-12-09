@@ -85,6 +85,12 @@ import {
   fetchMarketingOverview,
   fetchPartnershipsOverview,
 } from '../services/enterpriseExpansionService';
+import {
+  MemberDisciplineHeatmap,
+  TelemetryHeatmapDay,
+  fetchTeamDisciplineHeatmaps,
+  waiveRedDisciplineDay,
+} from '../services/telemetryChecklistService';
 
 type ExecutiveWorkspaceTab =
   | 'pulse'
@@ -240,6 +246,19 @@ export const ExecutiveReportsSuite: React.FC<ExecutiveReportsSuiteProps> = ({
     useState<PartnershipsOverviewData | null>(null);
   const [cybersecuritySnapshot, setCybersecuritySnapshot] =
     useState<CybersecurityOverviewData | null>(null);
+  const [teamHeatmaps, setTeamHeatmaps] = useState<
+    Record<string, MemberDisciplineHeatmap>
+  >({});
+  const [selectedRedDay, setSelectedRedDay] = useState<{
+    memberId: string;
+    day: TelemetryHeatmapDay;
+  } | null>(null);
+  const [waiveRedDayNote, setWaiveRedDayNote] = useState<string>('');
+  const [isWaivingRedDay, setIsWaivingRedDay] = useState<boolean>(false);
+  const [hoveredHeatmapDay, setHoveredHeatmapDay] = useState<{
+    memberId: string;
+    day: TelemetryHeatmapDay;
+  } | null>(null);
   const [isExportingScorecard, setIsExportingScorecard] =
     useState<boolean>(false);
 
@@ -281,6 +300,7 @@ export const ExecutiveReportsSuite: React.FC<ExecutiveReportsSuiteProps> = ({
         marketingRes,
         partnershipsRes,
         cyberRes,
+        heatmapsRes,
       ] = await Promise.all([
         fetchExecutiveOverview(periodRange),
         fetchAdamStagingProposals().catch(() => []),
@@ -293,6 +313,7 @@ export const ExecutiveReportsSuite: React.FC<ExecutiveReportsSuiteProps> = ({
         fetchMarketingOverview().catch(() => null),
         fetchPartnershipsOverview().catch(() => null),
         fetchCybersecurityOverview().catch(() => null),
+        fetchTeamDisciplineHeatmaps(periodRange.period_month).catch(() => null),
       ]);
       setOverview(overviewRes);
       setAdamProposals(proposalsRes);
@@ -305,6 +326,11 @@ export const ExecutiveReportsSuite: React.FC<ExecutiveReportsSuiteProps> = ({
       setMarketingSnapshot(marketingRes);
       setPartnershipsSnapshot(partnershipsRes);
       setCybersecuritySnapshot(cyberRes);
+      if (heatmapsRes?.ok) {
+        setTeamHeatmaps(heatmapsRes.heatmaps || {});
+      } else {
+        setTeamHeatmaps({});
+      }
     } finally {
       setIsLoadingOverview(false);
     }
@@ -355,6 +381,7 @@ export const ExecutiveReportsSuite: React.FC<ExecutiveReportsSuiteProps> = ({
         cybersecurityOverview: cybersecuritySnapshot,
         roleKpiProfiles: overview.role_kpi_profiles,
         savedRoleMetrics: overview.saved_role_metrics,
+        teamHeatmaps,
         auditEvents: overview.audit_events,
         payrollDecisions: overview.payroll_decisions,
       }),
@@ -375,9 +402,92 @@ export const ExecutiveReportsSuite: React.FC<ExecutiveReportsSuiteProps> = ({
       cybersecuritySnapshot,
       overview.role_kpi_profiles,
       overview.saved_role_metrics,
+      teamHeatmaps,
       overview.audit_events,
       overview.payroll_decisions,
     ]
+  );
+
+  // Sovereign GM / Maestro handler: waive a RED discipline day -> turns WAIVED_GREEN & recalculates Score
+  const handleConfirmWaiveRedDay = useCallback(
+    async (card: ComputedTeamScorecard, day: TelemetryHeatmapDay) => {
+      const cleanNote = waiveRedDayNote.trim();
+      if (!cleanNote) {
+        showToast('error', 'يرجى كتابة سبب وملاحظة الإعفاء السيادي أولاً.');
+        return;
+      }
+      const snapKey =
+        day.snap_key || `${card.disciplineHeatmap.member_id || card.member.id}::${day.date}`;
+      setIsWaivingRedDay(true);
+      try {
+        const res = await waiveRedDisciplineDay({
+          snap_key: snapKey,
+          member_id: card.disciplineHeatmap.member_id || card.member.id,
+          member_email: card.member.email,
+          date: day.date,
+          period_month: periodRange.period_month,
+          waive_note: cleanNote,
+          waived_by: loggedInMember?.name || 'المدير العام',
+        });
+        if (!res.ok) {
+          showToast('error', res.error || 'تعذر تنفيذ الإعفاء السيادي.');
+          return;
+        }
+        // Optimistically update the heatmap immediately while refreshing server state
+        setTeamHeatmaps((prev) => {
+          const targetKey = card.disciplineHeatmap.member_id || card.member.id;
+          if (res.heatmap) {
+            return { ...prev, [targetKey]: res.heatmap };
+          }
+          const existing = prev[targetKey] || card.disciplineHeatmap;
+          const updatedDays = existing.days.map((d) =>
+            d.date === day.date
+              ? {
+                  ...d,
+                  state: 'WAIVED_GREEN' as const,
+                  is_waived: true,
+                  waive_note: cleanNote,
+                  waived_by: loggedInMember?.name || 'المدير العام',
+                }
+              : d
+          );
+          const nextUnwaivedRed = Math.max(0, existing.unwaived_red_days - 1);
+          const nextWaived = existing.waived_days + 1;
+          const nextRedPenalty =
+            existing.unwaived_red_days > 0
+              ? Number(
+                  (
+                    existing.red_penalty_score *
+                    (nextUnwaivedRed / existing.unwaived_red_days)
+                  ).toFixed(2)
+                )
+              : 0;
+          return {
+            ...prev,
+            [targetKey]: {
+              ...existing,
+              waived_days: nextWaived,
+              unwaived_red_days: nextUnwaivedRed,
+              red_penalty_score: nextRedPenalty,
+              net_discipline_score_delta: Number(
+                (existing.streak_bonus_score - nextRedPenalty).toFixed(2)
+              ),
+              days: updatedDays,
+            },
+          };
+        });
+        setSelectedRedDay(null);
+        setWaiveRedDayNote('');
+        showToast(
+          'success',
+          res.message || `تم اعتماد الإعفاء السيادي ليوم ${day.date} وإعادة احتساب الـ Score ✓`
+        );
+        void loadExecutiveData();
+      } finally {
+        setIsWaivingRedDay(false);
+      }
+    },
+    [waiveRedDayNote, periodRange.period_month, loggedInMember?.name, showToast, loadExecutiveData]
   );
 
   const mergedResearcherScopes = useMemo(
@@ -1493,6 +1603,63 @@ export const ExecutiveReportsSuite: React.FC<ExecutiveReportsSuiteProps> = ({
                             </span>
                           </>
                         )}
+
+                        {/* Compact 30-Day Discipline Heatmap Strip on Member Row */}
+                        <div className="w-full pt-1.5 flex flex-wrap items-center gap-2">
+                          <div
+                            className="inline-flex items-center gap-[3px]"
+                            aria-label={`شريط انضباط 30 يوماً للعضو ${card.member.name}`}
+                          >
+                            {card.disciplineHeatmap.days.map((day) => {
+                              const sqColor =
+                                day.state === 'GREEN' || day.state === 'WAIVED_GREEN'
+                                  ? 'bg-[#5B8C6A]'
+                                  : day.state === 'RED'
+                                  ? 'bg-[#C85A44]'
+                                  : day.state === 'IN_PROGRESS'
+                                  ? 'bg-[#DFCBB8]'
+                                  : 'bg-[#EFE8DC]';
+                              const dayTitle =
+                                day.state === 'RED' && day.red_reasons.length > 0
+                                  ? `${day.date} — مخالفة: ${day.red_reasons.join(' | ')}`
+                                  : day.state === 'WAIVED_GREEN'
+                                  ? `${day.date} — إعفاء سيادي أخضر${day.waive_note ? `: ${day.waive_note}` : ''}`
+                                  : day.state === 'GREEN'
+                                  ? `${day.date} — يوم مكتمل ✓`
+                                  : day.state === 'IN_PROGRESS'
+                                  ? `${day.date} — قيد الإنجاز`
+                                  : `${day.date} — بلا سجل بعد`;
+                              return (
+                                <span
+                                  key={day.date}
+                                  title={dayTitle}
+                                  className={`w-[9px] h-[9px] rounded-[2px] inline-block ${sqColor}`}
+                                />
+                              );
+                            })}
+                          </div>
+                          <span className="text-[10.5px] font-mono tabular-nums text-[#7A634A]">
+                            انضباط:
+                            <strong
+                              className={`mr-1 ${
+                                card.disciplineNetDelta > 0
+                                  ? 'text-[#264E33]'
+                                  : card.disciplineNetDelta < 0
+                                  ? 'text-[#963624]'
+                                  : 'text-[#5C4736]'
+                              }`}
+                            >
+                              {card.disciplineNetDelta > 0
+                                ? `+${card.disciplineNetDelta}`
+                                : card.disciplineNetDelta}
+                            </strong>
+                            {card.disciplineHeatmap.unwaived_red_days > 0 && (
+                              <span className="text-[#963624] mr-1.5">
+                                ({card.disciplineHeatmap.unwaived_red_days} أحمر)
+                              </span>
+                            )}
+                          </span>
+                        </div>
                       </div>
 
                       {/* Score, Tier Label, Accounting Status & Chevron */}
@@ -1605,8 +1772,8 @@ export const ExecutiveReportsSuite: React.FC<ExecutiveReportsSuiteProps> = ({
                               </div>
                             </div>
 
-                            {/* Transparent Score Breakdown Row (Strictly Calm Warm Juthori Palette) */}
-                            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-center">
+                            {/* Transparent Score Breakdown Row (5 Boxes incl. 30-Day Discipline Delta) */}
+                            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-center">
                               <div className="rounded-xl bg-[#FAF6EE] border border-[#EFE7DA] p-2.5">
                                 <div className="text-[10.5px] text-[#7A634A]">
                                   الرصيد الأساسي
@@ -1625,6 +1792,32 @@ export const ExecutiveReportsSuite: React.FC<ExecutiveReportsSuiteProps> = ({
                                     card.serverBonusPoints}
                                 </div>
                               </div>
+                              <div
+                                className={`rounded-xl border p-2.5 ${
+                                  card.disciplineNetDelta > 0
+                                    ? 'bg-[#EDF5F0] border-[#C5DEC9]'
+                                    : card.disciplineNetDelta < 0
+                                    ? 'bg-[#FCEEEB] border-[#EABCB2]'
+                                    : 'bg-[#FAF6EE] border-[#EFE7DA]'
+                                }`}
+                              >
+                                <div className="text-[10.5px] text-[#5C4736]">
+                                  انضباط الـ 30 يوماً
+                                </div>
+                                <div
+                                  className={`text-sm font-extrabold font-mono tabular-nums mt-0.5 ${
+                                    card.disciplineNetDelta > 0
+                                      ? 'text-[#264E33]'
+                                      : card.disciplineNetDelta < 0
+                                      ? 'text-[#963624]'
+                                      : 'text-[#5C4736]'
+                                  }`}
+                                >
+                                  {card.disciplineNetDelta > 0
+                                    ? `+${card.disciplineNetDelta}`
+                                    : card.disciplineNetDelta}
+                                </div>
+                              </div>
                               <div className="rounded-xl bg-[#FCEEEB]/70 border border-[#B65347]/25 p-2.5">
                                 <div className="text-[10.5px] text-[#8E352B]">
                                   المخالفات غير المعفاة
@@ -1634,7 +1827,7 @@ export const ExecutiveReportsSuite: React.FC<ExecutiveReportsSuiteProps> = ({
                                     card.serverPenaltyPoints}
                                 </div>
                               </div>
-                              <div className="rounded-xl bg-[#2C221E] border border-[#2C221E] p-2.5">
+                              <div className="rounded-xl bg-[#2C221E] border border-[#2C221E] p-2.5 col-span-2 sm:col-span-1">
                                 <div className="text-[10.5px] text-[#E5D9C8]">
                                   النتيجة والتصنيف
                                 </div>
@@ -1642,6 +1835,198 @@ export const ExecutiveReportsSuite: React.FC<ExecutiveReportsSuiteProps> = ({
                                   {card.score}/100 ({card.tier})
                                 </div>
                               </div>
+                            </div>
+
+                            {/* Interactive 30-Day Discipline Heatmap & Sovereign Red-Day Waiver */}
+                            <div className="rounded-xl bg-[#FCF9F4] border border-[#E5D9C8] p-3.5 space-y-3">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div>
+                                  <div className="text-xs font-extrabold text-[#2C221E]">
+                                    خريطة انضباط الـ 30 يوماً ({periodRange.period_month})
+                                  </div>
+                                  <div className="text-[11px] text-[#7A634A] font-mono tabular-nums mt-0.5">
+                                    أيام خضراء: {card.disciplineHeatmap.green_days} · سلسلة متواصلة: {card.disciplineHeatmap.best_green_streak} يوم (+{card.disciplineStreakBonus}) · أيام حمراء غير معفاة: {card.disciplineHeatmap.unwaived_red_days} ({card.disciplineRedPenalty})
+                                  </div>
+                                </div>
+
+                                {/* Compact Legend */}
+                                <div className="flex flex-wrap items-center gap-2.5 text-[10.5px] text-[#6B5A4E]">
+                                  <span className="inline-flex items-center gap-1">
+                                    <span className="w-2.5 h-2.5 rounded-[2px] bg-[#5B8C6A]" />
+                                    مكتمل / معفى
+                                  </span>
+                                  <span className="inline-flex items-center gap-1">
+                                    <span className="w-2.5 h-2.5 rounded-[2px] bg-[#DFCBB8]" />
+                                    قيد الإنجاز
+                                  </span>
+                                  <span className="inline-flex items-center gap-1">
+                                    <span className="w-2.5 h-2.5 rounded-[2px] bg-[#C85A44]" />
+                                    مخالفة (انقر للإعفاء)
+                                  </span>
+                                  <span className="inline-flex items-center gap-1">
+                                    <span className="w-2.5 h-2.5 rounded-[2px] bg-[#EFE8DC]" />
+                                    بلا سجل
+                                  </span>
+                                </div>
+                              </div>
+
+                              {/* 30/31 Day Interactive Grid */}
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {card.disciplineHeatmap.days.map((day) => {
+                                  const isRed = day.state === 'RED';
+                                  const isSelectedRed =
+                                    selectedRedDay?.memberId === card.member.id &&
+                                    selectedRedDay?.day.date === day.date;
+                                  const cellColor =
+                                    day.state === 'GREEN' || day.state === 'WAIVED_GREEN'
+                                      ? 'bg-[#5B8C6A] text-[#FAF6EE]'
+                                      : isRed
+                                      ? 'bg-[#C85A44] text-[#FAF6EE] hover:bg-[#A6422F] cursor-pointer'
+                                      : day.state === 'IN_PROGRESS'
+                                      ? 'bg-[#DFCBB8] text-[#4A392C]'
+                                      : 'bg-[#EFE8DC] text-[#8A735E]';
+
+                                  return (
+                                    <button
+                                      key={day.date}
+                                      type="button"
+                                      onMouseEnter={() =>
+                                        setHoveredHeatmapDay({
+                                          memberId: card.member.id,
+                                          day,
+                                        })
+                                      }
+                                      onMouseLeave={() =>
+                                        setHoveredHeatmapDay((cur) =>
+                                          cur?.memberId === card.member.id &&
+                                          cur?.day.date === day.date
+                                            ? null
+                                            : cur
+                                        )
+                                      }
+                                      onClick={() => {
+                                        if (!isRed) return;
+                                        setSelectedRedDay((cur) =>
+                                          cur?.memberId === card.member.id &&
+                                          cur?.day.date === day.date
+                                            ? null
+                                            : { memberId: card.member.id, day }
+                                        );
+                                        setWaiveRedDayNote('');
+                                      }}
+                                      aria-label={`يوم ${day.day_num} (${day.date})`}
+                                      className={`w-6 h-6 rounded-[5px] text-[10px] font-mono font-bold tabular-nums flex items-center justify-center transition ${cellColor} ${
+                                        isSelectedRed
+                                          ? 'ring-2 ring-[#2C221E] ring-offset-1'
+                                          : ''
+                                      } ${!isRed ? 'cursor-default' : ''}`}
+                                    >
+                                      {day.day_num}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+
+                              {/* Hover Tooltip Bar (Immediate Date & Auto Red Reasons Readout) */}
+                              {hoveredHeatmapDay?.memberId === card.member.id && (
+                                <div
+                                  className={`rounded-lg border px-3 py-2 text-[11px] flex flex-wrap items-center justify-between gap-2 ${
+                                    hoveredHeatmapDay.day.state === 'RED'
+                                      ? 'bg-[#FCEEEB] border-[#EABCB2] text-[#963624]'
+                                      : hoveredHeatmapDay.day.state === 'GREEN' ||
+                                        hoveredHeatmapDay.day.state === 'WAIVED_GREEN'
+                                      ? 'bg-[#EDF5F0] border-[#C5DEC9] text-[#264E33]'
+                                      : 'bg-[#FAF6EE] border-[#E2D5C3] text-[#5C4736]'
+                                  }`}
+                                >
+                                  <div className="font-mono font-bold tabular-nums">
+                                    {hoveredHeatmapDay.day.date}
+                                  </div>
+                                  <div className="flex-1 text-right">
+                                    {hoveredHeatmapDay.day.state === 'RED' ? (
+                                      <span>
+                                        مخالفة آلية مسجلة:{' '}
+                                        <strong>
+                                          {hoveredHeatmapDay.day.red_reasons.length > 0
+                                            ? hoveredHeatmapDay.day.red_reasons.join(' · ')
+                                            : 'تأخر إغلاق مهام اليوم'}
+                                        </strong>{' '}
+                                        (انقر على المربع الأحمر للإعفاء السيادي)
+                                      </span>
+                                    ) : hoveredHeatmapDay.day.state === 'WAIVED_GREEN' ? (
+                                      <span>
+                                        إعفاء سيادي معتمد ✓
+                                        {hoveredHeatmapDay.day.waive_note
+                                          ? ` — ${hoveredHeatmapDay.day.waive_note}`
+                                          : ''}
+                                      </span>
+                                    ) : hoveredHeatmapDay.day.state === 'GREEN' ? (
+                                      <span>يوم مكتمل 100% وفق قواعد البيانات الحية ✓</span>
+                                    ) : hoveredHeatmapDay.day.state === 'IN_PROGRESS' ? (
+                                      <span>يوم قيد الإنجاز ضمن المهلة النظامية</span>
+                                    ) : (
+                                      <span>لا يوجد سجل تشغيلي لهذا اليوم بعد</span>
+                                    )}
+                                  </div>
+                                </div>
+                              )}
+
+                              {/* Sovereign Red-Day Waiver Inline Form (GM & Maestro) */}
+                              {selectedRedDay?.memberId === card.member.id && (
+                                <div className="rounded-xl bg-[#FCEEEB] border border-[#EABCB2] p-3.5 space-y-2.5">
+                                  <div className="flex items-start justify-between gap-2">
+                                    <div className="space-y-0.5">
+                                      <div className="text-xs font-extrabold text-[#963624]">
+                                        إعفاء سيادي لهذا اليوم — {selectedRedDay.day.date}
+                                      </div>
+                                      <div className="text-[11px] text-[#7A3526]">
+                                        الأسباب الآلية المسجلة:{' '}
+                                        {selectedRedDay.day.red_reasons.length > 0
+                                          ? selectedRedDay.day.red_reasons.join(' · ')
+                                          : 'عدم اكتمال أحد معايير الانضباط اليومية'}
+                                      </div>
+                                    </div>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setSelectedRedDay(null);
+                                        setWaiveRedDayNote('');
+                                      }}
+                                      aria-label="إغلاق نموذج الإعفاء"
+                                      className="text-[#963624] hover:text-[#2C221E] cursor-pointer"
+                                    >
+                                      <X className="w-4 h-4" />
+                                    </button>
+                                  </div>
+
+                                  <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                                    <input
+                                      type="text"
+                                      value={waiveRedDayNote}
+                                      onChange={(e) => setWaiveRedDayNote(e.target.value)}
+                                      placeholder="اكتب ملاحظة الإعفاء السيادي (مثال: إجازة رسمية معتمدة أو عطل تقني خارجي)..."
+                                      className="flex-1 h-9 px-3 rounded-lg bg-[#FFFFFF] border border-[#DFB9AF] focus:border-[#C26D4A] focus:outline-none text-xs text-[#2C221E]"
+                                    />
+                                    <button
+                                      type="button"
+                                      disabled={isWaivingRedDay}
+                                      onClick={() =>
+                                        void handleConfirmWaiveRedDay(
+                                          card,
+                                          selectedRedDay.day
+                                        )
+                                      }
+                                      className="h-9 px-4 rounded-lg bg-[#2C221E] hover:bg-[#3F312B] text-[#FAF6EE] text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
+                                    >
+                                      {isWaivingRedDay && (
+                                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                      )}
+                                      <ShieldCheck className="w-3.5 h-3.5 text-[#C26D4A]" />
+                                      <span>إعفاء سيادي لهذا اليوم</span>
+                                    </button>
+                                  </div>
+                                </div>
+                              )}
                             </div>
 
                             {/* 4 Role-Specialized Live KPI Cards */}

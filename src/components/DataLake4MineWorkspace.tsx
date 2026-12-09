@@ -67,11 +67,13 @@ import {
   upsertTicketWorkflowState,
 } from '../services/jurisdictionService';
 import { ResearcherAssignmentPicker } from './ResearcherAssignmentPicker';
+import { AutoTelemetryMissionStrip } from './AutoTelemetryMissionStrip';
 
 export interface DataLake4MineWorkspaceProps {
   activeStaffName: string;
   activeStaffRole: string;
   activeStaffId?: string;
+  activeStaffEmail?: string;
   staffList?: TeamMemberRecord[];
   compactMode?: boolean;
   onToast?: (message: string) => void;
@@ -233,6 +235,7 @@ export const DataLake4MineWorkspace: React.FC<DataLake4MineWorkspaceProps> = ({
   activeStaffName,
   activeStaffRole,
   activeStaffId,
+  activeStaffEmail = '',
   staffList = [],
   compactMode = false,
   onToast,
@@ -1085,6 +1088,15 @@ export const DataLake4MineWorkspace: React.FC<DataLake4MineWorkspaceProps> = ({
           </div>
         </div>
       </section>
+
+      {/* Zero-Trust Auto-Telemetry Mission Strip (System-Locked Read-Only) */}
+      <AutoTelemetryMissionStrip
+        roleProfileKey="LIBRARY_SOURCES"
+        memberId={activeStaffId || activeStaffEmail || activeStaffName}
+        memberEmail={activeStaffEmail}
+        memberName={activeStaffName}
+        refreshKey={`${stats.total_clustered_families}_${stats.adam_linkable_clusters}_${stats.ready_proactive_tickets}`}
+      />
 
       {/* =====================================================================
           1.5 COLLAPSIBLE MANAGEMENT-DIRECTED BOOKS PROGRESS STRIP

@@ -24,8 +24,10 @@ import {
   signDailyCyberChecklist,
   triggerSovereignBackup,
 } from '../services/enterpriseExpansionService';
+import { AutoTelemetryMissionStrip } from './AutoTelemetryMissionStrip';
 
 interface CybersecurityAssetsTabProps {
+  activeAdminId?: string;
   activeAdminName: string;
   activeAdminEmail: string;
   onToast?: (message: string) => void;
@@ -34,6 +36,7 @@ interface CybersecurityAssetsTabProps {
 type CyberSubTab = 'daily_checklist' | 'backups_integrity' | 'anti_scraping_shield';
 
 export const CybersecurityAssetsTab: React.FC<CybersecurityAssetsTabProps> = ({
+  activeAdminId,
   activeAdminName,
   activeAdminEmail,
   onToast,
@@ -413,6 +416,15 @@ export const CybersecurityAssetsTab: React.FC<CybersecurityAssetsTabProps> = ({
               </div>
             </div>
           </div>
+
+          {/* Zero-Trust Auto-Telemetry Mission Strip (System-Locked Read-Only) */}
+          <AutoTelemetryMissionStrip
+            roleProfileKey="CYBERSECURITY_OPS"
+            memberId={activeAdminId || activeAdminEmail}
+            memberEmail={activeAdminEmail}
+            memberName={activeAdminName}
+            refreshKey={`${overview.today_checklist_signed}_${overview.backups.length}_${overview.file_integrity.modified_since_baseline}_${overview.ip_watchlist.length}`}
+          />
 
           {/* Interactive 5-Item Daily Cyber Checklist with Live Telemetry */}
           <form

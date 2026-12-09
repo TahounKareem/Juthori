@@ -24,8 +24,10 @@ import {
   saveB2bPartner,
   saveInboundHeritagePartner,
 } from '../services/enterpriseExpansionService';
+import { AutoTelemetryMissionStrip } from './AutoTelemetryMissionStrip';
 
 interface PartnershipsLicensingTabProps {
+  activeAdminId?: string;
   activeAdminName: string;
   activeAdminEmail: string;
   onToast?: (message: string) => void;
@@ -51,6 +53,7 @@ const NEGOTIATION_STAGES = [
 ];
 
 export const PartnershipsLicensingTab: React.FC<PartnershipsLicensingTabProps> = ({
+  activeAdminId,
   activeAdminName,
   activeAdminEmail,
   onToast,
@@ -450,6 +453,15 @@ export const PartnershipsLicensingTab: React.FC<PartnershipsLicensingTabProps> =
           </div>
         </div>
       </div>
+
+      {/* Zero-Trust Auto-Telemetry Mission Strip (System-Locked Read-Only) */}
+      <AutoTelemetryMissionStrip
+        roleProfileKey="PARTNERSHIPS_B2B"
+        memberId={activeAdminId || activeAdminEmail}
+        memberEmail={activeAdminEmail}
+        memberName={activeAdminName}
+        refreshKey={`${overview.b2b_partners.length}_${overview.inbound_heritage.length}_${summary.manuscripts_ingested_total}`}
+      />
 
       {inlineNotice && (
         <div

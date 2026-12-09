@@ -32,6 +32,11 @@ import type {
 } from './enterpriseExpansionService';
 import type { Lake4FactoryStats } from './lake4HarvestService';
 import {
+  MemberDisciplineHeatmap,
+  createEmptyMemberHeatmap,
+  lookupHeatmapForMember,
+} from './telemetryChecklistService';
+import {
   AccountingActorActivity,
   ComputedRoleKpiItem,
   DEFAULT_ROLE_KPI_PROFILES,
@@ -1217,6 +1222,10 @@ export interface ComputedTeamScorecard {
   autoPenaltyPoints: number; // <= 0
   serverBonusPoints: number; // >= 0
   serverPenaltyPoints: number; // <= 0
+  disciplineHeatmap: MemberDisciplineHeatmap;
+  disciplineStreakBonus: number; // >= 0
+  disciplineRedPenalty: number; // <= 0
+  disciplineNetDelta: number; // streak_bonus_score - red_penalty_score
   score: number; // 0..100
   tier: PerformanceTier;
   tierMeta: ExecutiveTierMeta;
@@ -1308,6 +1317,7 @@ export function computeTeamScorecards(params: {
   cybersecurityOverview?: CybersecurityOverviewData | null;
   roleKpiProfiles?: Record<RoleKpiProfileKey, RoleKpiProfileDefinition>;
   savedRoleMetrics?: Record<string, SavedRoleMetricEntry>;
+  teamHeatmaps?: Record<string, MemberDisciplineHeatmap>;
   auditEvents: ExecutiveAuditEvent[];
   payrollDecisions: ExecutivePayrollDecision[];
 }): ComputedTeamScorecard[] {
@@ -1328,6 +1338,7 @@ export function computeTeamScorecards(params: {
     cybersecurityOverview,
     roleKpiProfiles,
     savedRoleMetrics = {},
+    teamHeatmaps = {},
     auditEvents,
     payrollDecisions,
   } = params;
@@ -1520,13 +1531,31 @@ export function computeTeamScorecards(params: {
       .filter((ev) => !ev.is_waived && ev.points_delta < 0)
       .reduce((acc, ev) => acc + ev.points_delta, 0);
 
+    // 6.5 30-Day Zero-Trust Auto-Telemetry Discipline Heatmap & Net Delta
+    const disciplineHeatmap =
+      lookupHeatmapForMember(teamHeatmaps, member) ||
+      createEmptyMemberHeatmap(member.id, period.period_month);
+    const disciplineStreakBonus = Number(
+      Math.max(0, disciplineHeatmap.streak_bonus_score || 0).toFixed(2)
+    );
+    const disciplineRedPenalty = Number(
+      (-Math.abs(disciplineHeatmap.red_penalty_score || 0)).toFixed(2)
+    );
+    const disciplineNetDelta = Number(
+      (
+        disciplineHeatmap.net_discipline_score_delta ??
+        disciplineStreakBonus + disciplineRedPenalty
+      ).toFixed(2)
+    );
+
     // 7. Dynamic Polymorphic Governance Formula:
-    // Base 75 + Role KPI Progress Points + Quality Bonuses - Unwaived Penalties (clamped 0..100)
+    // Base 75 + Role KPI Progress Points + 30-Day Discipline Delta + Quality Bonuses - Unwaived Penalties (clamped 0..100)
     const baseScore = 75;
     const rawTotal =
       baseScore +
       roleEvaluation.roleKpiBonusPoints +
       roleEvaluation.roleKpiPenaltyPoints +
+      disciplineNetDelta +
       serverBonusPoints +
       serverPenaltyPoints;
     const score = Math.max(0, Math.min(100, Math.round(rawTotal)));
@@ -1569,6 +1598,10 @@ export function computeTeamScorecards(params: {
       autoPenaltyPoints: roleEvaluation.roleKpiPenaltyPoints,
       serverBonusPoints,
       serverPenaltyPoints,
+      disciplineHeatmap,
+      disciplineStreakBonus,
+      disciplineRedPenalty,
+      disciplineNetDelta,
       score,
       tier,
       tierMeta: getTierMeta(tier),

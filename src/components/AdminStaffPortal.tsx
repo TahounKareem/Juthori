@@ -124,6 +124,7 @@ import { PartnershipsLicensingTab } from './PartnershipsLicensingTab';
 import { CybersecurityAssetsTab } from './CybersecurityAssetsTab';
 import { StaffComplianceGateModal } from './StaffComplianceGateModal';
 import { ExecutiveReportsSuite } from './ExecutiveReportsSuite';
+import { AutoTelemetryMissionStrip } from './AutoTelemetryMissionStrip';
 import { LiveBackendEndpointInspectorModal } from './LiveBackendEndpointInspectorModal';
 import {
   ENTERPRISE_EXPANSION_SYNC_EVENT,
@@ -4666,6 +4667,7 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
           allowedTabs.includes('marketing_growth') &&
           loggedInMember && (
             <MarketingGrowthTab
+              activeAdminId={loggedInMember.id}
               activeAdminName={loggedInMember.name}
               activeAdminEmail={loggedInMember.email}
               onToast={triggerToast}
@@ -4679,6 +4681,7 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
           allowedTabs.includes('partnerships_licensing') &&
           loggedInMember && (
             <PartnershipsLicensingTab
+              activeAdminId={loggedInMember.id}
               activeAdminName={loggedInMember.name}
               activeAdminEmail={loggedInMember.email}
               onToast={triggerToast}
@@ -4692,6 +4695,7 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
           allowedTabs.includes('cybersecurity_assets') &&
           loggedInMember && (
             <CybersecurityAssetsTab
+              activeAdminId={loggedInMember.id}
               activeAdminName={loggedInMember.name}
               activeAdminEmail={loggedInMember.email}
               onToast={triggerToast}
@@ -4707,6 +4711,8 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
             <CentralSourcesLibraryTab
               activeStaffRole={effectiveHubRole}
               activeStaffName={loggedInMember.name}
+              activeStaffEmail={loggedInMember.email}
+              activeStaffId={loggedInMember.id}
               staffList={staffList}
               onToast={triggerToast}
               onBackToCommandHub={() => setActiveTab('command_hub')}
@@ -4723,6 +4729,7 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
               activeStaffRole={effectiveHubRole}
               activeStaffName={loggedInMember.name}
               activeStaffId={loggedInMember.id}
+              activeStaffEmail={loggedInMember.email}
               staffList={staffList}
               onToast={triggerToast}
               onOpenSovereignApproval={
@@ -4741,7 +4748,89 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
           activeTab === 'adam_tree_management' ||
           activeTab === 'direct_search_inspection') &&
           allowedTabs.includes(activeTab) && (
-            <div className="bg-[#F5F1E8] rounded-3xl border border-[#D8C7B2] shadow-sm p-4 sm:p-6">
+            <div className="space-y-4">
+              {activeTab === 'research_studio' && loggedInMember && (() => {
+                const nowMs = Date.now();
+                const todayIso = new Date().toISOString().slice(0, 10);
+                const monthPrefix = todayIso.slice(0, 7);
+                const toIsoSafe = (val: unknown): string => {
+                  if (!val) return '';
+                  if (typeof val === 'string') return val;
+                  if (typeof val === 'object' && val !== null && 'toDate' in val && typeof (val as { toDate?: () => Date }).toDate === 'function') {
+                    try {
+                      return (val as { toDate: () => Date }).toDate().toISOString();
+                    } catch {
+                      return '';
+                    }
+                  }
+                  return '';
+                };
+                const isDoneStatus = (s?: string) => {
+                  const clean = String(s || '').toLowerCase();
+                  return (
+                    clean.includes('مكتمل') ||
+                    clean.includes('مغلق') ||
+                    clean.includes('معتمد') ||
+                    clean.includes('done') ||
+                    clean.includes('closed') ||
+                    clean.includes('completed') ||
+                    clean.includes('approved')
+                  );
+                };
+                const p1OverdueCount = researchTicketsList.filter((t) => {
+                  if (isDoneStatus(t.status)) return false;
+                  const createdIso = toIsoSafe(t.createdAt);
+                  if (!createdIso) return false;
+                  const ageHours = (nowMs - new Date(createdIso).getTime()) / 3600000;
+                  return Number.isFinite(ageHours) && ageHours > 48;
+                }).length;
+                const completedTodayCount = researchTicketsList.filter((t) => {
+                  if (!isDoneStatus(t.status)) return false;
+                  const stamp = toIsoSafe(t.updatedAt || t.createdAt);
+                  return stamp.startsWith(todayIso);
+                }).length;
+                const completedMonthCount = researchTicketsList.filter((t) => {
+                  if (!isDoneStatus(t.status)) return false;
+                  const stamp = toIsoSafe(t.updatedAt || t.createdAt);
+                  return !stamp || stamp.startsWith(monthPrefix);
+                }).length;
+                const reworkCount = researchTicketsList.filter((t) =>
+                  String(t.status || '').includes('إعادة') ||
+                  String(t.status || '').toLowerCase().includes('rework')
+                ).length;
+
+                return (
+                  <AutoTelemetryMissionStrip
+                    roleProfileKey="RESEARCH"
+                    memberId={loggedInMember.id}
+                    memberEmail={loggedInMember.email}
+                    memberName={loggedInMember.name}
+                    firestoreSignals={{
+                      p1_overdue_count: p1OverdueCount,
+                      overdue_p1_tickets: p1OverdueCount,
+                      tickets_closed_today: completedTodayCount,
+                      resolved_tickets_today: completedTodayCount,
+                      tickets_closed_month: completedMonthCount,
+                      monthly_tickets_completed: completedMonthCount,
+                      rework_count: reworkCount,
+                      rework_tickets: reworkCount,
+                      first_pass_approval_pct:
+                        completedMonthCount > 0
+                          ? Math.max(
+                              0,
+                              Math.round(
+                                ((completedMonthCount - reworkCount) /
+                                  completedMonthCount) *
+                                  100
+                              )
+                            )
+                          : 100,
+                    }}
+                    refreshKey={`${researchTicketsList.length}_${completedTodayCount}_${completedMonthCount}`}
+                  />
+                );
+              })()}
+              <div className="bg-[#F5F1E8] rounded-3xl border border-[#D8C7B2] shadow-sm p-4 sm:p-6">
               <ResearcherStudio
                 activePortalSection={activeTab}
                 onSelectPortalSection={(sec) => {
@@ -4808,6 +4897,7 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
                   });
                 }}
               />
+              </div>
             </div>
           )}
 
@@ -4969,6 +5059,46 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
                     </div>
                   </div>
                 </div>
+
+                {/* Zero-Trust Auto-Telemetry Mission Strip (ORDERS_SUPPORT) */}
+                {loggedInMember && (() => {
+                  const nowMs = Date.now();
+                  const overdue12hCount = supportTickets.filter((t) => {
+                    if (t.status === 'تم الحل') return false;
+                    const ts = t.timestamp ? new Date(String(t.timestamp)).getTime() : 0;
+                    return ts > 0 && (nowMs - ts) / 3600000 > 12;
+                  }).length;
+                  const totalTrackedSupport = Math.max(1, supportTickets.length);
+                  const slaPct = Math.max(
+                    0,
+                    Math.min(
+                      100,
+                      Math.round(
+                        ((totalTrackedSupport - overdue12hCount) /
+                          totalTrackedSupport) *
+                          100
+                      )
+                    )
+                  );
+                  return (
+                    <AutoTelemetryMissionStrip
+                      roleProfileKey="ORDERS_SUPPORT"
+                      memberId={loggedInMember.id}
+                      memberEmail={loggedInMember.email}
+                      memberName={loggedInMember.name}
+                      firestoreSignals={{
+                        orders_delayed_12h: overdue12hCount,
+                        tickets_delayed_12h: overdue12hCount,
+                        overdue_orders_count: overdue12hCount,
+                        pending_charters: metrics.pendingChartersCount,
+                        pending_charter_requests_count: metrics.pendingChartersCount,
+                        support_sla_pct: slaPct,
+                        open_chargebacks: 0,
+                      }}
+                      refreshKey={`${orders.length}_${supportTickets.length}_${metrics.pendingChartersCount}_${overdue12hCount}`}
+                    />
+                  );
+                })()}
 
                 {/* 3 Clean Workspace Tabs */}
                 <div className="bg-[#FFFEFA] rounded-2xl border border-[#D8C7B2] p-1.5 flex flex-wrap items-center justify-between gap-2">
@@ -5677,8 +5807,52 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
             }
           };
 
+          const cmsPublishedWeek = knowledgeArticles.filter((a) => {
+            if (a.status === 'draft') return false;
+            const dateStr = a.publishDate || a.updatedAt || a.createdAt;
+            const dt = dateStr ? new Date(dateStr).getTime() : 0;
+            return dt > 0 && Date.now() - dt <= 7 * 86400000;
+          }).length;
+          const cmsPublishedMonth = knowledgeArticles.filter(
+            (a) => a.status !== 'draft'
+          ).length;
+          const cmsDomainsCovered = new Set(
+            knowledgeArticles
+              .filter((a) => a.status !== 'draft')
+              .map((a) => (a.section || '').trim())
+              .filter(Boolean)
+          ).size;
+          const cmsTotalViews = knowledgeArticles.reduce(
+            (sum, a) =>
+              sum + Number((a as unknown as { views?: number }).views || 0),
+            0
+          );
+          const cmsIncompletePublished = articlesWithRigor.filter(
+            ({ article, rigor }) => article.status !== 'draft' && rigor.score < 70
+          ).length;
+
           return (
-          <div className="space-y-6">
+          <div className="space-y-5">
+            {/* Zero-Trust Auto-Telemetry Mission Strip (CMS_EDITORIAL) */}
+            {loggedInMember && (
+              <AutoTelemetryMissionStrip
+                roleProfileKey="CMS_EDITORIAL"
+                memberId={loggedInMember.id}
+                memberEmail={loggedInMember.email}
+                memberName={loggedInMember.name}
+                firestoreSignals={{
+                  published_articles_week: cmsPublishedWeek,
+                  articles_published_week: cmsPublishedWeek,
+                  published_articles_month: cmsPublishedMonth,
+                  articles_published_month: cmsPublishedMonth,
+                  domains_covered: cmsDomainsCovered,
+                  total_views: cmsTotalViews,
+                  incomplete_articles_count: cmsIncompletePublished,
+                }}
+                refreshKey={`${knowledgeArticles.length}_${cmsPublishedMonth}_${cmsTotalViews}`}
+              />
+            )}
+
             <div
               ref={cmsCardTopRef}
               className="bg-[#F5F1E8] rounded-2xl shadow-sm border border-[#D8C7B2] overflow-hidden"

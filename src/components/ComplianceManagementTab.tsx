@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AutoTelemetryMissionStrip } from './AutoTelemetryMissionStrip';
 import {
   AlertCircle,
   CheckCircle2,
@@ -1085,6 +1086,37 @@ export const ComplianceManagementTab: React.FC<ComplianceManagementTabProps> = (
     (v) => v.docCode === activeEditingDoc?.docCode
   );
 
+  // Live Firestore telemetry signals for LEGAL_COMPLIANCE auto-checklist
+  const legalFirestoreSignals = useMemo(() => {
+    const unsignedStaffCount = staffComplianceRows.filter(
+      (r) => !r.isExempt && r.complianceStatus !== 'COMPLIANT'
+    ).length;
+    const activeContractsCount = legalDocs.length;
+    const hashedContractsCount = legalDocs.filter(
+      (d) => Boolean(d.currentHash && d.currentHash.trim())
+    ).length;
+    const unhashedContractsCount = Math.max(
+      0,
+      activeContractsCount - hashedContractsCount
+    );
+    const outdatedClientsCount = groupedClients.filter(
+      (c) => c.hasOutdatedVersion
+    ).length;
+    const archivedFilesCount = staffFiles.length;
+    return {
+      unsigned_staff_count: unsignedStaffCount,
+      unsigned_staff: unsignedStaffCount,
+      staff_missing_nda: unsignedStaffCount,
+      active_contracts_count: activeContractsCount,
+      hashed_contracts_count: hashedContractsCount,
+      unhashed_contracts_count: unhashedContractsCount,
+      outdated_client_consents: outdatedClientsCount,
+      outdated_clients: outdatedClientsCount,
+      staff_files_count: archivedFilesCount,
+      verified_contract_files: archivedFilesCount,
+    };
+  }, [staffComplianceRows, legalDocs, groupedClients, staffFiles]);
+
   return (
     <div dir="rtl" className="space-y-5">
       {/* =====================================================================
@@ -1135,6 +1167,16 @@ export const ComplianceManagementTab: React.FC<ComplianceManagementTabProps> = (
           })}
         </div>
       </div>
+
+      {/* Zero-Trust Auto-Telemetry Mission Strip (System-Locked Read-Only) */}
+      <AutoTelemetryMissionStrip
+        roleProfileKey="LEGAL_COMPLIANCE"
+        memberId={actorUserId || actorEmail}
+        memberEmail={actorEmail}
+        memberName={actorName}
+        firestoreSignals={legalFirestoreSignals}
+        refreshKey={`${legalDocs.length}_${staffFiles.length}_${consentLogs.length}`}
+      />
 
       {/* =====================================================================
           LOADING SKELETON

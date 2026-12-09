@@ -23,8 +23,10 @@ import {
   saveMarketingCampaign,
   saveMarketingSiteBanner,
 } from '../services/enterpriseExpansionService';
+import { AutoTelemetryMissionStrip } from './AutoTelemetryMissionStrip';
 
 interface MarketingGrowthTabProps {
+  activeAdminId?: string;
   activeAdminName: string;
   activeAdminEmail: string;
   onToast?: (message: string) => void;
@@ -42,6 +44,7 @@ const CHANNEL_OPTIONS = [
 ];
 
 export const MarketingGrowthTab: React.FC<MarketingGrowthTabProps> = ({
+  activeAdminId,
   activeAdminName,
   activeAdminEmail,
   onToast,
@@ -486,6 +489,15 @@ export const MarketingGrowthTab: React.FC<MarketingGrowthTabProps> = ({
               </div>
             </div>
           </div>
+
+          {/* Zero-Trust Auto-Telemetry Mission Strip (System-Locked Read-Only) */}
+          <AutoTelemetryMissionStrip
+            roleProfileKey="MARKETING_GROWTH"
+            memberId={activeAdminId || activeAdminEmail}
+            memberEmail={activeAdminEmail}
+            memberName={activeAdminName}
+            refreshKey={`${overview.campaigns.length}_${overview.ambassador_codes.length}_${overview.banners.length}_${econ.roas_multiplier}`}
+          />
 
           {/* UTM Campaign Builder Form */}
           <form

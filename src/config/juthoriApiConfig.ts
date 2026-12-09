@@ -175,6 +175,11 @@ export const JUTHORI_CYBERSECURITY_SIGN_CHECKLIST_URL = `${JUTHORI_BACKEND_HTTPS
 export const JUTHORI_CYBERSECURITY_IP_RULE_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/cybersecurity/ip-rule`;
 export const JUTHORI_CYBERSECURITY_ACCEPT_INTEGRITY_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/cybersecurity/accept-integrity-baseline`;
 
+// Stage 12 — Zero-Trust Auto-Telemetry Checklists, 30-Day Discipline Heatmaps & Sovereign Red-Day Waiver
+export const JUTHORI_TELEMETRY_EVALUATE_CHECKLIST_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/telemetry/evaluate-checklist`;
+export const JUTHORI_TELEMETRY_TEAM_HEATMAPS_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/telemetry/team-heatmaps`;
+export const JUTHORI_TELEMETRY_WAIVE_RED_DAY_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/telemetry/waive-red-day`;
+
 export interface SafeJsonResult<T = unknown> {
   ok: boolean;
   status: number;
