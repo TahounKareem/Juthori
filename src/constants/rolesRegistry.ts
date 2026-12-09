@@ -150,15 +150,37 @@ export function stripRoleDecorations(rawRole?: string | null): string {
     .trim();
 }
 
+const ORDINARY_CUSTOMER_ROLE_VALUES = new Set([
+  'user',
+  'client',
+  'customer',
+  'member',
+  'individual',
+  'record_keeper',
+  'guest',
+  'visitor',
+  'عميل',
+  'مستخدم',
+  'عضو',
+  'فرد',
+  'أمين سجل',
+  'امين سجل',
+]);
+
 /**
  * Normalizes any raw/legacy Arabic or English role string (from Firestore, API, or UI)
- * into one of the 12 official clean Arabic role titles.
+ * into one of the 12 official clean Arabic staff role titles.
+ * Returns `''` (ordinary customer) if empty, undefined, or a standard customer role
+ * (`user`, `client`, `customer`, `member`, etc.) — NEVER coerces customers into staff.
  */
-export function normalizeRole(rawRole?: string | null): OfficialRoleTitle {
+export function normalizeRole(rawRole?: string | null): OfficialRoleTitle | '' {
   const cleaned = stripRoleDecorations(rawRole);
-  if (!cleaned) return 'باحث مختص';
+  if (!cleaned) return '';
 
   const lower = cleaned.toLowerCase();
+  if (ORDINARY_CUSTOMER_ROLE_VALUES.has(lower) || ORDINARY_CUSTOMER_ROLE_VALUES.has(cleaned)) {
+    return '';
+  }
 
   // Direct canonical Arabic match
   if (ROLE_BY_TITLE.has(cleaned as OfficialRoleTitle)) {
@@ -337,7 +359,15 @@ export function normalizeRole(rawRole?: string | null): OfficialRoleTitle {
     return 'مدير تحرير المركز المعرفي';
   }
 
-  return 'باحث مختص';
+  return '';
+}
+
+/**
+ * Staff-only normalizer for verified `/team_members` records that must always map
+ * to one of the 12 official staff titles.
+ */
+export function normalizeStaffRole(rawRole?: string | null): OfficialRoleTitle {
+  return normalizeRole(rawRole) || 'باحث مختص';
 }
 
 /**
@@ -396,7 +426,7 @@ export function isRecognizedStaffRoleValue(rawRole?: string | null): boolean {
 }
 
 export function getRoleDefinition(rawRole?: string | null): OfficialRoleDefinition {
-  const canonical = normalizeRole(rawRole);
+  const canonical = normalizeStaffRole(rawRole);
   return ROLE_BY_TITLE.get(canonical) || OFFICIAL_ROLES_REGISTRY[7];
 }
 

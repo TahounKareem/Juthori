@@ -16,7 +16,7 @@ import {
 } from '../config/juthoriApiConfig';
 import {
   getRoleSortOrder,
-  normalizeRole,
+  normalizeStaffRole,
 } from '../constants/rolesRegistry';
 import {
   DEFAULT_GENERAL_MANAGER_MEMBER,
@@ -30,15 +30,15 @@ import {
 const APPROVED_CORE_STAFF_FALLBACKS: TeamMemberRecord[] = [
   {
     ...FOUNDING_MAESTRO_MEMBER,
-    role: normalizeRole(FOUNDING_MAESTRO_MEMBER.role),
+    role: normalizeStaffRole(FOUNDING_MAESTRO_MEMBER.role),
   },
   {
     ...DEFAULT_GENERAL_MANAGER_MEMBER,
-    role: normalizeRole(DEFAULT_GENERAL_MANAGER_MEMBER.role),
+    role: normalizeStaffRole(DEFAULT_GENERAL_MANAGER_MEMBER.role),
   },
   {
     ...DEFAULT_KNOWLEDGE_EDITOR_MEMBER,
-    role: normalizeRole(DEFAULT_KNOWLEDGE_EDITOR_MEMBER.role),
+    role: normalizeStaffRole(DEFAULT_KNOWLEDGE_EDITOR_MEMBER.role),
   },
 ];
 
@@ -81,7 +81,7 @@ export async function fetchUnifiedStaffMembers(): Promise<TeamMemberRecord[]> {
     for (const m of firebaseMembers) {
       const emailKey = String(m.email || '').trim().toLowerCase();
       if (!emailKey) continue;
-      const cleanRole = normalizeRole(m.role);
+      const cleanRole = normalizeStaffRole(m.role);
       byEmail.set(emailKey, {
         ...m,
         email: m.email.trim(),
@@ -117,7 +117,7 @@ export async function fetchUnifiedStaffMembers(): Promise<TeamMemberRecord[]> {
         if (!emailKey || !emailKey.includes('@')) continue;
 
         const existing = byEmail.get(emailKey);
-        const normRole = normalizeRole(String(obj.role_title || 'مدير البحوث'));
+        const normRole = normalizeStaffRole(String(obj.role_title || 'مدير البحوث'));
         if (!existing) {
           byEmail.set(emailKey, {
             id:
@@ -161,7 +161,7 @@ export async function fetchUnifiedStaffMembers(): Promise<TeamMemberRecord[]> {
     if (!byEmail.has(emailKey)) {
       byEmail.set(emailKey, {
         ...core,
-        role: normalizeRole(core.role),
+        role: normalizeStaffRole(core.role),
       });
     }
   }

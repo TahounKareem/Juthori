@@ -543,6 +543,7 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
   const [isDragOver, setIsDragOver] = useState<boolean>(false);
   const [intakeFiles, setIntakeFiles] = useState<IntakeQueuedFile[]>([]);
   const [intakeEmailText, setIntakeEmailText] = useState<string>('');
+  const [isEmailFocused, setIsEmailFocused] = useState<boolean>(false);
   const [isParsingIntake, setIsParsingIntake] = useState<boolean>(false);
   const [intakeError, setIntakeError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -3288,7 +3289,7 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                   className="hidden"
                 />
 
-                <div className="grid grid-cols-1 lg:grid-cols-12 gap-2.5 items-stretch">
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-2.5 items-stretch min-h-[72px]">
                   {/* 7 Columns: Compact Horizontal Attachment, Scan & Paste Strip */}
                   <div className="lg:col-span-7 flex">
                     {intakeFiles.length === 0 ? (
@@ -3312,7 +3313,7 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                           void handleSelectIntakeFiles(e.dataTransfer.files);
                         }}
                         onClick={() => fileInputRef.current?.click()}
-                        className={`w-full min-h-[68px] px-3.5 py-2 rounded-2xl border border-dashed flex flex-wrap items-center justify-between gap-2 cursor-pointer transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C26D4A]/50 ${
+                        className={`w-full h-full min-h-[72px] px-3.5 py-2 rounded-2xl border border-dashed flex flex-wrap items-center justify-between gap-2 cursor-pointer transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C26D4A]/50 ${
                           isDragOver
                             ? 'bg-[#FAF1E6] border-[#C26D4A] shadow-sm'
                             : 'bg-[#FCF9F4]/80 border-[#D6C4AE] hover:border-[#C26D4A]'
@@ -3385,7 +3386,7 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                           setIsDragOver(false);
                           void handleSelectIntakeFiles(e.dataTransfer.files);
                         }}
-                        className={`w-full min-h-[68px] px-3 py-2 rounded-2xl border border-dashed flex flex-wrap items-center justify-between gap-2 transition-all duration-200 ${
+                        className={`w-full h-full min-h-[72px] px-3 py-2 rounded-2xl border border-dashed flex flex-wrap items-center justify-between gap-2 transition-all duration-200 ${
                           isDragOver
                             ? 'bg-[#FAF1E6] border-[#C26D4A] shadow-sm'
                             : 'bg-[#FCF9F4]/80 border-[#D6C4AE]'
@@ -3511,15 +3512,27 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                     )}
                   </div>
 
-                  {/* 3 Columns: Compact Auto-Expanding Email Paste Textarea */}
-                  <div className="lg:col-span-3 relative flex">
+                  {/* 3 Columns: Centered Email Paste Textarea with Overlay Placeholder */}
+                  <div className="lg:col-span-3 relative flex flex-1 min-h-[72px]">
                     <textarea
                       value={intakeEmailText}
                       onChange={(e) => setIntakeEmailText(e.target.value)}
-                      placeholder="✉ لصق نص إيميل الدفع أو الاشتراك (اختياري)..."
+                      onFocus={() => setIsEmailFocused(true)}
+                      onBlur={() => setIsEmailFocused(false)}
+                      placeholder=""
                       aria-label="لصق نص إيميل تأكيد الدفع أو الاشتراك"
-                      className="w-full h-[68px] focus:h-[110px] transition-all duration-200 rounded-2xl px-3 py-2 bg-[#FAF6EE]/90 border border-[#E5D9C8] focus:bg-[#FFFFFF] focus:border-[#C26D4A] focus:outline-none text-xs text-[#3E2B1C] placeholder:text-[#8C7A68] leading-relaxed resize-none"
+                      className={`h-full w-full min-h-[72px] p-3 ${
+                        intakeEmailText ? 'pl-8' : ''
+                      } text-xs leading-relaxed resize-none transition-all duration-200 rounded-2xl bg-[#FAF6EE]/90 border border-[#E5D9C8] focus:bg-[#FFFFFF] focus:border-[#C26D4A] focus:outline-none text-[#3E2B1C]`}
                     />
+                    {!intakeEmailText && !isEmailFocused && (
+                      <div className="pointer-events-none absolute inset-0 flex items-center justify-center gap-2 px-4 text-center text-xs font-medium text-[#8C7A6B]">
+                        <Mail className="w-4 h-4 shrink-0" />
+                        <span className="truncate">
+                          لصق نص إيميل الدفع أو الاشتراك (اختياري)...
+                        </span>
+                      </div>
+                    )}
                     {intakeEmailText && (
                       <button
                         type="button"
@@ -3534,7 +3547,7 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                   </div>
 
                   {/* 2 Columns: Inline Convert to Accounting Entry CTA */}
-                  <div className="lg:col-span-2 flex">
+                  <div className="lg:col-span-2 flex min-h-[72px]">
                     {(() => {
                       const isParseDisabled =
                         isParsingIntake ||
@@ -3546,7 +3559,7 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                           disabled={isParseDisabled}
                           onClick={() => void handleRunSmartParse()}
                           title="تحويل المستند إلى قيد محاسبي"
-                          className={`h-[68px] w-full px-4 rounded-2xl flex items-center justify-center gap-2 font-semibold text-xs whitespace-nowrap transition ${
+                          className={`min-h-[72px] h-full w-full px-4 rounded-2xl flex items-center justify-center gap-2 font-semibold text-xs whitespace-nowrap transition ${
                             isParseDisabled
                               ? 'bg-[#E6DCD0] text-[#9C8B7A] cursor-not-allowed'
                               : 'bg-[#C26D4A] hover:bg-[#AD5D3B] text-white cursor-pointer shadow-2xs'

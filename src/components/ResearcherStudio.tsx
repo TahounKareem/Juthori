@@ -44,6 +44,7 @@ import {
   Type,
   UploadCloud,
   UserCheck,
+  UserCog,
   Wand2,
   X,
   ZoomIn,
@@ -158,7 +159,7 @@ import {
 } from '../services/adamSovereignFirewallService';
 import { LineageSpineColumn } from './LineageSpineColumn';
 import { onAuthStateChanged } from 'firebase/auth';
-import { auth, staffAuth } from '../services/firebase';
+import { auth, mirrorAuth, staffAuth } from '../services/firebase';
 import {
   CanonicalTicketLifecycleStage,
   CustomerOrderRecord,
@@ -174,6 +175,7 @@ import {
   normalizeResearchTicketDocId,
   saveGeneratedResearchTicketToFirebase,
   sendCustomerNotification,
+  subscribeStaffPortalCoreCollections,
   syncClientLineageTicketToFirebase,
   updateResearchTicketFullInFirebase,
   updateTicketStatus,
@@ -784,8 +786,25 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
   >({});
   const [executiveResearcherFilter, setExecutiveResearcherFilter] =
     useState<string>('ALL');
+  const [isResearchManagerFilterOpen, setIsResearchManagerFilterOpen] =
+    useState<boolean>(false);
+  const researchManagerFilterRef = useRef<HTMLDivElement | null>(null);
   const [directiveOverrideConfirmed, setDirectiveOverrideConfirmed] =
     useState<boolean>(false);
+
+  useEffect(() => {
+    if (!isResearchManagerFilterOpen) return;
+    const handleOutsideClick = (event: MouseEvent) => {
+      if (
+        researchManagerFilterRef.current &&
+        !researchManagerFilterRef.current.contains(event.target as Node)
+      ) {
+        setIsResearchManagerFilterOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutsideClick);
+    return () => document.removeEventListener('mousedown', handleOutsideClick);
+  }, [isResearchManagerFilterOpen]);
 
   useEffect(() => {
     let mounted = true;
@@ -1127,6 +1146,7 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
       uniqueAdamQueries.map((qStr) =>
         fetch(`${GERMAN_ENGINE_BASE_URL}/api/v1/juthori/adam-tree/search`, {
           method: 'POST',
+          cache: 'no-store',
           headers: {
             'Content-Type': 'application/json',
             Accept: 'application/json',
@@ -2470,76 +2490,40 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
     return uniqueHydratedList;
   };
 
-  const mergeHydratedTicketsIntoState = (
-    uniqueHydratedList: ResearcherStudioTicket[]
-  ) => {
-    if (uniqueHydratedList.length === 0) return;
-    const seenHydratedIds = new Set<string>();
-    const seenFirestoreDocIds = new Set<string>();
-    for (const item of uniqueHydratedList) {
-      const normKey = String(item.id || '')
-        .trim()
-        .replace(/^#/, '')
-        .toLowerCase();
-      const normDocId = String(
-        item.firestoreDocId || normalizeResearchTicketDocId(item.id)
-      )
-        .trim()
-        .toLowerCase();
-      if (normKey) seenHydratedIds.add(normKey);
-      if (normDocId) seenFirestoreDocIds.add(normDocId);
-    }
+  const latestLiveDocsRef = useRef<ResearchTicketData[]>(
+    initialResearchTickets || []
+  );
+  const latestLiveOrdersRef = useRef<CustomerOrderRecord[]>(
+    customerOrders || []
+  );
 
-    setTickets((prev) => {
-      const unsyncedLocal = prev.filter((localItem) => {
-        const normKey = String(localItem.id || '')
-          .trim()
-          .replace(/^#/, '')
-          .toLowerCase();
-        const normDocId = String(
-          localItem.firestoreDocId ||
-            normalizeResearchTicketDocId(localItem.id)
-        )
-          .trim()
-          .toLowerCase();
-        return (
-          Boolean(normKey) &&
-          !seenHydratedIds.has(normKey) &&
-          (!normDocId || !seenFirestoreDocIds.has(normDocId))
-        );
-      });
-      return [...unsyncedLocal, ...uniqueHydratedList];
-    });
-  };
+  // Zero-Stale Live Sync: Always replace full ticket list unconditionally so deleted Firestore docs vanish immediately.
+  const replaceHydratedTicketsState = useCallback(
+    (uniqueHydratedList: ResearcherStudioTicket[]) => {
+      setTickets(uniqueHydratedList);
+    },
+    []
+  );
 
   const loadRealTicketsFromDatabase = async (showSpinner = false) => {
     if (showSpinner) setIsRefreshingTickets(true);
     try {
       const [firestoreDocs, fetchedOrders] = await Promise.all([
         fetchAllResearchTicketsForStaff(),
-        fetchAllCustomerOrdersFromFirebase().catch(() => [] as CustomerOrderRecord[]),
+        fetchAllCustomerOrdersFromFirebase().catch(
+          () => [] as CustomerOrderRecord[]
+        ),
       ]);
 
-      const mergedOrders =
-        fetchedOrders && fetchedOrders.length > 0
-          ? fetchedOrders
-          : customerOrders || [];
-      const mergedDocs =
-        firestoreDocs && firestoreDocs.length > 0
-          ? firestoreDocs
-          : initialResearchTickets || [];
-
-      if (firestoreDocs && firestoreDocs.length > 0) {
-        onResearchTicketsSynced?.(firestoreDocs);
-      }
+      latestLiveDocsRef.current = firestoreDocs;
+      latestLiveOrdersRef.current = fetchedOrders;
+      onResearchTicketsSynced?.(firestoreDocs);
 
       const uniqueHydratedList = hydrateDocsIntoStudioTickets(
-        mergedDocs,
-        mergedOrders
+        firestoreDocs,
+        fetchedOrders
       );
-      if (uniqueHydratedList.length > 0) {
-        mergeHydratedTicketsIntoState(uniqueHydratedList);
-      }
+      replaceHydratedTicketsState(uniqueHydratedList);
 
       if (showSpinner) {
         const lakeRes = await fetchLake4Stats();
@@ -2553,25 +2537,82 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
         }
       }
     } catch (err) {
-      console.warn('Firestore ticket sync warning:', err);
+      console.error('[ResearcherStudio] Firestore ticket sync error:', err);
     } finally {
       if (showSpinner) setIsRefreshingTickets(false);
     }
   };
 
-  // Immediate instant hydration from AdminStaffPortal props (`initialResearchTickets` + `customerOrders`)
+  // Immediate instant hydration & live deletion propagation from AdminStaffPortal props
   useEffect(() => {
-    if (
-      (initialResearchTickets && initialResearchTickets.length > 0) ||
-      (customerOrders && customerOrders.length > 0)
-    ) {
-      const hydratedFromProps = hydrateDocsIntoStudioTickets(
-        initialResearchTickets || [],
-        customerOrders || []
-      );
-      mergeHydratedTicketsIntoState(hydratedFromProps);
+    if (initialResearchTickets !== undefined) {
+      latestLiveDocsRef.current = initialResearchTickets;
     }
-  }, [initialResearchTickets, customerOrders]);
+    if (customerOrders !== undefined) {
+      latestLiveOrdersRef.current = customerOrders;
+    }
+    if (initialResearchTickets !== undefined || customerOrders !== undefined) {
+      const hydratedFromProps = hydrateDocsIntoStudioTickets(
+        latestLiveDocsRef.current,
+        latestLiveOrdersRef.current
+      );
+      replaceHydratedTicketsState(hydratedFromProps);
+    }
+  }, [initialResearchTickets, customerOrders, replaceHydratedTicketsState]);
+
+  // Direct parallel Firestore onSnapshot listener inside ResearcherStudio (zero-stale, immediate deletion sync)
+  useEffect(() => {
+    let disposed = false;
+    let unsubLive: (() => void) | null = null;
+
+    const attachDirectLiveSync = () => {
+      if (disposed) return;
+      if (unsubLive) {
+        unsubLive();
+        unsubLive = null;
+      }
+      unsubLive = subscribeStaffPortalCoreCollections({
+        onResearchTicketsChange: (liveDocs) => {
+          if (disposed) return;
+          latestLiveDocsRef.current = liveDocs;
+          onResearchTicketsSynced?.(liveDocs);
+          const hydrated = hydrateDocsIntoStudioTickets(
+            liveDocs,
+            latestLiveOrdersRef.current
+          );
+          replaceHydratedTicketsState(hydrated);
+        },
+        onOrdersChange: (liveOrders) => {
+          if (disposed) return;
+          latestLiveOrdersRef.current = liveOrders;
+          const hydrated = hydrateDocsIntoStudioTickets(
+            latestLiveDocsRef.current,
+            liveOrders
+          );
+          replaceHydratedTicketsState(hydrated);
+        },
+      });
+    };
+
+    attachDirectLiveSync();
+
+    const onAuthSettled = (user: unknown) => {
+      if (disposed || !user) return;
+      attachDirectLiveSync();
+      void loadRealTicketsFromDatabase(false);
+    };
+    const unsubStaff = onAuthStateChanged(staffAuth, onAuthSettled);
+    const unsubPrimary = onAuthStateChanged(auth, onAuthSettled);
+    const unsubMirror = onAuthStateChanged(mirrorAuth, onAuthSettled);
+
+    return () => {
+      disposed = true;
+      if (unsubLive) unsubLive();
+      unsubStaff();
+      unsubPrimary();
+      unsubMirror();
+    };
+  }, [replaceHydratedTicketsState]);
 
   // Unconditional mount hydration + re-sync on staff session / section / subtab / client changes
   useEffect(() => {
@@ -2582,25 +2623,6 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
     activeSubTab,
     activeStaffMember?.id,
   ]);
-
-  // Subscribe to Firebase Auth restoration on both `staffAuth` and `auth` so tickets hydrate
-  // immediately as soon as the authenticated session settles (zero cold-mount race condition).
-  useEffect(() => {
-    const unsubStaff = onAuthStateChanged(staffAuth, (user) => {
-      if (user) {
-        void loadRealTicketsFromDatabase(false);
-      }
-    });
-    const unsubPrimary = onAuthStateChanged(auth, (user) => {
-      if (user) {
-        void loadRealTicketsFromDatabase(false);
-      }
-    });
-    return () => {
-      unsubStaff();
-      unsubPrimary();
-    };
-  }, []);
 
   // =========================================================================
   // PILLAR 2: 5 CLEAR NON-OVERLAPPING OBSERVATORY TRACKS
@@ -3437,6 +3459,7 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
         `${GERMAN_ENGINE_BASE_URL}/api/v1/juthori/adam-tree/search`,
         {
           method: 'POST',
+          cache: 'no-store',
           headers: {
             'Content-Type': 'application/json',
             Accept: 'application/json',
@@ -7295,7 +7318,9 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
   // Fetch real Adam Tree stats (474,949 nodes + 35,560 coded nodes) directly from GERMAN_ENGINE_BASE_URL/api/v1/juthori/adam-tree/stats
   useEffect(() => {
     let cancelled = false;
-    fetch(`${GERMAN_ENGINE_BASE_URL}/api/v1/juthori/adam-tree/stats`)
+    fetch(`${GERMAN_ENGINE_BASE_URL}/api/v1/juthori/adam-tree/stats`, {
+      cache: 'no-store',
+    })
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
         if (cancelled || !data) return;
@@ -7409,7 +7434,8 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
       const resp = await fetch(
         `${GERMAN_ENGINE_BASE_URL}/api/v1/juthori/adam-tree/children/${encodeURIComponent(
           nodeId
-        )}?coded_only=${codedOnly}`
+        )}?coded_only=${codedOnly}`,
+        { cache: 'no-store' }
       );
       if (!resp.ok) return;
       const data = await resp.json();
@@ -7724,6 +7750,7 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
 
     fetch(`${GERMAN_ENGINE_BASE_URL}/api/v1/juthori/adam-tree/search`, {
       method: 'POST',
+      cache: 'no-store',
       headers: {
         'Content-Type': 'application/json',
         Accept: 'application/json',
@@ -7864,7 +7891,8 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
     fetch(
       `${GERMAN_ENGINE_BASE_URL}/api/v1/juthori/adam-tree/node/${encodeURIComponent(
         selectedAdamNodeId
-      )}`
+      )}`,
+      { cache: 'no-store' }
     )
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
@@ -8195,7 +8223,8 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
       const resp = await fetch(
         `${GERMAN_ENGINE_BASE_URL}/api/v1/juthori/adam-tree/node/${encodeURIComponent(
           targetNode.node_id
-        )}`
+        )}`,
+        { cache: 'no-store' }
       );
       if (resp.ok) {
         const data = await resp.json();
@@ -8563,6 +8592,7 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
         `${GERMAN_ENGINE_BASE_URL}/api/v1/juthori/adam-tree/update-node`,
         {
           method: 'POST',
+          cache: 'no-store',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(updatedNode),
         }
@@ -8674,6 +8704,7 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
         `${GERMAN_ENGINE_BASE_URL}/api/v1/juthori/adam-tree/update-node`,
         {
           method: 'POST',
+          cache: 'no-store',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(childNode),
         }
@@ -8888,6 +8919,7 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
         `${GERMAN_ENGINE_BASE_URL}/api/v1/juthori/researcher/close-enrichment-ticket`,
         {
           method: 'POST',
+          cache: 'no-store',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(closePayload),
         }
@@ -8896,6 +8928,7 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
       try {
         await fetch('/api/v1/juthori/researcher/close-enrichment-ticket', {
           method: 'POST',
+          cache: 'no-store',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(closePayload),
         });
@@ -9137,6 +9170,7 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
         `${GERMAN_ENGINE_BASE_URL}/api/v1/juthori/researcher/close-enrichment-ticket`,
         {
           method: 'POST',
+          cache: 'no-store',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(closePayloadB),
         }
@@ -9145,6 +9179,7 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
       try {
         await fetch('/api/v1/juthori/researcher/close-enrichment-ticket', {
           method: 'POST',
+          cache: 'no-store',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(closePayloadB),
         });
@@ -9537,7 +9572,7 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
       });
       setSourceInspectorState((prev) => ({ ...prev, isOpen: false }));
       showToast(
-        'تم نسخ بيانات الاقتباس — يمكنك نشر بطاقات الاكتشاف الموجهة من «استوديو كشّافي والخدمات الموجهة».'
+        'تم نسخ بيانات الاقتباس — يمكنك نشر بطاقات الاكتشاف الموجهة من تبويب «استوديو كشّافي» داخل «إدارة التسويق والنمو».'
       );
       return;
     }
@@ -13015,33 +13050,15 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                   'P3_PROACTIVE_ALPHA_ENRICHMENT'
               ).length;
 
-              const activeFilterMeta: { label: string; count: number } =
-                inboxCategoryFilter === 'P1_CLIENT_UNMATCHED' ||
-                inboxCategoryFilter === 'DIRECT_CUSTOMER_TICKETS'
-                  ? { label: 'تحقيق نسب مشترك', count: p1Count }
-                  : inboxCategoryFilter === 'P2_CLIENT_ADAM_BRIDGE'
-                  ? { label: 'مراجعة ربط مشترك', count: p2ClientCount }
-                  : inboxCategoryFilter === 'CUSTOMER_MESSAGES'
-                  ? {
-                      label: 'ردود ومرفقات المشتركين الواردة',
-                      count: customerMsgCount,
-                    }
-                  : inboxCategoryFilter === 'ASSIGNED_RESEARCH'
-                  ? { label: 'تكليف بحثي إداري', count: assignedCount }
-                  : inboxCategoryFilter === 'P3_PROACTIVE_ALPHA_ENRICHMENT'
-                  ? { label: 'إثراء استباقي لشجرة آدم', count: p3Count }
-                  : inboxCategoryFilter === 'P4_LAKE4_MULTI_SOURCE_HARVEST'
-                  ? {
-                      label: 'تذاكر منجم التفريغ الآلي',
-                      count: lake4ProactiveReadyCount,
-                    }
-                  : {
-                      label: 'جميع التذاكر النشطة',
-                      count: activeVisibleTickets.length,
-                    };
-
               const isDefaultAllFilter =
                 inboxCategoryFilter === 'ALL_PRIORITY_SORTED';
+              const isResearchManagerFiltered =
+                executiveResearcherFilter !== 'ALL';
+              const selectedResearchManagerObj = isResearchManagerFiltered
+                ? activeResearchManagers.find(
+                    (rm) => rm.id === executiveResearcherFilter
+                  ) || null
+                : null;
 
               const tooltipAlignClass = (align: 'center' | 'right' | 'left') =>
                 align === 'right'
@@ -13058,23 +13075,30 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                   role="tooltip"
                   className={`pointer-events-none opacity-0 translate-y-1 group-hover/dock:opacity-100 group-hover/dock:translate-y-0 group-focus-within/dock:opacity-100 group-focus-within/dock:translate-y-0 transition-all duration-150 absolute bottom-full mb-2.5 ${tooltipAlignClass(
                     align
-                  )} z-50 px-3 py-1.5 rounded-xl bg-[#1F1F1C] text-[#FAF7F2] text-[11px] font-display font-bold whitespace-nowrap shadow-[0_10px_28px_-8px_rgba(31,31,28,0.45)] border border-[#D8C7B2]/25`}
+                  )} z-50 px-3 py-1.5 rounded-xl bg-[#2C221E] text-[#FAF6EE] text-[11px] font-display font-bold whitespace-nowrap shadow-[0_10px_28px_-8px_rgba(44,34,30,0.42)] border border-[#E2D5C3]/25`}
                 >
                   {text}
                 </div>
               );
 
+              const activeTrackBtnClass =
+                'bg-[#C26D4A] text-[#FAF6EE] border-[#A85A3A] ring-2 ring-[#C26D4A]/20 shadow-2xs';
+              const inactiveTrackBtnClass =
+                'bg-[#FCF9F4] text-[#2C221E]/80 hover:text-[#2C221E] hover:bg-[#EFE6D8] border-[#E2D5C3]';
+              const activeBadgeClass = 'bg-white/20 text-[#FAF6EE]';
+              const inactiveBadgeClass = 'bg-[#EFE6D8] text-[#2C221E]';
+
               return (
                 <div
                   data-testid="researcher-grouped-icon-dock"
-                  className="bg-[#FAF7F2] rounded-2xl border border-[#D8C7B2] px-3 py-2 shadow-2xs flex flex-wrap items-center justify-between gap-2.5 overflow-visible"
+                  className="bg-[#FAF6EE] rounded-2xl border border-[#E2D5C3] px-3 py-2 shadow-2xs flex items-center justify-between gap-2 flex-nowrap overflow-visible"
                 >
-                  {/* RIGHT SIDE: GROUPS 1 + 2 + 3 (Single Horizontal Row with Soft Dividers) */}
-                  <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 overflow-visible">
+                  {/* RIGHT SIDE: GROUPS 1 + 2 + 3 (Strictly Single Horizontal Row) */}
+                  <div className="flex items-center gap-1.5 flex-nowrap shrink-0 overflow-visible">
                     {/* GROUP 1: التحكم والعرض الشامل */}
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex items-center gap-1.5 flex-nowrap shrink-0">
                       {/* 1. Sidebar Collapse / Expand */}
-                      <div className="relative group/dock">
+                      <div className="relative group/dock shrink-0">
                         <button
                           type="button"
                           data-testid="toggle-queue-sidebar-btn"
@@ -13090,12 +13114,12 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                               setIsQueueSidebarCollapsed((prev) => !prev);
                             }
                           }}
-                          className={`h-9 w-9 rounded-xl border inline-flex items-center justify-center transition-all cursor-pointer ${
+                          className={`h-9 w-9 rounded-xl border inline-flex items-center justify-center transition-all cursor-pointer shrink-0 ${
                             isQueueSidebarCollapsed &&
                             inboxCategoryFilter !==
                               'P4_LAKE4_MULTI_SOURCE_HARVEST'
-                              ? 'bg-[#D97757] text-[#FAF7F2] border-[#D97757] shadow-2xs'
-                              : 'bg-[#F5F1E8] text-[#1F1F1C]/80 hover:text-[#1F1F1C] hover:bg-[#E8DED2] border-[#D8C7B2]'
+                              ? 'bg-[#C26D4A] text-[#FAF6EE] border-[#A85A3A] shadow-2xs'
+                              : inactiveTrackBtnClass
                           }`}
                         >
                           {isQueueSidebarCollapsed ? (
@@ -13111,7 +13135,7 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                       </div>
 
                       {/* 2. All Active Research Tickets */}
-                      <div className="relative group/dock">
+                      <div className="relative group/dock shrink-0">
                         <button
                           type="button"
                           data-testid="queue-filter-all-priority"
@@ -13119,18 +13143,18 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                           onClick={() =>
                             setInboxCategoryFilter('ALL_PRIORITY_SORTED')
                           }
-                          className={`h-9 px-2.5 rounded-xl border inline-flex items-center gap-1.5 transition-all cursor-pointer ${
+                          className={`h-9 px-2.5 rounded-xl border inline-flex items-center gap-1.5 text-xs transition-all cursor-pointer shrink-0 ${
                             isDefaultAllFilter
-                              ? 'bg-[#1F1F1C] text-[#FAF7F2] border-[#1F1F1C] shadow-2xs'
-                              : 'bg-[#F5F1E8] text-[#1F1F1C]/80 hover:text-[#1F1F1C] hover:bg-[#E8DED2] border-[#D8C7B2]'
+                              ? 'bg-[#2C221E] text-[#FAF6EE] border-[#2C221E] shadow-2xs'
+                              : inactiveTrackBtnClass
                           }`}
                         >
                           <LayoutGrid className="w-4 h-4 shrink-0" />
                           <span
                             className={`px-1.5 py-0.5 rounded-md text-[10px] font-mono font-extrabold tabular-nums leading-none ${
                               isDefaultAllFilter
-                                ? 'bg-white/15 text-[#FAF7F2]'
-                                : 'bg-[#E8DED2] text-[#1F1F1C]'
+                                ? 'bg-white/15 text-[#FAF6EE]'
+                                : inactiveBadgeClass
                             }`}
                           >
                             {activeVisibleTickets.length}
@@ -13145,13 +13169,13 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
 
                     <span
                       aria-hidden="true"
-                      className="w-px h-6 bg-[#E2D6C5] shrink-0 mx-0.5"
+                      className="w-px h-6 bg-[#E2D5C3] shrink-0 mx-0.5"
                     />
 
-                    {/* GROUP 2: مسارات المشتركين (مجمّعة معاً بترتيب الأولوية) */}
-                    <div className="flex items-center gap-1.5">
-                      {/* 3. تحقيق نسب مشترك (Ruby) */}
-                      <div className="relative group/dock">
+                    {/* GROUP 2: مسارات المشتركين */}
+                    <div className="flex items-center gap-1.5 flex-nowrap shrink-0">
+                      {/* 3. تحقيق نسب مشترك */}
+                      <div className="relative group/dock shrink-0">
                         <button
                           type="button"
                           data-testid="queue-filter-p1"
@@ -13165,11 +13189,11 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                             );
                             if (firstMatch) setSelectedTicketId(firstMatch.id);
                           }}
-                          className={`h-9 px-2.5 rounded-xl border inline-flex items-center gap-1.5 transition-all cursor-pointer ${
+                          className={`h-9 px-2.5 rounded-xl border inline-flex items-center gap-1.5 text-xs transition-all cursor-pointer shrink-0 ${
                             inboxCategoryFilter === 'P1_CLIENT_UNMATCHED' ||
                             inboxCategoryFilter === 'DIRECT_CUSTOMER_TICKETS'
-                              ? 'bg-[#B9382C] text-[#FAF7F2] border-[#992C22] ring-2 ring-[#B9382C]/25 shadow-2xs'
-                              : 'bg-[#FDF5F3] text-[#9E2A20] hover:bg-[#F9E6E1] border-[#E5B8AE]'
+                              ? activeTrackBtnClass
+                              : inactiveTrackBtnClass
                           }`}
                         >
                           <UserCheck className="w-4 h-4 shrink-0" />
@@ -13177,8 +13201,8 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                             className={`px-1.5 py-0.5 rounded-md text-[10px] font-mono font-extrabold tabular-nums leading-none ${
                               inboxCategoryFilter === 'P1_CLIENT_UNMATCHED' ||
                               inboxCategoryFilter === 'DIRECT_CUSTOMER_TICKETS'
-                                ? 'bg-white/20 text-[#FAF7F2]'
-                                : 'bg-[#B9382C]/12 text-[#9E2A20]'
+                                ? activeBadgeClass
+                                : inactiveBadgeClass
                             }`}
                           >
                             {p1Count}
@@ -13189,8 +13213,8 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                         )}
                       </div>
 
-                      {/* 4. مراجعة ربط نسبي مقترح من مشترك (Amber) */}
-                      <div className="relative group/dock">
+                      {/* 4. مراجعة ربط نسبي مقترح من مشترك */}
+                      <div className="relative group/dock shrink-0">
                         <button
                           type="button"
                           data-testid="queue-filter-p2"
@@ -13204,18 +13228,18 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                             );
                             if (firstMatch) setSelectedTicketId(firstMatch.id);
                           }}
-                          className={`h-9 px-2.5 rounded-xl border inline-flex items-center gap-1.5 transition-all cursor-pointer ${
+                          className={`h-9 px-2.5 rounded-xl border inline-flex items-center gap-1.5 text-xs transition-all cursor-pointer shrink-0 ${
                             inboxCategoryFilter === 'P2_CLIENT_ADAM_BRIDGE'
-                              ? 'bg-[#B86A14] text-[#FAF7F2] border-[#94530E] ring-2 ring-[#B86A14]/25 shadow-2xs'
-                              : 'bg-[#FBF5E9] text-[#8C5210] hover:bg-[#F4E7CE] border-[#DFC492]'
+                              ? activeTrackBtnClass
+                              : inactiveTrackBtnClass
                           }`}
                         >
                           <GitPullRequest className="w-4 h-4 shrink-0" />
                           <span
                             className={`px-1.5 py-0.5 rounded-md text-[10px] font-mono font-extrabold tabular-nums leading-none ${
                               inboxCategoryFilter === 'P2_CLIENT_ADAM_BRIDGE'
-                                ? 'bg-white/20 text-[#FAF7F2]'
-                                : 'bg-[#B86A14]/12 text-[#8C5210]'
+                                ? activeBadgeClass
+                                : inactiveBadgeClass
                             }`}
                           >
                             {p2ClientCount}
@@ -13224,8 +13248,8 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                         {renderDockTooltip('مراجعة ربط نسبي مقترح من مشترك')}
                       </div>
 
-                      {/* 5. ردود ومرفقات المشتركين الواردة (Teal) */}
-                      <div className="relative group/dock">
+                      {/* 5. ردود ومرفقات المشتركين الواردة */}
+                      <div className="relative group/dock shrink-0">
                         <button
                           type="button"
                           data-testid="queue-filter-customer-messages"
@@ -13237,18 +13261,18 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                             );
                             if (firstMatch) setSelectedTicketId(firstMatch.id);
                           }}
-                          className={`h-9 px-2.5 rounded-xl border inline-flex items-center gap-1.5 transition-all cursor-pointer ${
+                          className={`h-9 px-2.5 rounded-xl border inline-flex items-center gap-1.5 text-xs transition-all cursor-pointer shrink-0 ${
                             inboxCategoryFilter === 'CUSTOMER_MESSAGES'
-                              ? 'bg-[#0F766E] text-[#FAF7F2] border-[#115E59] ring-2 ring-[#0F766E]/25 shadow-2xs'
-                              : 'bg-[#F0FDFA] text-[#0F766E] hover:bg-[#CCFBF1]/70 border-[#99F6E4]'
+                              ? activeTrackBtnClass
+                              : inactiveTrackBtnClass
                           }`}
                         >
                           <MessageSquareMore className="w-4 h-4 shrink-0" />
                           <span
                             className={`px-1.5 py-0.5 rounded-md text-[10px] font-mono font-extrabold tabular-nums leading-none ${
                               inboxCategoryFilter === 'CUSTOMER_MESSAGES'
-                                ? 'bg-white/20 text-[#FAF7F2]'
-                                : 'bg-[#0F766E]/12 text-[#0F766E]'
+                                ? activeBadgeClass
+                                : inactiveBadgeClass
                             }`}
                           >
                             {customerMsgCount}
@@ -13260,13 +13284,13 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
 
                     <span
                       aria-hidden="true"
-                      className="w-px h-6 bg-[#E2D6C5] shrink-0 mx-0.5"
+                      className="w-px h-6 bg-[#E2D5C3] shrink-0 mx-0.5"
                     />
 
                     {/* GROUP 3: مسارات الإثراء العلمي الداخلي لشجرة آدم */}
-                    <div className="flex items-center gap-1.5">
-                      {/* 6. تكليف بحثي مباشر من الإدارة وبوصلة الجذور (Purple) */}
-                      <div className="relative group/dock">
+                    <div className="flex items-center gap-1.5 flex-nowrap shrink-0">
+                      {/* 6. تكليف بحثي مباشر من الإدارة وبوصلة الجذور */}
+                      <div className="relative group/dock shrink-0">
                         <button
                           type="button"
                           data-testid="queue-filter-assigned"
@@ -13280,18 +13304,18 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                             );
                             if (firstMatch) setSelectedTicketId(firstMatch.id);
                           }}
-                          className={`h-9 px-2.5 rounded-xl border inline-flex items-center gap-1.5 transition-all cursor-pointer ${
+                          className={`h-9 px-2.5 rounded-xl border inline-flex items-center gap-1.5 text-xs transition-all cursor-pointer shrink-0 ${
                             inboxCategoryFilter === 'ASSIGNED_RESEARCH'
-                              ? 'bg-[#6B3FA0] text-[#FAF7F2] border-[#532E80] ring-2 ring-[#6B3FA0]/25 shadow-2xs'
-                              : 'bg-[#F6F2FA] text-[#5B328A] hover:bg-[#ECE3F5] border-[#CBB8E4]'
+                              ? activeTrackBtnClass
+                              : inactiveTrackBtnClass
                           }`}
                         >
                           <Compass className="w-4 h-4 shrink-0" />
                           <span
                             className={`px-1.5 py-0.5 rounded-md text-[10px] font-mono font-extrabold tabular-nums leading-none ${
                               inboxCategoryFilter === 'ASSIGNED_RESEARCH'
-                                ? 'bg-white/20 text-[#FAF7F2]'
-                                : 'bg-[#6B3FA0]/12 text-[#5B328A]'
+                                ? activeBadgeClass
+                                : inactiveBadgeClass
                             }`}
                           >
                             {assignedCount}
@@ -13302,8 +13326,8 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                         )}
                       </div>
 
-                      {/* 7. مهام الإثراء الاستباقي ووصل الفروع (Indigo) */}
-                      <div className="relative group/dock">
+                      {/* 7. مهام الإثراء الاستباقي ووصل الفروع */}
+                      <div className="relative group/dock shrink-0">
                         <button
                           type="button"
                           data-testid="queue-filter-p3"
@@ -13319,11 +13343,11 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                             );
                             if (firstMatch) setSelectedTicketId(firstMatch.id);
                           }}
-                          className={`h-9 px-2.5 rounded-xl border inline-flex items-center gap-1.5 transition-all cursor-pointer ${
+                          className={`h-9 px-2.5 rounded-xl border inline-flex items-center gap-1.5 text-xs transition-all cursor-pointer shrink-0 ${
                             inboxCategoryFilter ===
                             'P3_PROACTIVE_ALPHA_ENRICHMENT'
-                              ? 'bg-[#3730A3] text-[#FAF7F2] border-[#312E81] ring-2 ring-[#3730A3]/25 shadow-2xs'
-                              : 'bg-[#F2F4FC] text-[#3730A3] hover:bg-[#E4E8FA] border-[#C7D2FE]'
+                              ? activeTrackBtnClass
+                              : inactiveTrackBtnClass
                           }`}
                         >
                           <Sparkles className="w-4 h-4 shrink-0" />
@@ -13331,8 +13355,8 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                             className={`px-1.5 py-0.5 rounded-md text-[10px] font-mono font-extrabold tabular-nums leading-none ${
                               inboxCategoryFilter ===
                               'P3_PROACTIVE_ALPHA_ENRICHMENT'
-                                ? 'bg-white/20 text-[#FAF7F2]'
-                                : 'bg-[#3730A3]/12 text-[#3730A3]'
+                                ? activeBadgeClass
+                                : inactiveBadgeClass
                             }`}
                           >
                             {p3Count}
@@ -13341,8 +13365,8 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                         {renderDockTooltip('مهام الإثراء الاستباقي ووصل الفروع')}
                       </div>
 
-                      {/* 8. تذاكر منجم التفريغ الآلي (Emerald) */}
-                      <div className="relative group/dock">
+                      {/* 8. تذاكر منجم التفريغ الآلي */}
+                      <div className="relative group/dock shrink-0">
                         <button
                           type="button"
                           data-testid="queue-filter-p4-lake4"
@@ -13352,11 +13376,11 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                               'P4_LAKE4_MULTI_SOURCE_HARVEST'
                             )
                           }
-                          className={`h-9 px-2.5 rounded-xl border inline-flex items-center gap-1.5 transition-all cursor-pointer ${
+                          className={`h-9 px-2.5 rounded-xl border inline-flex items-center gap-1.5 text-xs transition-all cursor-pointer shrink-0 ${
                             inboxCategoryFilter ===
                             'P4_LAKE4_MULTI_SOURCE_HARVEST'
-                              ? 'bg-[#2E5239] text-[#FAF7F2] border-[#213D2A] ring-2 ring-[#2E5239]/25 shadow-2xs'
-                              : 'bg-[#EFF6F1] text-[#264730] hover:bg-[#E0EFE4] border-[#A9CDB5]'
+                              ? activeTrackBtnClass
+                              : inactiveTrackBtnClass
                           }`}
                         >
                           <Pickaxe className="w-4 h-4 shrink-0" />
@@ -13364,8 +13388,8 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                             className={`px-1.5 py-0.5 rounded-md text-[10px] font-mono font-extrabold tabular-nums leading-none ${
                               inboxCategoryFilter ===
                               'P4_LAKE4_MULTI_SOURCE_HARVEST'
-                                ? 'bg-white/20 text-[#FAF7F2]'
-                                : 'bg-[#2E5239]/12 text-[#264730]'
+                                ? activeBadgeClass
+                                : inactiveBadgeClass
                             }`}
                           >
                             {lake4ProactiveReadyCount}
@@ -13376,58 +13400,102 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                     </div>
                   </div>
 
-                  {/* LEFT SIDE: ACTIVE CONTEXT INDICATOR + GROUP 4 ACTIONS */}
-                  <div className="flex flex-wrap items-center gap-2 overflow-visible mr-auto">
-                    {/* Active Filter Breadcrumb Pill */}
-                    <div
-                      data-testid="active-filter-breadcrumb-pill"
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#F5F1E8] border border-[#E2D6C5] text-[11.5px] text-[#1F1F1C]/80 whitespace-nowrap"
-                    >
-                      <span className="text-[#1F1F1C]/60 font-semibold">
-                        المسار المعروض:
-                      </span>
-                      <strong className="font-display font-extrabold text-[#1F1F1C]">
-                        {activeFilterMeta.label}
-                      </strong>
-                      <span className="font-mono font-bold tabular-nums text-[#D97757]">
-                        ({activeFilterMeta.count})
-                      </span>
-                      {!isDefaultAllFilter && (
+                  {/* LEFT SIDE: COMPACT RESEARCH MANAGER POPOVER + EXECUTIVE ACTIONS */}
+                  <div className="flex items-center gap-1.5 flex-nowrap shrink-0 overflow-visible mr-auto">
+                    {/* Compact Icon-Only Research Manager Filter with Click Popover (GM & Maestro ONLY) */}
+                    {isExecutiveUser && activeResearchManagers.length > 0 && (
+                      <div
+                        ref={researchManagerFilterRef}
+                        className="relative group/dock shrink-0"
+                      >
                         <button
                           type="button"
-                          data-testid="reset-active-filter-btn"
+                          data-testid="executive-research-manager-filter-btn"
+                          aria-label="تصفية حسب مدير البحوث"
+                          aria-expanded={isResearchManagerFilterOpen}
                           onClick={() =>
-                            setInboxCategoryFilter('ALL_PRIORITY_SORTED')
+                            setIsResearchManagerFilterOpen((prev) => !prev)
                           }
-                          aria-label="العودة لعرض جميع التذاكر النشطة"
-                          className="mr-0.5 w-4 h-4 rounded-md bg-[#E8DED2] hover:bg-[#D97757] text-[#1F1F1C]/75 hover:text-[#FAF7F2] inline-flex items-center justify-center transition-colors cursor-pointer"
+                          className={`relative h-9 w-9 rounded-xl border inline-flex items-center justify-center transition-all cursor-pointer shrink-0 ${
+                            isResearchManagerFilterOpen ||
+                            isResearchManagerFiltered
+                              ? 'bg-[#2C221E] text-[#FAF6EE] border-[#2C221E] shadow-2xs'
+                              : inactiveTrackBtnClass
+                          }`}
                         >
-                          <X className="w-3 h-3" />
+                          <UserCog className="w-4 h-4 shrink-0" />
+                          {isResearchManagerFiltered && (
+                            <span
+                              aria-hidden="true"
+                              className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-[#C26D4A] ring-2 ring-[#FAF6EE]"
+                            />
+                          )}
                         </button>
-                      )}
-                    </div>
-
-                    {/* Executive Filter by Research Manager (GM & Maestro ONLY) */}
-                    {isExecutiveUser && activeResearchManagers.length > 0 && (
-                      <div className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-[#FAF7F2] border border-[#D8C7B2]">
-                        <span className="text-[11px] font-display font-extrabold text-[#1F1F1C]/80 whitespace-nowrap">
-                          👤 تصفية حسب مدير البحوث:
-                        </span>
-                        <select
-                          aria-label="تصفية التذاكر حسب مدير البحوث"
-                          value={executiveResearcherFilter}
-                          onChange={(e) =>
-                            setExecutiveResearcherFilter(e.target.value)
-                          }
-                          className="bg-transparent text-xs font-display font-bold text-[#1F1F1C] focus:outline-none cursor-pointer"
-                        >
-                          <option value="ALL">الكل</option>
-                          {activeResearchManagers.map((rm) => (
-                            <option key={rm.id} value={rm.id}>
-                              {rm.name}
-                            </option>
-                          ))}
-                        </select>
+                        {!isResearchManagerFilterOpen &&
+                          renderDockTooltip(
+                            selectedResearchManagerObj
+                              ? `مدير البحوث: ${selectedResearchManagerObj.name}`
+                              : 'تصفية حسب مدير البحوث',
+                            'left'
+                          )}
+                        {isResearchManagerFilterOpen && (
+                          <div
+                            role="menu"
+                            data-testid="executive-research-manager-popover"
+                            className="absolute left-0 top-full mt-2 z-50 w-56 rounded-2xl bg-[#FCF9F4] border border-[#E2D5C3] shadow-[0_14px_34px_-10px_rgba(44,34,30,0.28)] p-1.5 text-right"
+                          >
+                            <div className="px-2.5 py-1.5 border-b border-[#E2D5C3]/70 mb-1">
+                              <span className="text-[11px] font-display font-extrabold text-[#2C221E]/75">
+                                تصفية حسب مدير البحوث
+                              </span>
+                            </div>
+                            <button
+                              type="button"
+                              role="menuitemradio"
+                              aria-checked={executiveResearcherFilter === 'ALL'}
+                              onClick={() => {
+                                setExecutiveResearcherFilter('ALL');
+                                setIsResearchManagerFilterOpen(false);
+                              }}
+                              className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-xs font-display font-bold transition-colors cursor-pointer ${
+                                executiveResearcherFilter === 'ALL'
+                                  ? 'bg-[#C26D4A] text-[#FAF6EE]'
+                                  : 'text-[#2C221E] hover:bg-[#EFE6D8]'
+                              }`}
+                            >
+                              <span>الكل</span>
+                              {executiveResearcherFilter === 'ALL' && (
+                                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                              )}
+                            </button>
+                            {activeResearchManagers.map((rm) => {
+                              const isSelected =
+                                executiveResearcherFilter === rm.id;
+                              return (
+                                <button
+                                  key={rm.id}
+                                  type="button"
+                                  role="menuitemradio"
+                                  aria-checked={isSelected}
+                                  onClick={() => {
+                                    setExecutiveResearcherFilter(rm.id);
+                                    setIsResearchManagerFilterOpen(false);
+                                  }}
+                                  className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-xs font-display font-bold transition-colors cursor-pointer mt-0.5 ${
+                                    isSelected
+                                      ? 'bg-[#C26D4A] text-[#FAF6EE]'
+                                      : 'text-[#2C221E] hover:bg-[#EFE6D8]'
+                                  }`}
+                                >
+                                  <span className="truncate">{rm.name}</span>
+                                  {isSelected && (
+                                    <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                                  )}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
                       </div>
                     )}
 
@@ -13436,18 +13504,18 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                       <>
                         <span
                           aria-hidden="true"
-                          className="w-px h-6 bg-[#E2D6C5] shrink-0"
+                          className="w-px h-6 bg-[#E2D5C3] shrink-0 mx-0.5"
                         />
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex items-center gap-1.5 flex-nowrap shrink-0">
                           {/* 9. Generate Proactive Batch (Wand2) — Strictly GM & Maestro */}
-                          <div className="relative group/dock">
+                          <div className="relative group/dock shrink-0">
                             <button
                               type="button"
                               disabled={isGeneratingP3Batch}
                               onClick={() => handleAutoRefillNextP3Tickets(3)}
                               data-testid="auto-generate-p3-batch-btn"
                               aria-label="توليد دفعة مهام إثراء استباقي جديدة"
-                              className="h-9 w-9 rounded-xl bg-[#F5F1E8] hover:bg-[#E4E8FA] text-[#3730A3] border border-[#C7D2FE] inline-flex items-center justify-center cursor-pointer transition-all disabled:opacity-55"
+                              className="h-9 w-9 rounded-xl bg-[#FCF9F4] hover:bg-[#EFE6D8] hover:border-[#C26D4A]/50 text-[#2C221E] hover:text-[#C26D4A] border border-[#E2D5C3] inline-flex items-center justify-center cursor-pointer transition-all disabled:opacity-55 shrink-0"
                             >
                               {isGeneratingP3Batch ? (
                                 <Loader2 className="w-4 h-4 animate-spin shrink-0" />
@@ -13463,15 +13531,15 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                             )}
                           </div>
 
-                          {/* 10. Sovereign Approval Queue (Crown — Warm Gold) — Strictly GM & Maestro */}
+                          {/* 10. Sovereign Approval Queue (Crown) — Strictly GM & Maestro */}
                           {canOpenSovereignRoom && onOpenSovereignApproval && (
-                            <div className="relative group/dock">
+                            <div className="relative group/dock shrink-0">
                               <button
                                 type="button"
                                 onClick={onOpenSovereignApproval}
                                 data-testid="dock-sovereign-approval-btn"
                                 aria-label="طابور التصديق السيادي لإثراء شجرة آدم"
-                                className="h-9 w-9 rounded-xl bg-[#FDF8EC] hover:bg-[#F6E9CB] border border-[#D8B979] text-[#9A6B2F] inline-flex items-center justify-center cursor-pointer transition-all shadow-2xs"
+                                className="h-9 w-9 rounded-xl bg-[#FCF9F4] hover:bg-[#C26D4A] border border-[#C26D4A]/40 text-[#C26D4A] hover:text-[#FAF6EE] inline-flex items-center justify-center cursor-pointer transition-all shadow-2xs shrink-0"
                               >
                                 <Crown className="w-4 h-4 shrink-0" />
                               </button>

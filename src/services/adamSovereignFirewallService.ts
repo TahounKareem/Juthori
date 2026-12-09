@@ -808,26 +808,6 @@ function resolveStaffTargetDb(): typeof db {
   return staffDb;
 }
 
-function readLocalStagingList(): AdamStagingProposalRecord[] {
-  if (typeof window === 'undefined') return [];
-  try {
-    const raw = localStorage.getItem(LOCAL_STAGING_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as AdamStagingProposalRecord[]) : [];
-  } catch {
-    return [];
-  }
-}
-
-function writeLocalStagingList(list: AdamStagingProposalRecord[]): void {
-  if (typeof window === 'undefined') return;
-  try {
-    localStorage.setItem(LOCAL_STAGING_KEY, JSON.stringify(list));
-  } catch {
-    // ignore quota errors
-  }
-}
 
 export function loadMaestroApprovedAdamNodes(): AdamStagingNodeSnapshot[] {
   if (typeof window === 'undefined') return [];
@@ -887,44 +867,36 @@ function cleanFirestoreRecord<T>(val: T): T {
 export async function fetchAdamStagingProposals(): Promise<
   AdamStagingProposalRecord[]
 > {
-  const local = readLocalStagingList();
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.removeItem(LOCAL_STAGING_KEY);
+    } catch {
+      // ignore
+    }
+  }
   const targetDb = resolveStaffTargetDb();
 
   try {
     const snap = await Promise.race([
       getDocs(collection(targetDb, 'adam_tree_staging_proposals')),
       new Promise<never>((_, rej) =>
-        setTimeout(() => rej(new Error('TIMEOUT')), 3200)
+        setTimeout(() => rej(new Error('TIMEOUT')), 5000)
       ),
     ]);
     const remote: AdamStagingProposalRecord[] = [];
     snap.forEach((docSnap) => {
       const data = docSnap.data() as AdamStagingProposalRecord;
-      if (data && data.id) {
-        remote.push(data);
+      if (data && (data.id || docSnap.id)) {
+        remote.push(data.id ? data : { ...data, id: docSnap.id });
       }
     });
 
-    const mergedMap = new Map<string, AdamStagingProposalRecord>();
-    for (const item of local) mergedMap.set(item.id, item);
-    for (const item of remote) {
-      const prev = mergedMap.get(item.id);
-      if (
-        !prev ||
-        (item.updatedAt || '').localeCompare(prev.updatedAt || '') >= 0
-      ) {
-        mergedMap.set(item.id, item);
-      }
-    }
-    const merged = Array.from(mergedMap.values()).sort((a, b) =>
+    return remote.sort((a, b) =>
       (b.createdAt || '').localeCompare(a.createdAt || '')
     );
-    writeLocalStagingList(merged);
-    return merged;
-  } catch {
-    return local.sort((a, b) =>
-      (b.createdAt || '').localeCompare(a.createdAt || '')
-    );
+  } catch (err) {
+    console.error('[fetchAdamStagingProposals] Firestore read error:', err);
+    return [];
   }
 }
 
@@ -1001,11 +973,6 @@ export async function stageAdamTreeProposal(params: {
     updatedAt: nowIso,
   });
 
-  // Persist locally immediately + Firestore cloud sync
-  const local = readLocalStagingList().filter((p) => p.id !== proposal.id);
-  writeLocalStagingList([proposal, ...local]);
-  broadcastAdamStagingSync();
-
   try {
     const targetDb = resolveStaffTargetDb();
     await setDoc(
@@ -1013,8 +980,13 @@ export async function stageAdamTreeProposal(params: {
       proposal as unknown as Record<string, unknown>,
       { merge: true }
     );
-  } catch {
-    // Local sandbox queue already persisted; sync gracefully when staff auth is active
+    broadcastAdamStagingSync();
+  } catch (err) {
+    console.error('[stageAdamTreeProposal] Firestore write error:', err);
+    return {
+      ok: false,
+      errorAr: 'تعذّر حفظ المقترح في قاعدة بيانات Firestore. يرجى المحاولة مجدداً.',
+    };
   }
 
   return { ok: true, proposal };
@@ -1056,14 +1028,7 @@ export async function approveAdamStagingProposalAsMaestro(params: {
   };
   appendMaestroApprovedAdamNode(committedNode);
 
-  // 2. Update staging ledger locally + Firestore
-  const local = readLocalStagingList();
-  const nextList = local.some((p) => p.id === updated.id)
-    ? local.map((p) => (p.id === updated.id ? updated : p))
-    : [updated, ...local];
-  writeLocalStagingList(nextList);
-  broadcastAdamStagingSync();
-
+  // 2. Update staging ledger directly in Firestore
   try {
     const targetDb = resolveStaffTargetDb();
     await updateDoc(doc(targetDb, 'adam_tree_staging_proposals', updated.id), {
@@ -1078,8 +1043,13 @@ export async function approveAdamStagingProposalAsMaestro(params: {
         { merge: true }
       );
     });
-  } catch {
-    // Local persistence succeeded
+    broadcastAdamStagingSync();
+  } catch (err) {
+    console.error('[approveAdamStagingProposalAsMaestro] Firestore update error:', err);
+    return {
+      ok: false,
+      errorAr: 'تعذّر اعتماد المقترح في قاعدة بيانات Firestore.',
+    };
   }
 
   return { ok: true, updated };
@@ -1133,13 +1103,6 @@ export async function rejectAdamStagingProposalAsMaestro(params: {
     updatedAt: nowIso,
   });
 
-  const local = readLocalStagingList();
-  const nextList = local.some((p) => p.id === updated.id)
-    ? local.map((p) => (p.id === updated.id ? updated : p))
-    : [updated, ...local];
-  writeLocalStagingList(nextList);
-  broadcastAdamStagingSync();
-
   try {
     const targetDb = resolveStaffTargetDb();
     await setDoc(
@@ -1147,8 +1110,13 @@ export async function rejectAdamStagingProposalAsMaestro(params: {
       updated as unknown as Record<string, unknown>,
       { merge: true }
     );
-  } catch {
-    // Local persistence succeeded
+    broadcastAdamStagingSync();
+  } catch (err) {
+    console.error('[rejectAdamStagingProposalAsMaestro] Firestore update error:', err);
+    return {
+      ok: false,
+      errorAr: 'تعذّر تحديث حالة المقترح في قاعدة بيانات Firestore.',
+    };
   }
 
   return { ok: true, updated };

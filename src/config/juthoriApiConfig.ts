@@ -335,6 +335,7 @@ export async function fetchJuthoriWithTimeout(
   try {
     return await fetch(url, {
       ...fetchInit,
+      cache: fetchInit.cache ?? 'no-store',
       headers: mergedHeaders,
       signal: controller.signal,
     });

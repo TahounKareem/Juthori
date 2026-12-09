@@ -21,7 +21,15 @@ interface KashafiDiscoveryPublisherPanelProps {
     excerptQuote?: string;
     relatedTicketId?: string;
   } | null;
-  onPublished?: (msg: string) => void;
+  onPublished?: (
+    msg: string,
+    meta?: {
+      targetUserId: string;
+      targetFamilyName: string;
+      title: string;
+      category: KashafiDiscoveryCategory;
+    }
+  ) => void;
 }
 
 const DISCOVERY_CATEGORY_OPTIONS: Array<{
@@ -141,6 +149,7 @@ export const KashafiDiscoveryPublisherPanel: React.FC<
         approvedAt: new Date().toISOString(),
       });
 
+      const publishedTitle = title.trim();
       const okMsg = `تم نشر إضاءة كشّافي الموثقة لحساب عائلة «${targetFamily}» بنجاح ✓`;
       setFeedback({ type: 'success', text: okMsg });
       setTitle('');
@@ -150,7 +159,12 @@ export const KashafiDiscoveryPublisherPanel: React.FC<
       setPageReference('');
       setCenturyOrYear('');
       setExcerptQuote('');
-      onPublished?.(okMsg);
+      onPublished?.(okMsg, {
+        targetUserId: targetUid,
+        targetFamilyName: targetFamily,
+        title: publishedTitle,
+        category,
+      });
     } catch {
       setFeedback({
         type: 'error',

@@ -80,6 +80,7 @@ import {
   OfficialRoleTitle,
   isRecognizedStaffRoleValue,
   normalizeRole,
+  normalizeStaffRole,
 } from '../constants/rolesRegistry';
 
 export { buildDeterministicReferralCode };
@@ -228,6 +229,49 @@ const PUBLIC_WRITE_COLLECTIONS = new Set([
 ]);
 
 const TEAM_PORTAL_SESSION_STORAGE_KEY = 'juthori_team_authenticated_session';
+
+const STALE_OPERATIONAL_CACHE_KEYS = [
+  'orders_cache',
+  'tickets_cache',
+  'clients_cache',
+  'research_cache',
+  'juthori_staff_research_tickets_cache_v1',
+  'juthori_adam_staging_proposals_v1',
+  'juthori_orders_cache',
+  'juthori_tickets_cache',
+  'juthori_clients_cache',
+  'juthori_research_cache',
+];
+
+/**
+ * Purges any legacy local/session cache entries for operational records
+ * (orders, clients, research tickets, tree proposals) so deleted Firestore
+ * documents can never reappear from stale browser storage.
+ */
+export function purgeStaleOperationalCaches(): void {
+  if (typeof window === 'undefined') return;
+  const storages: Storage[] = [window.localStorage, window.sessionStorage];
+  for (const store of storages) {
+    try {
+      for (const explicitKey of STALE_OPERATIONAL_CACHE_KEYS) {
+        store.removeItem(explicitKey);
+      }
+      const keysToRemove: string[] = [];
+      for (let i = 0; i < store.length; i += 1) {
+        const k = store.key(i);
+        if (!k || k === TEAM_PORTAL_SESSION_STORAGE_KEY) continue;
+        if (/(orders|tickets|clients|research|staging_proposals).*cache/i.test(k)) {
+          keysToRemove.push(k);
+        }
+      }
+      for (const k of keysToRemove) {
+        store.removeItem(k);
+      }
+    } catch {
+      // Ignore storage access errors in restricted frames
+    }
+  }
+}
 
 function readStoredActiveTeamMemberSession(): TeamMemberRecord | null {
   if (typeof window === 'undefined') return null;
@@ -1490,7 +1534,7 @@ export const DEFAULT_LIBRARIAN_MEMBER: TeamMemberRecord = {
 };
 
 export function getPermissionsForTeamRole(role: TeamRoleType | string): string[] {
-  switch (normalizeRole(role)) {
+  switch (normalizeStaffRole(role)) {
     case 'المدير العام':
     case 'المايسترو':
       return [
@@ -1697,7 +1741,8 @@ export async function findTeamMemberByEmail(
 function isTeamAccountDocInUsers(
   docId?: string,
   email?: string,
-  fullName?: string
+  fullName?: string,
+  rawRole?: string | null
 ): boolean {
   const id = (docId || '').trim();
   const em = (email || '').trim().toLowerCase();
@@ -1710,6 +1755,10 @@ function isTeamAccountDocInUsers(
     return true;
   }
   if (isCorporateStaffEmail(em)) {
+    return true;
+  }
+  // Empty, undefined, 'user', 'client', 'customer', 'member' resolve to '' (ordinary customer)
+  if (rawRole && normalizeRole(rawRole) !== '') {
     return true;
   }
   if (
@@ -3786,7 +3835,8 @@ function buildMergedCustomerOrdersList(
     if (!u) continue;
     const uid = u.userId || u.id || '';
     const emailKey = (u.email || '').trim().toLowerCase();
-    if (!uid || isTeamAccountDocInUsers(uid, u.email, u.fullName)) continue;
+    const rawUserRole = (u as unknown as { role?: string | null }).role;
+    if (!uid || isTeamAccountDocInUsers(uid, u.email, u.fullName, rawUserRole)) continue;
     const hasMatch =
       byCustomerKey.has(uid) ||
       (emailKey &&
@@ -3873,14 +3923,15 @@ export async function fetchAllCustomerOrdersFromFirebase(): Promise<CustomerOrde
   ]);
 
   return buildMergedCustomerOrdersList(rawOrders, rawUsers, {
-    backfillMissingOrders: true,
+    backfillMissingOrders: false,
   });
 }
 
 /**
- * Real-time Firestore `onSnapshot` subscription for core Staff Portal operational collections
+ * Direct real-time Firestore `onSnapshot` subscriptions for core Staff Portal operational collections
  * (`customer_orders`, `users`, `research_tickets`, `charter_requests`, `support_tickets`).
- * Bounded with `limit(500)` and gated on active authenticated staff Firestore channel.
+ * Uses pure `collection(targetDb, name)` listeners without compound `where + orderBy` traps;
+ * all filtering and sorting run in memory (<10ms) and every snapshot replaces state completely.
  */
 export function subscribeStaffPortalCoreCollections(callbacks: {
   onOrdersChange?: (orders: CustomerOrderRecord[]) => void;
@@ -3898,6 +3949,12 @@ export function subscribeStaffPortalCoreCollections(callbacks: {
       : customerStaffActive
       ? db
       : mirrorStaffActive
+      ? mirrorDb
+      : staffAuth.currentUser
+      ? staffDb
+      : auth.currentUser
+      ? db
+      : mirrorAuth.currentUser
       ? mirrorDb
       : null;
 
@@ -3923,7 +3980,7 @@ export function subscribeStaffPortalCoreCollections(callbacks: {
   if (callbacks.onOrdersChange) {
     unsubscribers.push(
       onSnapshot(
-        query(collection(targetDb, 'customer_orders'), limit(500)),
+        collection(targetDb, 'customer_orders'),
         (snap) => {
           ordersReceived = true;
           latestOrders = snap.docs.map((d) => {
@@ -3933,14 +3990,14 @@ export function subscribeStaffPortalCoreCollections(callbacks: {
           emitMergedOrders();
         },
         (err) => {
-          console.warn('[subscribeStaffPortalCoreCollections] customer_orders:', err?.message || err);
+          console.error('[subscribeStaffPortalCoreCollections] customer_orders error:', err);
         }
       )
     );
 
     unsubscribers.push(
       onSnapshot(
-        query(collection(targetDb, 'users'), limit(500)),
+        collection(targetDb, 'users'),
         (snap) => {
           usersReceived = true;
           latestUsers = snap.docs.map((d) => {
@@ -3950,7 +4007,7 @@ export function subscribeStaffPortalCoreCollections(callbacks: {
           emitMergedOrders();
         },
         (err) => {
-          console.warn('[subscribeStaffPortalCoreCollections] users:', err?.message || err);
+          console.error('[subscribeStaffPortalCoreCollections] users error:', err);
         }
       )
     );
@@ -3959,7 +4016,7 @@ export function subscribeStaffPortalCoreCollections(callbacks: {
   if (callbacks.onResearchTicketsChange) {
     unsubscribers.push(
       onSnapshot(
-        query(collection(targetDb, 'research_tickets'), limit(500)),
+        collection(targetDb, 'research_tickets'),
         (snap) => {
           const rawTickets = snap.docs.map((d) => {
             const data = d.data() as ResearchTicketData;
@@ -3997,7 +4054,7 @@ export function subscribeStaffPortalCoreCollections(callbacks: {
           callbacks.onResearchTicketsChange?.(deduped);
         },
         (err) => {
-          console.warn('[subscribeStaffPortalCoreCollections] research_tickets:', err?.message || err);
+          console.error('[subscribeStaffPortalCoreCollections] research_tickets error:', err);
         }
       )
     );
@@ -4006,7 +4063,7 @@ export function subscribeStaffPortalCoreCollections(callbacks: {
   if (callbacks.onChartersChange) {
     unsubscribers.push(
       onSnapshot(
-        query(collection(targetDb, 'charter_requests'), limit(300)),
+        collection(targetDb, 'charter_requests'),
         (snap) => {
           const items = snap.docs
             .map((d) => {
@@ -4017,7 +4074,7 @@ export function subscribeStaffPortalCoreCollections(callbacks: {
           callbacks.onChartersChange?.(items);
         },
         (err) => {
-          console.warn('[subscribeStaffPortalCoreCollections] charter_requests:', err?.message || err);
+          console.error('[subscribeStaffPortalCoreCollections] charter_requests error:', err);
         }
       )
     );
@@ -4026,7 +4083,7 @@ export function subscribeStaffPortalCoreCollections(callbacks: {
   if (callbacks.onSupportTicketsChange) {
     unsubscribers.push(
       onSnapshot(
-        query(collection(targetDb, 'support_tickets'), limit(300)),
+        collection(targetDb, 'support_tickets'),
         (snap) => {
           const items = snap.docs
             .map((d) => {
@@ -4037,7 +4094,7 @@ export function subscribeStaffPortalCoreCollections(callbacks: {
           callbacks.onSupportTicketsChange?.(items);
         },
         (err) => {
-          console.warn('[subscribeStaffPortalCoreCollections] support_tickets:', err?.message || err);
+          console.error('[subscribeStaffPortalCoreCollections] support_tickets error:', err);
         }
       )
     );
@@ -4320,32 +4377,6 @@ export function normalizeResearchTicketDocId(rawIdOrKey: string): string {
   );
 }
 
-const STAFF_RESEARCH_TICKETS_CACHE_KEY = 'juthori_staff_research_tickets_cache_v1';
-
-function readCachedStaffResearchTickets(): ResearchTicketData[] {
-  if (typeof window === 'undefined') return [];
-  try {
-    const raw = window.localStorage.getItem(STAFF_RESEARCH_TICKETS_CACHE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as ResearchTicketData[]) : [];
-  } catch {
-    return [];
-  }
-}
-
-function writeCachedStaffResearchTickets(list: ResearchTicketData[]): void {
-  if (typeof window === 'undefined' || list.length === 0) return;
-  try {
-    window.localStorage.setItem(
-      STAFF_RESEARCH_TICKETS_CACHE_KEY,
-      JSON.stringify(list.slice(0, 200))
-    );
-  } catch {
-    // Ignore storage quota errors
-  }
-}
-
 export async function fetchAllResearchTicketsForStaff(): Promise<ResearchTicketData[]> {
   await waitForStaffAuthChannelsReady(2500);
   if (!isAnyStaffSessionActive()) {
@@ -4354,11 +4385,9 @@ export async function fetchAllResearchTicketsForStaff(): Promise<ResearchTicketD
       await ensureActiveStaffMirrorAuthSession(storedStaff).catch(() => false);
     }
   }
-  const [all, rawUsers, rawOrders] = await Promise.all([
-    dualGetCollection<ResearchTicketData>('research_tickets', 10000),
-    dualGetCollection<UserProfileData & { id?: string }>('users', 10000),
-    dualGetCollection<CustomerOrderRecord>('customer_orders', 10000),
-  ]);
+
+  // Zero-stale live read directly from Firestore `research_tickets` (no localStorage cache, no silent resurrection of deleted tickets)
+  const all = await dualGetCollection<ResearchTicketData>('research_tickets', 10000);
   const sortedAll = [...all].sort((a, b) =>
     (b.updatedAt || b.openedAt || '').localeCompare(
       a.updatedAt || a.openedAt || ''
@@ -4367,16 +4396,9 @@ export async function fetchAllResearchTicketsForStaff(): Promise<ResearchTicketD
 
   const validTickets: ResearchTicketData[] = [];
   const seenTicketKeys = new Set<string>();
-  const existingTicketUserIds = new Set<string>();
-  const existingTicketEmails = new Set<string>();
 
   for (const t of sortedAll) {
-    if (isHardcodedOrDummyTicket(t)) {
-      if (t?.id) {
-        dualDeleteDoc(['research_tickets', t.id]).catch(() => {});
-      }
-      continue;
-    }
+    if (!t || isHardcodedOrDummyTicket(t)) continue;
 
     const ticketNumKey = String(t.ticketNumber || t.id || '')
       .trim()
@@ -4388,321 +4410,24 @@ export async function fetchAllResearchTicketsForStaff(): Promise<ResearchTicketD
       (ticketNumKey && seenTicketKeys.has(ticketNumKey)) ||
       (docIdKey && seenTicketKeys.has(docIdKey))
     ) {
-      // Remove duplicate ticket document in background
-      if (t?.id) {
-        dualDeleteDoc(['research_tickets', t.id]).catch(() => {});
-      }
       continue;
     }
 
     if (ticketNumKey) seenTicketKeys.add(ticketNumKey);
     if (docIdKey) seenTicketKeys.add(docIdKey);
-    if (t.userId) existingTicketUserIds.add(t.userId.trim());
-    if (t.userEmail) existingTicketEmails.add(t.userEmail.trim().toLowerCase());
-    validTickets.push(t);
+    validTickets.push({
+      ...t,
+      originCountry: t.originCountry
+        ? normalizeCountryName(t.originCountry)
+        : t.originCountry,
+    });
   }
 
-  // Automatic Idempotent Reconciliation (Users):
-  // Ensure every registered customer in `/users` who has not yet been issued a research ticket
-  // automatically gets a real, deterministic `/research_tickets` document and synced order link.
-  for (const u of rawUsers) {
-    if (!u) continue;
-    const uid = (u.userId || u.id || '').trim();
-    const emailKey = (u.email || '').trim().toLowerCase();
-    if (!uid || isTeamAccountDocInUsers(uid, u.email, u.fullName)) continue;
-    if (
-      existingTicketUserIds.has(uid) ||
-      (emailKey && existingTicketEmails.has(emailKey))
-    ) {
-      continue;
-    }
-    if (u.lineageResearchStatus === 'verified_connected') {
-      continue;
-    }
-
-    const snap = u.verifiedLineageSnapshot || u.lineageSnapshot;
-    const cleanFam = (
-      u.familyName ||
-      snap?.familyName ||
-      u.fullName ||
-      ''
+  return validTickets.sort((a, b) =>
+    (b.updatedAt || b.openedAt || '').localeCompare(
+      a.updatedAt || a.openedAt || ''
     )
-      .trim()
-      .slice(0, 80);
-    if (!cleanFam) continue;
-    if (
-      emailKey &&
-      emailKey.includes('@') &&
-      cleanFam.toLowerCase() === emailKey.split('@')[0].trim().toLowerCase() &&
-      !/[\u0600-\u06FF]/.test(cleanFam)
-    ) {
-      continue;
-    }
-
-    const safeUserSlug = uid.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 28);
-    let famHashNum = 5381;
-    for (let i = 0; i < cleanFam.length; i += 1) {
-      famHashNum = ((famHashNum << 5) + famHashNum + cleanFam.charCodeAt(i)) >>> 0;
-    }
-    const famAsciiHash = famHashNum.toString(36);
-    const docId = `tkt_${safeUserSlug}_${famAsciiHash}`
-      .replace(/[^a-zA-Z0-9_-]/g, '_')
-      .slice(0, 80);
-
-    if (seenTicketKeys.has(docId.toLowerCase())) continue;
-
-    const matched = snap ? Boolean(snap.matched) : false;
-    const isAlphaOnly = snap ? Boolean(snap.isAlphaOnlyBeforeMerge) : false;
-    const isNeedsReview =
-      !matched ||
-      u.round1Outcome === 'no_reliable_match' ||
-      u.round1Outcome === 'potential_match';
-
-    const ticketCategory: ResearchTicketData['ticketCategory'] = isNeedsReview
-      ? 'P1_CUSTOMER_SEARCH'
-      : isAlphaOnly
-      ? 'ALPHA_TO_ADAM_LINK'
-      : 'ADAM_NODE_ENRICHMENT';
-
-    const ticketNumber = isNeedsReview
-      ? `JTH-P1-${famAsciiHash.toUpperCase()}`
-      : isAlphaOnly
-      ? `ALP-ADAM-${famAsciiHash.toUpperCase()}`
-      : `JTH-VER-${famAsciiHash.toUpperCase()}`;
-
-    const fullName = (u.fullName || cleanFam).trim().slice(0, 150);
-    const originCountry = (u.originCountry || u.defaultCountry || 'السعودية').trim();
-    const originRegion = (u.originRegion || '').trim();
-    const rootTribe = (u.tribeName || snap?.rootTribeName || '').trim();
-    const rootBranch = (u.familyBranch || snap?.rootBranchName || '').trim();
-    const openedAt = u.createdAt || new Date().toISOString();
-
-    const studioPayload = {
-      familyName: cleanFam,
-      clientName: fullName,
-      originCountry,
-      originRegion,
-      rootBranchName: rootBranch,
-      rootTribeName: rootTribe,
-      matched,
-      isAlphaOnlyBeforeMerge: isAlphaOnly,
-      isAlphaMergedIntoAdam: Boolean(snap?.isAlphaMergedIntoAdam),
-      adamNodeId: snap?.adamNodeId || '',
-      verified_sources: snap?.verifiedSourceCitation
-        ? [snap.verifiedSourceCitation]
-        : [],
-      corroborating_alpha_evidence_for_researcher: [],
-      sibling_branches_in_record: [],
-      notables_in_record: [],
-      enrichedLocations: [],
-      adamSpineNodesCount: snap?.adamSpineNodes?.length || 1,
-      adamSpineNodes: snap?.adamSpineNodes || [],
-      full_stitched_lineage_for_researcher: [],
-      verificationChoiceLabel:
-        u.round1Outcome === 'potential_match'
-          ? 'مطابقة أولية محتملة — قيد التحقق'
-          : u.round1Outcome === 'no_reliable_match'
-          ? 'تذكرة تحرٍّ أرشيفي تلقائية لحساب جديد'
-          : 'تذكرة بحث وتدقيق تلقائية لحساب عميل جديد',
-    };
-
-    const reconciledTicket: ResearchTicketData = {
-      id: docId,
-      ticketNumber,
-      userId: uid.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128),
-      userFullName: fullName,
-      userEmail: u.email || '',
-      userPhone: u.phone || '',
-      familyName: cleanFam,
-      targetAncestor: cleanFam,
-      tribeName: rootTribe,
-      familyBranch: rootBranch,
-      originCountry,
-      originRegion,
-      verificationChoiceLabel: studioPayload.verificationChoiceLabel,
-      additionalNotes: isNeedsReview
-        ? `تذكرة بحث عميل تلقائية (P1) لعائلة (${cleanFam}) — ${originCountry}${originRegion ? ` / ${originRegion}` : ''} — صادرة فور تسجيل الحساب الجديد.`
-        : isAlphaOnly
-        ? `تذكرة وصل وإثراء بشجرة آدم (P2) لعائلة (${cleanFam}) ← ${rootBranch || 'الفرع'} ← ${rootTribe || 'القبيلة الأم'}.`
-        : `تذكرة تدقيق وتوثيق نسب لعميل جديد (${cleanFam}) للتحقق النهائي من اتصال العمود المرجعي.`,
-      ticketCategory,
-      adamNodeId: snap?.adamNodeId || '',
-      status: 'OPEN',
-      lifecycleStage: 'OPEN',
-      attachments: [],
-      messages: [],
-      assignedResearcherName: 'فريق التحقيق النَّسبي',
-      verifiedSources: snap?.verifiedSourceCitation || '',
-      studioPayloadJson: JSON.stringify(studioPayload),
-      clientNotified: false,
-      openedAt,
-      updatedAt: new Date().toISOString(),
-    };
-
-    seenTicketKeys.add(docId.toLowerCase());
-    seenTicketKeys.add(ticketNumber.replace(/^#/, '').toLowerCase());
-    existingTicketUserIds.add(uid);
-    if (emailKey) existingTicketEmails.add(emailKey);
-    validTickets.push(reconciledTicket);
-
-    // Persist reconciled ticket to Firestore and link ticketNumber onto customer_orders in background
-    dualSetDoc(
-      ['research_tickets', docId],
-      reconciledTicket as unknown as Record<string, unknown>,
-      6000
-    ).catch(() => {});
-
-    const orderDocId = `ORD-${uid.slice(-6).toUpperCase()}`;
-    updateCustomerOrderInFirebase(orderDocId, {
-      ticketId: ticketNumber,
-      ticketType: isNeedsReview ? 'طلب عميل P1' : 'إثراء شجرة آدم P2',
-      slaStatus: 'جديدة',
-    }).catch(() => {});
-  }
-
-  // Automatic Idempotent Reconciliation (Customer Orders):
-  // Guarantee every active customer order in `/customer_orders` (e.g. سمالوس، الكاشف، آل مقيت، مستخدم جذوري)
-  // that does not yet have a matching `/research_tickets` doc is immediately surfaced and synced.
-  for (const ord of rawOrders) {
-    if (!ord || ord.id === 'ord_seed_almuqit_01') continue;
-    const emailKey = (ord.email || '').trim().toLowerCase();
-    const uid = (ord.userId || ord.id || '').trim();
-    if (!uid || (emailKey && isCorporateStaffEmail(emailKey))) continue;
-    if (isTeamAccountDocInUsers(uid, ord.email, ord.fullName)) continue;
-    if (
-      existingTicketUserIds.has(uid) ||
-      (emailKey && existingTicketEmails.has(emailKey))
-    ) {
-      continue;
-    }
-
-    const cleanFam = (ord.familyName || ord.fullName || '').trim().slice(0, 80);
-    if (!cleanFam) continue;
-
-    const safeUserSlug = uid.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 28);
-    let famHashNum = 5381;
-    for (let i = 0; i < cleanFam.length; i += 1) {
-      famHashNum = ((famHashNum << 5) + famHashNum + cleanFam.charCodeAt(i)) >>> 0;
-    }
-    const famAsciiHash = famHashNum.toString(36);
-    const docId = `tkt_${safeUserSlug}_${famAsciiHash}`
-      .replace(/[^a-zA-Z0-9_-]/g, '_')
-      .slice(0, 80);
-
-    const existingTicketCode =
-      ord.ticketId && ord.ticketId !== '—' ? ord.ticketId.trim() : '';
-    const normOrdCode = existingTicketCode.replace(/^#/, '').toLowerCase();
-    if (
-      seenTicketKeys.has(docId.toLowerCase()) ||
-      (normOrdCode && seenTicketKeys.has(normOrdCode))
-    ) {
-      continue;
-    }
-
-    const isNeedsReview =
-      ord.matchStatus === 'open_research_ticket' ||
-      String(ord.ticketType || '').includes('P1') ||
-      ord.matchStatus !== 'auto_adam_full';
-    const isAlphaOnly = ord.matchStatus === 'staged_3_nodes';
-
-    const ticketCategory: ResearchTicketData['ticketCategory'] = isAlphaOnly
-      ? 'ALPHA_TO_ADAM_LINK'
-      : isNeedsReview
-      ? 'P1_CUSTOMER_SEARCH'
-      : 'ADAM_NODE_ENRICHMENT';
-
-    const ticketNumber =
-      existingTicketCode ||
-      (ticketCategory === 'P1_CUSTOMER_SEARCH'
-        ? `JTH-P1-${famAsciiHash.toUpperCase()}`
-        : ticketCategory === 'ALPHA_TO_ADAM_LINK'
-        ? `ALP-ADAM-${famAsciiHash.toUpperCase()}`
-        : `JTH-VER-${famAsciiHash.toUpperCase()}`);
-
-    const fullName = (ord.fullName || cleanFam).trim().slice(0, 150);
-    const originCountry = (ord.originCountry || 'السعودية').trim();
-    const originRegion = (ord.originRegion || '').trim();
-    const openedAt = ord.createdAt || new Date().toISOString();
-
-    const studioPayload = {
-      familyName: cleanFam,
-      clientName: fullName,
-      originCountry,
-      originRegion,
-      rootBranchName: '',
-      rootTribeName: '',
-      matched: ord.matchStatus === 'auto_adam_full',
-      isAlphaOnlyBeforeMerge: isAlphaOnly,
-      isAlphaMergedIntoAdam: false,
-      adamNodeId: '',
-      verified_sources: [],
-      corroborating_alpha_evidence_for_researcher: [],
-      sibling_branches_in_record: [],
-      notables_in_record: [],
-      enrichedLocations: [],
-      adamSpineNodesCount: 1,
-      adamSpineNodes: [],
-      full_stitched_lineage_for_researcher: [],
-      verificationChoiceLabel:
-        ord.nodesCountLabel || 'تذكرة تحقيق نسب مشترك متزامنة من سجل الطلبات',
-    };
-
-    const reconciledFromOrder: ResearchTicketData = {
-      id: docId,
-      ticketNumber,
-      userId: uid.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128),
-      userFullName: fullName,
-      userEmail: ord.email || '',
-      userPhone: ord.phone || '',
-      familyName: cleanFam,
-      targetAncestor: cleanFam,
-      tribeName: '',
-      familyBranch: '',
-      originCountry,
-      originRegion,
-      verificationChoiceLabel: studioPayload.verificationChoiceLabel,
-      additionalNotes: `تذكرة تحقيق نسب مشترك (${cleanFam}) — ${originCountry}${originRegion ? ` / ${originRegion}` : ''} — متزامنة تلقائياً من سجل طلبات المشتركين.`,
-      ticketCategory,
-      adamNodeId: '',
-      status: 'OPEN',
-      lifecycleStage: 'OPEN',
-      attachments: [],
-      messages: [],
-      assignedResearcherName: ord.assignedResearcher || 'فريق التحقيق النَّسبي',
-      verifiedSources: '',
-      studioPayloadJson: JSON.stringify(studioPayload),
-      clientNotified: false,
-      openedAt,
-      updatedAt: new Date().toISOString(),
-    };
-
-    seenTicketKeys.add(docId.toLowerCase());
-    seenTicketKeys.add(ticketNumber.replace(/^#/, '').toLowerCase());
-    existingTicketUserIds.add(uid);
-    if (emailKey) existingTicketEmails.add(emailKey);
-    validTickets.push(reconciledFromOrder);
-
-    dualSetDoc(
-      ['research_tickets', docId],
-      reconciledFromOrder as unknown as Record<string, unknown>,
-      6000
-    ).catch(() => {});
-  }
-
-  const finalSorted = validTickets.sort((a, b) =>
-    (b.openedAt || '').localeCompare(a.openedAt || '')
   );
-
-  if (finalSorted.length > 0) {
-    writeCachedStaffResearchTickets(finalSorted);
-    return finalSorted;
-  }
-
-  // Non-destructive fallback: if staff auth/network returned empty transiently, recover cached real tickets
-  const cached = readCachedStaffResearchTickets().filter(
-    (t) => !isHardcodedOrDummyTicket(t)
-  );
-  return cached;
 }
 
 export async function resolveResearchTicketByStaff(
@@ -7274,6 +6999,7 @@ export async function fetchAllTeamMembersFromFirebase(): Promise<TeamMemberRecor
       if (byEmailMap.has(rawEmail)) continue;
       const canonicalId = getTeamMemberDocIdByEmail(rawEmail);
       const normRole = normalizeRole(rawRole);
+      if (!normRole) continue;
       byEmailMap.set(rawEmail, {
         id: canonicalId,
         name: String(u?.fullName || u?.name || rawEmail.split('@')[0]).trim(),
@@ -7295,7 +7021,7 @@ export async function fetchAllTeamMembersFromFirebase(): Promise<TeamMemberRecor
   // Normalize all member roles to the 12 official clean Arabic titles
   const dedupedList = Array.from(byEmailMap.values()).map((m) => ({
     ...m,
-    role: normalizeRole(m.role),
+    role: normalizeStaffRole(m.role),
   }));
 
   return dedupedList;
@@ -7862,7 +7588,7 @@ export async function updateTeamMemberRoleInFirebase(
 ): Promise<void> {
   const safeId = memberId.replace(/[^a-zA-Z0-9_-]/g, '_');
   if (!safeId || safeId === FOUNDING_MAESTRO_MEMBER.id) return;
-  const cleanRole = normalizeRole(nextRole);
+  const cleanRole = normalizeStaffRole(nextRole);
   try {
     let existing = await dualGetDoc<TeamMemberRecord>(['team_members', safeId]);
     if (!existing && fallbackMember?.email) {

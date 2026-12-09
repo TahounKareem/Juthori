@@ -232,6 +232,7 @@ export async function markAlphaNodeBridgedOnServer(payload: {
         `${GERMAN_ENGINE_BASE_URL}/api/v1/juthori/tickets/mark-alpha-bridged`,
         {
           method: 'POST',
+          cache: 'no-store',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(requestBody),
         }
@@ -247,6 +248,7 @@ export async function markAlphaNodeBridgedOnServer(payload: {
     try {
       const proxyResp = await fetch('/api/v1/juthori/tickets/mark-alpha-bridged', {
         method: 'POST',
+        cache: 'no-store',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(requestBody),
       });

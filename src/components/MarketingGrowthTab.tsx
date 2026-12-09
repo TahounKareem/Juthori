@@ -23,15 +23,27 @@ import {
   saveMarketingSiteBanner,
 } from '../services/enterpriseExpansionService';
 import { JuthoriUnifiedPageHeader } from './common/JuthoriUnifiedPageHeader';
+import { KashafiAdminStudio } from './KashafiAdminStudio';
+import type {
+  CustomerOrderRecord,
+  TeamMemberRecord,
+} from '../services/firestoreService';
 
 interface MarketingGrowthTabProps {
   activeAdminId?: string;
   activeAdminName: string;
   activeAdminEmail: string;
+  activeAdminRole?: string;
+  customerOrders?: CustomerOrderRecord[];
+  staffList?: TeamMemberRecord[];
   onToast?: (message: string) => void;
 }
 
-type MarketingSubTab = 'funnel_campaigns' | 'ambassadors' | 'site_banner';
+type MarketingSubTab =
+  | 'funnel_campaigns'
+  | 'ambassadors'
+  | 'site_banner'
+  | 'kashafi_studio';
 
 const CHANNEL_OPTIONS = [
   'إعلانات ميتا (Meta)',
@@ -46,6 +58,9 @@ export const MarketingGrowthTab: React.FC<MarketingGrowthTabProps> = ({
   activeAdminId,
   activeAdminName,
   activeAdminEmail,
+  activeAdminRole = 'المدير العام',
+  customerOrders = [],
+  staffList = [],
   onToast,
 }) => {
   const [subTab, setSubTab] = useState<MarketingSubTab>('funnel_campaigns');
@@ -346,6 +361,7 @@ export const MarketingGrowthTab: React.FC<MarketingGrowthTabProps> = ({
           { id: 'funnel_campaigns', label: 'قمع النمو والحملات' },
           { id: 'ambassadors', label: 'سفراء العائلات وأكواد الخصم' },
           { id: 'site_banner', label: 'شريط الإعلانات الترويجي' },
+          { id: 'kashafi_studio', label: 'استوديو كشّافي' },
         ]}
         activeTabId={subTab}
         onTabChange={(id) => setSubTab(id as MarketingSubTab)}
@@ -1109,6 +1125,21 @@ export const MarketingGrowthTab: React.FC<MarketingGrowthTabProps> = ({
             </div>
           </form>
         </div>
+      )}
+
+      {/* =====================================================================
+          SUB-TAB 4: استوديو كشّافي (مكتبة المقترحات، المحرر، بطاقات الاكتشاف، والطلبات)
+         ===================================================================== */}
+      {subTab === 'kashafi_studio' && (
+        <KashafiAdminStudio
+          activeAdminId={activeAdminId}
+          activeAdminName={activeAdminName}
+          activeAdminEmail={activeAdminEmail}
+          activeAdminRole={activeAdminRole}
+          customerOrders={customerOrders}
+          staffList={staffList}
+          onToast={onToast}
+        />
       )}
     </div>
   );

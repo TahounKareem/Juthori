@@ -9,12 +9,10 @@ import {
   Trash2,
   Users,
   Sparkles,
-  RefreshCw,
   BookOpen,
   FileCheck2,
   SlidersHorizontal,
 } from 'lucide-react';
-import { JUTHORI_SERVICE_ICONS } from '../config/serviceIcons';
 import { KashafiDiscoveryPublisherPanel } from './KashafiDiscoveryPublisherPanel';
 import { KashafiResearcherInbox } from './KashafiResearcherInbox';
 import {
@@ -39,10 +37,13 @@ import {
   toggleKashafiCampaignStatus,
 } from '../services/kashafiService';
 import { DashboardTab } from '../types/juthori';
+import { normalizeRole } from '../constants/rolesRegistry';
+import { logTeamAction } from '../utils/teamAuditLogger';
 
 interface KashafiAdminStudioProps {
   activeAdminId?: string;
   activeAdminName: string;
+  activeAdminEmail?: string;
   activeAdminRole?: string;
   customerOrders: CustomerOrderRecord[];
   staffList: TeamMemberRecord[];
@@ -58,7 +59,8 @@ type StudioSubTab =
 export const KashafiAdminStudio: React.FC<KashafiAdminStudioProps> = ({
   activeAdminId = 'admin_kashafi',
   activeAdminName,
-  activeAdminRole = 'مدير عام',
+  activeAdminEmail = '',
+  activeAdminRole = 'المدير العام',
   customerOrders,
   staffList,
   onToast,
@@ -68,7 +70,6 @@ export const KashafiAdminStudio: React.FC<KashafiAdminStudioProps> = ({
   const [serviceOrders, setServiceOrders] = useState<
     KashafiServiceOrderRecord[]
   >([]);
-  const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
 
   // Publisher form state
@@ -94,13 +95,15 @@ export const KashafiAdminStudio: React.FC<KashafiAdminStudioProps> = ({
 
   const researchManagers = useMemo(
     () =>
-      staffList.filter(
-        (m) =>
-          m.status === 'نشط' &&
-          (m.role === 'مدير البحوث' ||
-            m.role === 'المايسترو' ||
-            m.role === 'مدير عام')
-      ),
+      staffList.filter((m) => {
+        if (m.status !== 'نشط') return false;
+        const normalized = normalizeRole(m.role);
+        return (
+          normalized === 'مدير البحوث' ||
+          normalized === 'المايسترو' ||
+          normalized === 'المدير العام'
+        );
+      }),
     [staffList]
   );
 
@@ -141,7 +144,6 @@ export const KashafiAdminStudio: React.FC<KashafiAdminStudioProps> = ({
   }, [customerOrders, uniqueFamilies.length]);
 
   const loadStudioData = async () => {
-    setIsLoading(true);
     try {
       const [cmps, ords] = await Promise.all([
         fetchAllKashafiCampaignsForAdmin(),
@@ -149,8 +151,8 @@ export const KashafiAdminStudio: React.FC<KashafiAdminStudioProps> = ({
       ]);
       setCampaigns(cmps);
       setServiceOrders(ords);
-    } finally {
-      setIsLoading(false);
+    } catch {
+      // Non-blocking initial fetch
     }
   };
 
@@ -211,6 +213,28 @@ export const KashafiAdminStudio: React.FC<KashafiAdminStudioProps> = ({
       });
 
       setCampaigns((prev) => [saved, ...prev.filter((c) => c.id !== saved.id)]);
+      void logTeamAction({
+        action_type: 'CREATE',
+        module_key: 'MARKETING',
+        module_label_ar: 'إدارة التسويق والنمو',
+        target_ref: saved.id,
+        summary_ar: `نشر عرض/خدمة في استوديو كشّافي: ${saved.title}`,
+        details: {
+          source: 'kashafi_studio',
+          category: saved.category,
+          targetSegment: saved.targetSegment,
+          targetFamilyName: saved.targetFamilyName || null,
+          priceUsd: saved.priceUsd,
+          executionMode: saved.executionMode,
+          assignedResearcherName: saved.assignedResearcherName || 'مدير البحوث',
+        },
+        actorOverride: {
+          uid: activeAdminId,
+          displayName: activeAdminName,
+          email: activeAdminEmail,
+          role: activeAdminRole,
+        },
+      });
       setEditingBlueprintId(undefined);
       setTitle('');
       setDescription('');
@@ -231,6 +255,23 @@ export const KashafiAdminStudio: React.FC<KashafiAdminStudioProps> = ({
     setCampaigns((prev) =>
       prev.map((c) => (c.id === cmp.id ? { ...c, status: nextStatus } : c))
     );
+    void logTeamAction({
+      action_type: 'STATUS_CHANGE',
+      module_key: 'MARKETING',
+      module_label_ar: 'إدارة التسويق والنمو',
+      target_ref: cmp.id,
+      summary_ar:
+        nextStatus === 'active'
+          ? `تفعيل حملة استوديو كشّافي: ${cmp.title}`
+          : `إيقاف حملة استوديو كشّافي مؤقتاً: ${cmp.title}`,
+      details: { source: 'kashafi_studio', nextStatus },
+      actorOverride: {
+        uid: activeAdminId,
+        displayName: activeAdminName,
+        email: activeAdminEmail,
+        role: activeAdminRole,
+      },
+    });
     onToast?.(
       nextStatus === 'active'
         ? `تم تفعيل الحملة «${cmp.title}» ✓`
@@ -241,85 +282,50 @@ export const KashafiAdminStudio: React.FC<KashafiAdminStudioProps> = ({
   const handleDeleteCampaign = async (cmp: KashafiCampaignRecord) => {
     await deleteKashafiCampaign(cmp.id);
     setCampaigns((prev) => prev.filter((c) => c.id !== cmp.id));
+    void logTeamAction({
+      action_type: 'DELETE',
+      module_key: 'MARKETING',
+      module_label_ar: 'إدارة التسويق والنمو',
+      target_ref: cmp.id,
+      summary_ar: `حذف حملة استوديو كشّافي: ${cmp.title}`,
+      details: { source: 'kashafi_studio', title: cmp.title },
+      actorOverride: {
+        uid: activeAdminId,
+        displayName: activeAdminName,
+        email: activeAdminEmail,
+        role: activeAdminRole,
+      },
+    });
     onToast?.(`تم حذف الحملة «${cmp.title}» من سجلات كشّافي`);
   };
-
-  const activeCampaignsCount = campaigns.filter(
-    (c) => c.status === 'active'
-  ).length;
-  const openOrdersCount = serviceOrders.filter(
-    (o) => o.status === 'NEW' || o.status === 'IN_PROGRESS'
-  ).length;
 
   return (
     <div
       data-testid="kashafi-admin-studio"
-      className="space-y-6 text-[#1F1F1C]"
+      className="space-y-5 text-[#2C221E]"
     >
-      {/* Header Banner */}
-      <div className="rounded-3xl bg-gradient-to-l from-[#F5F1E8] via-[#F5F1E8] to-[#E8DED2]/70 border-2 border-[#D97757]/60 p-5 sm:p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <div className="flex items-start gap-3.5">
-          <div className="w-12 h-12 rounded-2xl bg-[#E8DED2] border border-[#D8C7B2] text-[#D97757] flex items-center justify-center shrink-0">
-            <JUTHORI_SERVICE_ICONS.kashafi className="w-6 h-6" />
-          </div>
-          <div className="space-y-1">
-            <h2 className="text-xl font-display font-bold text-[#1F1F1C]">
-              استوديو كشّافي ومكتبة المقترحات والإسناد التلقائي
-            </h2>
-            <p className="text-xs sm:text-sm text-[#1F1F1C]/70 max-w-2xl leading-relaxed">
-              تخصيص ونشر الخدمات البحثية والمزايا الرقمية الموجهة إلى تبويب «كشّافي» لدى العملاء المؤهلين، مع الإسناد التلقائي لطلبات التنفيذ إلى مدير البحوث.
-            </p>
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <div className="px-3.5 py-2 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] text-xs">
-            <span className="text-[#1F1F1C]/70">منشور نشط: </span>
-            <strong className="font-mono tabular-nums text-[#D97757]">
-              {activeCampaignsCount}
-            </strong>
-            <span className="mx-2 text-[#D8C7B2]">·</span>
-            <span className="text-[#1F1F1C]/70">طلبات تنفيذ مفتوحة: </span>
-            <strong className="font-mono tabular-nums text-[#D97757]">
-              {openOrdersCount}
-            </strong>
-          </div>
-          <button
-            type="button"
-            onClick={loadStudioData}
-            disabled={isLoading}
-            className="px-3.5 py-2 rounded-xl bg-[#F5F1E8] hover:bg-[#E8DED2] border border-[#D8C7B2] text-xs font-display font-bold text-[#D97757] inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
-          >
-            <RefreshCw
-              className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`}
-            />
-            <span>تحديث</span>
-          </button>
-        </div>
-      </div>
-
-      {/* Clean Segmented Sub-Navigation */}
-      <div className="flex flex-wrap items-center gap-2 border-b border-[#D8C7B2] pb-3">
+      {/* Sleek Sub-Navigation Strip (Directly below Unified Header, zero parenthetical numbers) */}
+      <div className="flex flex-wrap items-center gap-2 border-b border-[#E4D6C5] pb-3.5">
         <button
           type="button"
           onClick={() => setActiveSubTab('blueprints')}
-          className={`px-4 py-2 rounded-xl text-xs font-display font-bold inline-flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+          className={`px-3.5 py-2 rounded-xl text-xs font-display font-bold inline-flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
             activeSubTab === 'blueprints'
-              ? 'bg-[#D97757] text-[#F5F1E8]'
-              : 'bg-[#F5F1E8] text-[#1F1F1C]/70 border border-[#D8C7B2] hover:bg-[#F5F1E8]'
+              ? 'bg-[#C26D4A] text-[#FAF6EE] shadow-2xs'
+              : 'bg-[#FCF9F4] text-[#5C4736] border border-[#E4D6C5] hover:border-[#C26D4A]/50 hover:text-[#2C221E]'
           }`}
         >
           <Sparkles className="w-3.5 h-3.5" />
-          <span>مكتبة المقترحات الجاهزة (12)</span>
+          <span>مكتبة المقترحات الجاهزة</span>
         </button>
 
         <button
           type="button"
           onClick={() => setActiveSubTab('publisher')}
-          className={`px-4 py-2 rounded-xl text-xs font-display font-bold inline-flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+          className={`px-3.5 py-2 rounded-xl text-xs font-display font-bold inline-flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
             activeSubTab === 'publisher'
-              ? 'bg-[#D97757] text-[#F5F1E8]'
-              : 'bg-[#F5F1E8] text-[#1F1F1C]/70 border border-[#D8C7B2] hover:bg-[#F5F1E8]'
+              ? 'bg-[#C26D4A] text-[#FAF6EE] shadow-2xs'
+              : 'bg-[#FCF9F4] text-[#5C4736] border border-[#E4D6C5] hover:border-[#C26D4A]/50 hover:text-[#2C221E]'
           }`}
         >
           <Plus className="w-3.5 h-3.5" />
@@ -330,29 +336,27 @@ export const KashafiAdminStudio: React.FC<KashafiAdminStudioProps> = ({
           type="button"
           data-testid="kashafi-studio-discovery-cards-tab"
           onClick={() => setActiveSubTab('discovery_cards')}
-          className={`px-4 py-2 rounded-xl text-xs font-display font-bold inline-flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+          className={`px-3.5 py-2 rounded-xl text-xs font-display font-bold inline-flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
             activeSubTab === 'discovery_cards'
-              ? 'bg-[#D97757] text-[#F5F1E8]'
-              : 'bg-[#F5F1E8] text-[#1F1F1C]/70 border border-[#D8C7B2] hover:bg-[#E8DED2]'
+              ? 'bg-[#C26D4A] text-[#FAF6EE] shadow-2xs'
+              : 'bg-[#FCF9F4] text-[#5C4736] border border-[#E4D6C5] hover:border-[#C26D4A]/50 hover:text-[#2C221E]'
           }`}
         >
           <BookOpen className="w-3.5 h-3.5" />
-          <span>نشر بطاقة اكتشاف تاريخية موثقة</span>
+          <span>بطاقة اكتشاف تاريخية موثقة</span>
         </button>
 
         <button
           type="button"
           onClick={() => setActiveSubTab('published_and_orders')}
-          className={`px-4 py-2 rounded-xl text-xs font-display font-bold inline-flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+          className={`px-3.5 py-2 rounded-xl text-xs font-display font-bold inline-flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
             activeSubTab === 'published_and_orders'
-              ? 'bg-[#D97757] text-[#F5F1E8]'
-              : 'bg-[#F5F1E8] text-[#1F1F1C]/70 border border-[#D8C7B2] hover:bg-[#F5F1E8]'
+              ? 'bg-[#C26D4A] text-[#FAF6EE] shadow-2xs'
+              : 'bg-[#FCF9F4] text-[#5C4736] border border-[#E4D6C5] hover:border-[#C26D4A]/50 hover:text-[#2C221E]'
           }`}
         >
           <FileCheck2 className="w-3.5 h-3.5" />
-          <span>
-            الحملات المنشورة ({campaigns.length}) والطلبات ({serviceOrders.length})
-          </span>
+          <span>الحملات المنشورة والطلبات</span>
         </button>
       </div>
 
@@ -361,15 +365,6 @@ export const KashafiAdminStudio: React.FC<KashafiAdminStudioProps> = ({
          ===================================================================== */}
       {activeSubTab === 'blueprints' && (
         <div className="space-y-4">
-          <div className="rounded-2xl bg-[#F5F1E8] border border-[#D8C7B2] p-4 flex flex-wrap items-center justify-between gap-3 text-xs text-[#1F1F1C]/70">
-            <span>
-              هذه المكتبة مخصصة للإدارة فقط ولا تظهر للعملاء إلا بعد تخصيصها ونشرها فعلياً عبر محرر النشر.
-            </span>
-            <span className="font-display font-bold text-[#D97757] tabular-nums">
-              إجمالي سجلات العملاء الفعليين في القاعدة: {customerOrders.length}
-            </span>
-          </div>
-
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 items-stretch">
             {KASHAFI_ADMIN_BLUEPRINTS.map((bp, idx) => {
               const eligibleCount =
@@ -890,7 +885,26 @@ export const KashafiAdminStudio: React.FC<KashafiAdminStudioProps> = ({
           <KashafiDiscoveryPublisherPanel
             activeStaffName={activeAdminName}
             activeStaffRole={activeAdminRole}
-            onPublished={(msg) => {
+            onPublished={(msg, meta) => {
+              void logTeamAction({
+                action_type: 'CREATE',
+                module_key: 'MARKETING',
+                module_label_ar: 'إدارة التسويق والنمو',
+                target_ref: meta?.targetUserId || 'kashafi_discovery',
+                summary_ar: meta?.title
+                  ? `نشر بطاقة اكتشاف تاريخية في كشّافي: ${meta.title}${meta.targetFamilyName ? ` — عائلة ${meta.targetFamilyName}` : ''}`
+                  : msg,
+                details: {
+                  source: 'kashafi_studio_discovery_card',
+                  ...(meta || {}),
+                },
+                actorOverride: {
+                  uid: activeAdminId,
+                  displayName: activeAdminName,
+                  email: activeAdminEmail,
+                  role: activeAdminRole,
+                },
+              });
               onToast?.(msg);
             }}
           />

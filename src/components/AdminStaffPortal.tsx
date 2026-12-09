@@ -46,7 +46,6 @@ import {
   Search,
   Send,
   ShieldCheck,
-  Sparkles,
   Target,
   Ticket,
   Trash2,
@@ -99,6 +98,7 @@ import {
   migrateLegacyRestOfWorldCountryInFirestore,
   normalizeExternalImageUrl,
   processAndUploadKnowledgeImage,
+  purgeStaleOperationalCaches,
   resolveSupportTicketInFirebase,
   saveHomepageFeaturedArticleIds,
   saveKnowledgeArticleToFirebase,
@@ -123,7 +123,6 @@ import { ResearcherStudio } from './ResearcherStudio';
 import { CentralSourcesLibraryTab } from './CentralSourcesLibraryTab';
 import { DataLake4MineWorkspace } from './DataLake4MineWorkspace';
 import { MaestroSovereignApprovalView } from './MaestroSovereignApprovalView';
-import { KashafiAdminStudio } from './KashafiAdminStudio';
 import { AdminSubscriptionsLedgerTab } from './AdminSubscriptionsLedgerTab';
 import { AccountingManagementTab } from './AccountingManagementTab';
 import { ComplianceManagementTab } from './ComplianceManagementTab';
@@ -145,6 +144,7 @@ import {
   OFFICIAL_ROLE_TITLES,
   isSovereignExecutiveRole,
   normalizeRole,
+  normalizeStaffRole,
 } from '../constants/rolesRegistry';
 import { fetchUnifiedStaffMembers } from '../hooks/useUnifiedStaffMembers';
 import {
@@ -193,7 +193,6 @@ import {
   Lake4FactoryStats,
   fetchLake4Stats,
 } from '../services/lake4HarvestService';
-import { fetchAllKashafiOrdersForStaff } from '../services/kashafiService';
 import { resolveTicketLifecycleStage } from '../services/priority4Service';
 import {
   KNOWLEDGE_BASE_SECTIONS,
@@ -216,7 +215,6 @@ export type AdminModuleTab =
   | 'direct_search_inspection'
   | 'orders_support'
   | 'knowledge_cms'
-  | 'kashafi_studio'
   | 'billing_subscriptions'
   | 'accounting_management'
   | 'compliance_management'
@@ -423,7 +421,7 @@ function buildCmsPaginationRange(
 const ALL_TEAM_ROLES: TeamRoleType[] = [...OFFICIAL_ROLE_TITLES];
 
 function normalizeTeamRoleAlias(role?: string | null): TeamRoleType {
-  return normalizeRole(role);
+  return normalizeStaffRole(role);
 }
 
 function getAllowedTabsForRole(role: TeamRoleType | string): AdminModuleTab[] {
@@ -449,7 +447,6 @@ function getAllowedTabsForRole(role: TeamRoleType | string): AdminModuleTab[] {
         'cybersecurity_assets',
         'stats_team_audit',
         'users_rbac',
-        'kashafi_studio',
       ];
     case 'مدير الشئون القانونية':
       return ['command_hub', 'compliance_management'];
@@ -535,11 +532,15 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
       const saved = sessionStorage.getItem(TEAM_SESSION_KEY);
       if (!saved) return null;
       const parsed = JSON.parse(saved) as TeamMemberRecord;
-      return { ...parsed, role: normalizeRole(parsed.role) };
+      return { ...parsed, role: normalizeStaffRole(parsed.role) };
     } catch {
       return null;
     }
   });
+
+  useEffect(() => {
+    purgeStaleOperationalCaches();
+  }, []);
 
   useEffect(() => {
     if (loggedInMember) {
@@ -547,7 +548,7 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
         uid: loggedInMember.id,
         displayName: loggedInMember.name,
         email: loggedInMember.email,
-        role: normalizeRole(loggedInMember.role),
+        role: normalizeStaffRole(loggedInMember.role),
       });
     } else {
       clearActiveAuditActor();
@@ -588,7 +589,7 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
   const effectiveActiveRole: TeamRoleType | null = loggedInMember
     ? isSovereignExecutiveRole(loggedInMember.role) && previewRoleOverride
       ? previewRoleOverride
-      : normalizeRole(loggedInMember.role)
+      : normalizeStaffRole(loggedInMember.role)
     : null;
 
   const allowedTabs = useMemo<AdminModuleTab[]>(
@@ -650,7 +651,6 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
     []
   );
   const [researchTicketsCount, setResearchTicketsCount] = useState(0);
-  const [kashafiOpenOrdersCount, setKashafiOpenOrdersCount] = useState(0);
   const [isServerInspectorOpen, setIsServerInspectorOpen] = useState(false);
   const [researchTicketsList, setResearchTicketsList] = useState<
     ResearchTicketData[]
@@ -981,7 +981,6 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
         fetchedFeaturedHomeIds,
         fetchedResearchTickets,
         fetchedAuditTrail,
-        fetchedKashafiOrders,
       ] = await Promise.all([
         fetchUnifiedStaffMembers(),
         fetchAllCustomerOrdersFromFirebase(),
@@ -991,34 +990,17 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
         fetchHomepageFeaturedArticleIds().catch(() => []),
         fetchAllResearchTicketsForStaff(),
         fetchAllLegalAuditTrailForStaff(),
-        fetchAllKashafiOrdersForStaff().catch(() => []),
       ]);
 
-      const staffSessionReady = isAnyStaffSessionActive();
-      if (fetchedStaff.length > 0) setStaffList(fetchedStaff);
-      if (fetchedOrders.length > 0 || staffSessionReady) setOrders(fetchedOrders);
-      if (fetchedCharters.length > 0 || staffSessionReady) {
-        setCharterRequests(fetchedCharters);
-      }
-      if (fetchedSupport.length > 0 || staffSessionReady) {
-        setSupportTickets(fetchedSupport);
-      }
-      if (fetchedArticles.length > 0 || staffSessionReady) {
-        setKnowledgeArticles(fetchedArticles);
-      }
+      setStaffList(fetchedStaff);
+      setOrders(fetchedOrders);
+      setCharterRequests(fetchedCharters);
+      setSupportTickets(fetchedSupport);
+      setKnowledgeArticles(fetchedArticles);
       setFeaturedHomeArticleIds(fetchedFeaturedHomeIds);
-      if (fetchedResearchTickets.length > 0 || staffSessionReady) {
-        setResearchTicketsCount(fetchedResearchTickets.length);
-        setResearchTicketsList(fetchedResearchTickets);
-      }
-      setKashafiOpenOrdersCount(
-        fetchedKashafiOrders.filter(
-          (o) => o.status === 'NEW' || o.status === 'IN_PROGRESS'
-        ).length
-      );
-      if (fetchedAuditTrail.length > 0 || staffSessionReady) {
-        setLegalAuditTrailList(fetchedAuditTrail);
-      }
+      setResearchTicketsCount(fetchedResearchTickets.length);
+      setResearchTicketsList(fetchedResearchTickets);
+      setLegalAuditTrailList(fetchedAuditTrail);
 
       // Silent one-time background migration for legacy "باقي الدول" records -> "بقية العالم"
       if (loggedInMember && isSovereignExecutiveRole(loggedInMember.role)) {
@@ -1087,6 +1069,7 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
   // as soon as Firebase Auth restores (zero cold-mount race) and stay synced in real time.
   useEffect(() => {
     if (!loggedInMember) return;
+    purgeStaleOperationalCaches();
     let disposed = false;
     let unsubscribeLive: (() => void) | null = null;
 
@@ -1096,7 +1079,6 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
         unsubscribeLive();
         unsubscribeLive = null;
       }
-      if (!isAnyStaffSessionActive()) return;
       unsubscribeLive = subscribeStaffPortalCoreCollections({
         onOrdersChange: (liveOrders) => {
           if (!disposed) setOrders(liveOrders);
@@ -1116,14 +1098,17 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
       });
     };
 
-    // Kick off auth sync + full initial hydration + live listeners
+    // Start live Firestore listeners immediately in parallel without waiting on server/auth fetches
+    attachLiveCollections();
+    void syncLiveBillingLedger();
+
+    // Ensure staff mirror auth session in parallel, then re-attach & perform fresh sync
     void ensureActiveStaffMirrorAuthSession(loggedInMember)
       .catch(() => false)
       .finally(() => {
         if (disposed) return;
         attachLiveCollections();
         void refreshAllFirebaseData();
-        void syncLiveBillingLedger();
       });
 
     // Re-attach live listeners & refresh immediately when Firebase Auth finishes IndexedDB restoration
@@ -1157,25 +1142,18 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
         activeTab === 'executive_reports')
     ) {
       void syncLiveBillingLedger();
-      ensureActiveStaffMirrorAuthSession(loggedInMember)
-        .catch(() => false)
-        .then(() =>
-          Promise.all([
-            fetchAllResearchTicketsForStaff(),
-            fetchAllCustomerOrdersFromFirebase(),
-          ])
-        )
+      void Promise.all([
+        fetchAllResearchTicketsForStaff(),
+        fetchAllCustomerOrdersFromFirebase(),
+      ])
         .then(([list, refreshedOrders]) => {
-          const staffSessionReady = isAnyStaffSessionActive();
-          if (list.length > 0 || staffSessionReady) {
-            setResearchTicketsCount(list.length);
-            setResearchTicketsList(list);
-          }
-          if (refreshedOrders.length > 0 || staffSessionReady) {
-            setOrders(refreshedOrders);
-          }
+          setResearchTicketsCount(list.length);
+          setResearchTicketsList(list);
+          setOrders(refreshedOrders);
         })
-        .catch(() => {});
+        .catch((err) => {
+          console.error('[AdminStaffPortal] tab refresh error:', err);
+        });
     }
   }, [loggedInMember, activeTab, syncLiveBillingLedger]);
 
@@ -1803,7 +1781,7 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
         const filtered = prev.filter(
           (m) => m.email.trim().toLowerCase() !== member.email.trim().toLowerCase()
         );
-        return [...filtered, { ...member, role: normalizeRole(member.role) }];
+        return [...filtered, { ...member, role: normalizeStaffRole(member.role) }];
       });
       void logTeamAction({
         action_type: 'CREATE',
@@ -1925,8 +1903,8 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
       triggerToast('لا يمكن تعديل دور الحساب السيادي التأسيسي للمايسترو.');
       return;
     }
-    const cleanNextRole = normalizeRole(nextRole);
-    const cleanPrevRole = normalizeRole(member.role);
+    const cleanNextRole = normalizeStaffRole(nextRole);
+    const cleanPrevRole = normalizeStaffRole(member.role);
     if (cleanPrevRole === cleanNextRole) return;
     await updateTeamMemberRoleInFirebase(member.id, cleanNextRole, member);
     let nextScope = member.jurisdictionScope;
@@ -2285,18 +2263,18 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
   // ===========================================================================
   // DERIVED ROLE & RADAR METRICS (Computed unconditionally before early return)
   // ===========================================================================
-  const currentMemberRole: TeamRoleType = normalizeRole(loggedInMember?.role || 'المايسترو');
+  const currentMemberRole: TeamRoleType = normalizeStaffRole(loggedInMember?.role || 'المايسترو');
   const isMaestroOrGeneralManager = isSovereignExecutiveRole(currentMemberRole);
 
   const effectiveHubRole: TeamRoleType =
     isMaestroOrGeneralManager && previewRoleOverride
-      ? normalizeRole(previewRoleOverride)
+      ? normalizeStaffRole(previewRoleOverride)
       : currentMemberRole;
 
   // Strictly resolve Auto-Telemetry KPI profile from the actual logged-in user's normalized role (never previewRoleOverride)
   const currentUserTelemetryProfile = useMemo<RoleKpiProfileKey>(() => {
     if (!loggedInMember) return 'EXECUTIVE_SOVEREIGN';
-    const realRole = normalizeRole(loggedInMember.role);
+    const realRole = normalizeStaffRole(loggedInMember.role);
     switch (realRole) {
       case 'مدير البحوث':
       case 'باحث مختص':
@@ -2592,7 +2570,7 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
         executive_sovereign: 'executive_reports',
         users_rbac: 'users_rbac',
         stats_team_audit: 'stats_team_audit',
-        kashafi_studio: 'kashafi_studio',
+        kashafi_studio: 'marketing_growth',
       };
 
       const profileDefaultTab: Record<RoleKpiProfileKey, AdminModuleTab> = {
@@ -2639,7 +2617,7 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
     [allowedTabs, currentUserTelemetryProfile]
   );
 
-  const roleDisplayBadgeLabel = normalizeRole(effectiveHubRole);
+  const roleDisplayBadgeLabel = normalizeStaffRole(effectiveHubRole);
 
   const ALL_WORKSPACE_WINDOWS: Array<{
     id: Exclude<AdminModuleTab, 'command_hub' | 'billing_subscriptions'>;
@@ -2751,15 +2729,6 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
         'إدارة حسابات الفريق والعملاء وتحديد الصلاحيات للأدوار الإدارية المعتمدة عبر Firebase RBAC.',
       liveCounterLabel: 'أعضاء الفريق',
       liveCounterValue: `${staffList.length} عضو فريق`,
-    },
-    {
-      id: 'kashafi_studio',
-      icon: Sparkles,
-      title: 'استوديو كشّافي والخدمات الموجهة',
-      description:
-        'مكتبة المقترحات الجاهزة (12 قالباً)، نشر الخدمات البحثية والمزايا الرقمية، والإسناد التلقائي للبحوث.',
-      liveCounterLabel: 'بعثات كشّافي',
-      liveCounterValue: `${kashafiOpenOrdersCount} طلب قيد التنفيذ`,
     },
     {
       id: 'accounting_management',
@@ -2945,9 +2914,6 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
   const juthoriPrimeWindows = JUTHORI_PRIME_WINDOW_IDS.map(
     findVisibleWindow
   ).filter((w): w is (typeof ALL_WORKSPACE_WINDOWS)[number] => Boolean(w));
-
-  // Level 4: Standalone Kashafi Directed Services Card (Warm Dashed Heritage, zero purple)
-  const kashafiStudioWindow = findVisibleWindow('kashafi_studio');
 
   // ===========================================================================
   // RENDER 1: INDEPENDENT /Team LOGIN GATEWAY (When unauthenticated)
@@ -3345,18 +3311,33 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
 
               {/* 4-Tier Symmetric Warm Heritage Architecture (RBAC-Adaptive, Zero Foreign Colors) */}
               {(() => {
+                const handleCardKeyDown = (
+                  e: React.KeyboardEvent<HTMLDivElement>,
+                  tabId: Exclude<
+                    AdminModuleTab,
+                    'command_hub' | 'billing_subscriptions'
+                  >
+                ) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    setActiveTab(tabId);
+                  }
+                };
+
                 const renderContainerInnerCard = (
                   win: (typeof ALL_WORKSPACE_WINDOWS)[number],
-                  hoverBorderClass: string,
                   iconToneClass: string
                 ) => {
                   const IconComp = win.icon;
                   return (
                     <div
                       key={win.id}
+                      role="button"
+                      tabIndex={0}
                       data-testid={`launchpad-window-card-${win.id}`}
                       onClick={() => setActiveTab(win.id)}
-                      className={`group h-full bg-[#FFFFFF] rounded-2xl p-5 border border-[#E5DEC9] ${hoverBorderClass} shadow-[0_2px_10px_-2px_rgba(62,43,28,0.05)] hover:shadow-[0_10px_24px_-8px_rgba(62,43,28,0.11)] hover:-translate-y-0.5 transition-all duration-300 cursor-pointer flex flex-col justify-between gap-4`}
+                      onKeyDown={(e) => handleCardKeyDown(e, win.id)}
+                      className="group h-full bg-[#FFFFFF] rounded-2xl p-5 border border-[#E5DEC9] cursor-pointer transition-all duration-300 hover:-translate-y-0.5 hover:border-[#C26D4A]/55 hover:shadow-[0_12px_28px_rgba(44,34,30,0.07)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C26D4A]/50 flex flex-col justify-between gap-4"
                     >
                       <div className="space-y-2.5">
                         <div className="flex items-center gap-3 min-w-0">
@@ -3385,27 +3366,22 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
                         </p>
                       </div>
 
-                      <div className="mt-auto space-y-2.5 pt-3 border-t border-[#EFE7DA]">
-                        <div className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-[#FAF6EE] border border-[#EAE0D0]">
-                          <span className="text-[11px] font-semibold text-[#7A6653] truncate">
+                      <div className="mt-auto pt-3.5 border-t border-[#EAE0D0] flex items-center justify-between gap-3">
+                        <div className="flex items-baseline gap-1.5 min-w-0">
+                          <span className="text-xs text-[#7A6655] truncate">
                             {win.liveCounterLabel}
                           </span>
-                          <span className="text-[11px] font-extrabold text-[#3E2B1C] tabular-nums whitespace-nowrap">
+                          <span className="text-xs font-bold text-[#2C221E] tabular-nums whitespace-nowrap">
                             {win.liveCounterValue}
                           </span>
                         </div>
 
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setActiveTab(win.id);
-                          }}
-                          className="w-full py-2 px-3.5 rounded-xl bg-[#C26D4A] hover:bg-[#AB5C3B] text-[#FAF6EE] text-xs font-extrabold transition-colors flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+                        <span
+                          aria-hidden="true"
+                          className="w-8 h-8 rounded-xl bg-[#F3ECE1] border border-[#E2D5C3] text-[#6E5A48] flex items-center justify-center shrink-0 transition-all duration-300 group-hover:bg-[#C26D4A] group-hover:border-[#C26D4A] group-hover:text-[#FAF6EE]"
                         >
-                          <span>فتح اللوحة</span>
-                          <ChevronLeft className="w-3.5 h-3.5" />
-                        </button>
+                          <ChevronLeft className="w-4 h-4 transition-transform duration-300 group-hover:-translate-x-0.5" />
+                        </span>
                       </div>
                     </div>
                   );
@@ -3425,9 +3401,12 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
                   return (
                     <div
                       key={win.id}
+                      role="button"
+                      tabIndex={0}
                       data-testid={`launchpad-window-card-${win.id}`}
                       onClick={() => setActiveTab(win.id)}
-                      className={`group h-full rounded-3xl bg-[#FCF9F4] border border-[#E4D6C5] border-r-4 ${item.accentBorderClass} ${item.hoverBorderClass} shadow-sm hover:shadow-md hover:-translate-y-0.5 transition-all duration-300 p-6 relative overflow-hidden cursor-pointer flex flex-col justify-between gap-4`}
+                      onKeyDown={(e) => handleCardKeyDown(e, win.id)}
+                      className={`group h-full rounded-3xl bg-[#FCF9F4] border border-[#E4D6C5] border-r-4 ${item.accentBorderClass} cursor-pointer transition-all duration-300 hover:-translate-y-0.5 hover:border-[#C26D4A]/55 hover:shadow-[0_12px_28px_rgba(44,34,30,0.07)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C26D4A]/50 p-6 relative overflow-hidden flex flex-col justify-between gap-4`}
                     >
                       {/* Bespoke Subtle Card Watermark */}
                       {isComplianceCard ? (
@@ -3505,27 +3484,22 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
                         </p>
                       </div>
 
-                      <div className="relative z-10 mt-auto space-y-3 pt-3.5 border-t border-[#EAE0D2]">
-                        <div className="flex items-center justify-between gap-2 px-3.5 py-2 rounded-xl bg-white/85 border border-[#E7DCCB]">
-                          <span className="text-[11px] font-semibold text-[#7A6653] truncate">
+                      <div className="relative z-10 mt-auto pt-3.5 border-t border-[#EAE0D0] flex items-center justify-between gap-3">
+                        <div className="flex items-baseline gap-1.5 min-w-0">
+                          <span className="text-xs text-[#7A6655] truncate">
                             {win.liveCounterLabel}
                           </span>
-                          <span className="text-[11.5px] font-extrabold text-[#3E2B1C] tabular-nums whitespace-nowrap">
+                          <span className="text-xs font-bold text-[#2C221E] tabular-nums whitespace-nowrap">
                             {win.liveCounterValue}
                           </span>
                         </div>
 
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setActiveTab(win.id);
-                          }}
-                          className="w-full py-2 px-3.5 rounded-xl bg-[#C26D4A] hover:bg-[#AB5C3B] text-[#FAF6EE] text-xs font-extrabold transition-colors flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+                        <span
+                          aria-hidden="true"
+                          className="w-8 h-8 rounded-xl bg-[#F3ECE1] border border-[#E2D5C3] text-[#6E5A48] flex items-center justify-center shrink-0 transition-all duration-300 group-hover:bg-[#C26D4A] group-hover:border-[#C26D4A] group-hover:text-[#FAF6EE]"
                         >
-                          <span>فتح اللوحة</span>
-                          <ChevronLeft className="w-3.5 h-3.5" />
-                        </button>
+                          <ChevronLeft className="w-4 h-4 transition-transform duration-300 group-hover:-translate-x-0.5" />
+                        </span>
                       </div>
                     </div>
                   );
@@ -3570,9 +3544,12 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
                         visibleWorkspaceWindows.length === 1;
                       return (
                         <div
+                          role="button"
+                          tabIndex={0}
                           data-testid="launchpad-window-card-knowledge_cms"
                           onClick={() => setActiveTab('knowledge_cms')}
-                          className="group w-full rounded-3xl bg-[#FCF9F4] border border-[#E4D6C5] border-r-4 border-r-[#6E7A58] hover:border-[#6E7A58]/70 shadow-sm hover:shadow-md hover:-translate-y-0.5 transition-all duration-300 p-6 relative overflow-hidden cursor-pointer"
+                          onKeyDown={(e) => handleCardKeyDown(e, 'knowledge_cms')}
+                          className="group w-full rounded-3xl bg-[#FCF9F4] border border-[#E4D6C5] border-r-4 border-r-[#6E7A58] cursor-pointer transition-all duration-300 hover:-translate-y-0.5 hover:border-[#C26D4A]/55 hover:shadow-[0_12px_28px_rgba(44,34,30,0.07)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C26D4A]/50 p-6 relative overflow-hidden"
                         >
                           {/* Wide Left-Side Artistic Editorial Watermark: Heritage Quill + Open Verified Manuscript + Publishing Ornament */}
                           <svg
@@ -3673,42 +3650,36 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
                               </p>
                             </div>
 
-                            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 shrink-0">
-                              <div className="flex items-center justify-between sm:justify-start gap-2.5 px-3.5 py-2 rounded-xl bg-white/90 border border-[#E7DCCB]">
-                                <span className="text-[11px] font-semibold text-[#7A6653] whitespace-nowrap">
+                            <div className="flex items-center justify-between lg:justify-end gap-3 shrink-0">
+                              {isKnowledgeSingleHero && (
+                                <button
+                                  type="button"
+                                  data-testid="hero-quick-add-article-btn"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    openNewArticleModal();
+                                  }}
+                                  className="py-1.5 px-3.5 rounded-xl bg-white hover:bg-[#F3ECE1] text-[#C26D4A] border border-[#C26D4A]/50 text-xs font-extrabold transition-colors cursor-pointer whitespace-nowrap"
+                                >
+                                  + إضافة مادة جديدة
+                                </button>
+                              )}
+
+                              <div className="flex items-baseline gap-2 bg-[#F6F0E6] border border-[#E4D7C5] px-3.5 py-1.5 rounded-xl text-xs whitespace-nowrap">
+                                <span className="text-[#7A6655]">
                                   {knowledgeCmsWindow.liveCounterLabel}
                                 </span>
-                                <span className="text-[11.5px] font-extrabold text-[#3E2B1C] tabular-nums whitespace-nowrap">
+                                <span className="font-bold text-[#2C221E] tabular-nums">
                                   {knowledgeCmsWindow.liveCounterValue}
                                 </span>
                               </div>
 
-                              <div className="flex items-center gap-2">
-                                {isKnowledgeSingleHero && (
-                                  <button
-                                    type="button"
-                                    data-testid="hero-quick-add-article-btn"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      openNewArticleModal();
-                                    }}
-                                    className="py-2 px-3.5 rounded-xl bg-white hover:bg-[#F3ECE1] text-[#C26D4A] border border-[#C26D4A]/50 text-xs font-extrabold transition-colors cursor-pointer whitespace-nowrap"
-                                  >
-                                    + إضافة مادة جديدة
-                                  </button>
-                                )}
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    setActiveTab('knowledge_cms');
-                                  }}
-                                  className="py-2 px-4 rounded-xl bg-[#C26D4A] hover:bg-[#AB5C3B] text-[#FAF6EE] text-xs font-extrabold transition-colors flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
-                                >
-                                  <span>فتح اللوحة</span>
-                                  <ChevronLeft className="w-3.5 h-3.5" />
-                                </button>
-                              </div>
+                              <span
+                                aria-hidden="true"
+                                className="w-9 h-9 rounded-xl bg-[#F3ECE1] border border-[#E2D5C3] text-[#6E5A48] flex items-center justify-center shrink-0 transition-all duration-300 group-hover:bg-[#C26D4A] group-hover:border-[#C26D4A] group-hover:text-[#FAF6EE]"
+                              >
+                                <ChevronLeft className="w-4 h-4 transition-transform duration-300 group-hover:-translate-x-0.5" />
+                              </span>
                             </div>
                           </div>
                         </div>
@@ -3720,9 +3691,12 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
                       const ResearchIcon = researchStudioWindow.icon;
                       return (
                         <div
+                          role="button"
+                          tabIndex={0}
                           data-testid="launchpad-window-card-research_studio"
                           onClick={() => setActiveTab('research_studio')}
-                          className="group w-full rounded-3xl bg-gradient-to-l from-[#FCF9F4] to-[#F7EFE4] border border-[#E2D1BC] border-r-4 border-r-[#C26D4A] hover:border-[#C26D4A]/75 shadow-sm hover:shadow-md hover:-translate-y-0.5 transition-all duration-300 p-6 relative overflow-hidden cursor-pointer"
+                          onKeyDown={(e) => handleCardKeyDown(e, 'research_studio')}
+                          className="group w-full rounded-3xl bg-gradient-to-l from-[#FCF9F4] to-[#F7EFE4] border border-[#E2D1BC] border-r-4 border-r-[#C26D4A] cursor-pointer transition-all duration-300 hover:-translate-y-0.5 hover:border-[#C26D4A]/55 hover:shadow-[0_12px_28px_rgba(44,34,30,0.07)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C26D4A]/50 p-6 relative overflow-hidden"
                         >
                           {/* Wide Left-Side Geometric Heritage Watermark: Scientific Lens + Verification Compass + Connected Lineage Root Nodes */}
                           <svg
@@ -3849,27 +3823,22 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
                               </p>
                             </div>
 
-                            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 shrink-0">
-                              <div className="flex items-center justify-between sm:justify-start gap-2.5 px-3.5 py-2 rounded-xl bg-white/90 border border-[#E5D6C3]">
-                                <span className="text-[11px] font-semibold text-[#7A6653] whitespace-nowrap">
+                            <div className="flex items-center justify-between lg:justify-end gap-3 shrink-0">
+                              <div className="flex items-baseline gap-2 bg-[#F6F0E6] border border-[#E4D7C5] px-3.5 py-1.5 rounded-xl text-xs whitespace-nowrap">
+                                <span className="text-[#7A6655]">
                                   {researchStudioWindow.liveCounterLabel}
                                 </span>
-                                <span className="text-[11.5px] font-extrabold text-[#3E2B1C] tabular-nums whitespace-nowrap">
+                                <span className="font-bold text-[#2C221E] tabular-nums">
                                   {researchStudioWindow.liveCounterValue}
                                 </span>
                               </div>
 
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setActiveTab('research_studio');
-                                }}
-                                className="py-2 px-4 rounded-xl bg-[#C26D4A] hover:bg-[#AB5C3B] text-[#FAF6EE] text-xs font-extrabold transition-colors flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+                              <span
+                                aria-hidden="true"
+                                className="w-9 h-9 rounded-xl bg-[#F3ECE1] border border-[#E2D5C3] text-[#6E5A48] flex items-center justify-center shrink-0 transition-all duration-300 group-hover:bg-[#C26D4A] group-hover:border-[#C26D4A] group-hover:text-[#FAF6EE]"
                               >
-                                <span>فتح اللوحة</span>
-                                <ChevronLeft className="w-3.5 h-3.5" />
-                              </button>
+                                <ChevronLeft className="w-4 h-4 transition-transform duration-300 group-hover:-translate-x-0.5" />
+                              </span>
                             </div>
                           </div>
                         </div>
@@ -3910,7 +3879,6 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
                           {juthoriPrimeWindows.map((win) =>
                             renderContainerInnerCard(
                               win,
-                              'hover:border-[#4A6B5D]/70',
                               'bg-[#F2F6F4] border-[#D5E1DB] text-[#4A6B5D]'
                             )
                           )}
@@ -3954,9 +3922,12 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
                             win.id === 'cybersecurity_assets' ? (
                               <div
                                 key={win.id}
+                                role="button"
+                                tabIndex={0}
                                 data-testid={`launchpad-window-card-${win.id}`}
                                 onClick={() => setActiveTab(win.id)}
-                                className="group h-full bg-[#FFFFFF] rounded-2xl p-5 border border-[#E5DEC9] hover:border-[#C26D4A]/70 shadow-[0_2px_10px_-2px_rgba(62,43,28,0.05)] hover:shadow-[0_10px_24px_-8px_rgba(62,43,28,0.11)] hover:-translate-y-0.5 transition-all duration-300 cursor-pointer flex flex-col justify-between gap-4 relative overflow-hidden"
+                                onKeyDown={(e) => handleCardKeyDown(e, win.id)}
+                                className="group h-full bg-[#FFFFFF] rounded-2xl p-5 border border-[#E5DEC9] cursor-pointer transition-all duration-300 hover:-translate-y-0.5 hover:border-[#C26D4A]/55 hover:shadow-[0_12px_28px_rgba(44,34,30,0.07)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C26D4A]/50 flex flex-col justify-between gap-4 relative overflow-hidden"
                               >
                                 {/* Digital Fortification Shield & Encryption-Fingerprint Watermark */}
                                 <svg
@@ -3986,35 +3957,33 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
                                   </p>
                                 </div>
 
-                                <div className="relative z-10 mt-auto space-y-2.5 pt-3 border-t border-[#EFE7DA]">
-                                  <div className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-[#FAF6EE] border border-[#EAE0D0]">
-                                    <span className="text-[11px] font-semibold text-[#7A6653] truncate">
+                                <div className="relative z-10 mt-auto pt-3.5 border-t border-[#EAE0D0] flex items-center justify-between gap-3">
+                                  <div className="flex items-baseline gap-1.5 min-w-0">
+                                    <span className="text-xs text-[#7A6655] truncate">
                                       {win.liveCounterLabel}
                                     </span>
-                                    <span className="text-[11px] font-extrabold text-[#3E2B1C] tabular-nums whitespace-nowrap">
+                                    <span className="text-xs font-bold text-[#2C221E] tabular-nums whitespace-nowrap">
                                       {win.liveCounterValue}
                                     </span>
                                   </div>
 
-                                  <button
-                                    type="button"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      setActiveTab(win.id);
-                                    }}
-                                    className="w-full py-2 px-3.5 rounded-xl bg-[#C26D4A] hover:bg-[#AB5C3B] text-[#FAF6EE] text-xs font-extrabold transition-colors flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+                                  <span
+                                    aria-hidden="true"
+                                    className="w-8 h-8 rounded-xl bg-[#F3ECE1] border border-[#E2D5C3] text-[#6E5A48] flex items-center justify-center shrink-0 transition-all duration-300 group-hover:bg-[#C26D4A] group-hover:border-[#C26D4A] group-hover:text-[#FAF6EE]"
                                   >
-                                    <span>فتح اللوحة</span>
-                                    <ChevronLeft className="w-3.5 h-3.5" />
-                                  </button>
+                                    <ChevronLeft className="w-4 h-4 transition-transform duration-300 group-hover:-translate-x-0.5" />
+                                  </span>
                                 </div>
                               </div>
                             ) : win.id === 'stats_team_audit' ? (
                               <div
                                 key={win.id}
+                                role="button"
+                                tabIndex={0}
                                 data-testid={`launchpad-window-card-${win.id}`}
                                 onClick={() => setActiveTab(win.id)}
-                                className="group h-full bg-[#FFFFFF] rounded-2xl p-5 border border-[#E5DEC9] hover:border-[#C26D4A]/70 shadow-[0_2px_10px_-2px_rgba(62,43,28,0.05)] hover:shadow-[0_10px_24px_-8px_rgba(62,43,28,0.11)] hover:-translate-y-0.5 transition-all duration-300 cursor-pointer flex flex-col justify-between gap-4 relative overflow-hidden"
+                                onKeyDown={(e) => handleCardKeyDown(e, win.id)}
+                                className="group h-full bg-[#FFFFFF] rounded-2xl p-5 border border-[#E5DEC9] cursor-pointer transition-all duration-300 hover:-translate-y-0.5 hover:border-[#C26D4A]/55 hover:shadow-[0_12px_28px_rgba(44,34,30,0.07)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C26D4A]/50 flex flex-col justify-between gap-4 relative overflow-hidden"
                               >
                                 {/* Pulse / Audit Timeline Watermark */}
                                 <svg
@@ -4049,33 +4018,27 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
                                   </p>
                                 </div>
 
-                                <div className="relative z-10 mt-auto space-y-2.5 pt-3 border-t border-[#EFE7DA]">
-                                  <div className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-[#FAF6EE] border border-[#EAE0D0]">
-                                    <span className="text-[11px] font-semibold text-[#7A6653] truncate">
+                                <div className="relative z-10 mt-auto pt-3.5 border-t border-[#EAE0D0] flex items-center justify-between gap-3">
+                                  <div className="flex items-baseline gap-1.5 min-w-0">
+                                    <span className="text-xs text-[#7A6655] truncate">
                                       {win.liveCounterLabel}
                                     </span>
-                                    <span className="text-[11px] font-extrabold text-[#3E2B1C] tabular-nums whitespace-nowrap">
+                                    <span className="text-xs font-bold text-[#2C221E] tabular-nums whitespace-nowrap">
                                       {win.liveCounterValue}
                                     </span>
                                   </div>
 
-                                  <button
-                                    type="button"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      setActiveTab(win.id);
-                                    }}
-                                    className="w-full py-2 px-3.5 rounded-xl bg-[#C26D4A] hover:bg-[#AB5C3B] text-[#FAF6EE] text-xs font-extrabold transition-colors flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+                                  <span
+                                    aria-hidden="true"
+                                    className="w-8 h-8 rounded-xl bg-[#F3ECE1] border border-[#E2D5C3] text-[#6E5A48] flex items-center justify-center shrink-0 transition-all duration-300 group-hover:bg-[#C26D4A] group-hover:border-[#C26D4A] group-hover:text-[#FAF6EE]"
                                   >
-                                    <span>فتح اللوحة</span>
-                                    <ChevronLeft className="w-3.5 h-3.5" />
-                                  </button>
+                                    <ChevronLeft className="w-4 h-4 transition-transform duration-300 group-hover:-translate-x-0.5" />
+                                  </span>
                                 </div>
                               </div>
                             ) : (
                               renderContainerInnerCard(
                                 win,
-                                'hover:border-[#C26D4A]/70',
                                 'bg-[#F4E6DC] border-[#E5C9B6] text-[#C26D4A]'
                               )
                             )
@@ -4083,73 +4046,13 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
                         </div>
                       </section>
                     )}
-
-                    {/* LEVEL 4: Standalone «استوديو كشّافي والخدمات الموجهة» (Warm Dashed Heritage, Zero Purple) */}
-                    {kashafiStudioWindow && (() => {
-                      const KashafiIcon = kashafiStudioWindow.icon;
-                      return (
-                        <div
-                          data-testid={`launchpad-window-card-${kashafiStudioWindow.id}`}
-                          onClick={() => setActiveTab(kashafiStudioWindow.id)}
-                          className="group rounded-3xl border-2 border-dashed border-[#D6C5B0] hover:border-[#B89D7E] bg-[#FAF6EE]/75 hover:bg-[#FAF6EE] p-6 relative overflow-hidden transition-all duration-300 cursor-pointer"
-                        >
-                          {/* Warm Sand-Bronze Background Watermark */}
-                          <KashafiIcon
-                            aria-hidden="true"
-                            className="w-36 h-36 absolute -bottom-6 -left-6 text-[#9C8770] opacity-[0.055] pointer-events-none select-none transition-transform duration-500 group-hover:scale-105"
-                          />
-
-                          <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-5">
-                            <div className="space-y-2 min-w-0 flex-1">
-                              <div className="flex flex-wrap items-center gap-3">
-                                <div className="w-11 h-11 rounded-2xl bg-white/90 border border-[#E2D4C0] text-[#9C8770] flex items-center justify-center shrink-0 shadow-2xs">
-                                  <KashafiIcon className="w-5 h-5" />
-                                </div>
-                                <h4 className="text-[15px] sm:text-base font-extrabold font-display text-[#3E2B1C] group-hover:text-[#9C6644] transition-colors leading-snug">
-                                  {kashafiStudioWindow.title}
-                                </h4>
-                                <span className="inline-flex items-center px-2.5 py-0.5 rounded-lg bg-[#F3E9D8] border border-dashed border-[#C7AE8B] text-[#7D5D38] text-[11px] font-display font-extrabold whitespace-nowrap shrink-0">
-                                  ⏳ قيد التجهيز
-                                </span>
-                              </div>
-                              <p className="text-xs text-[#6B5744] leading-relaxed max-w-3xl">
-                                {kashafiStudioWindow.description}
-                              </p>
-                            </div>
-
-                            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 shrink-0">
-                              <div className="flex items-center justify-between sm:justify-start gap-2.5 px-3.5 py-2 rounded-xl bg-white/80 border border-[#E5D9C8]">
-                                <span className="text-[11px] font-semibold text-[#7A6653] whitespace-nowrap">
-                                  {kashafiStudioWindow.liveCounterLabel}
-                                </span>
-                                <span className="text-[11.5px] font-extrabold text-[#3E2B1C] tabular-nums whitespace-nowrap">
-                                  {kashafiStudioWindow.liveCounterValue}
-                                </span>
-                              </div>
-
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setActiveTab(kashafiStudioWindow.id);
-                                }}
-                                className="py-2 px-4 rounded-xl bg-white hover:bg-[#F3ECE1] text-[#5C4736] hover:text-[#3E2B1C] border border-[#D6C5B0] hover:border-[#C26D4A] text-xs font-extrabold transition-colors flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
-                              >
-                                <span>معاينة مساحة التجهيز</span>
-                                <ChevronLeft className="w-3.5 h-3.5" />
-                              </button>
-                            </div>
-                          </div>
-                        </div>
-                      );
-                    })()}
                   </div>
                 );
               })()}
             </div>
 
             {/* -----------------------------------------------------------------
-                ب) القول المأثور / الحكمة (أسفل بطاقة كشّافي ومباشرةً قبل مهام الانضباط)
+                ب) القول المأثور / الحكمة (أسفل الحزمة السيادية السداسية ومباشرةً قبل مهام الانضباط)
                ----------------------------------------------------------------- */}
             <div className="flex justify-center pt-1">
               <div className="inline-flex items-center gap-2.5 px-4 sm:px-5 py-2.5 rounded-2xl bg-[#FAF7F2] border border-[#D8C7B2] shadow-2xs max-w-2xl text-center">
@@ -4417,7 +4320,7 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
           )}
 
         {/* =====================================================================
-            PANEL 1.49A: إدارة التسويق والنمو (UTM / ROAS / السفراء / الشريط الترويجي)
+            PANEL 1.49A: إدارة التسويق والنمو (UTM / ROAS / السفراء / الشريط الترويجي / استوديو كشّافي)
            ===================================================================== */}
         {activeTab === 'marketing_growth' &&
           allowedTabs.includes('marketing_growth') &&
@@ -4426,6 +4329,9 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
               activeAdminId={loggedInMember.id}
               activeAdminName={loggedInMember.name}
               activeAdminEmail={loggedInMember.email}
+              activeAdminRole={effectiveHubRole}
+              customerOrders={orders}
+              staffList={staffList}
               onToast={triggerToast}
             />
           )}
@@ -5788,21 +5694,7 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
           );
         })()}
 
-        {/* =====================================================================
-            PANEL 4B: استوديو كشّافي ومكتبة المقترحات والإسناد التلقائي
-           ===================================================================== */}
-        {activeTab === 'kashafi_studio' &&
-          allowedTabs.includes('kashafi_studio') && (
-            <KashafiAdminStudio
-              activeAdminId={loggedInMember?.id || 'admin_kashafi'}
-              activeAdminName={loggedInMember?.name || 'الإدارة العامة'}
-              activeAdminRole={loggedInMember?.role || 'مدير عام'}
-              customerOrders={orders}
-              staffList={staffList}
-              onToast={triggerToast}
-            />
-          )}
-
+        {/* Kashafi Studio is now unified as the 4th tab inside PANEL 1.49A (marketing_growth) */}
         {/* Live Subscriptions Ledger is now unified inside PANEL 3 (orders_support) */}
 
         {/* =====================================================================
