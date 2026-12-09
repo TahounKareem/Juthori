@@ -115,6 +115,7 @@ import { MaestroSovereignApprovalView } from './MaestroSovereignApprovalView';
 import { KashafiAdminStudio } from './KashafiAdminStudio';
 import { AdminSubscriptionsLedgerTab } from './AdminSubscriptionsLedgerTab';
 import { AccountingManagementTab } from './AccountingManagementTab';
+import { ExecutiveReportsSuite } from './ExecutiveReportsSuite';
 import { LiveBackendEndpointInspectorModal } from './LiveBackendEndpointInspectorModal';
 import {
   ACCOUNTING_SYNC_EVENT,
@@ -5262,299 +5263,27 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
         {/* Live Subscriptions Ledger is now unified inside PANEL 3 (orders_support) */}
 
         {/* =====================================================================
-            PANEL 5: لوحة التقارير والتحليلات العليا (100% Operational & Scientific — Zero Financial Figures)
+            PANEL 5: لوحة التقارير والتحليلات العليا (Executive BI & Score/Tier Governance Suite)
            ===================================================================== */}
         {activeTab === 'executive_reports' &&
           allowedTabs.includes('executive_reports') && (
             <div className="space-y-6">
-              {(loggedInMember?.role === 'المايسترو' ||
-                loggedInMember?.role === 'مدير عام') && (
-                <div className="flex flex-wrap items-center justify-between gap-3 bg-[#FAF7F2] rounded-2xl border border-[#D8C7B2] px-4 py-3">
-                  <div>
-                    <h2 className="text-sm sm:text-base font-display font-extrabold text-[#1F1F1C]">
-                      التقارير والتحليلات العليا — الأداء التشغيلي والعلمي
-                    </h2>
-                    <p className="text-[11px] text-[#1F1F1C]/65">
-                      مؤشرات إنجاز التذاكر، أداء مديري البحوث، الكتب المرقمنة، نمو شجرة آدم، ونشاط منجم التفريغ الآلي
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    data-testid="executive-server-inspector-btn"
-                    onClick={() => setIsServerInspectorOpen(true)}
-                    className="px-3 py-1.5 rounded-xl bg-[#F5F1E8] hover:bg-[#E8DED2] border border-[#D8C7B2] text-xs font-display font-bold text-[#1F1F1C]/85 hover:text-[#D97757] inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0"
-                  >
-                    <span aria-hidden="true">🔌</span>
-                    <span>فحص اتصال السيرفر</span>
-                  </button>
-                </div>
-              )}
+              <ExecutiveReportsSuite
+                loggedInMember={loggedInMember}
+                staffList={staffList}
+                researchTicketsList={researchTicketsList}
+                orders={orders}
+                supportTickets={supportTickets}
+                knowledgeArticles={knowledgeArticles}
+                lake4Stats={lake4Stats}
+                pendingSovereignAdamCount={pendingSovereignAdamCount}
+                onOpenServerInspector={() => setIsServerInspectorOpen(true)}
+              />
 
               <LiveBackendEndpointInspectorModal
                 isOpen={isServerInspectorOpen}
                 onClose={() => setIsServerInspectorOpen(false)}
               />
-
-              {/* 4 Pure Operational & Scientific Executive KPIs */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                <div className="bg-[#FFFFFF] rounded-2xl border border-[#D8C7B2] p-5">
-                  <div className="text-xs font-bold text-[#1F1F1C]/70">
-                    نمو شجرة آدم المرجعية
-                  </div>
-                  <div className="text-2xl font-extrabold text-[#1F1F1C] mt-1 font-mono tabular-nums">
-                    474,949+
-                  </div>
-                  <div className="text-[11px] text-[#2D6A4F] font-bold mt-1 tabular-nums">
-                    {pendingSovereignAdamCount > 0
-                      ? `${pendingSovereignAdamCount} مقترح بانتظار التصديق السيادي`
-                      : 'طابور التصديق السيادي صافٍ ✓'}
-                  </div>
-                </div>
-
-                <div className="bg-[#FFFFFF] rounded-2xl border border-[#D8C7B2] p-5">
-                  <div className="text-xs font-bold text-[#1F1F1C]/70">
-                    المكتبة المركزية والكتب المرقمنة
-                  </div>
-                  <div className="text-2xl font-extrabold text-[#1F1F1C] mt-1 font-mono tabular-nums">
-                    22,960+
-                  </div>
-                  <div className="text-[11px] text-[#1F1F1C]/70 mt-1 tabular-nums">
-                    طابور منجم التفريغ:{' '}
-                    {(lake4Stats.queued_volumes_total || 6198).toLocaleString(
-                      'ar-EG'
-                    )}{' '}
-                    مجلد
-                  </div>
-                </div>
-
-                <div className="bg-[#FFFFFF] rounded-2xl border border-[#D8C7B2] p-5">
-                  <div className="text-xs font-bold text-[#1F1F1C]/70">
-                    تذاكر البحث ونشاط منجم التفريغ
-                  </div>
-                  <div className="text-2xl font-extrabold text-[#1F1F1C] mt-1 font-mono tabular-nums">
-                    {researchTicketsCount.toLocaleString('en-US')}
-                  </div>
-                  <div className="text-[11px] text-[#1F1F1C]/70 mt-1 tabular-nums">
-                    {lake4Stats.multi_source_corroborated_clusters.toLocaleString(
-                      'ar-EG'
-                    )}{' '}
-                    كتلة متعددة المصادر ·{' '}
-                    {lake4Stats.ready_proactive_tickets.toLocaleString('ar-EG')}{' '}
-                    تذكرة استباقية
-                  </div>
-                </div>
-
-                <div className="bg-[#FFFFFF] rounded-2xl border border-[#D8C7B2] p-5">
-                  <div className="text-xs font-bold text-[#1F1F1C]/70">
-                    الفرق البحثية والمركز المعرفي
-                  </div>
-                  <div className="text-2xl font-extrabold text-[#1F1F1C] mt-1 font-mono tabular-nums">
-                    {staffList.length} عضو · {metrics.totalArticles} مادة
-                  </div>
-                  <div className="text-[11px] text-[#1F1F1C]/70 mt-1 tabular-nums">
-                    {metrics.totalOrders} طلب مسجل · {metrics.openSupportCount}{' '}
-                    تذكرة دعم مفتوحة
-                  </div>
-                </div>
-              </div>
-
-              {/* Operational Research Managers & Jurisdictions Roster */}
-              {(() => {
-                const researchManagers = staffList.filter((st) =>
-                  isResearchManagerRole(st.role)
-                );
-                const specialistResearchers = staffList.filter(
-                  (st) => normalizeTeamRoleAlias(st.role) === 'باحث مختص'
-                );
-                return (
-                  <div className="bg-[#FFFFFF] rounded-2xl border border-[#D8C7B2] p-5 space-y-3.5">
-                    <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#EFE7DA]">
-                      <div>
-                        <h3 className="text-sm font-extrabold text-[#1F1F1C]">
-                          توزيع مديري البحوث والاختصاصات الجغرافية والنسبية (MM)
-                        </h3>
-                        <p className="text-[11px] text-[#1F1F1C]/65 mt-0.5">
-                          متابعة التغطية العلمية والتشغيلية لفرق التحقيق دون أي بيانات مالية
-                        </p>
-                      </div>
-                      <div className="flex items-center gap-2 text-[11px] font-bold">
-                        <span className="px-2.5 py-1 rounded-lg bg-[#FAF7F2] border border-[#D8C7B2] text-[#1F1F1C] tabular-nums">
-                          {researchManagers.length} مدير بحوث
-                        </span>
-                        <span className="px-2.5 py-1 rounded-lg bg-[#FAF7F2] border border-[#D8C7B2] text-[#1F1F1C] tabular-nums">
-                          {specialistResearchers.length} باحث مختص
-                        </span>
-                      </div>
-                    </div>
-
-                    {researchManagers.length === 0 ? (
-                      <div className="text-xs text-[#1F1F1C]/60 py-4 text-center">
-                        لا يوجد مديرو بحوث مسجلون حالياً.
-                      </div>
-                    ) : (
-                      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-                        {researchManagers.map((rm) => (
-                          <div
-                            key={rm.id}
-                            className="rounded-xl bg-[#FAF7F2] border border-[#E5DEC9] p-3.5 space-y-1.5"
-                          >
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="text-xs font-extrabold text-[#1F1F1C] truncate">
-                                {rm.name}
-                              </span>
-                              <span
-                                className={`text-[10.5px] font-extrabold ${
-                                  rm.status === 'نشط'
-                                    ? 'text-[#2D6A4F]'
-                                    : 'text-[#D97757]'
-                                }`}
-                              >
-                                {rm.status}
-                              </span>
-                            </div>
-                            <div className="text-[11px] font-semibold text-[#2D6A4F]">
-                              {formatJurisdictionBrief(rm.jurisdictionScope)}
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                );
-              })()}
-
-              {/* ===============================================================
-                  PILLAR 3: RESEARCHER PRODUCTIVITY, KPI & MONTHLY INCENTIVES
-              =============================================================== */}
-              {(() => {
-                const liveKpi = loadResearcherKpiTelemetry();
-                const totalToday =
-                  liveKpi.completedTodayP1 +
-                  liveKpi.completedTodayP2 +
-                  liveKpi.completedTodayP3;
-                return (
-                  <div
-                    data-testid="executive-researcher-kpi-panel"
-                    className="bg-[#F5F1E8] rounded-3xl border-2 border-[#D97757]/50 p-6 shadow-sm space-y-5"
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#D8C7B2] pb-4">
-                      <div>
-                        <span className="px-3 py-1 rounded-full bg-[#F5F1E8] border border-[#D97757]/45 text-[#D97757] text-xs font-extrabold">
-                          📊 منظومة تقييم إنتاجية الباحثين والمكافآت الشهرية (KPI & Incentives)
-                        </span>
-                        <h3 className="text-base sm:text-lg font-extrabold text-[#1F1F1C] mt-2">
-                          مؤشرات الأداء الحي لفريق التحقيق وربط شجرة آدم وتوثيق المصادر
-                        </h3>
-                      </div>
-                      <div className="px-4 py-2 rounded-2xl bg-[#D97757]/15 border border-[#D97757]/35 text-[#D97757] font-mono text-sm font-extrabold">
-                        🏆 الرصيد التراكمي للمكافآت: {liveKpi.totalXpScore} XP
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                      <div className="rounded-2xl bg-[#F5F1E8] border border-[#D8C7B2] p-4 space-y-1">
-                        <div className="text-xs font-bold text-[#1F1F1C]/70">
-                          متوسط زمن إنجاز التذكرة (Avg Handling Time)
-                        </div>
-                        <div className="text-2xl font-mono font-extrabold text-[#1F1F1C]">
-                          {formatDurationMmSs(liveKpi.avgHandlingTimeSeconds)}
-                        </div>
-                        <div className="text-[11px] text-[#1F1F1C] font-bold">
-                          ضمن المعيار القياسي للاستوديو التفاعلي (&lt; 02:00)
-                        </div>
-                      </div>
-
-                      <div className="rounded-2xl bg-[#F5F1E8] border border-[#D8C7B2] p-4 space-y-1">
-                        <div className="text-xs font-bold text-[#1F1F1C]/70">
-                          التذاكر المنجزة اليوم حسب الأولوية ({totalToday})
-                        </div>
-                        <div className="flex flex-wrap items-center gap-1.5 pt-1 font-mono text-xs font-extrabold">
-                          <span className="px-2.5 py-1 rounded-lg bg-[#E8DED2] text-[#1F1F1C] border border-[#D8C7B2]">
-                            P1: {liveKpi.completedTodayP1}
-                          </span>
-                          <span className="px-2.5 py-1 rounded-lg bg-[#E8DED2] text-[#1F1F1C] border border-[#D8C7B2]">
-                            P2: {liveKpi.completedTodayP2}
-                          </span>
-                          <span className="px-2.5 py-1 rounded-lg bg-[#E8DED2] text-[#1F1F1C] border border-[#D8C7B2]">
-                            P3: {liveKpi.completedTodayP3}
-                          </span>
-                        </div>
-                      </div>
-
-                      <div className="rounded-2xl bg-[#F5F1E8] border border-[#D8C7B2] p-4 space-y-1">
-                        <div className="text-xs font-bold text-[#1F1F1C]/70">
-                          السلاسل الموصولة بشجرة آدم
-                        </div>
-                        <div className="text-2xl font-mono font-extrabold text-[#1F1F1C]">
-                          {liveKpi.totalAlphaNodesBridged} عقدة
-                        </div>
-                        <div className="text-[11px] text-[#1F1F1C]/70">
-                          موثقة ومعلّمة لمنع التكرار
-                        </div>
-                      </div>
-
-                      <div className="rounded-2xl bg-[#F5F1E8] border border-[#D8C7B2] p-4 space-y-1">
-                        <div className="text-xs font-bold text-[#1F1F1C]/70">
-                          المصادر الإضافية الموثقة في مرصد البحوث
-                        </div>
-                        <div className="text-2xl font-mono font-extrabold text-[#D97757]">
-                          {liveKpi.totalAdamPrimeSourcesVerified} مرجع
-                        </div>
-                        <div className="text-[11px] text-[#1F1F1C]/70">
-                          مربوطة بمعرفات APR-SRC في محفظة العميل
-                        </div>
-                      </div>
-                    </div>
-
-                    {liveKpi.recentCompletedLog.length > 0 && (
-                      <div className="rounded-2xl border border-[#D8C7B2] overflow-hidden">
-                        <div className="bg-[#F5F1E8] px-4 py-2.5 border-b border-[#D8C7B2] text-xs font-extrabold text-[#1F1F1C]">
-                          سجل آخر التذاكر المنجزة وتقييم النقاط التحفيزية للباحثين
-                        </div>
-                        <div className="divide-y divide-[#D8C7B2] text-xs">
-                          {liveKpi.recentCompletedLog.slice(0, 6).map((log, idx) => (
-                            <div
-                              key={`${log.ticketId}-${idx}`}
-                              className="px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 bg-[#F5F1E8]"
-                            >
-                              <div className="flex flex-wrap items-center gap-2">
-                                <span className="font-mono font-bold px-2 py-0.5 rounded bg-[#F5F1E8] border border-[#D97757]/45 text-[#D97757]">
-                                  {log.ticketId}
-                                </span>
-                                <span
-                                  className={`px-2 py-0.5 rounded font-mono font-bold text-[11px] ${
-                                    log.priority === 'P1'
-                                      ? 'bg-[#E8DED2] text-[#1F1F1C]'
-                                      : log.priority === 'P3'
-                                      ? 'bg-[#E8DED2] text-[#1F1F1C]'
-                                      : 'bg-[#E8DED2] text-[#1F1F1C]'
-                                  }`}
-                                >
-                                  {log.priority}
-                                </span>
-                                <span className="font-extrabold text-[#1F1F1C]">
-                                  {log.familyName}
-                                </span>
-                                <span className="text-[#1F1F1C]/70">
-                                  ({log.researcherName})
-                                </span>
-                              </div>
-                              <div className="flex items-center gap-3 font-mono">
-                                <span className="text-[#1F1F1C]/70">
-                                  ⏱️ {formatDurationMmSs(log.durationSec)}
-                                </span>
-                                <span className="px-2.5 py-0.5 rounded-lg bg-[#E8DED2] text-[#1F1F1C] font-extrabold">
-                                  +{log.xpEarned} XP
-                                </span>
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                );
-              })()}
             </div>
           )}
       </main>

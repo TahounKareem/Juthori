@@ -141,6 +141,14 @@ export const JUTHORI_ACCOUNTING_REVENUES_EXPORT_XLSX_URL = `${JUTHORI_BACKEND_HT
 export const JUTHORI_ACCOUNTING_MOBILE_SCAN_BASE_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/accounting/mobile-scan`;
 export const JUTHORI_ACCOUNTING_MOBILE_SCAN_CREATE_URL = `${JUTHORI_ACCOUNTING_MOBILE_SCAN_BASE_URL}/create`;
 
+// Stage 9 — Executive BI, Score/Tier Governance & Payroll-to-Accounting Sync
+export const JUTHORI_EXECUTIVE_OVERVIEW_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/executive/overview`;
+export const JUTHORI_EXECUTIVE_EXPORT_SCORECARD_XLSX_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/executive/export-scorecard.xlsx`;
+export const JUTHORI_EXECUTIVE_LOG_EVENT_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/executive/log-event`;
+export const JUTHORI_EXECUTIVE_WAIVE_PENALTY_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/executive/waive-penalty`;
+export const JUTHORI_EXECUTIVE_SAVE_DECISION_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/executive/save-decision`;
+export const JUTHORI_EXECUTIVE_POST_DECISION_TO_ACCOUNTING_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/executive/post-decision-to-accounting`;
+
 export interface SafeJsonResult<T = unknown> {
   ok: boolean;
   status: number;
