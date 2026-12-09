@@ -9,8 +9,10 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  ClipboardPaste,
   Copy,
   CreditCard,
+  Crop,
   Crown,
   Download,
   Edit2,
@@ -87,6 +89,7 @@ import {
   DocumentScanEnhancerModal,
   MobileQrScanModal,
 } from './AccountingScanModals';
+import { QuickScreenshotCropModal } from './QuickScreenshotCropModal';
 import { EnhancedScanResult } from '../utils/documentScanEnhancer';
 
 interface AccountingManagementTabProps {
@@ -627,6 +630,13 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
   } | null>(null);
   const [qrScanModalTarget, setQrScanModalTarget] =
     useState<ScanTargetContext | null>(null);
+  const [pendingCropPayload, setPendingCropPayload] = useState<{
+    file: File | Blob | null;
+    dataUrl?: string | null;
+    filename?: string;
+    target: 'intake' | 'edit_modal' | 'standalone_modal';
+    replaceLocalId?: string | null;
+  } | null>(null);
   const [isExtractingModalAtt, setIsExtractingModalAtt] =
     useState<boolean>(false);
   const [draftExtractionSource, setDraftExtractionSource] =
@@ -1513,6 +1523,154 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
     editingDraft.attachments.some((a) => a.doc_role === 'INVOICE')
       ? 'RECEIPT'
       : 'INVOICE';
+
+  // Global Smart Clipboard Paste Listener (Ctrl+V / Cmd+V for screenshots)
+  useEffect(() => {
+    if (!isAuthorized) return;
+
+    const handleWindowPaste = (e: ClipboardEvent) => {
+      const items = e.clipboardData?.items;
+      if (!items || items.length === 0) return;
+
+      let imageItem: DataTransferItem | null = null;
+      for (let i = 0; i < items.length; i += 1) {
+        const item = items[i];
+        if (item && item.type && item.type.toLowerCase().startsWith('image/')) {
+          imageItem = item;
+          break;
+        }
+      }
+
+      // Text-only clipboard: do not intercept so normal text pasting works everywhere
+      if (!imageItem) return;
+
+      const pastedFile = imageItem.getAsFile();
+      if (!pastedFile) return;
+
+      e.preventDefault();
+
+      const target: 'intake' | 'edit_modal' | 'standalone_modal' =
+        isEditModalOpen
+          ? 'edit_modal'
+          : previewEntryModal
+          ? 'standalone_modal'
+          : 'intake';
+
+      if (target === 'intake') {
+        setActiveSection('expenses');
+        setIsIntakeOpen(true);
+      }
+
+      const ext = (pastedFile.type.split('/')[1] || 'png').replace(/[^a-z0-9]/gi, '') || 'png';
+      setPendingCropPayload({
+        file: pastedFile,
+        dataUrl: null,
+        filename:
+          pastedFile.name && pastedFile.name.trim()
+            ? pastedFile.name
+            : `screenshot_invoice_${Date.now()}.${ext}`,
+        target,
+        replaceLocalId: null,
+      });
+    };
+
+    window.addEventListener('paste', handleWindowPaste);
+    return () => window.removeEventListener('paste', handleWindowPaste);
+  }, [isAuthorized, isEditModalOpen, previewEntryModal]);
+
+  const handleManualClipboardPaste = async (
+    target: 'intake' | 'edit_modal' | 'standalone_modal' = 'intake'
+  ) => {
+    try {
+      if (
+        typeof navigator !== 'undefined' &&
+        navigator.clipboard &&
+        typeof navigator.clipboard.read === 'function'
+      ) {
+        const clipboardItems = await navigator.clipboard.read();
+        for (const clipItem of clipboardItems) {
+          const imageType = clipItem.types.find((t) =>
+            t.toLowerCase().startsWith('image/')
+          );
+          if (imageType) {
+            const blob = await clipItem.getType(imageType);
+            const ext =
+              (imageType.split('/')[1] || 'png').replace(/[^a-z0-9]/gi, '') || 'png';
+            if (target === 'intake') {
+              setActiveSection('expenses');
+              setIsIntakeOpen(true);
+            }
+            setPendingCropPayload({
+              file: blob,
+              dataUrl: null,
+              filename: `screenshot_invoice_${Date.now()}.${ext}`,
+              target,
+              replaceLocalId: null,
+            });
+            return;
+          }
+        }
+        showToast(
+          'success',
+          'لا توجد صورة في الحافظة حالياً — انسخ لقطة شاشة ثم اضغط Ctrl + V مباشرةً.'
+        );
+        return;
+      }
+    } catch {
+      // Clipboard API permission blocked or unsupported in iframe — guide user cleanly
+    }
+    showToast('success', 'اضغط Ctrl + V مباشرةً للصق لقطة الشاشة وقصّها');
+  };
+
+  const handleConfirmQuickCrop = async (
+    croppedFile: File,
+    instantParse: boolean
+  ) => {
+    const payload = pendingCropPayload;
+    setPendingCropPayload(null);
+    if (!payload) return;
+
+    if (payload.target === 'edit_modal' || payload.target === 'standalone_modal') {
+      await handleUploadComplementaryFile(croppedFile, payload.target);
+      return;
+    }
+
+    const existingItem = payload.replaceLocalId
+      ? intakeFiles.find((f) => f.localId === payload.replaceLocalId)
+      : undefined;
+
+    const validated = await validateAndReadQueuedFile(
+      croppedFile,
+      existingItem?.doc_role || 'AUTO'
+    );
+    if (!validated.ok) {
+      setIntakeError(validated.error);
+      return;
+    }
+
+    const nextFiles: IntakeQueuedFile[] = payload.replaceLocalId
+      ? intakeFiles.map((f) =>
+          f.localId === payload.replaceLocalId
+            ? { ...validated.item, localId: payload.replaceLocalId }
+            : f
+        )
+      : [...intakeFiles, validated.item];
+
+    setIntakeError(null);
+    setIntakeFiles(nextFiles);
+    setIsIntakeOpen(true);
+
+    if (instantParse) {
+      void handleRunSmartParse(nextFiles);
+    } else {
+      showToast(
+        'success',
+        payload.replaceLocalId
+          ? 'تم قص وتحديث الصورة بنجاح.'
+          : 'تم قص وإرفاق الفاتورة في محطة الإدخال بنجاح.'
+      );
+    }
+  };
 
   // Upload Complementary Attachment inside Edit Modal OR Standalone Preview Modal
   const handleUploadComplementaryFile = async (
@@ -3042,7 +3200,7 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                       PDF أو صور متعددة
                     </div>
 
-                    {/* Equal-Weight Calm Dual Actions */}
+                    {/* Equal-Weight Calm Trio Actions */}
                     <div className="flex flex-wrap items-center justify-center gap-2.5 mt-4">
                       <button
                         type="button"
@@ -3067,6 +3225,19 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                       >
                         <QrCode className="w-3.5 h-3.5 text-[#C26D4A] shrink-0" />
                         <span>سكان بكاميرا الموبايل</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        data-testid="intake-clipboard-paste-btn"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void handleManualClipboardPaste('intake');
+                        }}
+                        className="inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-xl bg-white/90 hover:bg-white text-[#5C4736] hover:text-[#3E2B1C] border border-[#E2D5C3] hover:border-[#C26D4A] text-xs font-medium shadow-[0_1px_2px_rgba(62,43,28,0.04)] transition-all cursor-pointer whitespace-nowrap"
+                      >
+                        <ClipboardPaste className="w-3.5 h-3.5 text-[#C26D4A] shrink-0" />
+                        <span>لصق لقطة (Ctrl+V)</span>
                       </button>
                     </div>
                   </div>
@@ -3139,6 +3310,26 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                               ))}
                             </select>
 
+                            {isImageMimeOrName(qf.mime_type, qf.filename) && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setPendingCropPayload({
+                                    file: null,
+                                    dataUrl: qf.dataUrl,
+                                    filename: qf.filename,
+                                    target: 'intake',
+                                    replaceLocalId: qf.localId,
+                                  })
+                                }
+                                className="min-h-[38px] min-w-[38px] sm:min-h-[32px] sm:min-w-[32px] flex items-center justify-center rounded-lg hover:bg-[#FAF1E6] text-[#8C7A68] hover:text-[#C26D4A] cursor-pointer transition shrink-0"
+                                title="قص وتشذيب الصورة"
+                                aria-label={`قص وتشذيب ${qf.filename}`}
+                              >
+                                <Crop className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+
                             <button
                               type="button"
                               onClick={() => handleRemoveIntakeFile(qf.localId)}
@@ -3174,6 +3365,19 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
                       >
                         <QrCode className="w-3.5 h-3.5 text-[#C26D4A] shrink-0" />
                         <span>سكان بكاميرا الموبايل</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        data-testid="intake-clipboard-paste-btn"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void handleManualClipboardPaste('intake');
+                        }}
+                        className="min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white hover:bg-[#FAF5EE] text-[#5C4736] hover:text-[#3E2B1C] border border-[#E2D5C3] hover:border-[#C26D4A] text-xs font-medium transition-all cursor-pointer whitespace-nowrap"
+                      >
+                        <ClipboardPaste className="w-3.5 h-3.5 text-[#C26D4A] shrink-0" />
+                        <span>لصق لقطة (Ctrl+V)</span>
                       </button>
                     </div>
                   </div>
@@ -6682,6 +6886,17 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
           const target = qrScanModalTarget || 'intake';
           triggerNativeCameraScan(target);
         }}
+      />
+
+      {/* MODAL 7: ZERO-DEPENDENCY CLIPBOARD PASTE & QUICK INTERACTIVE SCREENSHOT CROPPER */}
+      <QuickScreenshotCropModal
+        isOpen={Boolean(pendingCropPayload)}
+        sourceFile={pendingCropPayload?.file ?? null}
+        sourceDataUrl={pendingCropPayload?.dataUrl ?? null}
+        sourceFilename={pendingCropPayload?.filename}
+        showInstantParseAction={pendingCropPayload?.target === 'intake'}
+        onCancel={() => setPendingCropPayload(null)}
+        onConfirmCrop={handleConfirmQuickCrop}
       />
     </div>
   );
