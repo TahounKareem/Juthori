@@ -129,6 +129,11 @@ import { StatsAndTeamAuditTab } from './StatsAndTeamAuditTab';
 import { StaffComplianceGateModal } from './StaffComplianceGateModal';
 import { ExecutiveReportsSuite } from './ExecutiveReportsSuite';
 import { AutoTelemetryMissionStrip } from './AutoTelemetryMissionStrip';
+import {
+  RoleKpiProfileKey,
+  resolveMemberRoleKpiProfile,
+} from '../services/executiveRoleKpiEngine';
+import type { TelemetryChecklistItem } from '../services/telemetryChecklistService';
 import { LiveBackendEndpointInspectorModal } from './LiveBackendEndpointInspectorModal';
 import { JuthoriUnifiedPageHeader } from './common/JuthoriUnifiedPageHeader';
 import {
@@ -158,6 +163,7 @@ import {
   StaffComplianceGateStatus,
   checkStaffMemberComplianceStatus,
   fetchAllComplianceConsentLogs,
+  fetchAllCookieConsentLogs,
   fetchAllLegalDocuments,
   isComplianceAuthorizedRole,
   isExemptFromStaffSigning,
@@ -797,9 +803,13 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
   const [complianceStats, setComplianceStats] = useState<{
     activeContractsCount: number;
     totalVerifiedConsents: number;
+    gdprConsentsCount: number;
+    signedStaffIdentities: string[];
   }>({
     activeContractsCount: 9,
     totalVerifiedConsents: 0,
+    gdprConsentsCount: 0,
+    signedStaffIdentities: [],
   });
 
   // Stage 11 Enterprise Expansion Live Hub Counters (Marketing, Partnerships, Cybersecurity)
@@ -896,24 +906,47 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
   }, [recheckStaffGate]);
 
   useEffect(() => {
-    if (!loggedInMember || !isComplianceAuthorizedRole(effectiveActiveRole)) {
+    if (
+      !loggedInMember ||
+      (!isComplianceAuthorizedRole(loggedInMember.role) &&
+        !isComplianceAuthorizedRole(effectiveActiveRole))
+    ) {
       return;
     }
     let cancelled = false;
     const syncComplianceStats = async () => {
       try {
-        const [docs, logs] = await Promise.all([
+        const [docs, logs, cookieLogs] = await Promise.all([
           fetchAllLegalDocuments({
             autoSeedIfEmpty: true,
             actorName: loggedInMember.name,
-            actorRole: effectiveActiveRole || loggedInMember.role,
+            actorRole: loggedInMember.role,
           }),
           fetchAllComplianceConsentLogs({ maxDocs: 400 }),
+          fetchAllCookieConsentLogs().catch(() => []),
         ]);
+        const serviceSignedSet = new Set<string>();
+        const ndaSignedSet = new Set<string>();
+        for (const log of logs) {
+          const emailKey = (log.userEmail || '').trim().toLowerCase();
+          const idKey = (log.userId || '').trim().toLowerCase();
+          if (log.docCode === 'staff_service_agreement') {
+            if (emailKey) serviceSignedSet.add(emailKey);
+            if (idKey) serviceSignedSet.add(idKey);
+          } else if (log.docCode === 'staff_nda') {
+            if (emailKey) ndaSignedSet.add(emailKey);
+            if (idKey) ndaSignedSet.add(idKey);
+          }
+        }
+        const fullySignedIdentities = Array.from(serviceSignedSet).filter((k) =>
+          ndaSignedSet.has(k)
+        );
         if (!cancelled) {
           setComplianceStats({
             activeContractsCount: docs.length || 9,
             totalVerifiedConsents: logs.length,
+            gdprConsentsCount: cookieLogs.length,
+            signedStaffIdentities: fullySignedIdentities,
           });
         }
       } catch {
@@ -2182,6 +2215,352 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
     isMaestroOrGeneralManager && previewRoleOverride
       ? normalizeRole(previewRoleOverride)
       : currentMemberRole;
+
+  // Strictly resolve Auto-Telemetry KPI profile from the actual logged-in user's normalized role (never previewRoleOverride)
+  const currentUserTelemetryProfile = useMemo<RoleKpiProfileKey>(() => {
+    if (!loggedInMember) return 'EXECUTIVE_SOVEREIGN';
+    const realRole = normalizeRole(loggedInMember.role);
+    switch (realRole) {
+      case 'مدير البحوث':
+      case 'باحث مختص':
+        return 'RESEARCH';
+      case 'أمين المكتبة':
+        return 'LIBRARY_SOURCES';
+      case 'مدير تحرير المركز المعرفي':
+        return 'CMS_EDITORIAL';
+      case 'مدير المحاسبة':
+        return 'ACCOUNTING_FINANCE';
+      case 'مدير إدارة الطلبات وخدمة العملاء':
+        return 'ORDERS_SUPPORT';
+      case 'مدير الشئون القانونية':
+        return 'LEGAL_COMPLIANCE';
+      case 'مدير التسويق':
+        return 'MARKETING_GROWTH';
+      case 'مدير العلاقات العامة':
+        return 'PARTNERSHIPS_B2B';
+      case 'مدير الأمن السيبراني':
+        return 'CYBERSECURITY_OPS';
+      case 'المدير العام':
+      case 'المايسترو':
+        return 'EXECUTIVE_SOVEREIGN';
+      default:
+        return resolveMemberRoleKpiProfile({
+          role: realRole,
+          permissions: loggedInMember.permissions || [],
+          name: loggedInMember.name,
+          email: loggedInMember.email,
+        });
+    }
+  }, [loggedInMember]);
+
+  // Live Firestore telemetry signals for the logged-in user's role shown exclusively at the bottom of /team Overview
+  const overviewTelemetryPayload = useMemo((): {
+    signals: Record<string, number | boolean | string>;
+    refreshKey: string;
+  } => {
+    if (!loggedInMember) return { signals: {}, refreshKey: 'guest' };
+    const nowMs = Date.now();
+    const todayIso = new Date().toISOString().slice(0, 10);
+    const monthPrefix = todayIso.slice(0, 7);
+
+    const toIsoSafe = (val: unknown): string => {
+      if (!val) return '';
+      if (typeof val === 'string') return val;
+      if (
+        typeof val === 'object' &&
+        val !== null &&
+        'toDate' in val &&
+        typeof (val as { toDate?: () => Date }).toDate === 'function'
+      ) {
+        try {
+          return (val as { toDate: () => Date }).toDate().toISOString();
+        } catch {
+          return '';
+        }
+      }
+      return '';
+    };
+
+    if (currentUserTelemetryProfile === 'RESEARCH') {
+      const isDoneStatus = (s?: string) => {
+        const clean = String(s || '').toLowerCase();
+        return (
+          clean.includes('مكتمل') ||
+          clean.includes('مغلق') ||
+          clean.includes('معتمد') ||
+          clean.includes('done') ||
+          clean.includes('closed') ||
+          clean.includes('completed') ||
+          clean.includes('approved')
+        );
+      };
+      const p1OverdueCount = researchTicketsList.filter((t) => {
+        if (isDoneStatus(t.status)) return false;
+        const createdIso = toIsoSafe(t.createdAt);
+        if (!createdIso) return false;
+        const ageHours = (nowMs - new Date(createdIso).getTime()) / 3600000;
+        return Number.isFinite(ageHours) && ageHours > 48;
+      }).length;
+      const completedTodayCount = researchTicketsList.filter((t) => {
+        if (!isDoneStatus(t.status)) return false;
+        const stamp = toIsoSafe(t.updatedAt || t.createdAt);
+        return stamp.startsWith(todayIso);
+      }).length;
+      const completedMonthCount = researchTicketsList.filter((t) => {
+        if (!isDoneStatus(t.status)) return false;
+        const stamp = toIsoSafe(t.updatedAt || t.createdAt);
+        return !stamp || stamp.startsWith(monthPrefix);
+      }).length;
+      const reworkCount = researchTicketsList.filter(
+        (t) =>
+          String(t.status || '').includes('إعادة') ||
+          String(t.status || '')
+            .toLowerCase()
+            .includes('rework')
+      ).length;
+
+      return {
+        signals: {
+          p1_overdue_count: p1OverdueCount,
+          overdue_p1_tickets: p1OverdueCount,
+          tickets_closed_today: completedTodayCount,
+          resolved_tickets_today: completedTodayCount,
+          tickets_closed_month: completedMonthCount,
+          monthly_tickets_completed: completedMonthCount,
+          rework_count: reworkCount,
+          rework_tickets: reworkCount,
+          first_pass_approval_pct:
+            completedMonthCount > 0
+              ? Math.max(
+                  0,
+                  Math.round(
+                    ((completedMonthCount - reworkCount) / completedMonthCount) *
+                      100
+                  )
+                )
+              : 100,
+        },
+        refreshKey: `RES_${researchTicketsList.length}_${completedTodayCount}_${completedMonthCount}_${p1OverdueCount}`,
+      };
+    }
+
+    if (currentUserTelemetryProfile === 'ORDERS_SUPPORT') {
+      const overdue12hCount = supportTickets.filter((t) => {
+        if (t.status === 'تم الحل') return false;
+        const ts = t.timestamp ? new Date(String(t.timestamp)).getTime() : 0;
+        return ts > 0 && (nowMs - ts) / 3600000 > 12;
+      }).length;
+      const totalTrackedSupport = Math.max(1, supportTickets.length);
+      const slaPct = Math.max(
+        0,
+        Math.min(
+          100,
+          Math.round(
+            ((totalTrackedSupport - overdue12hCount) / totalTrackedSupport) * 100
+          )
+        )
+      );
+      return {
+        signals: {
+          orders_delayed_12h: overdue12hCount,
+          tickets_delayed_12h: overdue12hCount,
+          overdue_orders_count: overdue12hCount,
+          pending_charters: metrics.pendingChartersCount,
+          pending_charter_requests_count: metrics.pendingChartersCount,
+          support_sla_pct: slaPct,
+          open_chargebacks: 0,
+        },
+        refreshKey: `ORD_${orders.length}_${supportTickets.length}_${metrics.pendingChartersCount}_${overdue12hCount}`,
+      };
+    }
+
+    if (currentUserTelemetryProfile === 'CMS_EDITORIAL') {
+      const cmsPublishedWeek = knowledgeArticles.filter((a) => {
+        if (a.status === 'draft') return false;
+        const dateStr = a.publishDate || a.updatedAt || a.createdAt;
+        const dt = dateStr ? new Date(dateStr).getTime() : 0;
+        return dt > 0 && nowMs - dt <= 7 * 86400000;
+      }).length;
+      const cmsPublishedMonth = knowledgeArticles.filter(
+        (a) => a.status !== 'draft'
+      ).length;
+      const cmsDomainsCovered = new Set(
+        knowledgeArticles
+          .filter((a) => a.status !== 'draft')
+          .map((a) => (a.section || '').trim())
+          .filter(Boolean)
+      ).size;
+      const cmsTotalViews = knowledgeArticles.reduce(
+        (sum, a) =>
+          sum + Number((a as unknown as { views?: number }).views || 0),
+        0
+      );
+      const cmsIncompletePublished = knowledgeArticles.filter(
+        (art) => art.status !== 'draft' && computeArticleRigorScore(art).score < 70
+      ).length;
+
+      return {
+        signals: {
+          published_articles_week: cmsPublishedWeek,
+          articles_published_week: cmsPublishedWeek,
+          published_articles_month: cmsPublishedMonth,
+          articles_published_month: cmsPublishedMonth,
+          domains_covered: cmsDomainsCovered,
+          total_views: cmsTotalViews,
+          incomplete_articles_count: cmsIncompletePublished,
+        },
+        refreshKey: `CMS_${knowledgeArticles.length}_${cmsPublishedMonth}_${cmsIncompletePublished}_${cmsTotalViews}`,
+      };
+    }
+
+    if (currentUserTelemetryProfile === 'LEGAL_COMPLIANCE') {
+      const signedSet = new Set(complianceStats.signedStaffIdentities);
+      const unsignedStaffCount = staffList.filter((m) => {
+        if (m.status === 'موقوف') return false;
+        if (isExemptFromStaffSigning(m.role)) return false;
+        const emailKey = (m.email || '').trim().toLowerCase();
+        const idKey = (m.id || '').trim().toLowerCase();
+        return !signedSet.has(emailKey) && !signedSet.has(idKey);
+      }).length;
+      return {
+        signals: {
+          unsigned_staff_count: unsignedStaffCount,
+          unsigned_staff_members: unsignedStaffCount,
+          active_legal_docs_count: complianceStats.activeContractsCount,
+          total_verified_consents: complianceStats.totalVerifiedConsents,
+          gdpr_consents_count: complianceStats.gdprConsentsCount,
+        },
+        refreshKey: `LEG_${unsignedStaffCount}_${complianceStats.activeContractsCount}_${complianceStats.totalVerifiedConsents}_${complianceStats.gdprConsentsCount}`,
+      };
+    }
+
+    if (currentUserTelemetryProfile === 'EXECUTIVE_SOVEREIGN') {
+      return {
+        signals: {
+          pending_sovereign_proposals: pendingSovereignAdamCount,
+          pending_charters: metrics.pendingChartersCount,
+          open_support_tickets: metrics.openSupportCount,
+          active_staff_count: staffList.filter((m) => m.status !== 'موقوف').length,
+          total_orders_count: orders.length,
+        },
+        refreshKey: `EXEC_${pendingSovereignAdamCount}_${metrics.pendingChartersCount}_${orders.length}_${staffList.length}`,
+      };
+    }
+
+    // Server-side SQLite/PostgreSQL profiles (LIBRARY_SOURCES, ACCOUNTING_FINANCE, MARKETING_GROWTH, PARTNERSHIPS_B2B, CYBERSECURITY_OPS)
+    return {
+      signals: {},
+      refreshKey: `${currentUserTelemetryProfile}_${accountingEntriesCount ?? 0}_${lake4Stats.completed_volumes}_${enterpriseHubStats.marketingCampaignsCount}_${enterpriseHubStats.partnershipsActiveB2b}_${enterpriseHubStats.cyberTodaySigned ? 1 : 0}`,
+    };
+  }, [
+    loggedInMember,
+    currentUserTelemetryProfile,
+    researchTicketsList,
+    supportTickets,
+    metrics.pendingChartersCount,
+    metrics.openSupportCount,
+    orders.length,
+    knowledgeArticles,
+    complianceStats,
+    staffList,
+    pendingSovereignAdamCount,
+    accountingEntriesCount,
+    lake4Stats.completed_volumes,
+    enterpriseHubStats.marketingCampaignsCount,
+    enterpriseHubStats.partnershipsActiveB2b,
+    enterpriseHubStats.cyberTodaySigned,
+  ]);
+
+  // Direct navigation when clicking any RED mission card at the bottom of /team Overview
+  const handleNavigateFromTelemetryCard = useCallback(
+    (actionTab: string | undefined, item: TelemetryChecklistItem) => {
+      const normalized = (actionTab || '').trim().toLowerCase();
+      const itemIdLower = (item.item_id || '').trim().toLowerCase();
+      const aliasMap: Record<string, AdminModuleTab> = {
+        research_studio: 'research_studio',
+        research: 'research_studio',
+        adam_tree: 'adam_tree_management',
+        adam_tree_management: 'adam_tree_management',
+        direct_search_inspection: 'direct_search_inspection',
+        central_library: 'central_library',
+        library: 'central_library',
+        library_sources: 'central_library',
+        lake4_harvest_mine: 'lake4_harvest_mine',
+        lake4: 'lake4_harvest_mine',
+        knowledge_cms: 'knowledge_cms',
+        cms: 'knowledge_cms',
+        cms_editorial: 'knowledge_cms',
+        accounting_management: 'accounting_management',
+        accounting: 'accounting_management',
+        accounting_finance: 'accounting_management',
+        orders_support: 'orders_support',
+        orders: 'orders_support',
+        support: 'orders_support',
+        billing_subscriptions: 'orders_support',
+        compliance_management: 'compliance_management',
+        compliance: 'compliance_management',
+        legal: 'compliance_management',
+        legal_compliance: 'compliance_management',
+        marketing_growth: 'marketing_growth',
+        marketing: 'marketing_growth',
+        partnerships_licensing: 'partnerships_licensing',
+        partnerships: 'partnerships_licensing',
+        partnerships_b2b: 'partnerships_licensing',
+        cybersecurity_assets: 'cybersecurity_assets',
+        cybersecurity: 'cybersecurity_assets',
+        cybersecurity_ops: 'cybersecurity_assets',
+        maestro_sovereign_approval: 'maestro_sovereign_approval',
+        sovereign_approval: 'maestro_sovereign_approval',
+        executive_reports: 'executive_reports',
+        executive_sovereign: 'executive_reports',
+        users_rbac: 'users_rbac',
+        stats_team_audit: 'stats_team_audit',
+        kashafi_studio: 'kashafi_studio',
+      };
+
+      const profileDefaultTab: Record<RoleKpiProfileKey, AdminModuleTab> = {
+        RESEARCH: 'research_studio',
+        LIBRARY_SOURCES: 'central_library',
+        CMS_EDITORIAL: 'knowledge_cms',
+        ACCOUNTING_FINANCE: 'accounting_management',
+        ORDERS_SUPPORT: 'orders_support',
+        LEGAL_COMPLIANCE: 'compliance_management',
+        MARKETING_GROWTH: 'marketing_growth',
+        PARTNERSHIPS_B2B: 'partnerships_licensing',
+        CYBERSECURITY_OPS: 'cybersecurity_assets',
+        EXECUTIVE_SOVEREIGN: 'maestro_sovereign_approval',
+      };
+
+      const mappedTab: AdminModuleTab =
+        (normalized && aliasMap[normalized]) ||
+        (itemIdLower.includes('lake4')
+          ? 'lake4_harvest_mine'
+          : itemIdLower.includes('charter') || itemIdLower.includes('support')
+            ? 'orders_support'
+            : profileDefaultTab[currentUserTelemetryProfile]);
+
+      const targetTab = allowedTabs.includes(mappedTab)
+        ? mappedTab
+        : allowedTabs.includes(profileDefaultTab[currentUserTelemetryProfile])
+          ? profileDefaultTab[currentUserTelemetryProfile]
+          : allowedTabs.find((t) => t !== 'command_hub');
+
+      if (targetTab) {
+        if (
+          targetTab === 'orders_support' &&
+          (normalized.includes('charter') ||
+            normalized.includes('support') ||
+            itemIdLower.includes('charter') ||
+            itemIdLower.includes('support'))
+        ) {
+          setOrdersWorkspaceTab('charters_support');
+        }
+        setActiveTab(targetTab);
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+    },
+    [allowedTabs, currentUserTelemetryProfile]
+  );
 
   const researcherKpi = loadResearcherKpiTelemetry();
   const completedResearchTicketsToday =
@@ -4643,6 +5022,21 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
                 })}
               </div>
             </div>
+
+            {/* Single Global Location: Zero-Trust Auto-Telemetry Mission Strip bound strictly to the logged-in user */}
+            {loggedInMember && (
+              <div className="pt-2">
+                <AutoTelemetryMissionStrip
+                  roleProfileKey={currentUserTelemetryProfile}
+                  memberId={loggedInMember.id}
+                  memberEmail={loggedInMember.email}
+                  memberName={loggedInMember.name}
+                  firestoreSignals={overviewTelemetryPayload.signals}
+                  refreshKey={overviewTelemetryPayload.refreshKey}
+                  onNavigateActionTab={handleNavigateFromTelemetryCard}
+                />
+              </div>
+            )}
           </div>
         )}
 
@@ -4860,7 +5254,9 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
               staffList={staffList}
               ordersList={orders}
               legacyAuditTrailList={legalAuditTrailList}
-              onStatsChange={(stats) => setComplianceStats(stats)}
+              onStatsChange={(stats) =>
+                setComplianceStats((prev) => ({ ...prev, ...stats }))
+              }
               onToast={triggerToast}
             />
           )}
@@ -4954,87 +5350,6 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
           activeTab === 'direct_search_inspection') &&
           allowedTabs.includes(activeTab) && (
             <div className="space-y-4">
-              {activeTab === 'research_studio' && loggedInMember && (() => {
-                const nowMs = Date.now();
-                const todayIso = new Date().toISOString().slice(0, 10);
-                const monthPrefix = todayIso.slice(0, 7);
-                const toIsoSafe = (val: unknown): string => {
-                  if (!val) return '';
-                  if (typeof val === 'string') return val;
-                  if (typeof val === 'object' && val !== null && 'toDate' in val && typeof (val as { toDate?: () => Date }).toDate === 'function') {
-                    try {
-                      return (val as { toDate: () => Date }).toDate().toISOString();
-                    } catch {
-                      return '';
-                    }
-                  }
-                  return '';
-                };
-                const isDoneStatus = (s?: string) => {
-                  const clean = String(s || '').toLowerCase();
-                  return (
-                    clean.includes('مكتمل') ||
-                    clean.includes('مغلق') ||
-                    clean.includes('معتمد') ||
-                    clean.includes('done') ||
-                    clean.includes('closed') ||
-                    clean.includes('completed') ||
-                    clean.includes('approved')
-                  );
-                };
-                const p1OverdueCount = researchTicketsList.filter((t) => {
-                  if (isDoneStatus(t.status)) return false;
-                  const createdIso = toIsoSafe(t.createdAt);
-                  if (!createdIso) return false;
-                  const ageHours = (nowMs - new Date(createdIso).getTime()) / 3600000;
-                  return Number.isFinite(ageHours) && ageHours > 48;
-                }).length;
-                const completedTodayCount = researchTicketsList.filter((t) => {
-                  if (!isDoneStatus(t.status)) return false;
-                  const stamp = toIsoSafe(t.updatedAt || t.createdAt);
-                  return stamp.startsWith(todayIso);
-                }).length;
-                const completedMonthCount = researchTicketsList.filter((t) => {
-                  if (!isDoneStatus(t.status)) return false;
-                  const stamp = toIsoSafe(t.updatedAt || t.createdAt);
-                  return !stamp || stamp.startsWith(monthPrefix);
-                }).length;
-                const reworkCount = researchTicketsList.filter((t) =>
-                  String(t.status || '').includes('إعادة') ||
-                  String(t.status || '').toLowerCase().includes('rework')
-                ).length;
-
-                return (
-                  <AutoTelemetryMissionStrip
-                    roleProfileKey="RESEARCH"
-                    memberId={loggedInMember.id}
-                    memberEmail={loggedInMember.email}
-                    memberName={loggedInMember.name}
-                    firestoreSignals={{
-                      p1_overdue_count: p1OverdueCount,
-                      overdue_p1_tickets: p1OverdueCount,
-                      tickets_closed_today: completedTodayCount,
-                      resolved_tickets_today: completedTodayCount,
-                      tickets_closed_month: completedMonthCount,
-                      monthly_tickets_completed: completedMonthCount,
-                      rework_count: reworkCount,
-                      rework_tickets: reworkCount,
-                      first_pass_approval_pct:
-                        completedMonthCount > 0
-                          ? Math.max(
-                              0,
-                              Math.round(
-                                ((completedMonthCount - reworkCount) /
-                                  completedMonthCount) *
-                                  100
-                              )
-                            )
-                          : 100,
-                    }}
-                    refreshKey={`${researchTicketsList.length}_${completedTodayCount}_${completedMonthCount}`}
-                  />
-                );
-              })()}
               <div className="bg-[#F5F1E8] rounded-3xl border border-[#D8C7B2] shadow-sm p-4 sm:p-6">
               <ResearcherStudio
                 activePortalSection={activeTab}
@@ -5133,46 +5448,6 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
                     )
                   }
                 />
-
-                {/* Zero-Trust Auto-Telemetry Mission Strip (ORDERS_SUPPORT) */}
-                {loggedInMember && (() => {
-                  const nowMs = Date.now();
-                  const overdue12hCount = supportTickets.filter((t) => {
-                    if (t.status === 'تم الحل') return false;
-                    const ts = t.timestamp ? new Date(String(t.timestamp)).getTime() : 0;
-                    return ts > 0 && (nowMs - ts) / 3600000 > 12;
-                  }).length;
-                  const totalTrackedSupport = Math.max(1, supportTickets.length);
-                  const slaPct = Math.max(
-                    0,
-                    Math.min(
-                      100,
-                      Math.round(
-                        ((totalTrackedSupport - overdue12hCount) /
-                          totalTrackedSupport) *
-                          100
-                      )
-                    )
-                  );
-                  return (
-                    <AutoTelemetryMissionStrip
-                      roleProfileKey="ORDERS_SUPPORT"
-                      memberId={loggedInMember.id}
-                      memberEmail={loggedInMember.email}
-                      memberName={loggedInMember.name}
-                      firestoreSignals={{
-                        orders_delayed_12h: overdue12hCount,
-                        tickets_delayed_12h: overdue12hCount,
-                        overdue_orders_count: overdue12hCount,
-                        pending_charters: metrics.pendingChartersCount,
-                        pending_charter_requests_count: metrics.pendingChartersCount,
-                        support_sla_pct: slaPct,
-                        open_chargebacks: 0,
-                      }}
-                      refreshKey={`${orders.length}_${supportTickets.length}_${metrics.pendingChartersCount}_${overdue12hCount}`}
-                    />
-                  );
-                })()}
 
                 {/* TAB 1: Unified Customer Orders & Live Subscriptions */}
                 {ordersWorkspaceTab === 'orders_subs' && (
@@ -5797,30 +6072,6 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
             }
           };
 
-          const cmsPublishedWeek = knowledgeArticles.filter((a) => {
-            if (a.status === 'draft') return false;
-            const dateStr = a.publishDate || a.updatedAt || a.createdAt;
-            const dt = dateStr ? new Date(dateStr).getTime() : 0;
-            return dt > 0 && Date.now() - dt <= 7 * 86400000;
-          }).length;
-          const cmsPublishedMonth = knowledgeArticles.filter(
-            (a) => a.status !== 'draft'
-          ).length;
-          const cmsDomainsCovered = new Set(
-            knowledgeArticles
-              .filter((a) => a.status !== 'draft')
-              .map((a) => (a.section || '').trim())
-              .filter(Boolean)
-          ).size;
-          const cmsTotalViews = knowledgeArticles.reduce(
-            (sum, a) =>
-              sum + Number((a as unknown as { views?: number }).views || 0),
-            0
-          );
-          const cmsIncompletePublished = articlesWithRigor.filter(
-            ({ article, rigor }) => article.status !== 'draft' && rigor.score < 70
-          ).length;
-
           return (
           <div className="space-y-4">
             <JuthoriUnifiedPageHeader
@@ -5851,26 +6102,6 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
                 </>
               }
             />
-
-            {/* Zero-Trust Auto-Telemetry Mission Strip (CMS_EDITORIAL) */}
-            {loggedInMember && (
-              <AutoTelemetryMissionStrip
-                roleProfileKey="CMS_EDITORIAL"
-                memberId={loggedInMember.id}
-                memberEmail={loggedInMember.email}
-                memberName={loggedInMember.name}
-                firestoreSignals={{
-                  published_articles_week: cmsPublishedWeek,
-                  articles_published_week: cmsPublishedWeek,
-                  published_articles_month: cmsPublishedMonth,
-                  articles_published_month: cmsPublishedMonth,
-                  domains_covered: cmsDomainsCovered,
-                  total_views: cmsTotalViews,
-                  incomplete_articles_count: cmsIncompletePublished,
-                }}
-                refreshKey={`${knowledgeArticles.length}_${cmsPublishedMonth}_${cmsTotalViews}`}
-              />
-            )}
 
             <div
               ref={cmsCardTopRef}

@@ -23,7 +23,6 @@ import {
   signDailyCyberChecklist,
   triggerSovereignBackup,
 } from '../services/enterpriseExpansionService';
-import { AutoTelemetryMissionStrip } from './AutoTelemetryMissionStrip';
 import { JuthoriUnifiedPageHeader } from './common/JuthoriUnifiedPageHeader';
 
 interface CybersecurityAssetsTabProps {
@@ -353,15 +352,6 @@ export const CybersecurityAssetsTab: React.FC<CybersecurityAssetsTabProps> = ({
               </div>
             </div>
           </div>
-
-          {/* Zero-Trust Auto-Telemetry Mission Strip (System-Locked Read-Only) */}
-          <AutoTelemetryMissionStrip
-            roleProfileKey="CYBERSECURITY_OPS"
-            memberId={activeAdminId || activeAdminEmail}
-            memberEmail={activeAdminEmail}
-            memberName={activeAdminName}
-            refreshKey={`${overview.today_checklist_signed}_${overview.backups.length}_${overview.file_integrity.modified_since_baseline}_${overview.ip_watchlist.length}`}
-          />
 
           {/* Interactive 5-Item Daily Cyber Checklist with Live Telemetry */}
           <form

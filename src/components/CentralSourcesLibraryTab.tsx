@@ -87,7 +87,6 @@ import {
 } from '../services/jurisdictionService';
 import { ResearcherAssignmentPicker } from './ResearcherAssignmentPicker';
 import { forceScrollToTop } from '../utils/scrollToTop';
-import { AutoTelemetryMissionStrip } from './AutoTelemetryMissionStrip';
 
 interface CentralSourcesLibraryTabProps {
   activeStaffRole: string;
@@ -1137,15 +1136,6 @@ export const CentralSourcesLibraryTab: React.FC<
           </button>
         </div>
       </section>
-
-      {/* Zero-Trust Auto-Telemetry Mission Strip (System-Locked Read-Only) */}
-      <AutoTelemetryMissionStrip
-        roleProfileKey="LIBRARY_SOURCES"
-        memberId={activeStaffId || activeStaffEmail || activeStaffName}
-        memberEmail={activeStaffEmail}
-        memberName={activeStaffName}
-        refreshKey={`${stats.total_resources}_${stats.with_pdf}_${stats.duplicate_editions}`}
-      />
 
       {/* =====================================================================
           3. ADVANCED SEARCH & MULTI-FACET FILTER BAR (INCLUDING TAG & GEO)

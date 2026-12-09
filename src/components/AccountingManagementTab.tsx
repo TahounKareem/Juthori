@@ -1,5 +1,4 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AutoTelemetryMissionStrip } from './AutoTelemetryMissionStrip';
 import { JuthoriUnifiedPageHeader } from './common/JuthoriUnifiedPageHeader';
 import {
   AlertTriangle,
@@ -4801,15 +4800,6 @@ export const AccountingManagementTab: React.FC<AccountingManagementTabProps> = (
           </div>
         </div>
       </section>
-
-      {/* Zero-Trust Auto-Telemetry Mission Strip (System-Locked Read-Only) */}
-      <AutoTelemetryMissionStrip
-        roleProfileKey="ACCOUNTING_FINANCE"
-        memberId={actorEmail}
-        memberEmail={actorEmail}
-        memberName={actorName}
-        refreshKey={`${entries.length}_${summary.documented_count}_${summary.unpaid_count}`}
-      />
         </>
       )}
 

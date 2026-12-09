@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
+  ArrowLeft,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
@@ -30,6 +31,8 @@ export interface AutoTelemetryMissionStripProps {
   firestoreSignals?: Record<string, number | boolean | string>;
   /** Optional changing token (number/string) to re-evaluate after dashboard mutations */
   refreshKey?: number | string;
+  /** Navigate directly to the target operational dashboard when a RED mission card is clicked */
+  onNavigateActionTab?: (actionTab: string | undefined, item: TelemetryChecklistItem) => void;
   className?: string;
 }
 
@@ -47,6 +50,7 @@ export const AutoTelemetryMissionStrip: React.FC<AutoTelemetryMissionStripProps>
   periodMonth,
   firestoreSignals,
   refreshKey,
+  onNavigateActionTab,
   className = '',
 }) => {
   const [data, setData] = useState<EvaluateTelemetryChecklistResponse | null>(null);
@@ -356,10 +360,38 @@ export const AutoTelemetryMissionStrip: React.FC<AutoTelemetryMissionStripProps>
                   ? 'يتطلب إنجازاً'
                   : 'قيد الإنجاز';
 
+                const isClickableRed = Boolean(isRed && onNavigateActionTab);
+
                 return (
                   <div
                     key={item.item_id}
-                    className={`rounded-xl border px-3.5 py-2.5 flex flex-col justify-between gap-2 transition-colors ${cardClasses}`}
+                    role={isClickableRed ? 'button' : undefined}
+                    tabIndex={isClickableRed ? 0 : undefined}
+                    onClick={
+                      isClickableRed
+                        ? () => onNavigateActionTab?.(item.action_tab, item)
+                        : undefined
+                    }
+                    onKeyDown={
+                      isClickableRed
+                        ? (e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              onNavigateActionTab?.(item.action_tab, item);
+                            }
+                          }
+                        : undefined
+                    }
+                    title={
+                      isClickableRed
+                        ? 'اضغط للانتقال المباشر إلى اللوحة المختصة لإنجاز هذه المهمة'
+                        : undefined
+                    }
+                    className={`rounded-xl border px-3.5 py-2.5 flex flex-col justify-between gap-2 transition-all ${cardClasses} ${
+                      isClickableRed
+                        ? 'cursor-pointer hover:border-[#B5422D] hover:bg-[#F9E3DE] hover:-translate-y-0.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#C26D4A]/60 group'
+                        : ''
+                    }`}
                   >
                     <div className="flex items-start justify-between gap-2.5">
                       <div className="flex items-start gap-2 min-w-0">
@@ -391,10 +423,23 @@ export const AutoTelemetryMissionStrip: React.FC<AutoTelemetryMissionStripProps>
                       )}
                     </div>
 
-                    {isRed && item.fix_hint_ar && (
-                      <p className="text-[11px] leading-snug text-[#87291A] border-t border-[#EABCB2]/70 pt-1.5 font-medium">
-                        الإصلاح الفوري: {item.fix_hint_ar}
-                      </p>
+                    {isRed && (item.fix_hint_ar || isClickableRed) && (
+                      <div className="border-t border-[#EABCB2]/70 pt-1.5 flex items-center justify-between gap-2">
+                        <p className="text-[11px] leading-snug text-[#87291A] font-medium">
+                          {item.fix_hint_ar
+                            ? `الإصلاح الفوري: ${item.fix_hint_ar}`
+                            : 'اضغط للانتقال إلى اللوحة المختصة لإنجاز المهمة'}
+                        </p>
+                        {isClickableRed && (
+                          <span className="inline-flex items-center gap-1 text-[11px] font-extrabold text-[#963624] shrink-0 whitespace-nowrap">
+                            <span>فتح اللوحة</span>
+                            <ArrowLeft
+                              className="w-3 h-3 transition-transform duration-200 group-hover:-translate-x-0.5"
+                              aria-hidden="true"
+                            />
+                          </span>
+                        )}
+                      </div>
                     )}
                   </div>
                 );

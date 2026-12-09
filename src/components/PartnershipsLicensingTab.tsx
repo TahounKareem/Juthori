@@ -23,7 +23,6 @@ import {
   saveB2bPartner,
   saveInboundHeritagePartner,
 } from '../services/enterpriseExpansionService';
-import { AutoTelemetryMissionStrip } from './AutoTelemetryMissionStrip';
 import { JuthoriUnifiedPageHeader } from './common/JuthoriUnifiedPageHeader';
 
 interface PartnershipsLicensingTabProps {
@@ -338,15 +337,6 @@ export const PartnershipsLicensingTab: React.FC<PartnershipsLicensingTabProps> =
         ]}
         activeTabId={subTab}
         onTabChange={(id) => setSubTab(id as PartnershipsSubTab)}
-      />
-
-      {/* Zero-Trust Auto-Telemetry Mission Strip (System-Locked Read-Only) */}
-      <AutoTelemetryMissionStrip
-        roleProfileKey="PARTNERSHIPS_B2B"
-        memberId={activeAdminId || activeAdminEmail}
-        memberEmail={activeAdminEmail}
-        memberName={activeAdminName}
-        refreshKey={`${overview.b2b_partners.length}_${overview.inbound_heritage.length}_${summary.manuscripts_ingested_total}`}
       />
 
       {inlineNotice && (

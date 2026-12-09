@@ -22,7 +22,6 @@ import {
   saveMarketingCampaign,
   saveMarketingSiteBanner,
 } from '../services/enterpriseExpansionService';
-import { AutoTelemetryMissionStrip } from './AutoTelemetryMissionStrip';
 import { JuthoriUnifiedPageHeader } from './common/JuthoriUnifiedPageHeader';
 
 interface MarketingGrowthTabProps {
@@ -376,15 +375,6 @@ export const MarketingGrowthTab: React.FC<MarketingGrowthTabProps> = ({
          ===================================================================== */}
       {subTab === 'funnel_campaigns' && (
         <div className="space-y-5">
-          {/* Zero-Trust Auto-Telemetry Mission Strip (System-Locked Read-Only) */}
-          <AutoTelemetryMissionStrip
-            roleProfileKey="MARKETING_GROWTH"
-            memberId={activeAdminId || activeAdminEmail}
-            memberEmail={activeAdminEmail}
-            memberName={activeAdminName}
-            refreshKey={`${overview.campaigns.length}_${overview.ambassador_codes.length}_${overview.banners.length}_${econ.roas_multiplier}`}
-          />
-
           {/* UTM Campaign Builder Form */}
           <form
             onSubmit={handleSaveCampaign}
