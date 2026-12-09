@@ -6,15 +6,18 @@
 
 import {
   collection,
+  deleteDoc,
   doc,
   getDocs,
   limit,
+  onSnapshot,
   query,
   setDoc,
   updateDoc,
   where,
   writeBatch,
   Firestore,
+  Unsubscribe,
 } from 'firebase/firestore';
 import {
   auth,
@@ -26,7 +29,15 @@ import {
   OperationType,
 } from './firebase';
 import {
+  fetchAllTeamMembersFromFirebase,
+  fetchAllCustomerOrdersFromFirebase,
+  TeamMemberRecord,
+  CustomerOrderRecord,
+} from './firestoreService';
+import {
   JUTHORI_COMPLIANCE_FORENSIC_STAMP_URL,
+  JUTHORI_COMPLIANCE_STAFF_FILES_URL,
+  JUTHORI_COMPLIANCE_STAFF_FILES_UPLOAD_URL,
   fetchJuthoriWithTimeout,
   safeParseJsonResponse,
 } from '../config/juthoriApiConfig';
@@ -162,12 +173,48 @@ export interface ForensicStampResult {
   stampIssuer: string;
 }
 
+export interface ComplianceStaffFileRecord {
+  id: string;
+  fileId: string;
+  memberKey: string;
+  memberEmail: string;
+  memberName?: string;
+  originalName: string;
+  mimeType: 'application/pdf' | 'image/png' | 'image/jpeg' | 'image/webp' | string;
+  docType: string;
+  sizeBytes?: number;
+  contentUrl?: string;
+  downloadUrl?: string;
+  inlineDataUrl?: string;
+  storageSource?: 'server' | 'firestore' | 'hybrid' | 'legacy';
+  uploadedByName?: string;
+  uploadedByRole?: string;
+  uploadedAtUtc: string;
+  legacyConsentDocId?: string;
+}
+
+export interface UnifiedComplianceStaffMember extends TeamMemberRecord {
+  uid?: string;
+  legacyAttachments?: ComplianceStaffFileRecord[];
+}
+
+export interface UnifiedComplianceCustomerRecord {
+  userId: string;
+  fullName: string;
+  email: string;
+  phone?: string;
+  accountType?: string;
+  createdAt?: string;
+  source: 'users' | 'orders' | 'subscriptions' | 'consent_logs';
+}
+
 export const COMPLIANCE_SYNC_EVENT = 'juthori-compliance-sync';
 
 const LOCAL_LEGAL_DOCS_KEY = 'juthori_compliance_legal_documents_v1';
 const LOCAL_LEGAL_VERSIONS_KEY = 'juthori_compliance_legal_versions_v1';
 const LOCAL_CONSENT_LOGS_KEY = 'juthori_compliance_consent_logs_v1';
 const LOCAL_COOKIE_LOGS_KEY = 'juthori_compliance_cookie_logs_v1';
+const LOCAL_STAFF_FILES_KEY = 'juthori_compliance_staff_files_v1';
 const LOCAL_VISITOR_ID_KEY = 'juthori_gdpr_visitor_id_v1';
 const LOCAL_COOKIE_PREFS_KEY = 'juthori_gdpr_cookie_prefs_v1';
 
@@ -188,6 +235,25 @@ export function isComplianceAuthorizedRole(role?: string | null): boolean {
     clean === 'maestro' ||
     clean === 'general_manager'
   );
+}
+
+/**
+ * Only General Manager (`المدير العام` / `مدير عام` / `general_manager`) is exempt from
+ * signing staff service & NDA agreements. Maestro (`المايسترو`) is NOT exempt.
+ */
+export function isExemptFromStaffSigning(role?: string | null): boolean {
+  const clean = String(role || '').trim().toLowerCase();
+  if (!clean) return false;
+  return (
+    clean === 'مدير عام' ||
+    clean === 'المدير العام' ||
+    clean === 'general_manager'
+  );
+}
+
+export function isMaestroRole(role?: string | null): boolean {
+  const clean = String(role || '').trim().toLowerCase();
+  return clean === 'المايسترو' || clean === 'maestro';
 }
 
 export const STAFF_MANDATORY_DOC_CODES: LegalDocumentCode[] = [
@@ -1281,8 +1347,8 @@ export async function checkStaffMemberComplianceStatus(member: {
   email: string;
   role: string;
 }): Promise<StaffComplianceGateStatus> {
-  // Founding Maestro owner is exempted from blocking gate
-  if (member.role === 'المايسترو') {
+  // ONLY General Manager (`المدير العام`) is exempt from signing staff contracts
+  if (isExemptFromStaffSigning(member.role)) {
     return {
       isCompliant: true,
       missingDocCodes: [],
@@ -1942,3 +2008,895 @@ export function printForensicLegalDossier(params: {
     }, 300);
   }
 }
+
+// ============================================================================
+// 11. STAFF COMPLIANCE ATTACHMENTS (SERVER API + FIRESTORE + LEGACY MERGE)
+// ============================================================================
+
+export function getStaffComplianceFileContentUrl(
+  fileId: string,
+  download = false
+): string {
+  const safeId = encodeURIComponent(String(fileId || '').trim());
+  return `/api/v1/juthori/compliance/staff-files/${safeId}/content${download ? '?download=1' : ''}`;
+}
+
+function normalizeServerFileRow(raw: Record<string, unknown>): ComplianceStaffFileRecord | null {
+  const fid = String(raw.file_id || raw.fileId || raw.id || '').trim();
+  if (!fid) return null;
+  const mime = String(raw.mime_type || raw.mimeType || 'application/pdf').trim().toLowerCase();
+  return {
+    id: fid,
+    fileId: fid,
+    memberKey: String(raw.member_key || raw.memberKey || '').trim(),
+    memberEmail: String(raw.member_email || raw.memberEmail || '').trim().toLowerCase(),
+    memberName: String(raw.member_name || raw.memberName || '').trim() || undefined,
+    originalName: String(raw.original_name || raw.originalName || 'مستند_امتثال.pdf').trim(),
+    mimeType: mime,
+    docType: String(raw.doc_type || raw.docType || 'SIGNED_CONTRACT').trim(),
+    sizeBytes: typeof raw.size_bytes === 'number'
+      ? raw.size_bytes
+      : typeof raw.sizeBytes === 'number'
+        ? raw.sizeBytes
+        : undefined,
+    contentUrl: String(raw.content_url || raw.contentUrl || getStaffComplianceFileContentUrl(fid, false)),
+    downloadUrl: String(raw.download_url || raw.downloadUrl || getStaffComplianceFileContentUrl(fid, true)),
+    inlineDataUrl: typeof raw.inlineDataUrl === 'string' && raw.inlineDataUrl ? raw.inlineDataUrl : undefined,
+    storageSource: (raw.storageSource as ComplianceStaffFileRecord['storageSource']) || 'server',
+    uploadedByName: String(raw.uploaded_by_name || raw.uploadedByName || '').trim() || undefined,
+    uploadedByRole: String(raw.uploaded_by_role || raw.uploadedByRole || '').trim() || undefined,
+    uploadedAtUtc: String(raw.uploaded_at_utc || raw.uploadedAtUtc || new Date().toISOString()),
+  };
+}
+
+export async function fetchAllStaffComplianceFiles(): Promise<ComplianceStaffFileRecord[]> {
+  const merged = new Map<string, ComplianceStaffFileRecord>();
+
+  // 1. Seed from local cache
+  for (const cached of readLocalJson<ComplianceStaffFileRecord[]>(LOCAL_STAFF_FILES_KEY, [])) {
+    if (cached?.fileId) merged.set(cached.fileId, cached);
+  }
+
+  // 2. Fetch from Express / German backend server routes
+  const endpoints = [
+    `/api/v1/juthori/compliance/staff-files?t=${Date.now()}`,
+    `${JUTHORI_COMPLIANCE_STAFF_FILES_URL}?t=${Date.now()}`,
+  ];
+  for (const url of endpoints) {
+    try {
+      const resp = await fetchJuthoriWithTimeout(url, {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+        cache: 'no-store',
+        timeoutMs: 4000,
+      });
+      const parsed = await safeParseJsonResponse<{
+        ok?: boolean;
+        files?: Array<Record<string, unknown>>;
+        items?: Array<Record<string, unknown>>;
+      }>(resp);
+      if (parsed.ok && parsed.data) {
+        const list = Array.isArray(parsed.data.files)
+          ? parsed.data.files
+          : Array.isArray(parsed.data.items)
+            ? parsed.data.items
+            : [];
+        for (const item of list) {
+          const norm = normalizeServerFileRow(item);
+          if (norm) {
+            const existing = merged.get(norm.fileId);
+            merged.set(norm.fileId, {
+              ...existing,
+              ...norm,
+              inlineDataUrl: norm.inlineDataUrl || existing?.inlineDataUrl,
+            });
+          }
+        }
+        break;
+      }
+    } catch {
+      // Try next endpoint
+    }
+  }
+
+  // 3. Merge Firestore `compliance_staff_files`
+  const readDbs = getCandidateReadDbs(false);
+  for (const targetDb of readDbs) {
+    try {
+      const snap = await withTimeout(
+        getDocs(query(collection(targetDb, 'compliance_staff_files'), limit(300))),
+        4500
+      );
+      snap.docs.forEach((d) => {
+        const norm = normalizeServerFileRow({ id: d.id, ...(d.data() as Record<string, unknown>) });
+        if (norm) {
+          const existing = merged.get(norm.fileId);
+          merged.set(norm.fileId, {
+            ...norm,
+            ...existing,
+            contentUrl: existing?.contentUrl || norm.contentUrl,
+            downloadUrl: existing?.downloadUrl || norm.downloadUrl,
+            inlineDataUrl: norm.inlineDataUrl || existing?.inlineDataUrl,
+          });
+        }
+      });
+      if (snap.docs.length > 0) break;
+    } catch (err) {
+      logComplianceFirestoreError(err, OperationType.LIST, 'compliance_staff_files');
+    }
+  }
+
+  const list = Array.from(merged.values()).sort((a, b) =>
+    String(b.uploadedAtUtc || '').localeCompare(String(a.uploadedAtUtc || ''))
+  );
+  writeLocalJson(LOCAL_STAFF_FILES_KEY, list.slice(0, 300));
+  return list;
+}
+
+export async function uploadStaffComplianceFile(params: {
+  memberKey: string;
+  memberEmail: string;
+  memberName?: string;
+  originalName: string;
+  mimeType: string;
+  fileBase64: string;
+  dataUrl?: string;
+  docType: string;
+  sizeBytes?: number;
+  actorName: string;
+  actorRole: string;
+}): Promise<ComplianceStaffFileRecord> {
+  if (!isComplianceAuthorizedRole(params.actorRole)) {
+    throw new Error('صلاحية رفع مستندات الفريق محصورة بإدارة الامتثال فقط.');
+  }
+
+  const cleanMime = String(params.mimeType || 'application/pdf').trim().toLowerCase();
+  const payload = {
+    member_key: params.memberKey.trim() || params.memberEmail.trim().toLowerCase(),
+    member_email: params.memberEmail.trim().toLowerCase(),
+    member_name: (params.memberName || '').trim(),
+    original_name: params.originalName.trim().slice(0, 200),
+    mime_type: cleanMime,
+    doc_type: params.docType.trim().slice(0, 80) || 'SIGNED_CONTRACT',
+    file_base64: params.fileBase64,
+    uploaded_by_name: params.actorName.trim().slice(0, 140),
+    uploaded_by_role: params.actorRole.trim().slice(0, 80),
+  };
+
+  let uploadedRecord: ComplianceStaffFileRecord | null = null;
+  let lastErrorMsg = '';
+
+  const uploadEndpoints = [
+    '/api/v1/juthori/compliance/staff-files/upload',
+    JUTHORI_COMPLIANCE_STAFF_FILES_UPLOAD_URL,
+  ];
+
+  for (const url of uploadEndpoints) {
+    try {
+      const resp = await fetchJuthoriWithTimeout(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify(payload),
+        timeoutMs: 12000,
+      });
+      const parsed = await safeParseJsonResponse<{
+        ok?: boolean;
+        file?: Record<string, unknown>;
+        error?: string;
+      }>(resp);
+      if (parsed.ok && parsed.data?.ok && parsed.data.file) {
+        uploadedRecord = normalizeServerFileRow(parsed.data.file);
+        if (uploadedRecord) break;
+      } else if (parsed.data?.error) {
+        lastErrorMsg = parsed.data.error;
+      }
+    } catch (err) {
+      lastErrorMsg = err instanceof Error ? err.message : String(err);
+    }
+  }
+
+  const nowUtc = new Date().toISOString();
+  const fallbackId = `sf_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+
+  if (!uploadedRecord) {
+    // Allow Firestore inline fallback if file is small enough (< 320 KB dataUrl)
+    if (params.dataUrl && params.dataUrl.length <= 340000) {
+      uploadedRecord = {
+        id: fallbackId,
+        fileId: fallbackId,
+        memberKey: payload.member_key,
+        memberEmail: payload.member_email,
+        memberName: payload.member_name || undefined,
+        originalName: payload.original_name,
+        mimeType: cleanMime,
+        docType: payload.doc_type,
+        sizeBytes: params.sizeBytes,
+        inlineDataUrl: params.dataUrl,
+        storageSource: 'firestore',
+        uploadedByName: payload.uploaded_by_name,
+        uploadedByRole: payload.uploaded_by_role,
+        uploadedAtUtc: nowUtc,
+      };
+    } else {
+      throw new Error(lastErrorMsg || 'تعذر رفع المرفق إلى الخادم. يرجى المحاولة مجدداً.');
+    }
+  } else {
+    uploadedRecord = {
+      ...uploadedRecord,
+      inlineDataUrl:
+        params.dataUrl && params.dataUrl.length <= 340000
+          ? params.dataUrl
+          : undefined,
+      storageSource:
+        params.dataUrl && params.dataUrl.length <= 340000 ? 'hybrid' : 'server',
+    };
+  }
+
+  // Persist compact reference in Firestore `compliance_staff_files`
+  const firestorePayload = stripUndefined({
+    id: uploadedRecord.fileId.slice(0, 128),
+    fileId: uploadedRecord.fileId.slice(0, 128),
+    memberKey: uploadedRecord.memberKey.slice(0, 160),
+    memberEmail: uploadedRecord.memberEmail.slice(0, 140),
+    memberName: uploadedRecord.memberName?.slice(0, 160),
+    originalName: uploadedRecord.originalName.slice(0, 220),
+    mimeType: uploadedRecord.mimeType,
+    docType: uploadedRecord.docType.slice(0, 80),
+    sizeBytes:
+      typeof uploadedRecord.sizeBytes === 'number'
+        ? Math.max(0, Math.min(10485760, Math.round(uploadedRecord.sizeBytes)))
+        : undefined,
+    contentUrl: uploadedRecord.contentUrl?.slice(0, 500),
+    downloadUrl: uploadedRecord.downloadUrl?.slice(0, 500),
+    inlineDataUrl:
+      uploadedRecord.inlineDataUrl && uploadedRecord.inlineDataUrl.length <= 350000
+        ? uploadedRecord.inlineDataUrl
+        : undefined,
+    storageSource:
+      uploadedRecord.storageSource === 'legacy'
+        ? 'firestore'
+        : uploadedRecord.storageSource || 'server',
+    uploadedByName: uploadedRecord.uploadedByName?.slice(0, 160),
+    uploadedByRole: uploadedRecord.uploadedByRole?.slice(0, 80),
+    uploadedAtUtc: uploadedRecord.uploadedAtUtc.slice(0, 60),
+  });
+
+  const writeDbs = getCandidateWriteDbs(false);
+  await Promise.allSettled(
+    writeDbs.map(async (targetDb) => {
+      try {
+        await withTimeout(
+          setDoc(
+            doc(targetDb, 'compliance_staff_files', firestorePayload.id),
+            firestorePayload as unknown as Record<string, unknown>
+          ),
+          5000
+        );
+      } catch (err) {
+        logComplianceFirestoreError(
+          err,
+          OperationType.CREATE,
+          `compliance_staff_files/${firestorePayload.id}`
+        );
+      }
+    })
+  );
+
+  // Update local cache
+  const existingLocal = readLocalJson<ComplianceStaffFileRecord[]>(
+    LOCAL_STAFF_FILES_KEY,
+    []
+  ).filter((f) => f.fileId !== uploadedRecord!.fileId);
+  writeLocalJson(LOCAL_STAFF_FILES_KEY, [uploadedRecord, ...existingLocal].slice(0, 300));
+  dispatchComplianceSyncEvent();
+  return uploadedRecord;
+}
+
+export async function deleteStaffComplianceFile(params: {
+  fileId: string;
+  legacyConsentDocId?: string;
+  actorRole: string;
+}): Promise<void> {
+  if (!isComplianceAuthorizedRole(params.actorRole)) {
+    throw new Error('صلاحية حذف المرفقات محصورة بإدارة الامتثال فقط.');
+  }
+
+  const safeId = String(params.fileId || '').trim();
+
+  // 1. Delete from server endpoint (unless it's a pure legacy consent attachment)
+  if (safeId && !params.legacyConsentDocId) {
+    try {
+      await fetchJuthoriWithTimeout(
+        `/api/v1/juthori/compliance/staff-files/${encodeURIComponent(safeId)}`,
+        { method: 'DELETE', timeoutMs: 5000 }
+      );
+    } catch {
+      // Continue cleanup in Firestore and cache
+    }
+  }
+
+  // 2. Delete from Firestore `compliance_staff_files` (or clear legacy attachment fields on `compliance_consent_logs`)
+  const writeDbs = getCandidateWriteDbs(false);
+  await Promise.allSettled(
+    writeDbs.map(async (targetDb) => {
+      try {
+        if (params.legacyConsentDocId) {
+          await withTimeout(
+            updateDoc(doc(targetDb, 'compliance_consent_logs', params.legacyConsentDocId), {
+              attachedDocumentUrl: '',
+              attachedDocumentName: '',
+              attachedDocumentType: '',
+              attachedDocumentAddedAt: '',
+              attachedDocumentAddedBy: '',
+            }),
+            5000
+          );
+        } else if (safeId) {
+          await withTimeout(
+            deleteDoc(doc(targetDb, 'compliance_staff_files', safeId)),
+            5000
+          );
+        }
+      } catch (err) {
+        logComplianceFirestoreError(
+          err,
+          OperationType.DELETE,
+          params.legacyConsentDocId
+            ? `compliance_consent_logs/${params.legacyConsentDocId}`
+            : `compliance_staff_files/${safeId}`
+        );
+      }
+    })
+  );
+
+  // 3. Update local caches
+  if (params.legacyConsentDocId) {
+    const updatedLogs = readLocalJson<ComplianceConsentLogRecord[]>(
+      LOCAL_CONSENT_LOGS_KEY,
+      []
+    ).map((l) =>
+      l.id === params.legacyConsentDocId
+        ? {
+            ...l,
+            attachedDocumentUrl: '',
+            attachedDocumentName: '',
+            attachedDocumentType: '',
+            attachedDocumentAddedAt: '',
+            attachedDocumentAddedBy: '',
+          }
+        : l
+    );
+    writeLocalJson(LOCAL_CONSENT_LOGS_KEY, updatedLogs);
+  } else {
+    const updatedFiles = readLocalJson<ComplianceStaffFileRecord[]>(
+      LOCAL_STAFF_FILES_KEY,
+      []
+    ).filter((f) => f.fileId !== safeId && f.id !== safeId);
+    writeLocalJson(LOCAL_STAFF_FILES_KEY, updatedFiles);
+  }
+  dispatchComplianceSyncEvent();
+}
+
+export function printAttachmentInline(params: {
+  title: string;
+  url: string;
+  mimeType: string;
+}): void {
+  const isPdf = params.mimeType.toLowerCase().includes('pdf') || params.url.startsWith('data:application/pdf');
+  const iframe = document.createElement('iframe');
+  iframe.style.position = 'fixed';
+  iframe.style.right = '0';
+  iframe.style.bottom = '0';
+  iframe.style.width = '1px';
+  iframe.style.height = '1px';
+  iframe.style.opacity = '0';
+  iframe.style.pointerEvents = 'none';
+  iframe.style.border = '0';
+  document.body.appendChild(iframe);
+
+  const cleanup = () => {
+    setTimeout(() => {
+      if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
+    }, 4000);
+  };
+
+  if (isPdf) {
+    iframe.onload = () => {
+      setTimeout(() => {
+        try {
+          iframe.contentWindow?.focus();
+          iframe.contentWindow?.print();
+        } catch {
+          // Ignore print block
+        } finally {
+          cleanup();
+        }
+      }, 350);
+    };
+    iframe.src = params.url;
+    return;
+  }
+
+  // Image inline print wrapper (never uses window.open)
+  const safeUrl = escapeHtml(params.url);
+  const safeTitle = escapeHtml(params.title || 'مستند امتثال');
+  const docHtml = `<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8" />
+  <title>${safeTitle}</title>
+  <style>
+    @page { margin: 12mm; }
+    body { margin: 0; padding: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; background: #fff; font-family: Tahoma, Arial, sans-serif; }
+    h1 { font-size: 13px; color: #2C221E; margin: 0 0 10px; }
+    img { max-width: 100%; max-height: 92vh; object-fit: contain; }
+  </style>
+</head>
+<body>
+  <h1>${safeTitle}</h1>
+  <img src="${safeUrl}" alt="${safeTitle}" />
+</body>
+</html>`;
+
+  const idoc = iframe.contentWindow?.document;
+  if (idoc) {
+    idoc.open();
+    idoc.write(docHtml);
+    idoc.close();
+    const imgEl = idoc.querySelector('img');
+    const triggerPrint = () => {
+      try {
+        iframe.contentWindow?.focus();
+        iframe.contentWindow?.print();
+      } catch {
+        // Ignore
+      } finally {
+        cleanup();
+      }
+    };
+    if (imgEl && !imgEl.complete) {
+      imgEl.onload = () => setTimeout(triggerPrint, 150);
+      imgEl.onerror = () => cleanup();
+    } else {
+      setTimeout(triggerPrint, 250);
+    }
+  } else {
+    cleanup();
+  }
+}
+
+// ============================================================================
+// 12. UNIFIED TEAM MEMBERS & REGISTERED CUSTOMERS FETCHERS (ZERO EXCLUSION)
+// ============================================================================
+
+const KNOWN_STAFF_ROLES_SET = new Set([
+  'المايسترو',
+  'مدير عام',
+  'المدير العام',
+  'مدير الشئون القانونية',
+  'مدير الشؤون القانونية',
+  'مدير البحوث',
+  'باحث أول',
+  'باحث',
+  'باحث متعاون',
+  'خدمة العملاء',
+  'مدير خدمة العملاء',
+  'المحاسبة والماليات',
+  'مدير المحاسبة',
+  'محاسب',
+  'محرر المركز المعرفي',
+  'مدير التحرير',
+  'admin',
+  'staff',
+  'maestro',
+  'general_manager',
+  'legal_director',
+  'researcher',
+]);
+
+function extractLegacyAttachmentsFromDoc(
+  raw: Record<string, unknown>,
+  memberKey: string,
+  memberEmail: string,
+  memberName: string
+): ComplianceStaffFileRecord[] {
+  const out: ComplianceStaffFileRecord[] = [];
+  const pushUrl = (urlVal: unknown, nameFallback: string, docType: string, idx: number) => {
+    const urlStr = typeof urlVal === 'string' ? urlVal.trim() : '';
+    if (!urlStr) return;
+    const isPdf = urlStr.toLowerCase().includes('application/pdf') || urlStr.toLowerCase().endsWith('.pdf');
+    out.push({
+      id: `leg_doc_${memberKey}_${docType}_${idx}`,
+      fileId: `leg_doc_${memberKey}_${docType}_${idx}`,
+      memberKey,
+      memberEmail,
+      memberName,
+      originalName: nameFallback,
+      mimeType: isPdf ? 'application/pdf' : 'image/png',
+      docType,
+      contentUrl: urlStr,
+      downloadUrl: urlStr,
+      inlineDataUrl: urlStr.startsWith('data:') ? urlStr : undefined,
+      storageSource: 'legacy',
+      uploadedAtUtc: String(raw.updatedAt || raw.createdAt || new Date().toISOString()),
+    });
+  };
+
+  pushUrl(raw.attachedDocumentUrl, String(raw.attachedDocumentName || 'مستند مرفق'), String(raw.attachedDocumentType || 'SIGNED_CONTRACT'), 0);
+  pushUrl(raw.signedPdfUrl, 'العقد الموقّع (PDF)', 'SIGNED_CONTRACT', 1);
+  pushUrl(raw.fileDataUrl, String(raw.fileName || 'ملف مرفق'), 'SIGNED_CONTRACT', 2);
+  pushUrl(raw.idDocUrl, 'صورة الهوية الرسمية', 'ID_DOCUMENT', 3);
+
+  if (Array.isArray(raw.attachments)) {
+    raw.attachments.forEach((att, idx) => {
+      if (typeof att === 'string') {
+        pushUrl(att, `مرفق ${idx + 1}`, 'SIGNED_CONTRACT', 10 + idx);
+      } else if (att && typeof att === 'object') {
+        const aObj = att as Record<string, unknown>;
+        pushUrl(
+          aObj.url || aObj.fileDataUrl || aObj.dataUrl || aObj.contentUrl,
+          String(aObj.name || aObj.originalName || `مرفق ${idx + 1}`),
+          String(aObj.docType || aObj.type || 'SIGNED_CONTRACT'),
+          10 + idx
+        );
+      }
+    });
+  }
+  return out;
+}
+
+export async function fetchUnifiedComplianceStaffList(
+  seedStaffList: TeamMemberRecord[] = []
+): Promise<UnifiedComplianceStaffMember[]> {
+  const byEmailOrId = new Map<string, UnifiedComplianceStaffMember>();
+
+  const upsertMember = (raw: Record<string, unknown>) => {
+    const email = String(raw.email || '').trim().toLowerCase();
+    const id = String(raw.id || raw.uid || email || '').trim();
+    if (!email && !id) return;
+    const dedupKey = email || id;
+    const existing = byEmailOrId.get(dedupKey);
+    const name = String(raw.name || raw.fullName || raw.displayName || existing?.name || email || 'عضو فريق').trim();
+    const role = String(raw.role || existing?.role || 'باحث').trim();
+    const rawStatusStr = String(raw.status || '').trim();
+    const status: 'نشط' | 'موقوف' =
+      rawStatusStr === 'موقوف' || rawStatusStr.toLowerCase() === 'suspended' || raw.suspended === true
+        ? 'موقوف'
+        : 'نشط';
+
+    const extractedLegacy = extractLegacyAttachmentsFromDoc(raw, id || dedupKey, email, name);
+    const mergedLegacyMap = new Map<string, ComplianceStaffFileRecord>();
+    (existing?.legacyAttachments || []).forEach((a) => mergedLegacyMap.set(a.fileId, a));
+    extractedLegacy.forEach((a) => mergedLegacyMap.set(a.fileId, a));
+
+    byEmailOrId.set(dedupKey, {
+      id: existing?.id || id,
+      uid: String(raw.uid || existing?.uid || existing?.id || id),
+      name,
+      email: email || existing?.email || '',
+      role: role as TeamMemberRecord['role'],
+      status: rawStatusStr ? status : existing?.status || 'نشط',
+      passwordHash: String(raw.passwordHash || existing?.passwordHash || ''),
+      assignedTickets: typeof raw.assignedTickets === 'number' ? raw.assignedTickets : existing?.assignedTickets || 0,
+      completedTickets: typeof raw.completedTickets === 'number' ? raw.completedTickets : existing?.completedTickets || 0,
+      avgCompletionTime: String(raw.avgCompletionTime || existing?.avgCompletionTime || '—'),
+      permissions: Array.isArray(raw.permissions) ? (raw.permissions as string[]) : existing?.permissions || [],
+      createdAt: String(raw.createdAt || existing?.createdAt || ''),
+      legacyAttachments: Array.from(mergedLegacyMap.values()),
+    });
+  };
+
+  // 1. Seed from prop (`AdminStaffPortal`'s loaded teamMembers)
+  seedStaffList.forEach((m) => upsertMember(m as unknown as Record<string, unknown>));
+
+  // 2. Fetch via the exact canonical `fetchAllTeamMembersFromFirebase()` used in Users & Permissions
+  try {
+    const canonicalTeam = await fetchAllTeamMembersFromFirebase();
+    canonicalTeam.forEach((m) => upsertMember(m as unknown as Record<string, unknown>));
+  } catch (err) {
+    logComplianceFirestoreError(err, OperationType.LIST, 'team_members');
+  }
+
+  // 3. Direct live scan of `team_members` across candidate read DBs to guarantee zero missing records
+  const readDbs = getCandidateReadDbs(false);
+  for (const targetDb of readDbs) {
+    try {
+      const snap = await withTimeout(
+        getDocs(query(collection(targetDb, 'team_members'), limit(200))),
+        4500
+      );
+      snap.docs.forEach((d) => {
+        upsertMember({ id: d.id, ...(d.data() as Record<string, unknown>) });
+      });
+      if (snap.docs.length > 0) break;
+    } catch (err) {
+      logComplianceFirestoreError(err, OperationType.LIST, 'team_members');
+    }
+  }
+
+  // 4. Also check `users` docs flagged as staff/admin/researcher (if any exist outside `team_members`)
+  for (const targetDb of readDbs) {
+    try {
+      const snap = await withTimeout(
+        getDocs(query(collection(targetDb, 'users'), limit(300))),
+        4500
+      );
+      snap.docs.forEach((d) => {
+        const data = d.data() as Record<string, unknown>;
+        const roleStr = String(data.role || data.staffRole || '').trim();
+        const isStaffDoc =
+          data.isStaff === true ||
+          KNOWN_STAFF_ROLES_SET.has(roleStr) ||
+          KNOWN_STAFF_ROLES_SET.has(roleStr.toLowerCase());
+        if (isStaffDoc) {
+          upsertMember({
+            ...data,
+            id: d.id,
+            uid: d.id,
+            name: String(data.fullName || data.name || data.displayName || ''),
+            email: String(data.email || ''),
+            role: roleStr || 'باحث',
+            status: data.status === 'موقوف' || data.suspended === true ? 'موقوف' : 'نشط',
+          });
+        }
+      });
+      if (snap.docs.length > 0) break;
+    } catch {
+      // Ignore if users collection isn't accessible in this context
+    }
+  }
+
+  return Array.from(byEmailOrId.values()).sort((a, b) => {
+    const rank = (role: string) => {
+      if (role === 'المايسترو') return 1;
+      if (isExemptFromStaffSigning(role)) return 2;
+      if (role.includes('القانونية')) return 3;
+      return 10;
+    };
+    const diff = rank(a.role) - rank(b.role);
+    return diff !== 0 ? diff : a.name.localeCompare(b.name, 'ar');
+  });
+}
+
+function isCorporateStaffAccount(email: string, userId: string, staffEmailSet: Set<string>): boolean {
+  const cleanEmail = email.trim().toLowerCase();
+  const cleanId = userId.trim().toLowerCase();
+  if (cleanId.startsWith('team_') || cleanId === 'usr_maestro_kareem') return true;
+  if (cleanEmail && staffEmailSet.has(cleanEmail)) return true;
+  if (cleanEmail.endsWith('@adamresearchcenter.net')) return true;
+  if (
+    [
+      'hassan.almuqit@juthori.com',
+      'kareem@juthori.com',
+      'info@juthori.com',
+      'admin@juthori.com',
+    ].includes(cleanEmail)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+export async function fetchUnifiedComplianceCustomersList(options?: {
+  seedOrders?: CustomerOrderRecord[];
+  staffEmails?: string[];
+}): Promise<UnifiedComplianceCustomerRecord[]> {
+  const staffEmailSet = new Set(
+    (options?.staffEmails || []).map((e) => String(e || '').trim().toLowerCase()).filter(Boolean)
+  );
+  const merged = new Map<string, UnifiedComplianceCustomerRecord>();
+
+  const upsertCustomer = (rec: UnifiedComplianceCustomerRecord) => {
+    const cleanEmail = (rec.email || '').trim().toLowerCase();
+    const cleanId = (rec.userId || '').trim();
+    if (!cleanEmail && !cleanId) return;
+    if (isCorporateStaffAccount(cleanEmail, cleanId, staffEmailSet)) return;
+    const key = cleanEmail || cleanId;
+    const prev = merged.get(key);
+    merged.set(key, {
+      userId: prev?.userId || cleanId || key,
+      fullName:
+        (rec.fullName && rec.fullName !== 'عميل مسجل' ? rec.fullName : prev?.fullName) ||
+        cleanEmail ||
+        'عميل مسجل',
+      email: cleanEmail || prev?.email || '',
+      phone: rec.phone || prev?.phone || '',
+      accountType: rec.accountType || prev?.accountType,
+      createdAt: prev?.createdAt || rec.createdAt,
+      source: prev?.source === 'users' ? 'users' : rec.source,
+    });
+  };
+
+  // 1. Live Firestore `users` collection (all registered platform customers)
+  const readDbs = getCandidateReadDbs(false);
+  for (const targetDb of readDbs) {
+    try {
+      const snap = await withTimeout(
+        getDocs(query(collection(targetDb, 'users'), limit(500))),
+        5000
+      );
+      snap.docs.forEach((d) => {
+        const data = d.data() as Record<string, unknown>;
+        const roleStr = String(data.role || '').trim();
+        if (data.isStaff === true || KNOWN_STAFF_ROLES_SET.has(roleStr)) return;
+        const email = String(data.email || '').trim().toLowerCase();
+        const fullName = String(
+          data.fullName || data.name || data.displayName || data.familyName || email || 'عميل مسجل'
+        ).trim();
+        upsertCustomer({
+          userId: d.id,
+          fullName,
+          email,
+          phone: String(data.phone || data.phoneNumber || '').trim() || undefined,
+          accountType: String(data.accountType || data.plan || '').trim() || undefined,
+          createdAt: String(data.createdAt || data.joinedAt || '').trim() || undefined,
+          source: 'users',
+        });
+      });
+      if (snap.docs.length > 0) break;
+    } catch (err) {
+      logComplianceFirestoreError(err, OperationType.LIST, 'users');
+    }
+  }
+
+  // 2. Seed orders passed from AdminStaffPortal + live `customer_orders`
+  const ordersToProcess: CustomerOrderRecord[] = [...(options?.seedOrders || [])];
+  try {
+    const liveOrders = await fetchAllCustomerOrdersFromFirebase();
+    ordersToProcess.push(...liveOrders);
+  } catch (err) {
+    logComplianceFirestoreError(err, OperationType.LIST, 'customer_orders');
+  }
+
+  for (const ord of ordersToProcess) {
+    const email = String(ord.email || '').trim().toLowerCase();
+    const uid = String(ord.userId || ord.id || '').trim();
+    const fullName = String(ord.fullName || ord.familyName || email || 'عميل مسجل').trim();
+    upsertCustomer({
+      userId: uid || email,
+      fullName,
+      email,
+      phone: String(ord.phone || '').trim() || undefined,
+      accountType: ord.accountStatus || undefined,
+      createdAt: String(ord.createdAt || '').trim() || undefined,
+      source: 'orders',
+    });
+  }
+
+  return Array.from(merged.values()).sort((a, b) =>
+    a.fullName.localeCompare(b.fullName, 'ar')
+  );
+}
+
+// ============================================================================
+// 13. LIVE FIRESTORE SUBSCRIPTIONS (AUTO-REFRESH WITHOUT MANUAL BUTTON)
+// ============================================================================
+
+export function subscribeToComplianceRealtime(callbacks: {
+  onDocumentsChange?: (docs: LegalDocumentRecord[]) => void;
+  onVersionsChange?: (versions: LegalDocumentVersionRecord[]) => void;
+  onConsentLogsChange?: (logs: ComplianceConsentLogRecord[]) => void;
+  onCookieLogsChange?: (cookies: CookieConsentLogRecord[]) => void;
+  onStaffFilesChange?: (files: ComplianceStaffFileRecord[]) => void;
+  onTeamMembersChange?: () => void;
+}): Unsubscribe {
+  const targetDb = getPreferredStaffOrCustomerDb();
+  const unsubs: Unsubscribe[] = [];
+
+  try {
+    if (callbacks.onDocumentsChange) {
+      unsubs.push(
+        onSnapshot(
+          query(collection(targetDb, 'legal_documents'), limit(50)),
+          (snap) => {
+            if (snap.empty) return;
+            const rows = snap.docs
+              .map((d) => d.data() as LegalDocumentRecord)
+              .filter((r) => Boolean(r?.docCode));
+            if (rows.length > 0) {
+              const orderIndex = new Map<string, number>();
+              OFFICIAL_JUTHORI_LEGAL_TEMPLATES.forEach((tpl, idx) =>
+                orderIndex.set(tpl.docCode, idx)
+              );
+              rows.sort(
+                (a, b) => (orderIndex.get(a.docCode) ?? 99) - (orderIndex.get(b.docCode) ?? 99)
+              );
+              callbacks.onDocumentsChange?.(rows);
+            }
+          },
+          (err) => logComplianceFirestoreError(err, OperationType.LIST, 'legal_documents')
+        )
+      );
+    }
+
+    if (callbacks.onVersionsChange) {
+      unsubs.push(
+        onSnapshot(
+          query(collection(targetDb, 'legal_document_versions'), limit(250)),
+          (snap) => {
+            if (snap.empty) return;
+            const rows = snap.docs
+              .map((d) => d.data() as LegalDocumentVersionRecord)
+              .filter((r) => Boolean(r?.id))
+              .sort((a, b) => (b.publishedAtUtc || '').localeCompare(a.publishedAtUtc || ''));
+            callbacks.onVersionsChange?.(rows);
+          },
+          (err) => logComplianceFirestoreError(err, OperationType.LIST, 'legal_document_versions')
+        )
+      );
+    }
+
+    if (callbacks.onConsentLogsChange) {
+      unsubs.push(
+        onSnapshot(
+          query(collection(targetDb, 'compliance_consent_logs'), limit(400)),
+          (snap) => {
+            const rows = snap.docs
+              .map((d) => d.data() as ComplianceConsentLogRecord)
+              .filter((r) => Boolean(r?.id))
+              .sort((a, b) => (b.signedAtUtc || '').localeCompare(a.signedAtUtc || ''));
+            callbacks.onConsentLogsChange?.(rows);
+          },
+          (err) => logComplianceFirestoreError(err, OperationType.LIST, 'compliance_consent_logs')
+        )
+      );
+    }
+
+    if (callbacks.onCookieLogsChange) {
+      unsubs.push(
+        onSnapshot(
+          query(collection(targetDb, 'cookie_consent_logs'), limit(400)),
+          (snap) => {
+            const rows = snap.docs
+              .map((d) => d.data() as CookieConsentLogRecord)
+              .filter((r) => Boolean(r?.id))
+              .sort((a, b) => (b.updatedAtUtc || '').localeCompare(a.updatedAtUtc || ''));
+            callbacks.onCookieLogsChange?.(rows);
+          },
+          (err) => logComplianceFirestoreError(err, OperationType.LIST, 'cookie_consent_logs')
+        )
+      );
+    }
+
+    if (callbacks.onStaffFilesChange) {
+      unsubs.push(
+        onSnapshot(
+          query(collection(targetDb, 'compliance_staff_files'), limit(300)),
+          (snap) => {
+            const rows = snap.docs
+              .map((d) => normalizeServerFileRow({ id: d.id, ...(d.data() as Record<string, unknown>) }))
+              .filter((r): r is ComplianceStaffFileRecord => Boolean(r))
+              .sort((a, b) => (b.uploadedAtUtc || '').localeCompare(a.uploadedAtUtc || ''));
+            callbacks.onStaffFilesChange?.(rows);
+          },
+          (err) => logComplianceFirestoreError(err, OperationType.LIST, 'compliance_staff_files')
+        )
+      );
+    }
+
+    if (callbacks.onTeamMembersChange) {
+      unsubs.push(
+        onSnapshot(
+          query(collection(targetDb, 'team_members'), limit(200)),
+          () => {
+            callbacks.onTeamMembersChange?.();
+          },
+          (err) => logComplianceFirestoreError(err, OperationType.LIST, 'team_members')
+        )
+      );
+    }
+  } catch (err) {
+    logComplianceFirestoreError(err, OperationType.LIST, 'compliance_realtime');
+  }
+
+  return () => {
+    unsubs.forEach((u) => {
+      try {
+        u();
+      } catch {
+        // Ignore cleanup errors
+      }
+    });
+  };
+}
+

@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import crypto from 'crypto';
 import express from 'express';
+import fs from 'fs';
 import http from 'http';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -2498,6 +2499,452 @@ ${emailText ? `Additional confirmation email / notes text provided by user:\n"""
       hmac_signature: `HMAC-SHA256:${hmacSignature}`,
       stamp_issuer: 'GeneaLab / Juthori Forensic Notary',
     });
+  });
+
+  // =========================================================================
+  // Legal Compliance Staff Attachments (Upload, List, Inline View/Download, Delete)
+  // =========================================================================
+  const COMPLIANCE_STAFF_FILES_DIR = path.resolve(__dirname, 'data', 'compliance_staff_files');
+  const COMPLIANCE_STAFF_FILES_INDEX = path.join(COMPLIANCE_STAFF_FILES_DIR, '_index.json');
+  const COMPLIANCE_ALLOWED_MIMES = new Map<string, string>([
+    ['application/pdf', '.pdf'],
+    ['image/png', '.png'],
+    ['image/jpeg', '.jpg'],
+    ['image/webp', '.webp'],
+  ]);
+  const COMPLIANCE_MAX_FILE_BYTES = 8 * 1024 * 1024; // 8 MB decoded limit
+  const COMPLIANCE_FILE_ID_REGEX = /^[a-zA-Z0-9_-]{4,80}$/;
+
+  interface StoredStaffFileMeta {
+    file_id: string;
+    member_key: string;
+    member_email: string;
+    member_name: string;
+    original_name: string;
+    mime_type: string;
+    doc_type: string;
+    size_bytes: number;
+    stored_filename: string;
+    uploaded_by_name: string;
+    uploaded_by_role: string;
+    uploaded_at_utc: string;
+  }
+
+  const ensureComplianceStaffDir = () => {
+    if (!fs.existsSync(COMPLIANCE_STAFF_FILES_DIR)) {
+      fs.mkdirSync(COMPLIANCE_STAFF_FILES_DIR, { recursive: true });
+    }
+  };
+
+  const readLocalComplianceStaffIndex = (): StoredStaffFileMeta[] => {
+    try {
+      ensureComplianceStaffDir();
+      if (!fs.existsSync(COMPLIANCE_STAFF_FILES_INDEX)) return [];
+      const raw = fs.readFileSync(COMPLIANCE_STAFF_FILES_INDEX, 'utf8');
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? (parsed as StoredStaffFileMeta[]) : [];
+    } catch {
+      return [];
+    }
+  };
+
+  const writeLocalComplianceStaffIndex = (rows: StoredStaffFileMeta[]) => {
+    ensureComplianceStaffDir();
+    const tmpPath = `${COMPLIANCE_STAFF_FILES_INDEX}.tmp`;
+    fs.writeFileSync(tmpPath, JSON.stringify(rows, null, 2), 'utf8');
+    fs.renameSync(tmpPath, COMPLIANCE_STAFF_FILES_INDEX);
+  };
+
+  const sanitizeAttachmentFileName = (rawName: string, fallbackExt: string): string => {
+    const base = path
+      .basename(String(rawName || '').trim())
+      .replace(/[\r\n"\\<>|:*?]/g, '_')
+      .slice(0, 180);
+    if (!base) return `compliance_document${fallbackExt}`;
+    return base;
+  };
+
+  const resolveConfinedCompliancePath = (storedFilename: string): string | null => {
+    const safeName = path.basename(storedFilename);
+    if (!safeName || safeName !== storedFilename || safeName.startsWith('.')) return null;
+    const resolved = path.resolve(COMPLIANCE_STAFF_FILES_DIR, safeName);
+    if (!resolved.startsWith(COMPLIANCE_STAFF_FILES_DIR + path.sep)) return null;
+    return resolved;
+  };
+
+  const toPublicStaffFileRow = (row: StoredStaffFileMeta) => ({
+    file_id: row.file_id,
+    member_key: row.member_key,
+    member_email: row.member_email,
+    member_name: row.member_name,
+    original_name: row.original_name,
+    mime_type: row.mime_type,
+    doc_type: row.doc_type,
+    size_bytes: row.size_bytes,
+    uploaded_by_name: row.uploaded_by_name,
+    uploaded_by_role: row.uploaded_by_role,
+    uploaded_at_utc: row.uploaded_at_utc,
+    content_url: `/api/v1/juthori/compliance/staff-files/${encodeURIComponent(row.file_id)}/content`,
+    download_url: `/api/v1/juthori/compliance/staff-files/${encodeURIComponent(row.file_id)}/content?download=1`,
+  });
+
+  app.get('/api/v1/juthori/compliance/staff-files', async (req, res) => {
+    const memberKeyFilter = String(req.query.member_key || '').trim().toLowerCase();
+    const memberEmailFilter = String(req.query.member_email || '').trim().toLowerCase();
+
+    const mergedById = new Map<string, ReturnType<typeof toPublicStaffFileRow>>();
+
+    // 1. Try upstream German engine if available (non-blocking short timeout)
+    try {
+      const qs = new URLSearchParams();
+      if (memberKeyFilter) qs.set('member_key', memberKeyFilter);
+      if (memberEmailFilter) qs.set('member_email', memberEmailFilter);
+      const upstreamUrl = `${JUTHORI_ENGINE_BASE_URL}/api/v1/juthori/compliance/staff-files${qs.toString() ? `?${qs.toString()}` : ''}`;
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 3000);
+      try {
+        const upstreamRes = await fetch(upstreamUrl, {
+          method: 'GET',
+          headers: { Accept: 'application/json' },
+          signal: controller.signal,
+        });
+        if (upstreamRes.ok) {
+          const ct = (upstreamRes.headers.get('content-type') || '').toLowerCase();
+          if (ct.includes('application/json')) {
+            const payload = (await upstreamRes.json()) as {
+              files?: Array<Record<string, unknown>>;
+              items?: Array<Record<string, unknown>>;
+            };
+            const list = Array.isArray(payload?.files)
+              ? payload.files
+              : Array.isArray(payload?.items)
+                ? payload.items
+                : [];
+            for (const item of list) {
+              const fid = String(item.file_id || item.id || '').trim();
+              if (!fid || !COMPLIANCE_FILE_ID_REGEX.test(fid)) continue;
+              mergedById.set(fid, {
+                file_id: fid,
+                member_key: String(item.member_key || '').trim(),
+                member_email: String(item.member_email || '').trim().toLowerCase(),
+                member_name: String(item.member_name || '').trim(),
+                original_name: String(item.original_name || 'document.pdf').trim(),
+                mime_type: String(item.mime_type || 'application/pdf').trim().toLowerCase(),
+                doc_type: String(item.doc_type || 'SIGNED_CONTRACT').trim(),
+                size_bytes: Number(item.size_bytes || 0),
+                uploaded_by_name: String(item.uploaded_by_name || '').trim(),
+                uploaded_by_role: String(item.uploaded_by_role || '').trim(),
+                uploaded_at_utc: String(item.uploaded_at_utc || new Date().toISOString()),
+                content_url: `/api/v1/juthori/compliance/staff-files/${encodeURIComponent(fid)}/content`,
+                download_url: `/api/v1/juthori/compliance/staff-files/${encodeURIComponent(fid)}/content?download=1`,
+              });
+            }
+          }
+        }
+      } finally {
+        clearTimeout(timer);
+      }
+    } catch {
+      // Upstream optional — fall back seamlessly to local persisted files
+    }
+
+    // 2. Merge local persisted index
+    const localRows = readLocalComplianceStaffIndex();
+    for (const row of localRows) {
+      if (memberKeyFilter && row.member_key.toLowerCase() !== memberKeyFilter) continue;
+      if (memberEmailFilter && row.member_email.toLowerCase() !== memberEmailFilter) continue;
+      if (!mergedById.has(row.file_id)) {
+        mergedById.set(row.file_id, toPublicStaffFileRow(row));
+      }
+    }
+
+    const files = Array.from(mergedById.values()).sort((a, b) =>
+      String(b.uploaded_at_utc || '').localeCompare(String(a.uploaded_at_utc || ''))
+    );
+
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(200).json({ ok: true, files, count: files.length });
+  });
+
+  app.post('/api/v1/juthori/compliance/staff-files/upload', async (req, res) => {
+    try {
+      const body = (req.body || {}) as Record<string, unknown>;
+      const memberKey = String(body.member_key || '').trim().slice(0, 160);
+      const memberEmail = String(body.member_email || '').trim().toLowerCase().slice(0, 140);
+      const memberName = String(body.member_name || '').trim().slice(0, 160);
+      const rawMime = String(body.mime_type || '').trim().toLowerCase();
+      const docType = String(body.doc_type || 'SIGNED_CONTRACT').trim().slice(0, 80);
+      const uploadedByName = String(body.uploaded_by_name || 'إدارة الامتثال').trim().slice(0, 160);
+      const uploadedByRole = String(body.uploaded_by_role || '').trim().slice(0, 80);
+      const rawBase64Input = String(body.file_base64 || '').trim();
+
+      if (!memberKey && !memberEmail) {
+        res.status(400).json({ ok: false, error: 'معرّف الموظف أو بريده الإلكتروني مطلوب.' });
+        return;
+      }
+
+      const ext = COMPLIANCE_ALLOWED_MIMES.get(rawMime);
+      if (!ext) {
+        res.status(400).json({
+          ok: false,
+          error: 'نوع الملف غير مدعوم. الأنواع المسموح بها: PDF أو صور PNG / JPG / WEBP فقط.',
+        });
+        return;
+      }
+
+      if (!rawBase64Input) {
+        res.status(400).json({ ok: false, error: 'محتوى الملف فارغ.' });
+        return;
+      }
+
+      // Strip optional data URI prefix safely
+      const cleanedBase64 = rawBase64Input.includes(',')
+        ? rawBase64Input.slice(rawBase64Input.indexOf(',') + 1).replace(/\s+/g, '')
+        : rawBase64Input.replace(/\s+/g, '');
+
+      const buffer = Buffer.from(cleanedBase64, 'base64');
+      if (!buffer.length) {
+        res.status(400).json({ ok: false, error: 'تعذر فك تشفير محتوى الملف.' });
+        return;
+      }
+      if (buffer.length > COMPLIANCE_MAX_FILE_BYTES) {
+        res.status(413).json({
+          ok: false,
+          error: 'حجم الملف يتجاوز الحد الأقصى المسموح به (8 ميجابايت).',
+        });
+        return;
+      }
+
+      // Basic magic-byte sanity verification for PDF / PNG / JPEG / WEBP
+      const isPdf = rawMime === 'application/pdf' && buffer.slice(0, 4).toString('ascii') === '%PDF';
+      const isPng =
+        rawMime === 'image/png' &&
+        buffer.length >= 8 &&
+        buffer[0] === 0x89 &&
+        buffer[1] === 0x50 &&
+        buffer[2] === 0x4e &&
+        buffer[3] === 0x47;
+      const isJpeg =
+        rawMime === 'image/jpeg' && buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff;
+      const isWebp =
+        rawMime === 'image/webp' &&
+        buffer.length >= 12 &&
+        buffer.slice(0, 4).toString('ascii') === 'RIFF' &&
+        buffer.slice(8, 12).toString('ascii') === 'WEBP';
+
+      if (!isPdf && !isPng && !isJpeg && !isWebp) {
+        res.status(400).json({
+          ok: false,
+          error: 'توقيع الملف الثنائي لا يطابق نوع الملف المحدد (PDF أو صورة صالحة).',
+        });
+        return;
+      }
+
+      const originalName = sanitizeAttachmentFileName(String(body.original_name || ''), ext);
+      let fileId = `sf_${Date.now()}_${crypto.randomBytes(6).toString('hex')}`;
+      const uploadedAtUtc = new Date().toISOString();
+
+      // 1. Best-effort forward to upstream German engine if available
+      try {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 3500);
+        try {
+          const upstreamRes = await fetch(
+            `${JUTHORI_ENGINE_BASE_URL}/api/v1/juthori/compliance/staff-files/upload`,
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+              body: JSON.stringify({
+                member_key: memberKey || memberEmail,
+                member_email: memberEmail,
+                member_name: memberName,
+                original_name: originalName,
+                mime_type: rawMime,
+                doc_type: docType,
+                file_base64: cleanedBase64,
+                uploaded_by_name: uploadedByName,
+                uploaded_by_role: uploadedByRole,
+              }),
+              signal: controller.signal,
+            }
+          );
+          if (upstreamRes.ok) {
+            const ct = (upstreamRes.headers.get('content-type') || '').toLowerCase();
+            if (ct.includes('application/json')) {
+              const upJson = (await upstreamRes.json()) as {
+                file_id?: string;
+                file?: { file_id?: string };
+              };
+              const upId = String(upJson?.file_id || upJson?.file?.file_id || '').trim();
+              if (upId && COMPLIANCE_FILE_ID_REGEX.test(upId)) {
+                fileId = upId;
+              }
+            }
+          }
+        } finally {
+          clearTimeout(timer);
+        }
+      } catch {
+        // Local persistence below guarantees full availability
+      }
+
+      // 2. Always persist locally on disk for instant, reliable inline preview/print/download
+      ensureComplianceStaffDir();
+      const storedFilename = `${fileId}${ext}`;
+      const destPath = resolveConfinedCompliancePath(storedFilename);
+      if (!destPath) {
+        res.status(400).json({ ok: false, error: 'مسار التخزين غير صالح.' });
+        return;
+      }
+      fs.writeFileSync(destPath, buffer);
+
+      const meta: StoredStaffFileMeta = {
+        file_id: fileId,
+        member_key: memberKey || memberEmail,
+        member_email: memberEmail,
+        member_name: memberName,
+        original_name: originalName,
+        mime_type: rawMime,
+        doc_type: docType,
+        size_bytes: buffer.length,
+        stored_filename: storedFilename,
+        uploaded_by_name: uploadedByName,
+        uploaded_by_role: uploadedByRole,
+        uploaded_at_utc: uploadedAtUtc,
+      };
+
+      const existingRows = readLocalComplianceStaffIndex().filter((r) => r.file_id !== fileId);
+      existingRows.unshift(meta);
+      writeLocalComplianceStaffIndex(existingRows);
+
+      res.status(200).json({
+        ok: true,
+        file: toPublicStaffFileRow(meta),
+      });
+    } catch (err) {
+      console.error('[Compliance Staff File Upload Error]:', err);
+      res.status(500).json({ ok: false, error: 'تعذر حفظ المرفق على الخادم.' });
+    }
+  });
+
+  app.get('/api/v1/juthori/compliance/staff-files/:file_id/content', async (req, res) => {
+    const fileId = String(req.params.file_id || '').trim();
+    if (!COMPLIANCE_FILE_ID_REGEX.test(fileId)) {
+      res.status(400).json({ ok: false, error: 'معرّف الملف غير صالح.' });
+      return;
+    }
+
+    const forceDownload = req.query.download === '1' || req.query.download === 'true';
+
+    // 1. Check local disk storage first for lowest latency
+    const localRows = readLocalComplianceStaffIndex();
+    const localMatch = localRows.find((r) => r.file_id === fileId);
+    if (localMatch) {
+      const filePath = resolveConfinedCompliancePath(localMatch.stored_filename);
+      if (filePath && fs.existsSync(filePath)) {
+        const mime = COMPLIANCE_ALLOWED_MIMES.has(localMatch.mime_type)
+          ? localMatch.mime_type
+          : 'application/octet-stream';
+        const asciiFallback = localMatch.original_name.replace(/[^\x20-\x7E]/g, '_') || `${fileId}.bin`;
+        const encodedUtf8 = encodeURIComponent(localMatch.original_name);
+        const disposition = forceDownload ? 'attachment' : 'inline';
+        res.setHeader('Content-Type', mime);
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        res.setHeader('Cache-Control', 'private, no-store');
+        res.setHeader(
+          'Content-Disposition',
+          `${disposition}; filename="${asciiFallback}"; filename*=UTF-8''${encodedUtf8}`
+        );
+        fs.createReadStream(filePath).pipe(res);
+        return;
+      }
+    }
+
+    // 2. Fallback proxy to upstream German engine
+    try {
+      const upstreamUrl = `${JUTHORI_ENGINE_BASE_URL}/api/v1/juthori/compliance/staff-files/${encodeURIComponent(fileId)}/content${forceDownload ? '?download=1' : ''}`;
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 5000);
+      try {
+        const upstreamRes = await fetch(upstreamUrl, {
+          method: 'GET',
+          signal: controller.signal,
+        });
+        if (upstreamRes.ok) {
+          const ct = (upstreamRes.headers.get('content-type') || 'application/octet-stream').split(';')[0].trim().toLowerCase();
+          if (!COMPLIANCE_ALLOWED_MIMES.has(ct)) {
+            res.status(415).json({ ok: false, error: 'نوع محتوى المرفق غير مدعوم.' });
+            return;
+          }
+          const arrayBuf = await upstreamRes.arrayBuffer();
+          const disp = upstreamRes.headers.get('content-disposition');
+          res.setHeader('Content-Type', ct);
+          res.setHeader('X-Content-Type-Options', 'nosniff');
+          res.setHeader('Cache-Control', 'private, no-store');
+          if (disp) {
+            res.setHeader('Content-Disposition', disp);
+          } else {
+            res.setHeader(
+              'Content-Disposition',
+              `${forceDownload ? 'attachment' : 'inline'}; filename="${fileId}"`
+            );
+          }
+          res.status(200).send(Buffer.from(arrayBuf));
+          return;
+        }
+      } finally {
+        clearTimeout(timer);
+      }
+    } catch {
+      // Not found upstream
+    }
+
+    res.status(404).json({ ok: false, error: 'المرفق غير موجود أو تم حذفه.' });
+  });
+
+  app.delete('/api/v1/juthori/compliance/staff-files/:file_id', async (req, res) => {
+    const fileId = String(req.params.file_id || '').trim();
+    if (!COMPLIANCE_FILE_ID_REGEX.test(fileId)) {
+      res.status(400).json({ ok: false, error: 'معرّف الملف غير صالح.' });
+      return;
+    }
+
+    let deletedAny = false;
+
+    // 1. Delete from local disk & index
+    const localRows = readLocalComplianceStaffIndex();
+    const target = localRows.find((r) => r.file_id === fileId);
+    if (target) {
+      const filePath = resolveConfinedCompliancePath(target.stored_filename);
+      if (filePath && fs.existsSync(filePath)) {
+        try {
+          fs.unlinkSync(filePath);
+        } catch {
+          // Continue removing metadata even if file already gone
+        }
+      }
+      writeLocalComplianceStaffIndex(localRows.filter((r) => r.file_id !== fileId));
+      deletedAny = true;
+    }
+
+    // 2. Best-effort delete on upstream German engine
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 3500);
+      try {
+        const upstreamRes = await fetch(
+          `${JUTHORI_ENGINE_BASE_URL}/api/v1/juthori/compliance/staff-files/${encodeURIComponent(fileId)}`,
+          { method: 'DELETE', signal: controller.signal }
+        );
+        if (upstreamRes.ok) deletedAny = true;
+      } finally {
+        clearTimeout(timer);
+      }
+    } catch {
+      // Ignore upstream errors if deleted locally
+    }
+
+    res.status(200).json({ ok: true, deleted: deletedAny, file_id: fileId });
   });
 
   if (process.env.NODE_ENV !== 'production') {

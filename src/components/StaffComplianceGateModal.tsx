@@ -8,6 +8,7 @@ import {
   LogOut,
   Scale,
   ShieldCheck,
+  X,
 } from 'lucide-react';
 import {
   LegalDocumentCode,
@@ -26,6 +27,7 @@ interface StaffComplianceGateModalProps {
   gateStatus: StaffComplianceGateStatus;
   onComplianceSigned: () => Promise<void> | void;
   onSignOut: () => void;
+  onClose?: () => void;
 }
 
 export const StaffComplianceGateModal: React.FC<StaffComplianceGateModalProps> = ({
@@ -33,6 +35,7 @@ export const StaffComplianceGateModal: React.FC<StaffComplianceGateModalProps> =
   gateStatus,
   onComplianceSigned,
   onSignOut,
+  onClose,
 }) => {
   const pendingDocs = useMemo<LegalDocumentRecord[]>(() => {
     const neededCodes = new Set<LegalDocumentCode>([
@@ -138,20 +141,34 @@ export const StaffComplianceGateModal: React.FC<StaffComplianceGateModalProps> =
                 بوابة الامتثال القانوني الإلزامي لفريق منصة جذوري — شركة جينيا لاب
               </p>
               <h2 className="text-base sm:text-lg font-bold text-[#FAF6EE] mt-0.5">
-                توقيع عقد الخدمة واتفاقية سرية البيانات (NDA) قبل الدخول للوحة العمل
+                {onClose
+                  ? 'توقيع عقد الخدمة واتفاقية سرية البيانات (NDA)'
+                  : 'توقيع عقد الخدمة واتفاقية سرية البيانات (NDA) قبل الدخول للوحة العمل'}
               </h2>
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={onSignOut}
-            disabled={isSubmitting}
-            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold bg-[#3E2F28] text-[#EFE6D8] hover:bg-[#4F3C33] border border-[#5C473D] transition-colors cursor-pointer"
-          >
-            <LogOut className="w-3.5 h-3.5" />
-            <span>تسجيل الخروج</span>
-          </button>
+          {onClose ? (
+            <button
+              type="button"
+              onClick={onClose}
+              disabled={isSubmitting}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-[#3E2F28] text-[#EFE6D8] hover:bg-[#4F3C33] border border-[#5C473D] transition-colors cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+              <span>إغلاق</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={onSignOut}
+              disabled={isSubmitting}
+              className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold bg-[#3E2F28] text-[#EFE6D8] hover:bg-[#4F3C33] border border-[#5C473D] transition-colors cursor-pointer"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              <span>تسجيل الخروج</span>
+            </button>
+          )}
         </div>
 
         {/* Staff Identity & Required Status Summary */}

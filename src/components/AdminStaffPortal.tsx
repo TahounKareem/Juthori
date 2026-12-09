@@ -132,6 +132,7 @@ import {
   fetchAllComplianceConsentLogs,
   fetchAllLegalDocuments,
   isComplianceAuthorizedRole,
+  isExemptFromStaffSigning,
 } from '../services/complianceService';
 import {
   AdminBillingLedgerRow,
@@ -784,7 +785,8 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
       return;
     }
     const normalizedRole = normalizeTeamRoleAlias(loggedInMember.role);
-    if (normalizedRole === 'المايسترو') {
+    // Only General Manager (`المدير العام`) is exempt from signing; Maestro signs inline inside Compliance without being locked out
+    if (isExemptFromStaffSigning(normalizedRole)) {
       setStaffGateStatus(null);
       return;
     }
@@ -4108,11 +4110,6 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
                           <td className="py-3.5 px-4 font-bold text-[#1F1F1C]">
                             <div className="flex items-center gap-2">
                               <span>{st.name}</span>
-                              {st.role === 'المايسترو' && (
-                                <span className="px-2 py-0.5 rounded bg-[#D97757]/15 text-[#D97757] text-[10px] font-bold">
-                                  المؤسس
-                                </span>
-                              )}
                               {normalizeTeamRoleAlias(st.role) ===
                                 'مدير المحاسبة' && (
                                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#2D6A4F]/12 border border-[#2D6A4F]/30 text-[#2D6A4F] text-[10px] font-bold">
@@ -4296,10 +4293,12 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
           allowedTabs.includes('compliance_management') &&
           loggedInMember && (
             <ComplianceManagementTab
+              actorUserId={loggedInMember.id}
               actorName={loggedInMember.name}
               actorEmail={loggedInMember.email}
               actorRole={effectiveHubRole}
               staffList={staffList}
+              ordersList={orders}
               legacyAuditTrailList={legalAuditTrailList}
               onStatsChange={(stats) => setComplianceStats(stats)}
               onToast={triggerToast}
@@ -7287,8 +7286,9 @@ export const AdminStaffPortal: React.FC<AdminStaffPortalProps> = ({
         </div>
       )}
 
-      {/* Mandatory Staff NDA & Service Agreement Blocking Gate (non-Maestro staff) */}
+      {/* Mandatory Staff NDA & Service Agreement Blocking Gate (General Manager exempt; Maestro signs inline in Compliance) */}
       {loggedInMember &&
+        !isExemptFromStaffSigning(normalizeTeamRoleAlias(loggedInMember.role)) &&
         normalizeTeamRoleAlias(loggedInMember.role) !== 'المايسترو' &&
         staffGateStatus &&
         !staffGateStatus.isCompliant && (

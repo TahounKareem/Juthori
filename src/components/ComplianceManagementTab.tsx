@@ -1,26 +1,25 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertCircle,
   CheckCircle2,
   Clock,
   Cookie,
   Download,
-  ExternalLink,
   Eye,
   FileCheck2,
   FileJson,
-  FileSignature,
   FileText,
-  Filter,
-  Fingerprint,
-  Globe,
   History,
+  Loader2,
   Lock,
   Paperclip,
+  PenLine,
+  Plus,
   Printer,
-  RefreshCw,
   Scale,
   Search,
   ShieldCheck,
+  Trash2,
   Upload,
   UserCheck,
   Users,
@@ -30,29 +29,42 @@ import {
   CAPTURE_POINT_LABELS_AR,
   COMPLIANCE_SYNC_EVENT,
   ComplianceConsentLogRecord,
+  ComplianceStaffFileRecord,
   CookieConsentLogRecord,
   LegalDocumentCode,
   LegalDocumentRecord,
   LegalDocumentVersionRecord,
-  STAFF_MANDATORY_DOC_CODES,
-  attachSignedDocumentToConsentLog,
+  StaffComplianceGateStatus,
+  UnifiedComplianceCustomerRecord,
+  UnifiedComplianceStaffMember,
+  checkStaffMemberComplianceStatus,
   compareSemverVersions,
   computeNextVersionString,
   computeSha256Hex,
+  deleteStaffComplianceFile,
   exportLegalEvidenceJsonBundle,
   fetchAllComplianceConsentLogs,
   fetchAllCookieConsentLogs,
   fetchAllLegalDocumentVersions,
   fetchAllLegalDocuments,
+  fetchAllStaffComplianceFiles,
+  fetchUnifiedComplianceCustomersList,
+  fetchUnifiedComplianceStaffList,
+  getStaffComplianceFileContentUrl,
   isComplianceAuthorizedRole,
+  isExemptFromStaffSigning,
+  printAttachmentInline,
   printForensicLegalDossier,
   publishNewLegalDocumentVersion,
-  recordComplianceConsent,
+  subscribeToComplianceRealtime,
+  uploadStaffComplianceFile,
 } from '../services/complianceService';
 import type {
+  CustomerOrderRecord,
   LegalAuditTrailEntry,
   TeamMemberRecord,
 } from '../services/firestoreService';
+import { StaffComplianceGateModal } from './StaffComplianceGateModal';
 
 type ComplianceSubTab =
   | 'clients_audit'
@@ -61,10 +73,12 @@ type ComplianceSubTab =
   | 'cookies_gdpr';
 
 interface ComplianceManagementTabProps {
+  actorUserId?: string;
   actorName: string;
   actorEmail: string;
   actorRole: string;
   staffList: TeamMemberRecord[];
+  ordersList?: CustomerOrderRecord[];
   legacyAuditTrailList?: LegalAuditTrailEntry[];
   onStatsChange?: (stats: {
     activeContractsCount: number;
@@ -82,7 +96,15 @@ interface GroupedClientDossier {
   consents: ComplianceConsentLogRecord[];
   latestSignedAtUtc: string;
   hasOutdatedVersion: boolean;
+  isUnsigned: boolean;
   linkedCookie: CookieConsentLogRecord | null;
+}
+
+function formatBytesAr(bytes?: number): string {
+  if (!bytes || bytes <= 0) return '';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
 function formatUtcAndLocal(iso?: string): { utc: string; local: string } {
@@ -112,10 +134,12 @@ function shortHash(hash?: string): string {
 }
 
 export const ComplianceManagementTab: React.FC<ComplianceManagementTabProps> = ({
+  actorUserId = '',
   actorName,
   actorEmail,
   actorRole,
   staffList,
+  ordersList = [],
   legacyAuditTrailList = [],
   onStatsChange,
   onToast,
@@ -125,9 +149,8 @@ export const ComplianceManagementTab: React.FC<ComplianceManagementTabProps> = (
   const [activeSubTab, setActiveSubTab] =
     useState<ComplianceSubTab>('clients_audit');
   const [isLoading, setIsLoading] = useState(true);
-  const [isRefreshing, setIsRefreshing] = useState(false);
 
-  // Live Firestore collections state
+  // Live Firestore collections & unified directories state
   const [legalDocs, setLegalDocs] = useState<LegalDocumentRecord[]>([]);
   const [legalVersions, setLegalVersions] = useState<
     LegalDocumentVersionRecord[]
@@ -136,12 +159,25 @@ export const ComplianceManagementTab: React.FC<ComplianceManagementTabProps> = (
     []
   );
   const [cookieLogs, setCookieLogs] = useState<CookieConsentLogRecord[]>([]);
+  const [staffFiles, setStaffFiles] = useState<ComplianceStaffFileRecord[]>([]);
+  const [unifiedStaffList, setUnifiedStaffList] = useState<
+    UnifiedComplianceStaffMember[]
+  >(() =>
+    staffList.map((m) => ({
+      ...m,
+      uid: m.id,
+      legacyAttachments: [],
+    }))
+  );
+  const [unifiedCustomers, setUnifiedCustomers] = useState<
+    UnifiedComplianceCustomerRecord[]
+  >([]);
 
   // Tab 1 (Clients Audit Trail) filters
   const [clientSearch, setClientSearch] = useState('');
   const [clientDocFilter, setClientDocFilter] = useState<string>('ALL');
   const [clientVersionFilter, setClientVersionFilter] = useState<
-    'ALL' | 'LATEST' | 'OUTDATED'
+    'ALL' | 'LATEST' | 'OUTDATED' | 'UNSIGNED'
   >('ALL');
   const [clientDateFrom, setClientDateFrom] = useState('');
   const [clientDateTo, setClientDateTo] = useState('');
@@ -149,22 +185,39 @@ export const ComplianceManagementTab: React.FC<ComplianceManagementTabProps> = (
     null
   );
 
-  // Tab 2 (Staff NDA & Service) filters & attachment modal
+  // Tab 2 (Staff NDA & Service) filters, upload modal, viewer modal & inline self-sign modal
   const [staffSearch, setStaffSearch] = useState('');
   const [staffStatusFilter, setStaffStatusFilter] = useState<
     'ALL' | 'COMPLIANT' | 'PENDING' | 'NEEDS_RENEWAL'
   >('ALL');
-  const [selectedStaffMember, setSelectedStaffMember] =
-    useState<TeamMemberRecord | null>(null);
   const [attachingStaffMember, setAttachingStaffMember] =
-    useState<TeamMemberRecord | null>(null);
-  const [attachDocUrlInput, setAttachDocUrlInput] = useState('');
+    useState<UnifiedComplianceStaffMember | null>(null);
+  const [attachFileBase64, setAttachFileBase64] = useState('');
+  const [attachFileDataUrl, setAttachFileDataUrl] = useState('');
+  const [attachFileMime, setAttachFileMime] = useState('');
+  const [attachFileSize, setAttachFileSize] = useState(0);
   const [attachDocNameInput, setAttachDocNameInput] = useState('');
   const [attachDocTypeInput, setAttachDocTypeInput] = useState(
     'نسخة عقد ورقية موقعة (PDF)'
   );
   const [isSavingAttachment, setIsSavingAttachment] = useState(false);
   const attachFileInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Attachment Viewer Modal state
+  const [viewingAttachmentsMember, setViewingAttachmentsMember] =
+    useState<UnifiedComplianceStaffMember | null>(null);
+  const [selectedAttachmentId, setSelectedAttachmentId] = useState<string | null>(
+    null
+  );
+  const [confirmDeleteAttachmentId, setConfirmDeleteAttachmentId] = useState<
+    string | null
+  >(null);
+  const [isDeletingAttachment, setIsDeletingAttachment] = useState(false);
+
+  // Inline Staff Signing Modal (for Maestro / logged-in staff signing directly from Compliance tab)
+  const [selfSignGateStatus, setSelfSignGateStatus] =
+    useState<StaffComplianceGateStatus | null>(null);
+  const [isOpeningSelfSign, setIsOpeningSelfSign] = useState(false);
 
   // Tab 3 (Contracts & Immutable Versioning) editor state
   const [selectedDocCode, setSelectedDocCode] = useState<LegalDocumentCode>(
@@ -199,37 +252,100 @@ export const ComplianceManagementTab: React.FC<ComplianceManagementTabProps> = (
   const loadComplianceWorkspace = useCallback(
     async (silent = false) => {
       if (!isAuthorized) return;
-      if (silent) setIsRefreshing(true);
-      else setIsLoading(true);
+      if (!silent) setIsLoading(true);
       try {
-        const [docs, versions, logs, cookies] = await Promise.all([
-          fetchAllLegalDocuments({
-            autoSeedIfEmpty: true,
-            actorName,
-            actorRole,
-          }),
-          fetchAllLegalDocumentVersions(),
-          fetchAllComplianceConsentLogs(),
-          fetchAllCookieConsentLogs(),
-        ]);
+        const [docs, versions, logs, cookies, files, mergedStaff] =
+          await Promise.all([
+            fetchAllLegalDocuments({
+              autoSeedIfEmpty: true,
+              actorName,
+              actorRole,
+            }),
+            fetchAllLegalDocumentVersions(),
+            fetchAllComplianceConsentLogs(),
+            fetchAllCookieConsentLogs(),
+            fetchAllStaffComplianceFiles(),
+            fetchUnifiedComplianceStaffList(staffList),
+          ]);
         setLegalDocs(docs);
         setLegalVersions(versions);
         setConsentLogs(logs);
         setCookieLogs(cookies);
+        setStaffFiles(files);
+        setUnifiedStaffList(mergedStaff);
+
+        const customers = await fetchUnifiedComplianceCustomersList({
+          seedOrders: ordersList,
+          staffEmails: mergedStaff.map((m) => m.email),
+        });
+        setUnifiedCustomers(customers);
       } finally {
         setIsLoading(false);
-        setIsRefreshing(false);
       }
     },
-    [actorName, actorRole, isAuthorized]
+    [actorName, actorRole, isAuthorized, staffList, ordersList]
   );
 
+  // Initial load + live Firestore onSnapshot listeners (zero manual refresh button needed)
   useEffect(() => {
+    if (!isAuthorized) return;
     void loadComplianceWorkspace(false);
+
+    const unsubscribe = subscribeToComplianceRealtime({
+      onDocumentsChange: (docs) => setLegalDocs(docs),
+      onVersionsChange: (versions) => setLegalVersions(versions),
+      onConsentLogsChange: (logs) => setConsentLogs(logs),
+      onCookieLogsChange: (cookies) => setCookieLogs(cookies),
+      onStaffFilesChange: (fsFiles) => {
+        setStaffFiles((prev) => {
+          const map = new Map<string, ComplianceStaffFileRecord>();
+          prev.forEach((f) => map.set(f.fileId, f));
+          fsFiles.forEach((f) => {
+            const existing = map.get(f.fileId);
+            map.set(f.fileId, {
+              ...f,
+              contentUrl: existing?.contentUrl || f.contentUrl,
+              downloadUrl: existing?.downloadUrl || f.downloadUrl,
+              inlineDataUrl: f.inlineDataUrl || existing?.inlineDataUrl,
+            });
+          });
+          return Array.from(map.values()).sort((a, b) =>
+            String(b.uploadedAtUtc || '').localeCompare(String(a.uploadedAtUtc || ''))
+          );
+        });
+      },
+      onTeamMembersChange: () => {
+        void fetchUnifiedComplianceStaffList(staffList).then((merged) =>
+          setUnifiedStaffList(merged)
+        );
+      },
+    });
+
     const onSync = () => void loadComplianceWorkspace(true);
     window.addEventListener(COMPLIANCE_SYNC_EVENT, onSync);
-    return () => window.removeEventListener(COMPLIANCE_SYNC_EVENT, onSync);
-  }, [loadComplianceWorkspace]);
+    return () => {
+      unsubscribe();
+      window.removeEventListener(COMPLIANCE_SYNC_EVENT, onSync);
+    };
+  }, [isAuthorized, loadComplianceWorkspace, staffList]);
+
+  // Auto-sync live server files & directories cleanly when switching tabs
+  useEffect(() => {
+    if (!isAuthorized) return;
+    if (activeSubTab === 'staff_nda') {
+      void Promise.all([
+        fetchAllStaffComplianceFiles().then((files) => setStaffFiles(files)),
+        fetchUnifiedComplianceStaffList(staffList).then((merged) =>
+          setUnifiedStaffList(merged)
+        ),
+      ]);
+    } else if (activeSubTab === 'clients_audit') {
+      void fetchUnifiedComplianceCustomersList({
+        seedOrders: ordersList,
+        staffEmails: unifiedStaffList.map((m) => m.email),
+      }).then((customers) => setUnifiedCustomers(customers));
+    }
+  }, [activeSubTab, isAuthorized, staffList, ordersList]);
 
   // Maps for fast lookup
   const docsMap = useMemo(() => {
@@ -357,7 +473,7 @@ export const ComplianceManagementTab: React.FC<ComplianceManagementTabProps> = (
   };
 
   // ============================================================================
-  // TAB 1 DATA: CLIENT AUDIT TRAIL GROUPED BY CLIENT
+  // TAB 1 DATA: ALL REGISTERED CUSTOMERS MERGED WITH CLIENT AUDIT TRAIL
   // ============================================================================
   const clientLogs = useMemo(
     () => allUnifiedConsentLogs.filter((l) => l.consentScope === 'CLIENT'),
@@ -367,6 +483,32 @@ export const ComplianceManagementTab: React.FC<ComplianceManagementTabProps> = (
   const groupedClients = useMemo<GroupedClientDossier[]>(() => {
     const map = new Map<string, GroupedClientDossier>();
 
+    // 1. Seed ALL registered platform customers (users + customer_orders) first
+    unifiedCustomers.forEach((cust) => {
+      const key =
+        (cust.email || '').trim().toLowerCase() || cust.userId;
+      if (!key) return;
+      const linkedCookie =
+        cookieLogs.find(
+          (ck) =>
+            (ck.userId && ck.userId === cust.userId) ||
+            (ck.userEmail && ck.userEmail.toLowerCase() === key)
+        ) || null;
+      map.set(key, {
+        key,
+        userId: cust.userId,
+        fullName: cust.fullName || cust.email || 'عميل مسجل',
+        email: cust.email || '',
+        phone: cust.phone || '',
+        consents: [],
+        latestSignedAtUtc: '',
+        hasOutdatedVersion: false,
+        isUnsigned: true,
+        linkedCookie,
+      });
+    });
+
+    // 2. Link & merge all recorded forensic consent logs
     clientLogs.forEach((log) => {
       const key =
         (log.userEmail || '').trim().toLowerCase() || log.userId || log.id;
@@ -381,8 +523,7 @@ export const ComplianceManagementTab: React.FC<ComplianceManagementTabProps> = (
           cookieLogs.find(
             (ck) =>
               (ck.userId && ck.userId === log.userId) ||
-              (ck.userEmail &&
-                ck.userEmail.toLowerCase() === key) ||
+              (ck.userEmail && ck.userEmail.toLowerCase() === key) ||
               (log.visitorId && ck.visitorId === log.visitorId)
           ) || null;
         map.set(key, {
@@ -394,29 +535,46 @@ export const ComplianceManagementTab: React.FC<ComplianceManagementTabProps> = (
           consents: [log],
           latestSignedAtUtc: log.signedAtUtc,
           hasOutdatedVersion: isOutdated,
+          isUnsigned: false,
           linkedCookie,
         });
       } else {
         existing.consents.push(log);
+        existing.isUnsigned = false;
         if (!existing.phone && log.userPhone) existing.phone = log.userPhone;
+        if (
+          (!existing.fullName || existing.fullName === existing.email) &&
+          log.userFullName
+        ) {
+          existing.fullName = log.userFullName;
+        }
         if (
           (log.signedAtUtc || '').localeCompare(existing.latestSignedAtUtc) > 0
         ) {
           existing.latestSignedAtUtc = log.signedAtUtc;
         }
         if (isOutdated) existing.hasOutdatedVersion = true;
+        if (!existing.linkedCookie && log.visitorId) {
+          existing.linkedCookie =
+            cookieLogs.find((ck) => ck.visitorId === log.visitorId) || null;
+        }
       }
     });
 
-    return Array.from(map.values()).sort((a, b) =>
-      b.latestSignedAtUtc.localeCompare(a.latestSignedAtUtc)
-    );
-  }, [clientLogs, docsMap, cookieLogs]);
+    // Sort: signed customers by most recent signature first, then unsigned registered customers alphabetically
+    return Array.from(map.values()).sort((a, b) => {
+      if (a.latestSignedAtUtc && b.latestSignedAtUtc) {
+        return b.latestSignedAtUtc.localeCompare(a.latestSignedAtUtc);
+      }
+      if (a.latestSignedAtUtc) return -1;
+      if (b.latestSignedAtUtc) return 1;
+      return a.fullName.localeCompare(b.fullName, 'ar');
+    });
+  }, [unifiedCustomers, clientLogs, docsMap, cookieLogs]);
 
   const filteredClients = useMemo(() => {
     const q = clientSearch.trim().toLowerCase();
     return groupedClients.filter((client) => {
-      // Search across client identity + all consent forensic fields
       if (q) {
         const haystack = [
           client.fullName,
@@ -444,10 +602,19 @@ export const ComplianceManagementTab: React.FC<ComplianceManagementTabProps> = (
         return false;
       }
 
-      if (clientVersionFilter === 'OUTDATED' && !client.hasOutdatedVersion) {
+      if (clientVersionFilter === 'UNSIGNED' && !client.isUnsigned) {
         return false;
       }
-      if (clientVersionFilter === 'LATEST' && client.hasOutdatedVersion) {
+      if (
+        clientVersionFilter === 'OUTDATED' &&
+        (client.isUnsigned || !client.hasOutdatedVersion)
+      ) {
+        return false;
+      }
+      if (
+        clientVersionFilter === 'LATEST' &&
+        (client.isUnsigned || client.hasOutdatedVersion)
+      ) {
         return false;
       }
 
@@ -487,7 +654,7 @@ export const ComplianceManagementTab: React.FC<ComplianceManagementTabProps> = (
   );
 
   // ============================================================================
-  // TAB 2 DATA: STAFF & RESEARCHERS NDA + SERVICE CONTRACTS
+  // TAB 2 DATA: ALL STAFF & RESEARCHERS NDA + SERVICE CONTRACTS + ATTACHMENTS
   // ============================================================================
   const staffLogs = useMemo(
     () => allUnifiedConsentLogs.filter((l) => l.consentScope === 'STAFF'),
@@ -497,20 +664,32 @@ export const ComplianceManagementTab: React.FC<ComplianceManagementTabProps> = (
   const staffComplianceRows = useMemo(() => {
     const serviceDoc = docsMap.get('TEAM_SERVICE_AGREEMENT');
     const ndaDoc = docsMap.get('TEAM_NDA_CONFIDENTIALITY');
+    const cleanActorEmail = actorEmail.trim().toLowerCase();
 
-    return staffList.map((member) => {
+    return unifiedStaffList.map((member) => {
       const cleanEmail = member.email.trim().toLowerCase();
+      const memberKeys = new Set(
+        [member.uid, member.id, cleanEmail]
+          .filter(Boolean)
+          .map((v) => String(v).trim().toLowerCase())
+      );
+
       const memberLogs = staffLogs.filter(
         (l) =>
-          l.userId === member.id ||
-          (l.userEmail || '').trim().toLowerCase() === cleanEmail
+          memberKeys.has(String(l.userId || '').trim().toLowerCase()) ||
+          (cleanEmail && (l.userEmail || '').trim().toLowerCase() === cleanEmail)
       );
       const serviceSig =
         memberLogs.find((l) => l.docCode === 'TEAM_SERVICE_AGREEMENT') || null;
       const ndaSig =
         memberLogs.find((l) => l.docCode === 'TEAM_NDA_CONFIDENTIALITY') || null;
 
-      const isMaestro = member.role === 'المايسترو';
+      // ONLY General Manager (`المدير العام`) is exempt from signing
+      const isExempt = isExemptFromStaffSigning(member.role);
+      const isCurrentActor =
+        (cleanActorEmail && cleanEmail === cleanActorEmail) ||
+        (actorUserId && (member.id === actorUserId || member.uid === actorUserId));
+
       const serviceOutdated =
         Boolean(serviceSig && serviceDoc) &&
         compareSemverVersions(
@@ -525,28 +704,79 @@ export const ComplianceManagementTab: React.FC<ComplianceManagementTabProps> = (
 
       let complianceStatus: 'COMPLIANT' | 'PENDING' | 'NEEDS_RENEWAL' =
         'PENDING';
-      if (isMaestro || (serviceSig && ndaSig && !serviceOutdated && !ndaOutdated)) {
+      if (isExempt || (serviceSig && ndaSig && !serviceOutdated && !ndaOutdated)) {
         complianceStatus = 'COMPLIANT';
       } else if ((serviceSig || ndaSig) && (serviceOutdated || ndaOutdated)) {
         complianceStatus = 'NEEDS_RENEWAL';
       }
 
       const latestSig = memberLogs[0] || null;
-      const attachedLog =
-        memberLogs.find((l) => Boolean(l.attachedDocumentUrl)) || null;
+
+      // Merge ALL attachments for this member (Server API + Firestore `compliance_staff_files` + Legacy consent & member attachments)
+      const filesMap = new Map<string, ComplianceStaffFileRecord>();
+
+      staffFiles.forEach((f) => {
+        const fKey = (f.memberKey || '').trim().toLowerCase();
+        const fEmail = (f.memberEmail || '').trim().toLowerCase();
+        if (
+          (fKey && memberKeys.has(fKey)) ||
+          (fEmail && cleanEmail && fEmail === cleanEmail)
+        ) {
+          filesMap.set(f.fileId, f);
+        }
+      });
+
+      memberLogs.forEach((log) => {
+        if (log.attachedDocumentUrl && log.attachedDocumentUrl.trim()) {
+          const legId = `legacy_consent_${log.id}`;
+          const urlStr = log.attachedDocumentUrl.trim();
+          const isPdf =
+            urlStr.toLowerCase().includes('application/pdf') ||
+            urlStr.toLowerCase().endsWith('.pdf') ||
+            (log.attachedDocumentName || '').toLowerCase().endsWith('.pdf');
+          filesMap.set(legId, {
+            id: legId,
+            fileId: legId,
+            memberKey: member.uid || member.id || cleanEmail,
+            memberEmail: cleanEmail,
+            memberName: member.name,
+            originalName: log.attachedDocumentName || 'مستند قانوني مرفق',
+            mimeType: isPdf ? 'application/pdf' : 'image/png',
+            docType: log.attachedDocumentType || 'نسخة عقد ورقية موقعة (PDF)',
+            contentUrl: urlStr,
+            downloadUrl: urlStr,
+            inlineDataUrl: urlStr.startsWith('data:') ? urlStr : undefined,
+            storageSource: 'legacy',
+            uploadedByName: log.attachedDocumentAddedBy,
+            uploadedAtUtc: log.attachedDocumentAddedAt || log.signedAtUtc,
+            legacyConsentDocId: log.id,
+          });
+        }
+      });
+
+      (member.legacyAttachments || []).forEach((att) => {
+        if (!filesMap.has(att.fileId)) {
+          filesMap.set(att.fileId, att);
+        }
+      });
+
+      const memberFiles = Array.from(filesMap.values()).sort((a, b) =>
+        String(b.uploadedAtUtc || '').localeCompare(String(a.uploadedAtUtc || ''))
+      );
 
       return {
         member,
-        isMaestro,
+        isExempt,
+        isCurrentActor,
         memberLogs,
         serviceSig,
         ndaSig,
         complianceStatus,
         latestSig,
-        attachedLog,
+        memberFiles,
       };
     });
-  }, [staffList, staffLogs, docsMap]);
+  }, [unifiedStaffList, staffLogs, staffFiles, docsMap, actorEmail, actorUserId]);
 
   const filteredStaffRows = useMemo(() => {
     const q = staffSearch.trim().toLowerCase();
@@ -572,23 +802,79 @@ export const ComplianceManagementTab: React.FC<ComplianceManagementTabProps> = (
     });
   }, [staffComplianceRows, staffSearch, staffStatusFilter]);
 
+  const viewingAttachmentsRow = useMemo(() => {
+    if (!viewingAttachmentsMember) return null;
+    return (
+      staffComplianceRows.find(
+        (r) =>
+          r.member.id === viewingAttachmentsMember.id ||
+          r.member.email.toLowerCase() ===
+            viewingAttachmentsMember.email.toLowerCase()
+      ) || null
+    );
+  }, [viewingAttachmentsMember, staffComplianceRows]);
+
+  const activeViewingFile = useMemo<ComplianceStaffFileRecord | null>(() => {
+    if (!viewingAttachmentsRow || viewingAttachmentsRow.memberFiles.length === 0) {
+      return null;
+    }
+    return (
+      viewingAttachmentsRow.memberFiles.find(
+        (f) => f.fileId === selectedAttachmentId
+      ) || viewingAttachmentsRow.memberFiles[0]
+    );
+  }, [viewingAttachmentsRow, selectedAttachmentId]);
+
+  const handleOpenSelfSignModal = async (member: UnifiedComplianceStaffMember) => {
+    setIsOpeningSelfSign(true);
+    try {
+      const status = await checkStaffMemberComplianceStatus({
+        id: member.uid || member.id,
+        email: member.email,
+        role: member.role,
+      });
+      setSelfSignGateStatus(status);
+    } catch (err) {
+      onToast?.(
+        err instanceof Error
+          ? err.message
+          : 'تعذر تجهيز نافذة التوقيع الإلكتروني حالياً.'
+      );
+    } finally {
+      setIsOpeningSelfSign(false);
+    }
+  };
+
   const handleAttachFilePicked = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    if (file.size > 310 * 1024) {
+    const allowedMimes = [
+      'application/pdf',
+      'image/png',
+      'image/jpeg',
+      'image/webp',
+    ];
+    if (!allowedMimes.includes(file.type.toLowerCase())) {
       onToast?.(
-        'الحد الأقصى لحجم النسخة المرفقة مباشرة هو 300 كيلوبايت (يمكنك أيضاً لصق رابط أرشيفي مباشر للنسخة الورقية).'
+        'الأنواع المدعومة فقط: ملفات PDF أو صور PNG / JPG / WEBP.'
       );
+      return;
+    }
+    if (file.size > 8 * 1024 * 1024) {
+      onToast?.('الحد الأقصى لحجم الملف المرفق هو 8 ميجابايت.');
       return;
     }
     const reader = new FileReader();
     reader.onload = () => {
       const dataUrl = typeof reader.result === 'string' ? reader.result : '';
       if (dataUrl) {
-        setAttachDocUrlInput(dataUrl);
-        if (!attachDocNameInput.trim()) {
-          setAttachDocNameInput(file.name);
-        }
+        const commaIdx = dataUrl.indexOf(',');
+        const pureBase64 = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl;
+        setAttachFileDataUrl(dataUrl);
+        setAttachFileBase64(pureBase64);
+        setAttachFileMime(file.type.toLowerCase());
+        setAttachFileSize(file.size);
+        setAttachDocNameInput(file.name);
       }
     };
     reader.readAsDataURL(file);
@@ -597,53 +883,44 @@ export const ComplianceManagementTab: React.FC<ComplianceManagementTabProps> = (
   const handleSaveStaffAttachment = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!attachingStaffMember) return;
-    const cleanUrl = attachDocUrlInput.trim();
     const cleanName = attachDocNameInput.trim();
-    if (!cleanUrl || !cleanName) {
-      onToast?.('يرجى رفع ملف أو إدخال رابط النسخة الموقعة مع تسمية المستند.');
+    if (!attachFileBase64 || !cleanName || !attachFileMime) {
+      onToast?.('يرجى اختيار ملف PDF أو صورة صالحة مع تسمية المستند.');
       return;
     }
 
     setIsSavingAttachment(true);
     try {
-      const row = staffComplianceRows.find(
-        (r) => r.member.id === attachingStaffMember.id
-      );
-      let targetLogId = row?.ndaSig?.id || row?.serviceSig?.id || '';
-
-      // If staff member hasn't signed electronically yet, create a sealed archival NDA record first so the paper PDF attaches cleanly
-      if (!targetLogId) {
-        const created = await recordComplianceConsent({
-          consentScope: 'STAFF',
-          userId: attachingStaffMember.id,
-          userFullName: attachingStaffMember.name,
-          userEmail: attachingStaffMember.email,
-          staffRole: attachingStaffMember.role,
-          typedLegalSignature: `${attachingStaffMember.name} (توثيق نسخة ورقية بواسطة الإدارة القانونية)`,
-          docCode: 'TEAM_NDA_CONFIDENTIALITY',
-          capturePoint: 'STAFF_PORTAL_GATE',
-          consentStatementAr:
-            'تم إيداع نسخة ورقية/مستند إثبات هوية موقع من العضو في ملفه القانوني بواسطة إدارة الامتثال.',
-        });
-        targetLogId = created.id;
-      }
-
-      await attachSignedDocumentToConsentLog({
-        consentDocId: targetLogId,
-        attachedDocumentUrl: cleanUrl,
-        attachedDocumentName: cleanName,
-        attachedDocumentType: attachDocTypeInput,
+      const uploaded = await uploadStaffComplianceFile({
+        memberKey:
+          attachingStaffMember.uid ||
+          attachingStaffMember.id ||
+          attachingStaffMember.email,
+        memberEmail: attachingStaffMember.email,
+        memberName: attachingStaffMember.name,
+        originalName: cleanName,
+        mimeType: attachFileMime,
+        fileBase64: attachFileBase64,
+        dataUrl: attachFileDataUrl,
+        docType: attachDocTypeInput,
+        sizeBytes: attachFileSize,
         actorName,
         actorRole,
       });
 
+      setStaffFiles((prev) => [
+        uploaded,
+        ...prev.filter((f) => f.fileId !== uploaded.fileId),
+      ]);
       onToast?.(
-        `تم ربط المستند القانوني (${cleanName}) بملف ${attachingStaffMember.name} بنجاح ✓`
+        `تم رفع وربط المرفق (${cleanName}) بملف ${attachingStaffMember.name} بنجاح ✓`
       );
       setAttachingStaffMember(null);
-      setAttachDocUrlInput('');
+      setAttachFileBase64('');
+      setAttachFileDataUrl('');
+      setAttachFileMime('');
+      setAttachFileSize(0);
       setAttachDocNameInput('');
-      await loadComplianceWorkspace(true);
     } catch (err) {
       onToast?.(
         err instanceof Error ? err.message : 'تعذر حفظ المرفق القانوني حالياً.'
@@ -651,6 +928,65 @@ export const ComplianceManagementTab: React.FC<ComplianceManagementTabProps> = (
     } finally {
       setIsSavingAttachment(false);
     }
+  };
+
+  const handleDeleteStaffAttachment = async (file: ComplianceStaffFileRecord) => {
+    setIsDeletingAttachment(true);
+    try {
+      await deleteStaffComplianceFile({
+        fileId: file.fileId,
+        legacyConsentDocId: file.legacyConsentDocId,
+        actorRole,
+      });
+      setStaffFiles((prev) => prev.filter((f) => f.fileId !== file.fileId));
+      if (file.legacyConsentDocId) {
+        setConsentLogs((prev) =>
+          prev.map((l) =>
+            l.id === file.legacyConsentDocId
+              ? {
+                  ...l,
+                  attachedDocumentUrl: '',
+                  attachedDocumentName: '',
+                  attachedDocumentType: '',
+                }
+              : l
+          )
+        );
+      }
+      setConfirmDeleteAttachmentId(null);
+      setSelectedAttachmentId(null);
+      onToast?.(`تم حذف المرفق (${file.originalName}) بنجاح ✓`);
+    } catch (err) {
+      onToast?.(
+        err instanceof Error ? err.message : 'تعذر حذف المرفق حالياً.'
+      );
+    } finally {
+      setIsDeletingAttachment(false);
+    }
+  };
+
+  const resolveAttachmentPreviewUrl = (file: ComplianceStaffFileRecord): string => {
+    if (file.storageSource === 'legacy') {
+      return file.inlineDataUrl || file.contentUrl || '';
+    }
+    if (file.storageSource === 'firestore' && file.inlineDataUrl) {
+      return file.inlineDataUrl;
+    }
+    return file.contentUrl || getStaffComplianceFileContentUrl(file.fileId, false);
+  };
+
+  const handleDownloadAttachment = (file: ComplianceStaffFileRecord) => {
+    const a = document.createElement('a');
+    if (file.storageSource === 'legacy' || file.storageSource === 'firestore') {
+      a.href = file.inlineDataUrl || file.downloadUrl || file.contentUrl || '';
+    } else {
+      a.href =
+        file.downloadUrl || getStaffComplianceFileContentUrl(file.fileId, true);
+    }
+    a.download = file.originalName || 'compliance_attachment';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
   };
 
   // ============================================================================
@@ -752,25 +1088,20 @@ export const ComplianceManagementTab: React.FC<ComplianceManagementTabProps> = (
   return (
     <div dir="rtl" className="space-y-5">
       {/* =====================================================================
-          UNIFIED CALM HEADER WITH 4 INTEGRATED TABS (ZERO NUMBERS BESIDE TABS)
+          CLEAN HEADER: TITLE ONLY + 4 INTEGRATED TABS (ZERO SUBTITLE / ZERO REFRESH BUTTON)
          ===================================================================== */}
-      <div className="rounded-3xl bg-[#FCF9F4] border border-[#E2D4C0] shadow-xs px-5 py-4 flex flex-wrap items-center justify-between gap-4">
-        {/* Right: Title & Calm Icon */}
+      <div className="rounded-3xl bg-[#FCF9F4] border border-[#E2D4C0] shadow-xs px-5 py-3.5 flex flex-wrap items-center justify-between gap-4">
+        {/* Right: Main Title Only */}
         <div className="flex items-center gap-3 min-w-0">
-          <div className="w-11 h-11 rounded-2xl bg-[#F4EAE1] border border-[#DFCBB8] text-[#2C221E] flex items-center justify-center shrink-0">
+          <div className="w-10 h-10 rounded-2xl bg-[#F4EAE1] border border-[#DFCBB8] text-[#2C221E] flex items-center justify-center shrink-0">
             <Scale className="w-5 h-5" />
           </div>
-          <div className="min-w-0">
-            <h2 className="text-base sm:text-lg font-extrabold font-display text-[#2C221E] truncate">
-              إدارة الإمتثال والشئون القانونية
-            </h2>
-            <p className="text-[11px] text-[#6B5744] truncate">
-              حوكمة العقود، التوقيع الإلكتروني الجنائي، سرية الفريق (NDA)، وامتثال الكوكيز (GDPR)
-            </p>
-          </div>
+          <h2 className="text-base sm:text-lg font-extrabold font-display text-[#2C221E] truncate">
+            إدارة الإمتثال والشئون القانونية
+          </h2>
         </div>
 
-        {/* Center: 4 Integrated Tabs (Active = Terracotta #C26D4A, Zero Count Badges) */}
+        {/* Left/Center: 4 Integrated Tabs (Active = Terracotta #C26D4A, Zero Count Badges) */}
         <div
           role="tablist"
           aria-label="أقسام لوحة إدارة الإمتثال"
@@ -803,21 +1134,6 @@ export const ComplianceManagementTab: React.FC<ComplianceManagementTabProps> = (
             );
           })}
         </div>
-
-        {/* Left: Calm Refresh Action */}
-        <button
-          type="button"
-          onClick={() => void loadComplianceWorkspace(true)}
-          disabled={isRefreshing}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#FAF6EE] hover:bg-[#EFE6D8] border border-[#DFD1BE] text-[#4A3728] text-xs font-bold transition cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-50"
-        >
-          <RefreshCw
-            className={`w-3.5 h-3.5 text-[#C26D4A] ${
-              isRefreshing ? 'animate-spin' : ''
-            }`}
-          />
-          <span>تحديث السجل</span>
-        </button>
       </div>
 
       {/* =====================================================================
@@ -825,9 +1141,9 @@ export const ComplianceManagementTab: React.FC<ComplianceManagementTabProps> = (
          ===================================================================== */}
       {isLoading ? (
         <div className="rounded-3xl bg-[#FCF9F4] border border-[#E2D4C0] p-12 text-center space-y-3">
-          <RefreshCw className="w-6 h-6 text-[#C26D4A] animate-spin mx-auto" />
+          <Loader2 className="w-6 h-6 text-[#C26D4A] animate-spin mx-auto" />
           <p className="text-xs font-bold text-[#6B5744]">
-            جاري تحميل العقود المعتمدة وسجلات التدقيق الجنائي من Firebase Firestore...
+            جاري تحميل العقود المعتمدة وسجلات التدقيق الجنائي...
           </p>
         </div>
       ) : (
@@ -837,8 +1153,8 @@ export const ComplianceManagementTab: React.FC<ComplianceManagementTabProps> = (
              ================================================================= */}
           {activeSubTab === 'clients_audit' && (
             <div className="space-y-4">
-              {/* Search & Logical Filters Strip */}
-              <div className="rounded-2xl bg-[#FCF9F4] border border-[#E2D4C0] p-4 space-y-3">
+              {/* Clean Search & Logical Filters Strip (No Summary Counter Row) */}
+              <div className="rounded-2xl bg-[#FCF9F4] border border-[#E2D4C0] p-4 space-y-2.5">
                 <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-center">
                   <div className="lg:col-span-5 relative">
                     <Search className="w-4 h-4 text-[#8C735B] absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -873,14 +1189,19 @@ export const ComplianceManagementTab: React.FC<ComplianceManagementTabProps> = (
                       value={clientVersionFilter}
                       onChange={(e) =>
                         setClientVersionFilter(
-                          e.target.value as 'ALL' | 'LATEST' | 'OUTDATED'
+                          e.target.value as
+                            | 'ALL'
+                            | 'LATEST'
+                            | 'OUTDATED'
+                            | 'UNSIGNED'
                         )
                       }
                       className="w-full h-10 px-3 rounded-xl bg-white border border-[#DFD1BE] text-xs font-bold text-[#2C221E] focus:outline-none focus:border-[#C26D4A]"
                     >
-                      <option value="ALL">كل الإصدارات</option>
+                      <option value="ALL">كل الحالات</option>
                       <option value="LATEST">أحدث إصدار فقط</option>
                       <option value="OUTDATED">إصدار قديم</option>
+                      <option value="UNSIGNED">لم يوثّق بعد</option>
                     </select>
                   </div>
 
@@ -902,38 +1223,12 @@ export const ComplianceManagementTab: React.FC<ComplianceManagementTabProps> = (
                   </div>
                 </div>
 
-                {/* Quiet Summary Metrics Row */}
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#EFE7DA] text-xs text-[#6B5744]">
-                  <div className="flex flex-wrap items-center gap-3 tabular-nums">
-                    <span>
-                      إجمالي العملاء الموثّقين:{' '}
-                      <strong className="text-[#2C221E]">
-                        {filteredClients.length}
-                      </strong>
-                    </span>
-                    <span aria-hidden="true">·</span>
-                    <span>
-                      إجمالي الموافقات الجنائية:{' '}
-                      <strong className="text-[#2C221E]">
-                        {clientLogs.length}
-                      </strong>
-                    </span>
-                    <span aria-hidden="true">·</span>
-                    <span>
-                      يتطلب تحديث إصدار:{' '}
-                      <strong className="text-[#C26D4A]">
-                        {
-                          groupedClients.filter((c) => c.hasOutdatedVersion)
-                            .length
-                        }
-                      </strong>
-                    </span>
-                  </div>
-                  {(clientSearch ||
-                    clientDocFilter !== 'ALL' ||
-                    clientVersionFilter !== 'ALL' ||
-                    clientDateFrom ||
-                    clientDateTo) && (
+                {(clientSearch ||
+                  clientDocFilter !== 'ALL' ||
+                  clientVersionFilter !== 'ALL' ||
+                  clientDateFrom ||
+                  clientDateTo) && (
+                  <div className="flex justify-end pt-1">
                     <button
                       type="button"
                       onClick={() => {
@@ -947,20 +1242,17 @@ export const ComplianceManagementTab: React.FC<ComplianceManagementTabProps> = (
                     >
                       مسح الفلاتر
                     </button>
-                  )}
-                </div>
+                  </div>
+                )}
               </div>
 
-              {/* Client Forensic Audit Table */}
+              {/* Client Forensic Audit Table (All Registered Customers Included) */}
               <div className="rounded-2xl bg-[#FCF9F4] border border-[#E2D4C0] overflow-hidden">
                 {filteredClients.length === 0 ? (
                   <div className="p-10 text-center space-y-2">
                     <ShieldCheck className="w-8 h-8 text-[#B59E86] mx-auto" />
                     <p className="text-sm font-bold text-[#2C221E]">
-                      لا توجد سجلات موافقات مطابقة للبحث الحالي
-                    </p>
-                    <p className="text-xs text-[#6B5744]">
-                      تُوثَّق هنا تلقائياً كل موافقة عميل عند التسجيل، الدفع عبر Stripe، تكليف البحث، أو توقيع ميثاق أمين السجل.
+                      لا توجد سجلات عملاء مطابقة للبحث الحالي
                     </p>
                   </div>
                 ) : (
@@ -978,9 +1270,9 @@ export const ComplianceManagementTab: React.FC<ComplianceManagementTabProps> = (
                       </thead>
                       <tbody className="divide-y divide-[#EFE7DA] text-xs">
                         {filteredClients.map((client) => {
-                          const ts = formatUtcAndLocal(
-                            client.latestSignedAtUtc
-                          );
+                          const ts = client.latestSignedAtUtc
+                            ? formatUtcAndLocal(client.latestSignedAtUtc)
+                            : null;
                           const distinctCodes = Array.from(
                             new Set(client.consents.map((c) => c.docCode))
                           );
@@ -993,12 +1285,14 @@ export const ComplianceManagementTab: React.FC<ComplianceManagementTabProps> = (
                                 <div className="font-extrabold text-[#2C221E]">
                                   {client.fullName}
                                 </div>
-                                <div
-                                  className="text-[11px] text-[#6B5744] font-mono"
-                                  dir="ltr"
-                                >
-                                  {client.email}
-                                </div>
+                                {client.email && (
+                                  <div
+                                    className="text-[11px] text-[#6B5744] font-mono"
+                                    dir="ltr"
+                                  >
+                                    {client.email}
+                                  </div>
+                                )}
                                 <div
                                   className="text-[10px] text-[#8C735B] font-mono"
                                   dir="ltr"
@@ -1007,45 +1301,63 @@ export const ComplianceManagementTab: React.FC<ComplianceManagementTabProps> = (
                                 </div>
                               </td>
                               <td className="py-3.5 px-4">
-                                <div className="font-bold text-[#2C221E] tabular-nums">
-                                  {client.consents.length} توثيق ·{' '}
-                                  {distinctCodes.length} عقد
-                                </div>
-                                <div className="text-[11px] text-[#6B5744] truncate max-w-[260px]">
-                                  {distinctCodes.join(' · ')}
-                                </div>
+                                {client.isUnsigned ? (
+                                  <div>
+                                    <div className="font-bold text-[#7A6653]">
+                                      لم يوثّق بعد
+                                    </div>
+                                    <div className="text-[11px] text-[#9A8470]">
+                                      بانتظار الموافقة على العقود الجديدة
+                                    </div>
+                                  </div>
+                                ) : (
+                                  <>
+                                    <div className="font-bold text-[#2C221E] tabular-nums">
+                                      {client.consents.length} توثيق ·{' '}
+                                      {distinctCodes.length} عقد
+                                    </div>
+                                    <div className="text-[11px] text-[#6B5744] truncate max-w-[260px]">
+                                      {distinctCodes.join(' · ')}
+                                    </div>
+                                  </>
+                                )}
                               </td>
                               <td className="py-3.5 px-4">
-                                <span
-                                  className={`inline-flex items-center gap-1 text-[11px] font-extrabold ${
-                                    client.hasOutdatedVersion
-                                      ? 'text-[#C26D4A]'
-                                      : 'text-[#2C221E]'
-                                  }`}
-                                >
-                                  {client.hasOutdatedVersion ? (
-                                    <>
-                                      <Clock className="w-3.5 h-3.5 text-[#C26D4A]" />
-                                      <span>إصدار قديم</span>
-                                    </>
-                                  ) : (
-                                    <>
-                                      <CheckCircle2 className="w-3.5 h-3.5 text-[#C26D4A]" />
-                                      <span>أحدث إصدار</span>
-                                    </>
-                                  )}
-                                </span>
+                                {client.isUnsigned ? (
+                                  <span className="inline-flex items-center gap-1 text-[11px] font-extrabold text-[#7A6653]">
+                                    <Clock className="w-3.5 h-3.5 text-[#C26D4A]" />
+                                    <span>لم يوثّق بعد</span>
+                                  </span>
+                                ) : client.hasOutdatedVersion ? (
+                                  <span className="inline-flex items-center gap-1 text-[11px] font-extrabold text-[#C26D4A]">
+                                    <Clock className="w-3.5 h-3.5 text-[#C26D4A]" />
+                                    <span>إصدار قديم</span>
+                                  </span>
+                                ) : (
+                                  <span className="inline-flex items-center gap-1 text-[11px] font-extrabold text-[#2C221E]">
+                                    <CheckCircle2 className="w-3.5 h-3.5 text-[#C26D4A]" />
+                                    <span>أحدث إصدار</span>
+                                  </span>
+                                )}
                               </td>
                               <td className="py-3.5 px-4 tabular-nums">
-                                <div className="text-[11px] font-bold text-[#2C221E]">
-                                  {ts.local}
-                                </div>
-                                <div
-                                  className="text-[10px] font-mono text-[#7A6653]"
-                                  dir="ltr"
-                                >
-                                  {ts.utc}
-                                </div>
+                                {ts ? (
+                                  <>
+                                    <div className="text-[11px] font-bold text-[#2C221E]">
+                                      {ts.local}
+                                    </div>
+                                    <div
+                                      className="text-[10px] font-mono text-[#7A6653]"
+                                      dir="ltr"
+                                    >
+                                      {ts.utc}
+                                    </div>
+                                  </>
+                                ) : (
+                                  <span className="text-[11px] text-[#8C735B]">
+                                    —
+                                  </span>
+                                )}
                               </td>
                               <td className="py-3.5 px-4 text-[11px] text-[#5C4736]">
                                 {client.linkedCookie
@@ -1070,27 +1382,29 @@ export const ComplianceManagementTab: React.FC<ComplianceManagementTabProps> = (
                                     <Eye className="w-3.5 h-3.5" />
                                     <span>الملف الجنائي</span>
                                   </button>
-                                  <button
-                                    type="button"
-                                    title="تصدير ملف الإثبات القانوني (PDF / طباعة)"
-                                    onClick={() =>
-                                      printForensicLegalDossier({
-                                        subjectKind: 'CLIENT',
-                                        subjectName: client.fullName,
-                                        subjectEmail: client.email,
-                                        subjectUserId: client.userId,
-                                        subjectPhone: client.phone,
-                                        consents: client.consents,
-                                        versionsMap,
-                                        docsMap,
-                                        cookieConsent: client.linkedCookie,
-                                        exportedByName: actorName,
-                                      })
-                                    }
-                                    className="inline-flex items-center justify-center w-8 h-8 rounded-xl bg-[#FAF6EE] hover:bg-[#EFE6D8] border border-[#DFD1BE] text-[#4A3728] transition cursor-pointer"
-                                  >
-                                    <Printer className="w-3.5 h-3.5" />
-                                  </button>
+                                  {!client.isUnsigned && (
+                                    <button
+                                      type="button"
+                                      title="تصدير ملف الإثبات القانوني (PDF / طباعة)"
+                                      onClick={() =>
+                                        printForensicLegalDossier({
+                                          subjectKind: 'CLIENT',
+                                          subjectName: client.fullName,
+                                          subjectEmail: client.email,
+                                          subjectUserId: client.userId,
+                                          subjectPhone: client.phone,
+                                          consents: client.consents,
+                                          versionsMap,
+                                          docsMap,
+                                          cookieConsent: client.linkedCookie,
+                                          exportedByName: actorName,
+                                        })
+                                      }
+                                      className="inline-flex items-center justify-center w-8 h-8 rounded-xl bg-[#FAF6EE] hover:bg-[#EFE6D8] border border-[#DFD1BE] text-[#4A3728] transition cursor-pointer"
+                                    >
+                                      <Printer className="w-3.5 h-3.5" />
+                                    </button>
+                                  )}
                                 </div>
                               </td>
                             </tr>
@@ -1147,7 +1461,7 @@ export const ComplianceManagementTab: React.FC<ComplianceManagementTabProps> = (
                 </div>
               </div>
 
-              {/* Staff NDA Compliance Table */}
+              {/* Staff NDA Compliance Table — All Team Members Without Exclusion */}
               <div className="rounded-2xl bg-[#FCF9F4] border border-[#E2D4C0] overflow-hidden">
                 <div className="overflow-x-auto">
                   <table className="w-full min-w-[920px] text-right border-collapse">
@@ -1158,7 +1472,7 @@ export const ComplianceManagementTab: React.FC<ComplianceManagementTabProps> = (
                         <th className="py-3 px-4">عقد تقديم الخدمة</th>
                         <th className="py-3 px-4">اتفاقية السرية (NDA)</th>
                         <th className="py-3 px-4">التوقيع الإلكتروني والمرجع</th>
-                        <th className="py-3 px-4">المستندات والتصدير</th>
+                        <th className="py-3 px-4">المرفقات</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[#EFE7DA] text-xs">
@@ -1168,12 +1482,19 @@ export const ComplianceManagementTab: React.FC<ComplianceManagementTabProps> = (
                           : null;
                         return (
                           <tr
-                            key={row.member.id}
+                            key={row.member.id || row.member.email}
                             className="hover:bg-[#FAF6EE] transition-colors"
                           >
                             <td className="py-3.5 px-4">
-                              <div className="font-extrabold text-[#2C221E]">
-                                {row.member.name}
+                              <div className="flex items-center gap-2">
+                                <span className="font-extrabold text-[#2C221E]">
+                                  {row.member.name}
+                                </span>
+                                {row.member.status === 'موقوف' && (
+                                  <span className="px-1.5 py-0.5 rounded bg-[#EFE6D8] text-[#7A6653] text-[10px] font-bold">
+                                    موقوف
+                                  </span>
+                                )}
                               </div>
                               <div className="text-[11px] font-bold text-[#C26D4A]">
                                 {row.member.role}
@@ -1187,27 +1508,45 @@ export const ComplianceManagementTab: React.FC<ComplianceManagementTabProps> = (
                             </td>
 
                             <td className="py-3.5 px-4">
-                              {row.isMaestro ? (
-                                <span className="inline-flex items-center gap-1 text-[11px] font-extrabold text-[#2C221E]">
-                                  <ShieldCheck className="w-3.5 h-3.5 text-[#C26D4A]" />
-                                  <span>حساب المالك السيادي</span>
-                                </span>
-                              ) : row.complianceStatus === 'COMPLIANT' ? (
-                                <span className="inline-flex items-center gap-1 text-[11px] font-extrabold text-[#2C221E]">
-                                  <CheckCircle2 className="w-3.5 h-3.5 text-[#C26D4A]" />
-                                  <span>مكتمل التوقيع</span>
-                                </span>
-                              ) : row.complianceStatus === 'NEEDS_RENEWAL' ? (
-                                <span className="inline-flex items-center gap-1 text-[11px] font-extrabold text-[#C26D4A]">
-                                  <History className="w-3.5 h-3.5 text-[#C26D4A]" />
-                                  <span>مطلوب تجديد إصدار</span>
-                                </span>
-                              ) : (
-                                <span className="inline-flex items-center gap-1 text-[11px] font-extrabold text-[#7A6653]">
-                                  <Clock className="w-3.5 h-3.5 text-[#C26D4A]" />
-                                  <span>بانتظار التوقيع</span>
-                                </span>
-                              )}
+                              <div className="flex flex-col items-start gap-1.5">
+                                {row.isExempt ? (
+                                  <span className="inline-flex items-center gap-1 text-[11px] font-extrabold text-[#2C221E]">
+                                    <ShieldCheck className="w-3.5 h-3.5 text-[#C26D4A]" />
+                                    <span>معفى (المدير العام)</span>
+                                  </span>
+                                ) : row.complianceStatus === 'COMPLIANT' ? (
+                                  <span className="inline-flex items-center gap-1 text-[11px] font-extrabold text-[#2C221E]">
+                                    <CheckCircle2 className="w-3.5 h-3.5 text-[#C26D4A]" />
+                                    <span>مكتمل التوقيع</span>
+                                  </span>
+                                ) : row.complianceStatus === 'NEEDS_RENEWAL' ? (
+                                  <span className="inline-flex items-center gap-1 text-[11px] font-extrabold text-[#C26D4A]">
+                                    <History className="w-3.5 h-3.5 text-[#C26D4A]" />
+                                    <span>مطلوب تجديد إصدار</span>
+                                  </span>
+                                ) : (
+                                  <span className="inline-flex items-center gap-1 text-[11px] font-extrabold text-[#7A6653]">
+                                    <Clock className="w-3.5 h-3.5 text-[#C26D4A]" />
+                                    <span>بانتظار التوقيع</span>
+                                  </span>
+                                )}
+
+                                {!row.isExempt &&
+                                  row.isCurrentActor &&
+                                  row.complianceStatus !== 'COMPLIANT' && (
+                                    <button
+                                      type="button"
+                                      disabled={isOpeningSelfSign}
+                                      onClick={() =>
+                                        void handleOpenSelfSignModal(row.member)
+                                      }
+                                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#C26D4A] hover:bg-[#AD5D3D] text-[#FAF6EE] text-[10.5px] font-extrabold transition cursor-pointer disabled:opacity-60"
+                                    >
+                                      <PenLine className="w-3 h-3" />
+                                      <span>توقيع الآن</span>
+                                    </button>
+                                  )}
+                              </div>
                             </td>
 
                             <td className="py-3.5 px-4 tabular-nums">
@@ -1225,7 +1564,9 @@ export const ComplianceManagementTab: React.FC<ComplianceManagementTabProps> = (
                                 </div>
                               ) : (
                                 <span className="text-[11px] text-[#8C735B]">
-                                  {row.isMaestro ? 'معفى (المؤسس)' : 'غير موقّع'}
+                                  {row.isExempt
+                                    ? 'معفى (المدير العام)'
+                                    : 'غير موقّع'}
                                 </span>
                               )}
                             </td>
@@ -1245,7 +1586,9 @@ export const ComplianceManagementTab: React.FC<ComplianceManagementTabProps> = (
                                 </div>
                               ) : (
                                 <span className="text-[11px] text-[#8C735B]">
-                                  {row.isMaestro ? 'معفى (المؤسس)' : 'غير موقّع'}
+                                  {row.isExempt
+                                    ? 'معفى (المدير العام)'
+                                    : 'غير موقّع'}
                                 </span>
                               )}
                             </td>
@@ -1271,7 +1614,9 @@ export const ComplianceManagementTab: React.FC<ComplianceManagementTabProps> = (
                                 </div>
                               ) : (
                                 <span className="text-[11px] text-[#8C735B]">
-                                  لم يُسجل توقيع بعد
+                                  {row.isExempt
+                                    ? 'معفى (المدير العام)'
+                                    : 'لم يُسجل توقيع بعد'}
                                 </span>
                               )}
                             </td>
@@ -1280,61 +1625,41 @@ export const ComplianceManagementTab: React.FC<ComplianceManagementTabProps> = (
                               <div className="flex flex-wrap items-center gap-1.5">
                                 <button
                                   type="button"
-                                  onClick={() =>
-                                    setSelectedStaffMember(row.member)
-                                  }
-                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[#2C221E] hover:bg-[#3E2B1C] text-[#FAF6EE] text-[11px] font-bold transition cursor-pointer whitespace-nowrap"
-                                >
-                                  <Eye className="w-3.5 h-3.5" />
-                                  <span>التفاصيل</span>
-                                </button>
-
-                                <button
-                                  type="button"
                                   onClick={() => {
                                     setAttachingStaffMember(row.member);
-                                    setAttachDocUrlInput(
-                                      row.attachedLog?.attachedDocumentUrl || ''
-                                    );
-                                    setAttachDocNameInput(
-                                      row.attachedLog?.attachedDocumentName || ''
-                                    );
+                                    setAttachFileBase64('');
+                                    setAttachFileDataUrl('');
+                                    setAttachFileMime('');
+                                    setAttachFileSize(0);
+                                    setAttachDocNameInput('');
                                     setAttachDocTypeInput(
-                                      row.attachedLog?.attachedDocumentType ||
-                                        'نسخة عقد ورقية موقعة (PDF)'
+                                      'نسخة عقد ورقية موقعة (PDF)'
                                     );
                                   }}
                                   className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[#FAF6EE] hover:bg-[#EFE6D8] border border-[#DFD1BE] text-[#4A3728] text-[11px] font-bold transition cursor-pointer whitespace-nowrap"
                                 >
-                                  <Paperclip className="w-3.5 h-3.5 text-[#C26D4A]" />
-                                  <span>
-                                    {row.attachedLog
-                                      ? 'نسخة مرفقة'
-                                      : 'إرفاق PDF/هوية'}
-                                  </span>
+                                  <Plus className="w-3.5 h-3.5 text-[#C26D4A]" />
+                                  <span>إرفاق عقد / هوية</span>
                                 </button>
 
-                                <button
-                                  type="button"
-                                  title="تصدير الملف القانوني وعقود السرية للعضو (PDF / Print Dossier)"
-                                  onClick={() =>
-                                    printForensicLegalDossier({
-                                      subjectKind: 'STAFF',
-                                      subjectName: row.member.name,
-                                      subjectEmail: row.member.email,
-                                      subjectUserId: row.member.id,
-                                      staffRole: row.member.role,
-                                      consents: row.memberLogs,
-                                      versionsMap,
-                                      docsMap,
-                                      exportedByName: actorName,
-                                    })
-                                  }
-                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[#C26D4A] hover:bg-[#AD5D3D] text-[#FAF6EE] text-[11px] font-bold transition cursor-pointer whitespace-nowrap"
-                                >
-                                  <Printer className="w-3.5 h-3.5" />
-                                  <span>تصدير Dossier</span>
-                                </button>
+                                {row.memberFiles.length > 0 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setViewingAttachmentsMember(row.member);
+                                      setSelectedAttachmentId(
+                                        row.memberFiles[0]?.fileId || null
+                                      );
+                                      setConfirmDeleteAttachmentId(null);
+                                    }}
+                                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-[#C26D4A] hover:bg-[#AD5D3D] text-[#FAF6EE] text-[11px] font-extrabold transition cursor-pointer whitespace-nowrap tabular-nums"
+                                  >
+                                    <Paperclip className="w-3.5 h-3.5" />
+                                    <span>
+                                      استعراض المرفقات ({row.memberFiles.length})
+                                    </span>
+                                  </button>
+                                )}
                               </div>
                             </td>
                           </tr>
@@ -1703,51 +2028,11 @@ export const ComplianceManagementTab: React.FC<ComplianceManagementTabProps> = (
 
           {/* =================================================================
               TAB 4: GDPR COOKIE LOG (`سجل الكوكيز والزوار`)
+              Order: 1) Search & Filter, 2) Logs Table, 3) 4-Category Summary BELOW Table
              ================================================================= */}
           {activeSubTab === 'cookies_gdpr' && (
             <div className="space-y-4">
-              {/* 4-Category Summary Row */}
-              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
-                {[
-                  {
-                    label: 'الضرورية (Strictly Necessary)',
-                    count: cookieStats.necessary,
-                    sub: 'مفعّلة دائماً لضمان أمن الجلسات',
-                  },
-                  {
-                    label: 'الوظيفية (Functional)',
-                    count: cookieStats.functional,
-                    sub: 'حفظ تفضيلات التصفح واللغة',
-                  },
-                  {
-                    label: 'التحليلية (Analytics)',
-                    count: cookieStats.analytics,
-                    sub: 'تحسين أداء وسرعة المنصة',
-                  },
-                  {
-                    label: 'التسويقية (Marketing)',
-                    count: cookieStats.marketing,
-                    sub: `حسابات عملاء مرتبطة: ${cookieStats.linkedAccounts}`,
-                  },
-                ].map((stat, i) => (
-                  <div
-                    key={i}
-                    className="rounded-2xl bg-[#FCF9F4] border border-[#E2D4C0] p-4 space-y-1"
-                  >
-                    <div className="text-[11px] font-bold text-[#6B5744]">
-                      {stat.label}
-                    </div>
-                    <div className="text-xl font-extrabold font-mono text-[#2C221E] tabular-nums">
-                      {stat.count.toLocaleString('ar-EG')}
-                    </div>
-                    <div className="text-[10.5px] text-[#7A6653]">
-                      {stat.sub}
-                    </div>
-                  </div>
-                ))}
-              </div>
-
-              {/* Search & Mode Filter */}
+              {/* 1. Search & Mode Filter FIRST */}
               <div className="rounded-2xl bg-[#FCF9F4] border border-[#E2D4C0] p-4 flex flex-wrap items-center justify-between gap-3">
                 <div className="relative flex-1 min-w-[260px]">
                   <Search className="w-4 h-4 text-[#8C735B] absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -1785,7 +2070,7 @@ export const ComplianceManagementTab: React.FC<ComplianceManagementTabProps> = (
                 </div>
               </div>
 
-              {/* Cookie Consent Logs Table */}
+              {/* 2. Cookie Consent Logs Table IMMEDIATELY BELOW Search */}
               <div className="rounded-2xl bg-[#FCF9F4] border border-[#E2D4C0] overflow-hidden">
                 {filteredCookies.length === 0 ? (
                   <div className="p-10 text-center space-y-2">
@@ -1877,6 +2162,47 @@ export const ComplianceManagementTab: React.FC<ComplianceManagementTabProps> = (
                   </div>
                 )}
               </div>
+
+              {/* 3. 4-Category Summary Row MOVED BELOW the Logs Table */}
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+                {[
+                  {
+                    label: 'الضرورية (Strictly Necessary)',
+                    count: cookieStats.necessary,
+                    sub: 'مفعّلة دائماً لضمان أمن الجلسات',
+                  },
+                  {
+                    label: 'الوظيفية (Functional)',
+                    count: cookieStats.functional,
+                    sub: 'حفظ تفضيلات التصفح واللغة',
+                  },
+                  {
+                    label: 'التحليلية (Analytics)',
+                    count: cookieStats.analytics,
+                    sub: 'تحسين أداء وسرعة المنصة',
+                  },
+                  {
+                    label: 'التسويقية (Marketing)',
+                    count: cookieStats.marketing,
+                    sub: `حسابات عملاء مرتبطة: ${cookieStats.linkedAccounts}`,
+                  },
+                ].map((stat, i) => (
+                  <div
+                    key={i}
+                    className="rounded-2xl bg-[#FCF9F4] border border-[#E2D4C0] p-4 space-y-1"
+                  >
+                    <div className="text-[11px] font-bold text-[#6B5744]">
+                      {stat.label}
+                    </div>
+                    <div className="text-xl font-extrabold font-mono text-[#2C221E] tabular-nums">
+                      {stat.count.toLocaleString('ar-EG')}
+                    </div>
+                    <div className="text-[10.5px] text-[#7A6653]">
+                      {stat.sub}
+                    </div>
+                  </div>
+                ))}
+              </div>
             </div>
           )}
         </>
@@ -1965,95 +2291,107 @@ export const ComplianceManagementTab: React.FC<ComplianceManagementTabProps> = (
 
             {/* Forensic Consent Timeline */}
             <div className="p-6 overflow-y-auto space-y-4">
-              {selectedClientDossier.consents.map((log) => {
-                const ts = formatUtcAndLocal(log.signedAtUtc);
-                return (
-                  <div
-                    key={log.id}
-                    className="rounded-2xl bg-white border border-[#E5D9C8] border-r-4 border-r-[#C26D4A] p-4 space-y-3"
-                  >
-                    <div className="flex flex-wrap items-start justify-between gap-2">
-                      <div>
-                        <div className="text-[11px] font-mono text-[#7A6653]">
-                          {log.docCode} · {log.capturePointLabelAr || CAPTURE_POINT_LABELS_AR[log.capturePoint] || log.capturePoint}
-                        </div>
-                        <h4 className="text-sm font-extrabold text-[#2C221E] mt-0.5">
-                          {log.docTitleAr}
-                        </h4>
-                      </div>
-
-                      <div className="flex items-center gap-2">
-                        <span className="px-2.5 py-1 rounded-lg bg-[#2C221E] text-[#FAF6EE] text-[11px] font-mono font-bold">
-                          {log.docVersion}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => openVerbatimContractViewer(log)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#FAF6EE] hover:bg-[#EFE6D8] border border-[#DFD1BE] text-[#4A3728] text-[11px] font-bold transition cursor-pointer"
-                        >
-                          <FileText className="w-3.5 h-3.5 text-[#C26D4A]" />
-                          <span>معاينة النص التاريخي الحرفي</span>
-                        </button>
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 text-[11px] bg-[#FAF6EE] rounded-xl p-3 border border-[#EFE7DA]">
-                      <div>
-                        <span className="text-[#7A6653]">معرّف الموافقة: </span>
-                        <span dir="ltr" className="font-mono font-bold text-[#2C221E]">
-                          {log.consentId}
-                        </span>
-                      </div>
-                      <div>
-                        <span className="text-[#7A6653]">الوقت الدقيق: </span>
-                        <span className="font-bold text-[#2C221E]">{ts.local}</span>{' '}
-                        <span dir="ltr" className="font-mono text-[10px] text-[#7A6653]">
-                          ({ts.utc})
-                        </span>
-                      </div>
-                      <div>
-                        <span className="text-[#7A6653]">عنوان IP والدولة: </span>
-                        <span dir="ltr" className="font-mono font-bold text-[#2C221E]">
-                          {log.ipAddress}
-                          {log.ipCountry ? ` · ${log.ipCountry}` : ''}
-                        </span>
-                      </div>
-                      {log.stripeReferenceId && (
+              {selectedClientDossier.consents.length === 0 ? (
+                <div className="rounded-2xl bg-white border border-[#E5D9C8] p-8 text-center space-y-2">
+                  <Clock className="w-7 h-7 text-[#C26D4A] mx-auto" />
+                  <p className="text-sm font-extrabold text-[#2C221E]">
+                    لم يوثّق هذا العميل أي عقد ضمن منظومة الامتثال الجديدة بعد
+                  </p>
+                  <p className="text-xs text-[#6B5744]">
+                    سيظهر سجل التوثيق الجنائي الكامل هنا تلقائياً فور موافقة العميل عند التسجيل، الدفع، أو تكليف البحث.
+                  </p>
+                </div>
+              ) : (
+                selectedClientDossier.consents.map((log) => {
+                  const ts = formatUtcAndLocal(log.signedAtUtc);
+                  return (
+                    <div
+                      key={log.id}
+                      className="rounded-2xl bg-white border border-[#E5D9C8] border-r-4 border-r-[#C26D4A] p-4 space-y-3"
+                    >
+                      <div className="flex flex-wrap items-start justify-between gap-2">
                         <div>
-                          <span className="text-[#7A6653]">مرجع Stripe: </span>
-                          <span dir="ltr" className="font-mono font-bold text-[#C26D4A]">
-                            {log.stripeReferenceId}
+                          <div className="text-[11px] font-mono text-[#7A6653]">
+                            {log.docCode} · {log.capturePointLabelAr || CAPTURE_POINT_LABELS_AR[log.capturePoint] || log.capturePoint}
+                          </div>
+                          <h4 className="text-sm font-extrabold text-[#2C221E] mt-0.5">
+                            {log.docTitleAr}
+                          </h4>
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          <span className="px-2.5 py-1 rounded-lg bg-[#2C221E] text-[#FAF6EE] text-[11px] font-mono font-bold">
+                            {log.docVersion}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => openVerbatimContractViewer(log)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#FAF6EE] hover:bg-[#EFE6D8] border border-[#DFD1BE] text-[#4A3728] text-[11px] font-bold transition cursor-pointer"
+                          >
+                            <FileText className="w-3.5 h-3.5 text-[#C26D4A]" />
+                            <span>معاينة النص التاريخي الحرفي</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 text-[11px] bg-[#FAF6EE] rounded-xl p-3 border border-[#EFE7DA]">
+                        <div>
+                          <span className="text-[#7A6653]">معرّف الموافقة: </span>
+                          <span dir="ltr" className="font-mono font-bold text-[#2C221E]">
+                            {log.consentId}
                           </span>
                         </div>
-                      )}
-                      <div className="md:col-span-2">
-                        <span className="text-[#7A6653]">بصمة SHA-256: </span>
-                        <span dir="ltr" className="font-mono text-[10.5px] text-[#2C221E] break-all">
-                          {log.docHash}
-                        </span>
-                      </div>
-                      <div className="md:col-span-2">
-                        <span className="text-[#7A6653]">توقيع السيرفر HMAC: </span>
-                        <span dir="ltr" className="font-mono text-[10.5px] text-[#2C221E] break-all">
-                          {log.forensicStampHmac || '—'}
-                        </span>
-                      </div>
-                      <div className="md:col-span-2">
-                        <span className="text-[#7A6653]">المتصفح والجهاز (User-Agent): </span>
-                        <span dir="ltr" className="font-mono text-[10px] text-[#5C4736] break-all">
-                          {log.userAgent}
-                        </span>
-                      </div>
-                      <div className="md:col-span-2 pt-1 border-t border-[#E5D9C8]">
-                        <span className="text-[#7A6653]">نص الإقرار الحرفي: </span>
-                        <span className="font-bold text-[#2C221E]">
-                          {log.consentStatementAr}
-                        </span>
+                        <div>
+                          <span className="text-[#7A6653]">الوقت الدقيق: </span>
+                          <span className="font-bold text-[#2C221E]">{ts.local}</span>{' '}
+                          <span dir="ltr" className="font-mono text-[10px] text-[#7A6653]">
+                            ({ts.utc})
+                          </span>
+                        </div>
+                        <div>
+                          <span className="text-[#7A6653]">عنوان IP والدولة: </span>
+                          <span dir="ltr" className="font-mono font-bold text-[#2C221E]">
+                            {log.ipAddress}
+                            {log.ipCountry ? ` · ${log.ipCountry}` : ''}
+                          </span>
+                        </div>
+                        {log.stripeReferenceId && (
+                          <div>
+                            <span className="text-[#7A6653]">مرجع Stripe: </span>
+                            <span dir="ltr" className="font-mono font-bold text-[#C26D4A]">
+                              {log.stripeReferenceId}
+                            </span>
+                          </div>
+                        )}
+                        <div className="md:col-span-2">
+                          <span className="text-[#7A6653]">بصمة SHA-256: </span>
+                          <span dir="ltr" className="font-mono text-[10.5px] text-[#2C221E] break-all">
+                            {log.docHash}
+                          </span>
+                        </div>
+                        <div className="md:col-span-2">
+                          <span className="text-[#7A6653]">توقيع السيرفر HMAC: </span>
+                          <span dir="ltr" className="font-mono text-[10.5px] text-[#2C221E] break-all">
+                            {log.forensicStampHmac || '—'}
+                          </span>
+                        </div>
+                        <div className="md:col-span-2">
+                          <span className="text-[#7A6653]">المتصفح والجهاز (User-Agent): </span>
+                          <span dir="ltr" className="font-mono text-[10px] text-[#5C4736] break-all">
+                            {log.userAgent}
+                          </span>
+                        </div>
+                        <div className="md:col-span-2 pt-1 border-t border-[#E5D9C8]">
+                          <span className="text-[#7A6653]">نص الإقرار الحرفي: </span>
+                          <span className="font-bold text-[#2C221E]">
+                            {log.consentStatementAr}
+                          </span>
+                        </div>
                       </div>
                     </div>
-                  </div>
-                );
-              })}
+                  );
+                })
+              )}
 
               {/* Linked Cookie Consent Card */}
               {selectedClientDossier.linkedCookie && (
@@ -2090,196 +2428,251 @@ export const ComplianceManagementTab: React.FC<ComplianceManagementTabProps> = (
       )}
 
       {/* =====================================================================
-          MODAL 2: STAFF MEMBER LEGAL & NDA DETAILS DOSSIER
+          MODAL 2: STAFF ATTACHMENT VIEWER MODAL (LIVE PREVIEW + PRINT + DOWNLOAD + DELETE)
          ===================================================================== */}
-      {selectedStaffMember && (() => {
-        const row = staffComplianceRows.find(
-          (r) => r.member.id === selectedStaffMember.id
-        );
-        if (!row) return null;
-        return (
+      {viewingAttachmentsRow && (
+        <div
+          className="fixed inset-0 z-[115] bg-[#2C221E]/70 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5"
+          onClick={() => {
+            setViewingAttachmentsMember(null);
+            setConfirmDeleteAttachmentId(null);
+          }}
+        >
           <div
-            className="fixed inset-0 z-[110] bg-[#2C221E]/65 backdrop-blur-xs flex items-center justify-center p-4"
-            onClick={() => setSelectedStaffMember(null)}
+            className="w-full max-w-5xl max-h-[92vh] rounded-3xl bg-[#FCF9F4] border border-[#DFD1BE] shadow-2xl flex flex-col overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
           >
-            <div
-              className="w-full max-w-3xl max-h-[90vh] bg-[#FCF9F4] rounded-3xl border border-[#DFD1BE] shadow-2xl flex flex-col overflow-hidden"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div className="px-6 py-4 bg-[#F5EFE6] border-b border-[#E2D4C0] flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <h3 className="text-base font-extrabold font-display text-[#2C221E]">
-                    الملف القانوني وعقود السرية — {row.member.name}
-                  </h3>
-                  <p className="text-[11px] text-[#6B5744]">
-                    {row.member.role} ·{' '}
-                    <span dir="ltr" className="font-mono">
-                      {row.member.email}
-                    </span>
-                  </p>
-                </div>
-
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      printForensicLegalDossier({
-                        subjectKind: 'STAFF',
-                        subjectName: row.member.name,
-                        subjectEmail: row.member.email,
-                        subjectUserId: row.member.id,
-                        staffRole: row.member.role,
-                        consents: row.memberLogs,
-                        versionsMap,
-                        docsMap,
-                        exportedByName: actorName,
-                      })
-                    }
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#C26D4A] hover:bg-[#AD5D3D] text-[#FAF6EE] text-xs font-extrabold cursor-pointer"
-                  >
-                    <Printer className="w-3.5 h-3.5" />
-                    <span>تصدير Dossier (PDF)</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      exportLegalEvidenceJsonBundle({
-                        subjectKind: 'STAFF',
-                        subjectName: row.member.name,
-                        subjectEmail: row.member.email,
-                        subjectUserId: row.member.id,
-                        consents: row.memberLogs,
-                        versionsMap,
-                        docsMap,
-                      })
-                    }
-                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#2C221E] text-[#FAF6EE] text-xs font-bold cursor-pointer"
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                    <span>JSON</span>
-                  </button>
-                  <button
-                    type="button"
-                    aria-label="إغلاق"
-                    onClick={() => setSelectedStaffMember(null)}
-                    className="w-9 h-9 rounded-xl bg-[#FAF6EE] border border-[#DFD1BE] text-[#4A3728] flex items-center justify-center cursor-pointer"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                </div>
+            {/* Modal Header */}
+            <div className="px-5 sm:px-6 py-4 bg-[#F5EFE6] border-b border-[#E2D4C0] flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="text-base font-extrabold font-display text-[#2C221E]">
+                  مرفقات العقود والهوية — {viewingAttachmentsRow.member.name}
+                </h3>
+                <p className="text-[11px] text-[#6B5744]">
+                  {viewingAttachmentsRow.member.role} ·{' '}
+                  <span dir="ltr" className="font-mono">
+                    {viewingAttachmentsRow.member.email}
+                  </span>{' '}
+                  · {viewingAttachmentsRow.memberFiles.length} مرفق محفوظ
+                </p>
               </div>
 
-              <div className="p-6 overflow-y-auto space-y-3.5">
-                {row.memberLogs.length === 0 ? (
-                  <div className="rounded-2xl bg-white border border-[#E5D9C8] p-8 text-center text-xs text-[#6B5744]">
-                    {row.isMaestro
-                      ? 'حساب المايسترو المالك معفى من بوابة التوقيع الإلزامي.'
-                      : 'لم يقم العضو بتوقيع عقد تقديم الخدمة واتفاقية عدم الإفصاح (NDA) بعد. ستظهر له بوابة التوقيع الإلزامي تلقائياً فور دخوله إلى بوابة الفريق.'}
-                  </div>
-                ) : (
-                  row.memberLogs.map((log) => {
-                    const ts = formatUtcAndLocal(log.signedAtUtc);
-                    return (
-                      <div
-                        key={log.id}
-                        className="rounded-2xl bg-white border border-[#E5D9C8] border-r-4 border-r-[#2C221E] p-4 space-y-2.5 text-xs"
-                      >
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div>
-                            <div className="text-[10.5px] font-mono text-[#7A6653]">
-                              {log.docCode} · {log.docVersion}
-                            </div>
-                            <h4 className="font-extrabold text-[#2C221E]">
-                              {log.docTitleAr}
-                            </h4>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => openVerbatimContractViewer(log)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#FAF6EE] border border-[#DFD1BE] text-[#4A3728] text-[11px] font-bold cursor-pointer"
-                          >
-                            <FileText className="w-3.5 h-3.5 text-[#C26D4A]" />
-                            <span>النص الحرفي</span>
-                          </button>
-                        </div>
-
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 bg-[#FAF6EE] rounded-xl p-3 border border-[#EFE7DA] text-[11px]">
-                          <div>
-                            <span className="text-[#7A6653]">الاسم الموقّع: </span>
-                            <strong className="text-[#2C221E]">
-                              {log.typedLegalSignature || log.userFullName}
-                            </strong>
-                          </div>
-                          <div>
-                            <span className="text-[#7A6653]">الهوية / المرجع: </span>
-                            <span dir="ltr" className="font-mono font-bold">
-                              {log.nationalOrEmployeeId || '—'}
-                            </span>
-                          </div>
-                          <div>
-                            <span className="text-[#7A6653]">التاريخ (UTC): </span>
-                            <span dir="ltr" className="font-mono">
-                              {ts.utc}
-                            </span>
-                          </div>
-                          <div>
-                            <span className="text-[#7A6653]">IP: </span>
-                            <span dir="ltr" className="font-mono">
-                              {log.ipAddress}
-                            </span>
-                          </div>
-                          <div className="sm:col-span-2">
-                            <span className="text-[#7A6653]">SHA-256: </span>
-                            <span dir="ltr" className="font-mono text-[10px] break-all">
-                              {log.docHash}
-                            </span>
-                          </div>
-                          {log.forensicStampHmac && (
-                            <div className="sm:col-span-2">
-                              <span className="text-[#7A6653]">ختم HMAC: </span>
-                              <span dir="ltr" className="font-mono text-[10px] break-all">
-                                {log.forensicStampHmac}
-                              </span>
-                            </div>
-                          )}
-                          {log.attachedDocumentUrl && (
-                            <div className="sm:col-span-2 pt-1.5 border-t border-[#E5D9C8] flex items-center justify-between gap-2">
-                              <div>
-                                <span className="text-[#7A6653]">المستند المرفق: </span>
-                                <strong className="text-[#2C221E]">
-                                  {log.attachedDocumentName || 'مستند مرفق'}
-                                </strong>{' '}
-                                ({log.attachedDocumentType})
-                              </div>
-                              <a
-                                href={log.attachedDocumentUrl}
-                                download={log.attachedDocumentName || 'staff-legal-doc'}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="inline-flex items-center gap-1 text-[#C26D4A] font-bold hover:underline"
-                              >
-                                <ExternalLink className="w-3.5 h-3.5" />
-                                <span>فتح / تنزيل</span>
-                              </a>
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })
-                )}
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = viewingAttachmentsRow.member;
+                    setViewingAttachmentsMember(null);
+                    setAttachingStaffMember(target);
+                    setAttachFileBase64('');
+                    setAttachFileDataUrl('');
+                    setAttachFileMime('');
+                    setAttachFileSize(0);
+                    setAttachDocNameInput('');
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#FAF6EE] hover:bg-[#EFE6D8] border border-[#DFD1BE] text-[#4A3728] text-xs font-bold transition cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5 text-[#C26D4A]" />
+                  <span>إرفاق ملف جديد</span>
+                </button>
+                <button
+                  type="button"
+                  aria-label="إغلاق"
+                  onClick={() => {
+                    setViewingAttachmentsMember(null);
+                    setConfirmDeleteAttachmentId(null);
+                  }}
+                  className="w-9 h-9 rounded-xl bg-[#FAF6EE] hover:bg-[#EFE6D8] border border-[#DFD1BE] text-[#4A3728] flex items-center justify-center cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
               </div>
             </div>
+
+            {viewingAttachmentsRow.memberFiles.length === 0 ? (
+              <div className="p-12 text-center space-y-2">
+                <Paperclip className="w-8 h-8 text-[#B59E86] mx-auto" />
+                <p className="text-sm font-bold text-[#2C221E]">
+                  لا توجد مرفقات محفوظة لهذا العضو حالياً
+                </p>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 lg:grid-cols-12 flex-1 min-h-0 overflow-hidden">
+                {/* Attachment List Sidebar */}
+                <div className="lg:col-span-4 border-b lg:border-b-0 lg:border-l border-[#E2D4C0] bg-[#FAF6EE] p-3.5 overflow-y-auto space-y-2 max-h-48 lg:max-h-[74vh]">
+                  {viewingAttachmentsRow.memberFiles.map((file) => {
+                    const isSelected = activeViewingFile?.fileId === file.fileId;
+                    const ts = formatUtcAndLocal(file.uploadedAtUtc);
+                    return (
+                      <button
+                        key={file.fileId}
+                        type="button"
+                        onClick={() => {
+                          setSelectedAttachmentId(file.fileId);
+                          setConfirmDeleteAttachmentId(null);
+                        }}
+                        className={`w-full text-right p-3 rounded-2xl border transition cursor-pointer ${
+                          isSelected
+                            ? 'bg-[#2C221E] text-[#FAF6EE] border-[#2C221E]'
+                            : 'bg-white hover:bg-[#F5EFE6] text-[#2C221E] border-[#E5D9C8]'
+                        }`}
+                      >
+                        <div className="flex items-start gap-2.5">
+                          <FileText
+                            className={`w-4 h-4 shrink-0 mt-0.5 ${
+                              isSelected ? 'text-[#E7B69B]' : 'text-[#C26D4A]'
+                            }`}
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="text-xs font-extrabold truncate">
+                              {file.originalName}
+                            </div>
+                            <div
+                              className={`text-[10.5px] mt-0.5 truncate ${
+                                isSelected ? 'text-[#E7D8C7]' : 'text-[#6B5744]'
+                              }`}
+                            >
+                              {file.docType}
+                            </div>
+                            <div
+                              className={`text-[10px] mt-1 flex items-center gap-2 ${
+                                isSelected ? 'text-[#CBBBA6]' : 'text-[#8C735B]'
+                              }`}
+                            >
+                              <span>{ts.local}</span>
+                              {file.sizeBytes ? (
+                                <>
+                                  <span>·</span>
+                                  <span dir="ltr" className="font-mono">
+                                    {formatBytesAr(file.sizeBytes)}
+                                  </span>
+                                </>
+                              ) : null}
+                            </div>
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Live Preview & 3 Primary Action Buttons (Print, Download, Delete) */}
+                {activeViewingFile && (
+                  <div className="lg:col-span-8 flex flex-col min-h-0 bg-[#FCF9F4]">
+                    {/* Top Action Bar for Selected Attachment */}
+                    <div className="px-4 sm:px-5 py-3 bg-white border-b border-[#E5D9C8] flex flex-wrap items-center justify-between gap-2.5">
+                      <div className="min-w-0">
+                        <div className="text-xs font-extrabold text-[#2C221E] truncate">
+                          {activeViewingFile.originalName}
+                        </div>
+                        <div className="text-[10.5px] text-[#7A6653]">
+                          {activeViewingFile.docType}
+                          {activeViewingFile.uploadedByName
+                            ? ` · رُفع بواسطة: ${activeViewingFile.uploadedByName}`
+                            : ''}
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            printAttachmentInline({
+                              title: activeViewingFile.originalName,
+                              url: resolveAttachmentPreviewUrl(activeViewingFile),
+                              mimeType: activeViewingFile.mimeType,
+                            })
+                          }
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#2C221E] hover:bg-[#3E2B1C] text-[#FAF6EE] text-xs font-bold transition cursor-pointer"
+                        >
+                          <Printer className="w-3.5 h-3.5" />
+                          <span>طباعة</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleDownloadAttachment(activeViewingFile)
+                          }
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#C26D4A] hover:bg-[#AD5D3D] text-[#FAF6EE] text-xs font-bold transition cursor-pointer"
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                          <span>تحميل</span>
+                        </button>
+
+                        {confirmDeleteAttachmentId === activeViewingFile.fileId ? (
+                          <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-[#FBECE7] border border-[#E2B4A2]">
+                            <span className="text-[11px] font-bold text-[#8E3A1E]">
+                              تأكيد الحذف؟
+                            </span>
+                            <button
+                              type="button"
+                              disabled={isDeletingAttachment}
+                              onClick={() =>
+                                void handleDeleteStaffAttachment(activeViewingFile)
+                              }
+                              className="px-2 py-0.5 rounded-lg bg-[#8E3A1E] text-white text-[11px] font-extrabold cursor-pointer disabled:opacity-50"
+                            >
+                              {isDeletingAttachment ? 'جاري...' : 'نعم، احذف'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteAttachmentId(null)}
+                              className="px-2 py-0.5 rounded-lg bg-white text-[#4A3728] border border-[#DFD1BE] text-[11px] font-bold cursor-pointer"
+                            >
+                              إلغاء
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setConfirmDeleteAttachmentId(activeViewingFile.fileId)
+                            }
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#FAF6EE] hover:bg-[#FBECE7] border border-[#DFD1BE] hover:border-[#E2B4A2] text-[#8E3A1E] text-xs font-bold transition cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>حذف</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Live Inline Preview Frame (PDF iframe or Image) */}
+                    <div className="p-4 flex-1 overflow-auto flex items-center justify-center bg-[#F6EFE4]/70 min-h-[360px]">
+                      {activeViewingFile.mimeType.toLowerCase().includes('pdf') ||
+                      resolveAttachmentPreviewUrl(activeViewingFile).startsWith(
+                        'data:application/pdf'
+                      ) ? (
+                        <iframe
+                          key={activeViewingFile.fileId}
+                          src={resolveAttachmentPreviewUrl(activeViewingFile)}
+                          title={activeViewingFile.originalName}
+                          className="w-full h-[60vh] rounded-2xl border border-[#DFD1BE] bg-white shadow-xs"
+                        />
+                      ) : (
+                        <img
+                          key={activeViewingFile.fileId}
+                          src={resolveAttachmentPreviewUrl(activeViewingFile)}
+                          alt={activeViewingFile.originalName}
+                          className="max-w-full max-h-[60vh] object-contain rounded-2xl border border-[#DFD1BE] bg-white shadow-xs"
+                        />
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
-        );
-      })()}
+        </div>
+      )}
 
       {/* =====================================================================
-          MODAL 3: ATTACH PAPER PDF / ID DOCUMENT TO STAFF LEGAL FILE
+          MODAL 3: UPLOAD PDF / IMAGE ATTACHMENT TO STAFF FILE (SERVER + FIRESTORE)
          ===================================================================== */}
       {attachingStaffMember && (
         <div
-          className="fixed inset-0 z-[115] bg-[#2C221E]/65 backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 z-[118] bg-[#2C221E]/65 backdrop-blur-xs flex items-center justify-center p-4"
           onClick={() => setAttachingStaffMember(null)}
         >
           <form
@@ -2290,10 +2683,10 @@ export const ComplianceManagementTab: React.FC<ComplianceManagementTabProps> = (
             <div className="px-5 py-4 bg-[#F5EFE6] border-b border-[#E2D4C0] flex items-center justify-between">
               <div>
                 <h3 className="text-sm font-extrabold font-display text-[#2C221E]">
-                  إرفاق نسخة موقعة أو مستند هوية — {attachingStaffMember.name}
+                  إرفاق عقد أو مستند هوية — {attachingStaffMember.name}
                 </h3>
                 <p className="text-[11px] text-[#6B5744]">
-                  توثيق إضافي اختياري لملف العضو القانوني (PDF أو صورة أو رابط أرشيفي)
+                  رفع مباشر لملف PDF أو صورة (PNG / JPG / WEBP حتى 8 ميجابايت)
                 </p>
               </div>
               <button
@@ -2308,7 +2701,7 @@ export const ComplianceManagementTab: React.FC<ComplianceManagementTabProps> = (
             <div className="p-5 space-y-3.5">
               <div>
                 <label className="block text-xs font-bold text-[#2C221E] mb-1">
-                  نوع المستند المرفق
+                  تصنيف المستند
                 </label>
                 <select
                   value={attachDocTypeInput}
@@ -2321,58 +2714,62 @@ export const ComplianceManagementTab: React.FC<ComplianceManagementTabProps> = (
                   <option value="مستند إثبات هوية رسمي">
                     مستند إثبات هوية رسمي
                   </option>
-                  <option value="ملحق سرية NDA مخصص">
-                    ملحق سرية NDA مخصص
+                  <option value="اتفاقية سرية NDA موقعة">
+                    اتفاقية سرية NDA موقعة
+                  </option>
+                  <option value="ملحق إداري أو تفويض">
+                    ملحق إداري أو تفويض
                   </option>
                 </select>
               </div>
 
-              <div>
-                <label className="block text-xs font-bold text-[#2C221E] mb-1">
-                  اسم المستند
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={attachDocNameInput}
-                  onChange={(e) => setAttachDocNameInput(e.target.value)}
-                  placeholder="مثال: NDA_Signed_2026.pdf"
-                  className="w-full h-10 px-3 rounded-xl bg-white border border-[#DFD1BE] text-xs text-[#2C221E]"
-                />
-              </div>
-
               <div className="space-y-2">
                 <label className="block text-xs font-bold text-[#2C221E]">
-                  رفع ملف مباشر (حتى 300KB) أو لصق رابط أرشيفي
+                  اختيار الملف من الجهاز
                 </label>
                 <input
                   ref={attachFileInputRef}
                   type="file"
-                  accept="application/pdf,image/*"
+                  accept="application/pdf,image/png,image/jpeg,image/webp"
                   onChange={handleAttachFilePicked}
                   className="hidden"
                 />
                 <button
                   type="button"
                   onClick={() => attachFileInputRef.current?.click()}
-                  className="w-full py-2.5 px-4 rounded-xl bg-[#FAF6EE] hover:bg-[#EFE6D8] border border-dashed border-[#CBBBA6] text-[#4A3728] text-xs font-bold flex items-center justify-center gap-2 cursor-pointer"
+                  className="w-full py-4 px-4 rounded-2xl bg-[#FAF6EE] hover:bg-[#EFE6D8] border border-dashed border-[#CBBBA6] text-[#4A3728] text-xs font-bold flex flex-col items-center justify-center gap-1.5 cursor-pointer transition"
                 >
-                  <Upload className="w-4 h-4 text-[#C26D4A]" />
-                  <span>اختيار ملف PDF أو صورة من الجهاز</span>
+                  <Upload className="w-5 h-5 text-[#C26D4A]" />
+                  <span>
+                    {attachFileBase64
+                      ? `تم اختيار: ${attachDocNameInput} (${formatBytesAr(attachFileSize)})`
+                      : 'انقر لاختيار ملف PDF أو صورة هوية / عقد'}
+                  </span>
                 </button>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-[#2C221E] mb-1">
+                  اسم المستند للعرض في السجل
+                </label>
                 <input
                   type="text"
-                  dir="ltr"
-                  value={
-                    attachDocUrlInput.startsWith('data:')
-                      ? '[تم تحميل الملف بنجاح وجاهز للحفظ]'
-                      : attachDocUrlInput
-                  }
-                  onChange={(e) => setAttachDocUrlInput(e.target.value)}
-                  placeholder="https://... أو ارفع ملفاً من الزر أعلاه"
-                  className="w-full h-10 px-3 rounded-xl bg-white border border-[#DFD1BE] text-xs font-mono text-[#2C221E]"
+                  required
+                  value={attachDocNameInput}
+                  onChange={(e) => setAttachDocNameInput(e.target.value)}
+                  placeholder="مثال: Contract_NDA_Signed_2026.pdf"
+                  className="w-full h-10 px-3 rounded-xl bg-white border border-[#DFD1BE] text-xs text-[#2C221E]"
                 />
               </div>
+
+              {!attachFileBase64 && (
+                <div className="flex items-center gap-2 text-[11px] text-[#7A6653] bg-[#FAF6EE] border border-[#E5D9C8] rounded-xl px-3 py-2">
+                  <AlertCircle className="w-3.5 h-3.5 text-[#C26D4A] shrink-0" />
+                  <span>
+                    سيُحفظ المرفق بشكل آمن ويمكن استعراضه وطباعته وتحميله مباشرة من الجدول.
+                  </span>
+                </div>
+              )}
 
               <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#EFE7DA]">
                 <button
@@ -2384,15 +2781,39 @@ export const ComplianceManagementTab: React.FC<ComplianceManagementTabProps> = (
                 </button>
                 <button
                   type="submit"
-                  disabled={isSavingAttachment}
+                  disabled={isSavingAttachment || !attachFileBase64}
                   className="px-4 py-2 rounded-xl bg-[#C26D4A] hover:bg-[#AD5D3D] text-[#FAF6EE] text-xs font-extrabold cursor-pointer disabled:opacity-50"
                 >
-                  {isSavingAttachment ? 'جاري الحفظ...' : 'حفظ وربط المستند'}
+                  {isSavingAttachment ? 'جاري الرفع والحفظ...' : 'حفظ وربط المرفق'}
                 </button>
               </div>
             </div>
           </form>
         </div>
+      )}
+
+      {/* =====================================================================
+          MODAL 3B: INLINE SELF-SIGNING MODAL (ALLOWS MAESTRO / LOGGED-IN STAFF TO SIGN DIRECTLY)
+         ===================================================================== */}
+      {selfSignGateStatus && (
+        <StaffComplianceGateModal
+          member={{
+            id: actorUserId || actorEmail,
+            fullName: actorName,
+            email: actorEmail,
+            role: actorRole,
+          }}
+          gateStatus={selfSignGateStatus}
+          onClose={() => setSelfSignGateStatus(null)}
+          onSignOut={() => setSelfSignGateStatus(null)}
+          onComplianceSigned={async () => {
+            setSelfSignGateStatus(null);
+            onToast?.(
+              'تم توثيق توقيعك الإلكتروني على عقد تقديم الخدمة واتفاقية سرية البيانات (NDA) بنجاح ✓'
+            );
+            await loadComplianceWorkspace(true);
+          }}
+        />
       )}
 
       {/* =====================================================================

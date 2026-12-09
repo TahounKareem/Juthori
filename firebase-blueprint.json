@@ -1615,6 +1615,30 @@
         "linkedAtUtc": { "type": "string", "maxLength": 60 }
       },
       "required": ["id", "visitorId", "necessary", "functional", "analytics", "marketing", "choiceMode", "policyVersion", "createdAtUtc", "updatedAtUtc"]
+    },
+    "ComplianceStaffFile": {
+      "title": "ComplianceStaffFile",
+      "description": "Uploaded staff/researcher contract, NDA, or ID attachment record linked to a team member.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "fileId": { "type": "string", "maxLength": 128 },
+        "memberKey": { "type": "string", "maxLength": 160 },
+        "memberEmail": { "type": "string", "maxLength": 140 },
+        "memberName": { "type": "string", "maxLength": 160 },
+        "originalName": { "type": "string", "maxLength": 220 },
+        "mimeType": { "type": "string", "enum": ["application/pdf", "image/png", "image/jpeg", "image/webp"] },
+        "docType": { "type": "string", "maxLength": 80 },
+        "sizeBytes": { "type": "integer", "minimum": 0, "maximum": 10485760 },
+        "contentUrl": { "type": "string", "maxLength": 500 },
+        "downloadUrl": { "type": "string", "maxLength": 500 },
+        "inlineDataUrl": { "type": "string", "maxLength": 350000 },
+        "storageSource": { "type": "string", "enum": ["server", "firestore", "hybrid"] },
+        "uploadedByName": { "type": "string", "maxLength": 160 },
+        "uploadedByRole": { "type": "string", "maxLength": 80 },
+        "uploadedAtUtc": { "type": "string", "maxLength": 60 }
+      },
+      "required": ["id", "fileId", "memberKey", "memberEmail", "originalName", "mimeType", "docType", "uploadedAtUtc"]
     }
   },
   "firestore": {
@@ -1745,6 +1769,10 @@
     "/cookie_consent_logs/{cookieLogId}": {
       "schema": { "$ref": "entities/CookieConsentLog" },
       "description": "GDPR / ePrivacy cookie preference logs linked to visitor IDs and customer accounts."
+    },
+    "/compliance_staff_files/{fileId}": {
+      "schema": { "$ref": "entities/ComplianceStaffFile" },
+      "description": "Metadata and references for staff/researcher compliance attachments (signed contracts, NDAs, and ID copies)."
     }
   }
 }

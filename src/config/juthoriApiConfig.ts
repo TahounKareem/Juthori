@@ -150,8 +150,10 @@ export const JUTHORI_EXECUTIVE_WAIVE_PENALTY_URL = `${JUTHORI_BACKEND_HTTPS_URL}
 export const JUTHORI_EXECUTIVE_SAVE_DECISION_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/executive/save-decision`;
 export const JUTHORI_EXECUTIVE_POST_DECISION_TO_ACCOUNTING_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/executive/post-decision-to-accounting`;
 
-// Stage 10 — Legal Compliance, Forensic HMAC Timestamps & GDPR Audit Trail
+// Stage 10 — Legal Compliance, Forensic HMAC Timestamps, Staff Attachments & GDPR Audit Trail
 export const JUTHORI_COMPLIANCE_FORENSIC_STAMP_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/compliance/forensic-stamp`;
+export const JUTHORI_COMPLIANCE_STAFF_FILES_URL = `${JUTHORI_BACKEND_HTTPS_URL}/api/v1/juthori/compliance/staff-files`;
+export const JUTHORI_COMPLIANCE_STAFF_FILES_UPLOAD_URL = `${JUTHORI_COMPLIANCE_STAFF_FILES_URL}/upload`;
 
 export interface SafeJsonResult<T = unknown> {
   ok: boolean;
