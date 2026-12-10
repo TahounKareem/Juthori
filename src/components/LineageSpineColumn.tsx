@@ -39,6 +39,8 @@ import {
   FreeLeadRadarSignal,
   LineageConnectionDecisionStatus,
   LineageSearchResult,
+  StorytellingChoiceHistoryEntry,
+  StorytellingDisambiguationOption,
   UpperAncestorNode,
   VerifiedAddonSourceItem,
 } from '../types/juthori';
@@ -109,6 +111,10 @@ import {
   LuxuryReferenceLibrary,
 } from './LineageStudioParts';
 import { UnifiedLineageNameplate } from './UnifiedLineageNameplate';
+import {
+  StorytellingDiscoveryCard,
+  resolveEffectiveStorytellingModal,
+} from './StorytellingDiscoveryCard';
 
 interface LineageSpineColumnProps {
   stateMode: DashboardStateMode;
@@ -129,11 +135,21 @@ interface LineageSpineColumnProps {
   onOpenMyTreeTab?: () => void;
   userAvatarUrl?: string;
   isResearcherDirectPreview?: boolean;
+  isSimulatorPreview?: boolean;
   onOpenAsResearcherTicket?: () => void;
   onSelectVerificationPath?: (
     optionId: 'option_a' | 'option_b' | 'option_c'
   ) => void;
-  onEscalateVerificationToTicket?: () => void;
+  onEscalateVerificationToTicket?: (
+    choiceHistory?: StorytellingChoiceHistoryEntry[]
+  ) => void;
+  onSelectStorytellingOption?: (
+    option: StorytellingDisambiguationOption
+  ) => void | Promise<void>;
+  onResetStorytellingJourney?: () => void | Promise<void>;
+  isAdvancingStoryStage?: boolean;
+  loadingStoryChoiceId?: string | null;
+  storyChoiceHistory?: StorytellingChoiceHistoryEntry[];
   unlockedAddonSourceIds?: string[];
   onUnlockVerifiedAddonSource?: (
     addon: VerifiedAddonSourceItem
@@ -329,8 +345,14 @@ export const LineageSpineColumn: React.FC<LineageSpineColumnProps> = ({
   onOpenMyTreeTab,
   userAvatarUrl,
   isResearcherDirectPreview = false,
+  isSimulatorPreview = false,
   onSelectVerificationPath,
   onEscalateVerificationToTicket,
+  onSelectStorytellingOption,
+  onResetStorytellingJourney,
+  isAdvancingStoryStage = false,
+  loadingStoryChoiceId = null,
+  storyChoiceHistory,
   unlockedAddonSourceIds = [],
   onUnlockVerifiedAddonSource,
   userId,
@@ -441,7 +463,7 @@ export const LineageSpineColumn: React.FC<LineageSpineColumnProps> = ({
         : localLoaded
     );
     setStudioPrefs(mergedInitial);
-    if (!userId || isResearcherDirectPreview) return;
+    if (!userId || isResearcherDirectPreview || isSimulatorPreview) return;
     let mounted = true;
     Promise.all([
       fetchUserLineageStudioPrefsFromFirebase<Partial<LineageStudioPrefs>>(
@@ -563,7 +585,7 @@ export const LineageSpineColumn: React.FC<LineageSpineColumnProps> = ({
           },
           displaySettings: syncedTreeSettings,
         });
-        if (userId && !isResearcherDirectPreview) {
+        if (userId && !isResearcherDirectPreview && !isSimulatorPreview) {
           saveUserTreeDisplaySettingsToFirebase(
             userId,
             result.familyName,
@@ -573,7 +595,7 @@ export const LineageSpineColumn: React.FC<LineageSpineColumnProps> = ({
         }
       }
 
-      if (userId && !isResearcherDirectPreview) {
+      if (userId && !isResearcherDirectPreview && !isSimulatorPreview) {
         saveUserLineageStudioPrefsToFirebase(
           userId,
           result.familyName,
@@ -603,14 +625,7 @@ export const LineageSpineColumn: React.FC<LineageSpineColumnProps> = ({
     [studioPrefs.backdropId, theme]
   );
 
-  // Progressive 2-Stage Verification State
-  const [verificationStage, setVerificationStage] = useState<1 | 2>(1);
-  const [stage1Choice, setStage1Choice] = useState<
-    'option_a' | 'option_b' | 'option_c' | 'not_sure_stage1'
-  >('option_a');
-  const [stage2Choice, setStage2Choice] = useState<
-    'option_a' | 'option_b' | 'option_c' | 'not_sure_escalate'
-  >('option_a');
+  // Multi-Stage Storytelling Discovery Local Resolution State
   const [localResolvedOption, setLocalResolvedOption] = useState<
     'option_a' | 'option_b' | 'option_c' | 'escalated_ticket' | null
   >(null);
@@ -619,11 +634,8 @@ export const LineageSpineColumn: React.FC<LineageSpineColumnProps> = ({
   >([]);
 
   useEffect(() => {
-    setVerificationStage(1);
-    setStage1Choice('option_a');
-    setStage2Choice('option_a');
     setLocalResolvedOption(null);
-  }, [result.familyName]);
+  }, [result.familyName, result.disambiguation_stage]);
 
   // Effective result after local or parent verification path selection
   const effectiveResult: LineageSearchResult = useMemo(() => {
@@ -690,7 +702,7 @@ export const LineageSpineColumn: React.FC<LineageSpineColumnProps> = ({
 
   const isVerificationPending =
     Boolean(effectiveResult.requiresBlindDisambiguation) &&
-    caps.isRootUnlocked &&
+    (caps.isRootUnlocked || Boolean(effectiveResult.disambiguation_modal)) &&
     !isResearcherDirectPreview &&
     localResolvedOption === null;
 
@@ -845,7 +857,7 @@ export const LineageSpineColumn: React.FC<LineageSpineColumnProps> = ({
   );
 
   useEffect(() => {
-    if (isResearcherDirectPreview) return;
+    if (isResearcherDirectPreview || isSimulatorPreview) return;
     let mounted = true;
     fetchUserVaultArchive(userId, effectiveResult.familyName, userEmail).then(
       (archive) => {
@@ -1003,9 +1015,9 @@ export const LineageSpineColumn: React.FC<LineageSpineColumnProps> = ({
   };
 
   // ============================================================================
-  // HELPER: STRICT TWO ROOT STATIONS FOR $5 TIER
+  // HELPER: STRICT TWO ROOT STATIONS FOR BASIC TIER (الباقة الأساسية)
   // ============================================================================
-  const resolveStrictTwoRootStationsFor5UsdTier = () => {
+  const resolveStrictTwoRootStationsForBasicTier = () => {
     const nodesAboveFamily = spineNodes.filter((n) => n.orderNumber > 1);
     const nonMacroAboveFamily = nodesAboveFamily.filter(
       (n) => !isBannedMacroApexForRoot(n.name) && !isHighApexStopNode(n.name)
@@ -1110,7 +1122,7 @@ export const LineageSpineColumn: React.FC<LineageSpineColumnProps> = ({
 
   // ============================================================================
   // UNIFIED ORDERED CHAIN BUILDER (Top-Down Historical Array)
-  // Preserves 100% of Case 1, Case 2, Case 3, $5 Paywall, VIP, & Researcher rules
+  // Preserves 100% of Free, Basic, Premium, & Researcher tier rules
   // ============================================================================
   const toAncestorItem = (
     node: UpperAncestorNode,
@@ -1147,6 +1159,9 @@ export const LineageSpineColumn: React.FC<LineageSpineColumnProps> = ({
   const hasLineageConnectionAccess = Boolean(
     caps.isRootUnlocked || caps.isVip || isResearcherDirectPreview
   );
+  const isBasicTierOnly = Boolean(
+    caps.isRootUnlocked && !caps.isVip && !isResearcherDirectPreview
+  );
 
   const hasSpecialUpperPaywallOrVerification =
     !hasLineageConnectionAccess || isUnmatchedCase || isVerificationPending;
@@ -1155,53 +1170,105 @@ export const LineageSpineColumn: React.FC<LineageSpineColumnProps> = ({
     const upperTopDown: UnifiedSpineItem[] = [];
 
     if (!hasSpecialUpperPaywallOrVerification) {
-      if (effectiveResult.isAlphaOnlyBeforeMerge) {
-        if (!hasLineageConnectionAccess) {
-          // Locked upper lineage layers
-          LOCKED_UPPER_LINEAGE_LAYERS.forEach((layer) => {
-            upperTopDown.push({
-              id: layer.id,
-              kind: 'locked_layer',
-              layerId: layer.id,
-              label: layer.label,
-              marketingSubtitle: CASE_2_ALPHA_VIP_MARKETING_COPY,
-              era: layer.era,
-              entityKind: 'locked',
-            });
+      if (isBasicTierOnly) {
+        // Basic Tier (الباقة الأساسية):
+        // Reveal ONLY the 2 root nodes (subtribe B2 + mother tribe B0)
+        // while keeping intermediate ancestors inside locked capsule (`🔒 +X في السلسلة`)
+        // and higher upper layers locked for upgrade to Premium (الباقة المميزة).
+        const { subRootStation, motherTribeStation, capsuleBetweenB2AndB0 } =
+          resolveStrictTwoRootStationsForBasicTier();
+
+        const hasUpperLayersAboveB0 =
+          Boolean(motherTribeStation) &&
+          spineNodes.some(
+            (n) => n.orderNumber > (motherTribeStation?.orderNumber || 0)
+          );
+        if (hasUpperLayersAboveB0 || effectiveResult.isAlphaOnlyBeforeMerge) {
+          const upperCountAboveB0 = motherTribeStation
+            ? spineNodes.filter(
+                (n) => n.orderNumber > motherTribeStation.orderNumber
+              ).length
+            : 0;
+          upperTopDown.push({
+            id: 'basic-locked-upper-layers',
+            kind: 'locked_layer',
+            layerId: 'basic-locked-upper-layers',
+            label:
+              upperCountAboveB0 > 0
+                ? `الطبقات العليا المتصلة (+${upperCountAboveB0} حلقة في السلسلة)`
+                : 'امتداد السلسلة التاريخية والمصادر الكاملة',
+            marketingSubtitle:
+              'يُفتح كامل عمود النسب المتصل وفك جميع الكبسولات والمصادر الموثقة في الباقة المميزة.',
+            era: 'tribes_alliances',
+            entityKind: 'locked',
           });
-          const { subRootStation, motherTribeStation, capsuleBetweenB2AndB0 } =
-            resolveStrictTwoRootStationsFor5UsdTier();
-          if (motherTribeStation) {
-            upperTopDown.push(toAncestorItem(motherTribeStation, false));
-          }
-          if (capsuleBetweenB2AndB0) {
+        }
+
+        if (motherTribeStation) {
+          upperTopDown.push(toAncestorItem(motherTribeStation, false));
+        }
+
+        const fallbackIntermediateNodes =
+          subRootStation && motherTribeStation
+            ? spineNodes.filter(
+                (n) =>
+                  n.orderNumber > 1 &&
+                  n.id !== subRootStation.id &&
+                  n.id !== motherTribeStation.id &&
+                  n.orderNumber < motherTribeStation.orderNumber
+              )
+            : [];
+
+        const effectiveBasicCapsule: AncestorCapsule | undefined =
+          capsuleBetweenB2AndB0 ||
+          capsulesList[0] ||
+          (fallbackIntermediateNodes.length > 0 && subRootStation && motherTribeStation
+            ? {
+                id: `basic-locked-cap-${subRootStation.id}`,
+                number: 1,
+                title: `الأجداد الوسيطون في السلسلة`,
+                betweenFromOrder: subRootStation.orderNumber,
+                betweenToOrder: motherTribeStation.orderNumber,
+                betweenLabel: `بين ${subRootStation.name} و${motherTribeStation.name}`,
+                priceUsd: 0,
+                ancestors: fallbackIntermediateNodes,
+              }
+            : undefined);
+
+        if (effectiveBasicCapsule) {
+          if (unlockedCapsules.includes(effectiveBasicCapsule.id)) {
+            [...effectiveBasicCapsule.ancestors]
+              .reverse()
+              .forEach((anc) => upperTopDown.push(toAncestorItem(anc, true)));
+          } else {
             upperTopDown.push({
-              id: capsuleBetweenB2AndB0.id,
+              id: effectiveBasicCapsule.id,
               kind: 'capsule_pill',
-              ringGroup: capsuleBetweenB2AndB0,
+              ringGroup: effectiveBasicCapsule,
               entityKind: 'capsule',
             });
           }
-          if (
-            motherTribeStation &&
-            subRootStation &&
-            subRootStation.id !== motherTribeStation.id
-          ) {
-            upperTopDown.push(toAncestorItem(subRootStation, false));
-          }
-        } else {
-          // Basic / Premium / Researcher Direct Preview
-          const ascending: UnifiedSpineItem[] = [];
-          const handledRings = new Set<string>();
-          for (const node of spineNodes) {
-            if (node.orderNumber === 1) continue;
-            if (node.isCodedStation) {
-              ascending.push(toAncestorItem(node, false));
-            } else if (node.capsuleId) {
-              const ringObj = capsulesList.find((c) => c.id === node.capsuleId);
-              const isUnlockedForCustomer =
-                hasLineageConnectionAccess &&
-                unlockedCapsules.includes(node.capsuleId);
+        }
+
+        if (
+          subRootStation &&
+          (!motherTribeStation || subRootStation.id !== motherTribeStation.id)
+        ) {
+          upperTopDown.push(toAncestorItem(subRootStation, false));
+        }
+      } else if (effectiveResult.isAlphaOnlyBeforeMerge) {
+        // Premium / Researcher Direct Preview (Alpha)
+        const ascending: UnifiedSpineItem[] = [];
+        const handledRings = new Set<string>();
+        for (const node of spineNodes) {
+          if (node.orderNumber === 1) continue;
+          if (node.isCodedStation) {
+            ascending.push(toAncestorItem(node, false));
+          } else if (node.capsuleId) {
+            const ringObj = capsulesList.find((c) => c.id === node.capsuleId);
+            const isUnlockedForCustomer =
+              hasLineageConnectionAccess &&
+              unlockedCapsules.includes(node.capsuleId);
               const isUnlockedForResearcher =
                 isResearcherDirectPreview &&
                 (researcherExpandedCapsules.length === 0 ||
@@ -1228,7 +1295,6 @@ export const LineageSpineColumn: React.FC<LineageSpineColumnProps> = ({
             reversed.shift();
           }
           upperTopDown.push(...reversed);
-        }
       } else if (hasLineageConnectionAccess) {
         // Basic & Premium Full Adam Spine
         const ascending: UnifiedSpineItem[] = [];
@@ -1339,6 +1405,7 @@ export const LineageSpineColumn: React.FC<LineageSpineColumnProps> = ({
     return [...upperTopDown, ...lowerTopDown];
   }, [
     hasSpecialUpperPaywallOrVerification,
+    isBasicTierOnly,
     effectiveResult,
     caps.isVip,
     hasLineageConnectionAccess,
@@ -1401,9 +1468,9 @@ export const LineageSpineColumn: React.FC<LineageSpineColumnProps> = ({
   ]);
 
   // ============================================================================
-  // VERIFIED SOURCES LIST (Strictly computed for VIP/Researcher & Export Charter)
+  // VERIFIED SOURCES LIST (Strictly computed for Premium/Researcher & Export Charter)
   // ============================================================================
-  const isSourcesUnlocked = hasLineageConnectionAccess;
+  const isSourcesUnlocked = Boolean(caps.isVip || isResearcherDirectPreview);
   const officialMatchingDisclaimer =
     SUBSCRIPTION_FOOTNOTES.find((f) => f.id === 'matching_note')?.textAr ||
     'يعتمد ربط سلاسل الأنساب على مدى توفر وكفاية المعلومات والمصادر الموثوقة، ولا يُعدّ العثور على اتصال أمراً مضموناً بالضرورة.';
@@ -1558,18 +1625,18 @@ export const LineageSpineColumn: React.FC<LineageSpineColumnProps> = ({
           <div className="relative z-10 space-y-2">
             <div className="rounded-xl px-4 py-2.5 flex items-center justify-between gap-3 bg-[#F5F1E8] border border-[#D8C7B2]">
               <div className="min-w-0">
-                <div className="text-[11px] font-display font-extrabold text-[#D97757]">
-                  🔒 مقفل [الطبقة المتصلة]
+                <div className="text-[11px] font-display font-extrabold text-[#C26D4A]">
+                  🔒 الجذر والعقدتان الأساسيتان — يُفتح في الباقة الأساسية
                 </div>
                 <div
-                  className="text-xs font-display font-bold blur-[4px] select-none text-[#1F1F1C]/80 mt-0.5"
+                  className="text-xs font-display font-bold blur-[4px] select-none text-[#2C221E]/80 mt-0.5"
                   aria-hidden="true"
                 >
-                  طبقة النسب المتصلة بعائلتك
+                  الفرع الحاضن والقبيلة الأم المتصلة بعائلتك
                 </div>
               </div>
               <span
-                className="w-8 h-8 rounded-full flex items-center justify-center shrink-0 bg-[#E8DED2] border border-[#D8C7B2] text-[#D97757]"
+                className="w-8 h-8 rounded-full flex items-center justify-center shrink-0 bg-[#E8DED2] border border-[#D8C7B2] text-[#C26D4A]"
                 aria-hidden="true"
               >
                 <Lock className="w-3.5 h-3.5" />
@@ -1577,18 +1644,18 @@ export const LineageSpineColumn: React.FC<LineageSpineColumnProps> = ({
             </div>
             <div className="rounded-xl px-4 py-2.5 flex items-center justify-between gap-3 bg-[#F5F1E8]/80 border border-[#D8C7B2]/80">
               <div className="min-w-0">
-                <div className="text-[11px] font-display font-bold text-[#1F1F1C]/70">
-                  🔒 مقفل [طبقة أعلى]
+                <div className="text-[11px] font-display font-bold text-[#2C221E]/70">
+                  🔒 الكبسولات والمصادر الموثقة — يُفتح في الباقة المميزة
                 </div>
                 <div
-                  className="text-xs font-display font-bold blur-[5px] select-none text-[#1F1F1C]/70 mt-0.5"
+                  className="text-xs font-display font-bold blur-[5px] select-none text-[#2C221E]/70 mt-0.5"
                   aria-hidden="true"
                 >
-                  امتداد النسب في الطبقات الأعلى
+                  امتداد النسب والمصادر التاريخية وأرقام الصفحات
                 </div>
               </div>
               <span
-                className="w-8 h-8 rounded-full flex items-center justify-center shrink-0 bg-[#E8DED2] border border-[#D8C7B2] text-[#1F1F1C]/60"
+                className="w-8 h-8 rounded-full flex items-center justify-center shrink-0 bg-[#E8DED2] border border-[#D8C7B2] text-[#2C221E]/60"
                 aria-hidden="true"
               >
                 <Lock className="w-3.5 h-3.5" />
@@ -1607,316 +1674,51 @@ export const LineageSpineColumn: React.FC<LineageSpineColumnProps> = ({
   };
 
   const renderPost5UsdProgressiveVerificationCard = () => {
-    const candidateOptions = (
-      effectiveResult.disambiguationOptions || []
-    ).slice(0, 3);
+    const storyModal = resolveEffectiveStorytellingModal(effectiveResult);
+    if (!storyModal) return null;
 
-    const handleConfirmStage1 = () => {
-      if (stage1Choice === 'not_sure_stage1') {
-        setVerificationStage(2);
+    const activeHistory =
+      storyChoiceHistory || effectiveResult.storytellingChoiceHistory || [];
+
+    const handleStoryChoice = (option: StorytellingDisambiguationOption) => {
+      if (onSelectStorytellingOption) {
+        onSelectStorytellingOption(option);
         return;
       }
-      setLocalResolvedOption(stage1Choice);
-      onSelectVerificationPath?.(stage1Choice);
-    };
 
-    const handleConfirmStage2 = () => {
-      if (stage2Choice === 'not_sure_escalate') {
+      if (
+        option.is_escalate ||
+        option.choice_id === 'DONT_KNOW_ESCALATE' ||
+        option.choice_id === 'NOT_SURE_ESCALATE_P1'
+      ) {
         setLocalResolvedOption('escalated_ticket');
-        onEscalateVerificationToTicket?.();
+        onEscalateVerificationToTicket?.(activeHistory);
         return;
       }
-      setLocalResolvedOption(stage2Choice);
-      onSelectVerificationPath?.(stage2Choice);
+
+      const matchedLegacy = (effectiveResult.disambiguationOptions || []).find(
+        (o) => o.choice_id === option.choice_id || o.id === option.choice_id
+      );
+      const fallbackId: 'option_a' | 'option_b' | 'option_c' =
+        matchedLegacy?.id || 'option_a';
+      setLocalResolvedOption(fallbackId);
+      onSelectVerificationPath?.(fallbackId);
     };
 
     return (
       <div
         data-testid="post-5usd-progressive-verification-card"
-        className="max-w-[460px] w-full mx-auto rounded-2xl p-5 shadow-md relative z-20 text-right space-y-4"
-        style={{
-          backgroundColor: theme.surfaceBg,
-          border: `2px solid ${theme.goldBorderHex}`,
-        }}
+        className="max-w-[540px] w-full mx-auto relative z-20"
       >
-        <div
-          className="flex items-center justify-between gap-2 pb-3"
-          style={{ borderBottom: `1px solid ${theme.surfaceBorder}` }}
-        >
-          <span
-            className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-[11px] font-display font-extrabold"
-            style={{
-              backgroundColor: theme.goldSoftBg,
-              color: theme.accentTextHex,
-            }}
-          >
-            {verificationStage === 1
-              ? 'سؤال التحقق المتدرج (المرحلة 1 من 2)'
-              : 'سؤال التحقق المتدرج (المرحلة 2 من 2)'}
-          </span>
-          <span
-            className="text-[11px] font-bold px-2.5 py-0.5 rounded-lg"
-            style={{
-              backgroundColor: theme.statusBg,
-              color: theme.statusText,
-              border: `1px solid ${theme.statusBorder}`,
-            }}
-          >
-            {caps.isRootUnlocked
-              ? 'تم فتح الجذر ($5) ✓'
-              : 'تحقق مجاني قبل فتح الجذر ✓'}
-          </span>
-        </div>
-
-        {verificationStage === 1 ? (
-          <div className="space-y-3.5">
-            <div className="space-y-1">
-              <h3
-                className="text-sm sm:text-base font-display font-extrabold leading-snug"
-                style={{ color: theme.textPrimaryHex }}
-              >
-                لتثبيت الجذر الصحيح لعائلة ({effectiveResult.familyName})، أيٌّ من هذه الأصول أو القبائل يرتبط بعائلتكم؟
-              </h3>
-              <p
-                className="text-xs font-medium"
-                style={{ color: theme.textMutedHex }}
-              >
-                {caps.isRootUnlocked
-                  ? 'اختر الأصل أو القبيلة الأم لفتح عقدتي الجذر الموثق مباشرة:'
-                  : 'اختر الأصل أو القبيلة الأم لتحديد مسار عائلتك الصحيح مجاناً قبل فتح الجذر:'}
-              </p>
-            </div>
-
-            <div className="space-y-2">
-              {candidateOptions.map((opt) => {
-                const shortLabel = opt.originTribeLabel || opt.title;
-                const isSelected = stage1Choice === opt.id;
-                const badgeText =
-                  opt.consensusBadge ||
-                  (opt.isConsensusWinner ? 'مرجّح في عدة مصادر' : undefined);
-                return (
-                  <label
-                    key={opt.id}
-                    onClick={() => setStage1Choice(opt.id)}
-                    className="flex items-center justify-between gap-3 p-3.5 rounded-xl border-2 transition-all cursor-pointer"
-                    style={{
-                      backgroundColor: isSelected
-                        ? theme.goldSoftBg
-                        : theme.surfaceAltBg,
-                      borderColor: isSelected
-                        ? theme.goldBorderHex
-                        : theme.surfaceBorder,
-                    }}
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <input
-                        type="radio"
-                        name="post5_stage1_origin"
-                        checked={isSelected}
-                        onChange={() => setStage1Choice(opt.id)}
-                        className="w-4 h-4 accent-[#D97757] cursor-pointer shrink-0"
-                      />
-                      <span
-                        className="text-sm sm:text-base font-display font-extrabold"
-                        style={{ color: theme.textPrimaryHex }}
-                      >
-                        {shortLabel}
-                      </span>
-                    </div>
-                    {badgeText && (
-                      <span
-                        className="px-2.5 py-0.5 rounded-lg text-[11px] font-display font-extrabold shrink-0"
-                        style={{
-                          backgroundColor: theme.statusBg,
-                          color: theme.statusText,
-                          border: `1px solid ${theme.statusBorder}`,
-                        }}
-                      >
-                        {badgeText}
-                      </span>
-                    )}
-                  </label>
-                );
-              })}
-
-              <label
-                onClick={() => setStage1Choice('not_sure_stage1')}
-                className="flex items-center justify-between gap-3 p-3.5 rounded-xl border-2 transition-all cursor-pointer"
-                style={{
-                  backgroundColor:
-                    stage1Choice === 'not_sure_stage1'
-                      ? theme.goldSoftBg
-                      : theme.surfaceAltBg,
-                  borderColor:
-                    stage1Choice === 'not_sure_stage1'
-                      ? theme.goldBorderHex
-                      : theme.surfaceBorder,
-                }}
-              >
-                <div className="flex items-center gap-2.5">
-                  <input
-                    type="radio"
-                    name="post5_stage1_origin"
-                    checked={stage1Choice === 'not_sure_stage1'}
-                    onChange={() => setStage1Choice('not_sure_stage1')}
-                    className="w-4 h-4 accent-[#D97757] cursor-pointer shrink-0"
-                  />
-                  <span
-                    className="text-sm font-display font-bold"
-                    style={{ color: theme.textPrimaryHex }}
-                  >
-                    لا أعرف / لست متأكداً (الاحتكام للمواضع الجغرافية)
-                  </span>
-                </div>
-              </label>
-            </div>
-
-            <button
-              type="button"
-              onClick={handleConfirmStage1}
-              className="w-full py-3 px-4 rounded-xl text-xs sm:text-sm font-display font-extrabold transition-colors cursor-pointer shadow-xs"
-              style={{
-                backgroundColor: theme.buttonPrimaryBg,
-                color: theme.buttonPrimaryText,
-              }}
-            >
-              {stage1Choice === 'not_sure_stage1'
-                ? 'المتابعة إلى التحقق الجغرافي الآلي'
-                : caps.isRootUnlocked
-                ? 'تأكيد الاختيار وكشف الجذر الموثق'
-                : 'تأكيد الاختيار وتحديد الجذر المطابق'}
-            </button>
-          </div>
-        ) : (
-          <div className="space-y-3.5">
-            <div className="space-y-1">
-              <h3
-                className="text-sm sm:text-base font-display font-extrabold leading-snug"
-                style={{ color: theme.textPrimaryHex }}
-              >
-                لتحديد المسار النسبي آلياً، أيٌّ من هذه الحواضر أو المواضع يرتبط بعائلتكم؟
-              </h3>
-              <p
-                className="text-xs font-medium"
-                style={{ color: theme.textMutedHex }}
-              >
-                اختر الموضع الجغرافي المرتبط بعائلتك ليقوم المحرك بحسم الجذر تلقائياً:
-              </p>
-            </div>
-
-            <div className="space-y-2">
-              {candidateOptions.map((opt) => {
-                const isSelected = stage2Choice === opt.id;
-                const shortOrigin = opt.originTribeLabel || opt.title;
-                return (
-                  <label
-                    key={opt.id}
-                    onClick={() => setStage2Choice(opt.id)}
-                    className="flex items-center justify-between gap-3 p-3.5 rounded-xl border-2 transition-all cursor-pointer"
-                    style={{
-                      backgroundColor: isSelected
-                        ? theme.goldSoftBg
-                        : theme.surfaceAltBg,
-                      borderColor: isSelected
-                        ? theme.goldBorderHex
-                        : theme.surfaceBorder,
-                    }}
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <input
-                        type="radio"
-                        name="post5_stage2_geo"
-                        checked={isSelected}
-                        onChange={() => setStage2Choice(opt.id)}
-                        className="w-4 h-4 accent-[#D97757] cursor-pointer shrink-0"
-                      />
-                      <span
-                        className="text-sm font-display font-extrabold"
-                        style={{ color: theme.textPrimaryHex }}
-                      >
-                        {opt.geographicScope}
-                      </span>
-                    </div>
-                    <span
-                      className="text-[10px] font-bold px-2 py-0.5 rounded shrink-0"
-                      style={{
-                        backgroundColor: theme.surfaceBg,
-                        color: theme.accentTextHex,
-                        border: `1px solid ${theme.surfaceBorder}`,
-                      }}
-                    >
-                      يُحسم آلياً: {shortOrigin}
-                    </span>
-                  </label>
-                );
-              })}
-
-              <label
-                onClick={() => setStage2Choice('not_sure_escalate')}
-                className="flex items-center justify-between gap-3 p-3.5 rounded-xl border-2 transition-all cursor-pointer"
-                style={{
-                  backgroundColor:
-                    stage2Choice === 'not_sure_escalate'
-                      ? theme.goldSoftBg
-                      : theme.surfaceAltBg,
-                  borderColor:
-                    stage2Choice === 'not_sure_escalate'
-                      ? theme.goldBorderHex
-                      : theme.surfaceBorder,
-                }}
-              >
-                <div className="flex items-center gap-2.5">
-                  <input
-                    type="radio"
-                    name="post5_stage2_geo"
-                    checked={stage2Choice === 'not_sure_escalate'}
-                    onChange={() => setStage2Choice('not_sure_escalate')}
-                    className="w-4 h-4 accent-[#D97757] cursor-pointer shrink-0"
-                  />
-                  <span
-                    className="text-sm font-display font-bold"
-                    style={{ color: theme.textPrimaryHex }}
-                  >
-                    لا أعرف / موضع آخر
-                  </span>
-                </div>
-                <span className="text-[10px] font-bold text-[#1F1F1C] bg-[#E8DED2] px-2 py-0.5 rounded border border-[#D8C7B2] shrink-0">
-                  إحالة لتذكرة بحث متخصصة
-                </span>
-              </label>
-            </div>
-
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={handleConfirmStage2}
-                className="flex-1 py-3 px-4 rounded-xl text-xs sm:text-sm font-display font-extrabold transition-colors cursor-pointer shadow-xs"
-                style={{
-                  backgroundColor: theme.buttonPrimaryBg,
-                  color: theme.buttonPrimaryText,
-                }}
-              >
-                {stage2Choice === 'not_sure_escalate'
-                  ? 'المتابعة إلى البحث المعمق (الباقة السنوية)'
-                  : caps.isRootUnlocked
-                  ? 'تأكيد الموضع وكشف الجذر الموثق'
-                  : 'تأكيد الموضع وتحديد الجذر المطابق'}
-              </button>
-              <button
-                type="button"
-                onClick={() => setVerificationStage(1)}
-                className="py-3 px-3.5 rounded-xl text-xs font-bold cursor-pointer"
-                style={{
-                  backgroundColor: theme.surfaceAltBg,
-                  border: `1px solid ${theme.surfaceBorder}`,
-                  color: theme.textPrimaryHex,
-                }}
-              >
-                رجوع
-              </button>
-            </div>
-          </div>
-        )}
+        <StorytellingDiscoveryCard
+          familyName={effectiveResult.familyName}
+          modal={storyModal}
+          isLoading={isAdvancingStoryStage}
+          loadingChoiceId={loadingStoryChoiceId}
+          choiceHistory={activeHistory}
+          onSelectOption={handleStoryChoice}
+          onResetJourney={onResetStorytellingJourney}
+        />
       </div>
     );
   };
@@ -2248,7 +2050,7 @@ export const LineageSpineColumn: React.FC<LineageSpineColumnProps> = ({
       );
     }
 
-    // 3. Locked Upper Layer Card ($5 Basic Tier)
+    // 3. Locked Upper Layer Card (Basic Tier -> Upgrade to Premium)
     if (item.kind === 'locked_layer') {
       return (
         <div
@@ -2472,13 +2274,13 @@ export const LineageSpineColumn: React.FC<LineageSpineColumnProps> = ({
   // ============================================================================
   const renderSpecialTopBlock = () => {
     if (!hasSpecialUpperPaywallOrVerification) return null;
+    if (isVerificationPending) return renderPost5UsdProgressiveVerificationCard();
     if (!hasLineageConnectionAccess) {
       return effectiveResult.matched
         ? renderLockedRoot5UsdCard()
         : renderUnmatchedFamilyUpperSection();
     }
     if (isUnmatchedCase) return renderUnmatchedFamilyUpperSection();
-    if (isVerificationPending) return renderPost5UsdProgressiveVerificationCard();
     return renderLockedRoot5UsdCard();
   };
 
@@ -3419,7 +3221,7 @@ export const LineageSpineColumn: React.FC<LineageSpineColumnProps> = ({
       {/* ==================================================================== */}
       {/* 1. UNIFIED WORKSPACE HEADER (Title + Desktop Controls + Actions)     */}
       {/* ==================================================================== */}
-      {!isFullscreen && (
+      {!isFullscreen && !isSimulatorPreview && (
         <UnifiedWorkspaceHeader
           testId="lineage-unified-header"
           icon={<JUTHORI_SERVICE_ICONS.lineage className="w-5 h-5" />}
@@ -3576,6 +3378,7 @@ export const LineageSpineColumn: React.FC<LineageSpineColumnProps> = ({
             !isUnmatchedCase &&
             !isVerificationPending &&
             !isResearcherDirectPreview &&
+            !isSimulatorPreview &&
             effectiveResult.matched &&
             (justConfirmedConnection ? (
               <div

@@ -945,6 +945,8 @@ export interface VerifiedLineageSnapshotData {
   capsules: LineageSearchResult['capsules'];
   requiresBlindDisambiguation?: boolean;
   disambiguation_stage?: LineageSearchResult['disambiguation_stage'];
+  disambiguation_modal?: LineageSearchResult['disambiguation_modal'];
+  storytellingChoiceHistory?: LineageSearchResult['storytellingChoiceHistory'];
   disambiguationOptions?: LineageSearchResult['disambiguationOptions'];
   disambiguationChoiceId?: string;
   isAlphaOnlyBeforeMerge?: boolean;
@@ -1022,6 +1024,36 @@ export function buildVerifiedLineageSnapshot(
     capsules: Array.isArray(result.capsules) ? result.capsules.slice(0, 35) : [],
     requiresBlindDisambiguation: Boolean(result.requiresBlindDisambiguation),
     disambiguation_stage: result.disambiguation_stage,
+    disambiguation_modal: result.disambiguation_modal
+      ? {
+          stage: result.disambiguation_modal.stage,
+          chapter_badge: result.disambiguation_modal.chapter_badge,
+          step_number: result.disambiguation_modal.step_number,
+          total_steps: result.disambiguation_modal.total_steps,
+          candidates_count: result.disambiguation_modal.candidates_count,
+          title: result.disambiguation_modal.title,
+          question_ar: result.disambiguation_modal.question_ar,
+          subtitle_ar: result.disambiguation_modal.subtitle_ar,
+          options: (result.disambiguation_modal.options || [])
+            .slice(0, 12)
+            .map((opt) => ({
+              choice_id: opt.choice_id,
+              title: opt.title,
+              subtitle_ar: opt.subtitle_ar,
+              consensus_badge: opt.consensus_badge,
+              badge: opt.badge,
+              origin_tribe_label: opt.origin_tribe_label,
+              geographic_scope: opt.geographic_scope,
+              sources_count: opt.sources_count,
+              is_story_continue: opt.is_story_continue,
+              is_escalate: opt.is_escalate,
+              is_consensus_winner: opt.is_consensus_winner,
+            })),
+        }
+      : undefined,
+    storytellingChoiceHistory: Array.isArray(result.storytellingChoiceHistory)
+      ? result.storytellingChoiceHistory.slice(0, 12)
+      : undefined,
     disambiguationOptions: compactOptions,
     disambiguationChoiceId: disambiguationChoiceId || undefined,
     isAlphaOnlyBeforeMerge: result.isAlphaOnlyBeforeMerge,
@@ -1115,6 +1147,10 @@ export function hydrateLineageResultFromSnapshot(
     capsules: Array.isArray(snapshot.capsules) ? snapshot.capsules : [],
     requiresBlindDisambiguation: Boolean(snapshot.requiresBlindDisambiguation),
     disambiguation_stage: snapshot.disambiguation_stage,
+    disambiguation_modal: snapshot.disambiguation_modal,
+    storytellingChoiceHistory: Array.isArray(snapshot.storytellingChoiceHistory)
+      ? snapshot.storytellingChoiceHistory
+      : undefined,
     disambiguationOptions: Array.isArray(snapshot.disambiguationOptions)
       ? snapshot.disambiguationOptions
       : [],

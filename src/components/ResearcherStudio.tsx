@@ -7,6 +7,7 @@ import {
   ChevronRight,
   ChevronUp,
   Circle,
+  Clock,
   Compass,
   Cpu,
   Crown,
@@ -21,6 +22,7 @@ import {
   Leaf,
   Loader2,
   LocateFixed,
+  Lock,
   Maximize2,
   MessageSquare,
   MessageSquareMore,
@@ -51,6 +53,7 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import { JuthoriUnifiedPageHeader } from './common/JuthoriUnifiedPageHeader';
+import { SimulatorWorkshopResults } from './SimulatorWorkshopResults';
 import { logTeamAction } from '../utils/teamAuditLogger';
 import { normalizeRole } from '../constants/rolesRegistry';
 import { JUTHORI_SERVICE_ICONS } from '../config/serviceIcons';
@@ -87,6 +90,8 @@ import {
   LineageSearchResult,
   ParsedOtherSourceLead,
   SilentInternalResearchTicketDossier,
+  StorytellingChoiceHistoryEntry,
+  StorytellingDisambiguationOption,
   SuggestedAdamBridgeForResearcher,
   UpperAncestorNode,
   VerifiedAddonSourceItem,
@@ -158,6 +163,10 @@ import {
   validateHistoricalNodeOnly,
 } from '../services/adamSovereignFirewallService';
 import { LineageSpineColumn } from './LineageSpineColumn';
+import {
+  StorytellingDiscoveryCard,
+  resolveEffectiveStorytellingModal,
+} from './StorytellingDiscoveryCard';
 import { onAuthStateChanged } from 'firebase/auth';
 import { auth, mirrorAuth, staffAuth } from '../services/firebase';
 import {
@@ -924,16 +933,39 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
   // =========================================================================
   // TAB 1: RESEARCHER DIRECT SEARCH TOOL STATE (أداة الفحص والبحث المباش)
   // =========================================================================
+  const [directSearchFirstName, setDirectSearchFirstName] = useState('');
   const [directSearchFamilyName, setDirectSearchFamilyName] = useState('');
+  const [directSearchFatherName, setDirectSearchFatherName] = useState('');
+  const [directSearchGrandfatherName, setDirectSearchGrandfatherName] =
+    useState('');
   const [directSearchTribeName, setDirectSearchTribeName] = useState('');
   const [directSearchBranchName, setDirectSearchBranchName] = useState('');
-  const [directSearchCountry, setDirectSearchCountry] = useState(
-    'غير محدد / كل الدول'
-  );
+  const [directSearchCountry, setDirectSearchCountry] = useState('بقية العالم');
   const [directSearchLocality, setDirectSearchLocality] = useState('');
   const [directSearchResult, setDirectSearchResult] =
     useState<LineageSearchResult | null>(null);
   const [rawSources, setRawSources] = useState<CorroboratingAlphaEvidence[]>([]);
+  const [simSubscriptionTier, setSimSubscriptionTier] = useState<
+    'free' | 'basic' | 'premium'
+  >('free');
+  const [simResolvedChoiceId, setSimResolvedChoiceId] = useState<string | null>(
+    null
+  );
+  const [simResolvedStage, setSimResolvedStage] = useState<string | null>(null);
+  const [isSimTierSwitching, setIsSimTierSwitching] = useState<boolean>(false);
+  const [showAdvancedDiagnosticMatrix, setShowAdvancedDiagnosticMatrix] =
+    useState<boolean>(false);
+  const [simStoryHistory, setSimStoryHistory] = useState<
+    StorytellingChoiceHistoryEntry[]
+  >([]);
+  const [isSimAdvancingStory, setIsSimAdvancingStory] =
+    useState<boolean>(false);
+  const [simLoadingChoiceId, setSimLoadingChoiceId] = useState<string | null>(
+    null
+  );
+  const [simStoryEscalatedNote, setSimStoryEscalatedNote] = useState<
+    string | null
+  >(null);
   const [diagnosticSimStage, setDiagnosticSimStage] = useState<1 | 2>(1);
   const [diagnosticSimChoice, setDiagnosticSimChoice] =
     useState<string>('option_a');
@@ -1078,22 +1110,28 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
   };
 
   const runDirectInspectionSearch = (params?: {
+    firstName?: string;
     familyName?: string;
+    fatherName?: string;
+    grandfatherName?: string;
     tribeName?: string;
     branchName?: string;
     originCountry?: string;
     originLocality?: string;
   }): LineageSearchResult => {
+    const fst = (params?.firstName ?? directSearchFirstName).trim() || 'كريم';
     const fam = (params?.familyName ?? directSearchFamilyName).trim();
+    const fth = (params?.fatherName ?? directSearchFatherName).trim();
+    const grd = (params?.grandfatherName ?? directSearchGrandfatherName).trim();
     const trb = (params?.tribeName ?? directSearchTribeName).trim();
     const brn = (params?.branchName ?? directSearchBranchName).trim();
     const cnt = params?.originCountry ?? directSearchCountry;
     const loc = (params?.originLocality ?? directSearchLocality).trim();
 
     return resolveDeterministicLineage({
-      firstName: 'باحث',
-      fatherName: '—',
-      grandfatherName: '—',
+      firstName: fst,
+      fatherName: fth,
+      grandfatherName: grd,
       familyName: fam || trb || brn || 'غير محدد',
       originCountry: cnt === 'غير محدد / كل الدول' ? '' : cnt,
       originRegion: loc,
@@ -1103,11 +1141,15 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
   };
 
   const triggerLiveEngineInspection = (params: {
+    firstName?: string;
     familyName: string;
+    fatherName?: string;
+    grandfatherName?: string;
     tribeName: string;
     branchName: string;
     originCountry: string;
     originLocality: string;
+    subscriptionTier?: 'free' | 'basic' | 'premium';
   }) => {
     // Cancel any previous in-flight search immediately so stale requests never block or overwrite
     if (directSearchAbortRef.current) {
@@ -1120,6 +1162,17 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
     setIsDirectSearching(true);
     setRawSources([]);
     setRemoteAdamMatchesForDirectSearch([]);
+    setSimStoryHistory([]);
+    setSimStoryEscalatedNote(null);
+    setSimLoadingChoiceId(null);
+    setIsSimAdvancingStory(false);
+    setSimResolvedChoiceId(null);
+    setSimResolvedStage(null);
+
+    const activeTier = params.subscriptionTier || simSubscriptionTier;
+    const resolvedFirstName = (params.firstName ?? '').trim() || 'كريم';
+    const resolvedFatherName = (params.fatherName ?? '').trim();
+    const resolvedGrandfatherName = (params.grandfatherName ?? '').trim();
 
     const targetQueryName =
       params.familyName.trim() ||
@@ -1202,10 +1255,10 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
 
     const alphaLineagePromise = searchJuthoriLineage(
       {
-        accountType: AccountLegalType.Individual,
-        firstName: 'باحث',
-        fatherName: '—',
-        grandfatherName: '—',
+        accountType: AccountLegalType.RecordKeeper,
+        firstName: resolvedFirstName,
+        fatherName: resolvedFatherName,
+        grandfatherName: resolvedGrandfatherName,
         familyName: targetQueryName,
         originCountry:
           params.originCountry === 'غير محدد / كل الدول'
@@ -1220,12 +1273,23 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
       },
       undefined,
       undefined,
-      abortController.signal
+      abortController.signal,
+      undefined,
+      {
+        subscriptionTier: activeTier,
+        unlockAllCapsules: activeTier === 'premium',
+      }
     )
       .then((liveRes) => {
         if (abortController.signal.aborted) return;
-        setDirectSearchResult(liveRes);
-        const extracted = extractRawSourcesFromResult(liveRes);
+        const enrichedLive: LineageSearchResult = {
+          ...liveRes,
+          clientName: resolvedFirstName,
+          fatherName: resolvedFatherName,
+          grandfatherName: resolvedGrandfatherName,
+        };
+        setDirectSearchResult(enrichedLive);
+        const extracted = extractRawSourcesFromResult(enrichedLive);
         setRawSources(extracted);
         setIsDirectSearching(false);
       })
@@ -1326,12 +1390,281 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
     setIsAdamBundleManualOverride(null);
     setIsRawBundleManualOverride(null);
     setCreatedAssignedTicketId(null);
+    setSimStoryHistory([]);
+    setSimStoryEscalatedNote(null);
+    setSimResolvedChoiceId(null);
+    setSimResolvedStage(null);
     triggerLiveEngineInspection({
+      firstName: directSearchFirstName,
       familyName: directSearchFamilyName,
+      fatherName: directSearchFatherName,
+      grandfatherName: directSearchGrandfatherName,
       tribeName: directSearchTribeName,
       branchName: directSearchBranchName,
       originCountry: directSearchCountry,
       originLocality: directSearchLocality,
+      subscriptionTier: simSubscriptionTier,
+    });
+  };
+
+  const handleSimSelectStorytellingOption = async (
+    option: StorytellingDisambiguationOption
+  ) => {
+    if (!directSearchResult || isSimAdvancingStory) return;
+    const activeModal = resolveEffectiveStorytellingModal(directSearchResult);
+    const activeStage =
+      directSearchResult.disambiguation_stage ||
+      activeModal?.stage ||
+      undefined;
+    const stepNum = activeModal?.step_number || simStoryHistory.length + 1;
+
+    const historyEntry: StorytellingChoiceHistoryEntry = {
+      step_number: stepNum,
+      stage: activeStage || `STAGE_${stepNum}`,
+      chapter_badge: activeModal?.chapter_badge,
+      choice_id: option.choice_id,
+      choice_title: option.title,
+      choice_subtitle: option.subtitle_ar,
+      chosen_at: new Date().toISOString(),
+    };
+    const nextHistory = [...simStoryHistory, historyEntry];
+
+    setIsSimAdvancingStory(true);
+    setSimLoadingChoiceId(option.choice_id);
+
+    const resolvedFirstName = directSearchFirstName.trim() || 'كريم';
+    const resolvedFatherName = directSearchFatherName.trim();
+    const resolvedGrandfatherName = directSearchGrandfatherName.trim();
+    const targetQueryName =
+      directSearchFamilyName.trim() ||
+      directSearchTribeName.trim() ||
+      directSearchBranchName.trim() ||
+      directSearchResult.familyName ||
+      'غير محدد';
+
+    try {
+      const liveRes = await searchJuthoriLineage(
+        {
+          accountType: AccountLegalType.RecordKeeper,
+          firstName: resolvedFirstName,
+          fatherName: resolvedFatherName,
+          grandfatherName: resolvedGrandfatherName,
+          familyName: targetQueryName,
+          originCountry:
+            directSearchCountry === 'غير محدد / كل الدول'
+              ? ''
+              : directSearchCountry,
+          originRegion: directSearchLocality.trim(),
+          tribeName: directSearchTribeName.trim(),
+          branchName: directSearchBranchName.trim(),
+          email: '',
+          password: '',
+          agreedToTerms: true,
+        },
+        undefined,
+        option.choice_id,
+        undefined,
+        activeStage,
+        {
+          subscriptionTier: simSubscriptionTier,
+          unlockAllCapsules: simSubscriptionTier === 'premium',
+        }
+      );
+
+      setSimStoryHistory(nextHistory);
+      const mergedResult: LineageSearchResult = {
+        ...liveRes,
+        clientName: resolvedFirstName,
+        fatherName: resolvedFatherName,
+        grandfatherName: resolvedGrandfatherName,
+        storytellingChoiceHistory: nextHistory,
+        corroborating_alpha_evidence_for_researcher:
+          liveRes.corroborating_alpha_evidence_for_researcher?.length
+            ? liveRes.corroborating_alpha_evidence_for_researcher
+            : directSearchResult.corroborating_alpha_evidence_for_researcher,
+        lake3_unlinked_projects_for_researcher:
+          liveRes.lake3_unlinked_projects_for_researcher?.length
+            ? liveRes.lake3_unlinked_projects_for_researcher
+            : directSearchResult.lake3_unlinked_projects_for_researcher,
+        full_stitched_lineage_for_researcher:
+          liveRes.full_stitched_lineage_for_researcher?.length
+            ? liveRes.full_stitched_lineage_for_researcher
+            : directSearchResult.full_stitched_lineage_for_researcher,
+        suggested_adam_bridge_for_researcher:
+          liveRes.suggested_adam_bridge_for_researcher ||
+          directSearchResult.suggested_adam_bridge_for_researcher,
+        ai_research_hypotheses:
+          liveRes.ai_research_hypotheses?.length
+            ? liveRes.ai_research_hypotheses
+            : directSearchResult.ai_research_hypotheses,
+        background_researcher_ticket:
+          liveRes.background_researcher_ticket ||
+          directSearchResult.background_researcher_ticket,
+      };
+      setDirectSearchResult(mergedResult);
+      const extracted = extractRawSourcesFromResult(mergedResult);
+      if (extracted.length > 0) {
+        setRawSources(extracted);
+      }
+
+      if (
+        option.is_escalate ||
+        option.choice_id === 'DONT_KNOW_ESCALATE' ||
+        (!mergedResult.requiresBlindDisambiguation && !mergedResult.matched)
+      ) {
+        setSimResolvedChoiceId(null);
+        setSimResolvedStage(null);
+        setSimStoryEscalatedNote(
+          'تم تحويل الحالة بسلاسة إلى تذكرة تحقيق مرجعي في مرصد البحوث مع حفظ سجل اختيارات العميل عبر المحطات.'
+        );
+      } else {
+        setSimStoryEscalatedNote(null);
+        if (!mergedResult.requiresBlindDisambiguation && mergedResult.matched) {
+          setSimResolvedChoiceId(option.choice_id);
+          setSimResolvedStage(activeStage || null);
+        }
+      }
+    } catch {
+      if (option.is_escalate || option.choice_id === 'DONT_KNOW_ESCALATE') {
+        setSimStoryHistory(nextHistory);
+        setSimStoryEscalatedNote(
+          'تم تحويل الحالة إلى تذكرة تحقيق مرجعي في مرصد البحوث.'
+        );
+      }
+    } finally {
+      setIsSimAdvancingStory(false);
+      setSimLoadingChoiceId(null);
+    }
+  };
+
+  const handleSimTierSwitch = async (
+    nextTier: 'free' | 'basic' | 'premium'
+  ) => {
+    setSimSubscriptionTier(nextTier);
+    // Keep the UI instant and never restart an active storytelling disambiguation journey
+    if (!directSearchResult || directSearchResult.requiresBlindDisambiguation) {
+      return;
+    }
+
+    const resolvedFirstName = directSearchFirstName.trim() || 'كريم';
+    const resolvedFatherName = directSearchFatherName.trim();
+    const resolvedGrandfatherName = directSearchGrandfatherName.trim();
+    const targetQueryName =
+      directSearchFamilyName.trim() ||
+      directSearchTribeName.trim() ||
+      directSearchBranchName.trim() ||
+      directSearchResult.familyName ||
+      'غير محدد';
+
+    setIsSimTierSwitching(true);
+    try {
+      const liveTierRes = await searchJuthoriLineage(
+        {
+          accountType: AccountLegalType.RecordKeeper,
+          firstName: resolvedFirstName,
+          fatherName: resolvedFatherName,
+          grandfatherName: resolvedGrandfatherName,
+          familyName: targetQueryName,
+          originCountry:
+            directSearchCountry === 'غير محدد / كل الدول'
+              ? ''
+              : directSearchCountry,
+          originRegion: directSearchLocality.trim(),
+          tribeName: directSearchTribeName.trim(),
+          branchName: directSearchBranchName.trim(),
+          email: '',
+          password: '',
+          agreedToTerms: true,
+        },
+        undefined,
+        simResolvedChoiceId || undefined,
+        undefined,
+        simResolvedStage || undefined,
+        {
+          subscriptionTier: nextTier,
+          unlockAllCapsules: nextTier === 'premium',
+        }
+      );
+
+      setDirectSearchResult((prev) => {
+        if (!prev) return liveTierRes;
+        return {
+          ...prev,
+          ...liveTierRes,
+          clientName: resolvedFirstName,
+          fatherName: resolvedFatherName,
+          grandfatherName: resolvedGrandfatherName,
+          matched: prev.matched || liveTierRes.matched,
+          requiresBlindDisambiguation: false,
+          storytellingChoiceHistory: simStoryHistory,
+          adamSpineNodes:
+            liveTierRes.adamSpineNodes?.length >=
+            (prev.adamSpineNodes?.length || 0)
+              ? liveTierRes.adamSpineNodes
+              : prev.adamSpineNodes,
+          upperAncestors:
+            liveTierRes.upperAncestors?.length >=
+            (prev.upperAncestors?.length || 0)
+              ? liveTierRes.upperAncestors
+              : prev.upperAncestors,
+          capsules:
+            liveTierRes.capsules?.length >= (prev.capsules?.length || 0)
+              ? liveTierRes.capsules
+              : prev.capsules,
+          verified_sources:
+            liveTierRes.verified_sources?.length
+              ? liveTierRes.verified_sources
+              : prev.verified_sources,
+          secondarySources:
+            liveTierRes.secondarySources?.length
+              ? liveTierRes.secondarySources
+              : prev.secondarySources,
+          full_stitched_lineage_for_researcher:
+            liveTierRes.full_stitched_lineage_for_researcher?.length
+              ? liveTierRes.full_stitched_lineage_for_researcher
+              : prev.full_stitched_lineage_for_researcher,
+          suggested_adam_bridge_for_researcher:
+            liveTierRes.suggested_adam_bridge_for_researcher ||
+            prev.suggested_adam_bridge_for_researcher,
+          ai_research_hypotheses:
+            liveTierRes.ai_research_hypotheses?.length
+              ? liveTierRes.ai_research_hypotheses
+              : prev.ai_research_hypotheses,
+          background_researcher_ticket:
+            liveTierRes.background_researcher_ticket ||
+            prev.background_researcher_ticket,
+          corroborating_alpha_evidence_for_researcher:
+            liveTierRes.corroborating_alpha_evidence_for_researcher?.length
+              ? liveTierRes.corroborating_alpha_evidence_for_researcher
+              : prev.corroborating_alpha_evidence_for_researcher,
+          lake3_unlinked_projects_for_researcher:
+            liveTierRes.lake3_unlinked_projects_for_researcher?.length
+              ? liveTierRes.lake3_unlinked_projects_for_researcher
+              : prev.lake3_unlinked_projects_for_researcher,
+        };
+      });
+    } catch {
+      // Keep instant local tier toggle view smoothly
+    } finally {
+      setIsSimTierSwitching(false);
+    }
+  };
+
+  const handleSimResetStoryJourney = () => {
+    setSimStoryHistory([]);
+    setSimStoryEscalatedNote(null);
+    setSimResolvedChoiceId(null);
+    setSimResolvedStage(null);
+    triggerLiveEngineInspection({
+      firstName: directSearchFirstName,
+      familyName: directSearchFamilyName,
+      fatherName: directSearchFatherName,
+      grandfatherName: directSearchGrandfatherName,
+      tribeName: directSearchTribeName,
+      branchName: directSearchBranchName,
+      originCountry: directSearchCountry,
+      originLocality: directSearchLocality,
+      subscriptionTier: simSubscriptionTier,
     });
   };
 
@@ -1619,7 +1952,7 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
             },
             {
               icon: '⚖️',
-              title: 'معادلة الأوزان وعقدتا الجذر (5$)',
+              title: 'معادلة الأوزان وعقدتا الجذر (الباقة الأساسية)',
               detail: `تم تثبيت الفرع الجامع (B2: ${resolvedSubRoot}) والقبيلة الأم (B0: ${resolvedMotherTribe}) مع طيّ (+${hiddenIntermediateCount} محطات وسيطة).`,
             },
           ];
@@ -9845,168 +10178,176 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
             Unified Warm Heritage Header Banner Matching Platform Identity
         =================================================================== */}
         {activeSubTab === 'direct_search' && (
-          <div className="space-y-6 bg-[#F5F1E8] text-[#1F1F1C]">
+          <div className="space-y-6 bg-[#FAF6EE] text-[#2C221E]">
             <JuthoriUnifiedPageHeader
               title="محاكي بحث الجذور"
               icon={Compass}
               actions={
-                <>
+                directSearchResult ? (
                   <button
                     type="button"
-                    onClick={() => setAllBosletSections(true)}
-                    className="h-10 px-4 rounded-xl bg-[#C26D4A] hover:bg-[#AA5B3B] text-[#FAF6EE] text-xs font-bold transition-colors cursor-pointer shadow-xs whitespace-nowrap"
+                    onClick={() => {
+                      setDirectSearchFirstName('');
+                      setDirectSearchFatherName('');
+                      setDirectSearchGrandfatherName('');
+                      setDirectSearchFamilyName('');
+                      setDirectSearchBranchName('');
+                      setDirectSearchTribeName('');
+                      setDirectSearchCountry('بقية العالم');
+                      setDirectSearchLocality('');
+                      setDirectSearchResult(null);
+                      setRawSources([]);
+                      setSimStoryHistory([]);
+                      setSimStoryEscalatedNote(null);
+                      setSimResolvedChoiceId(null);
+                      setSimResolvedStage(null);
+                      setCreatedAssignedTicketId(null);
+                    }}
+                    className="h-10 px-4 rounded-xl bg-[#FCF9F4] hover:bg-[#F3EAE0] text-[#2C221E] border border-[#E2D5C3] text-xs font-bold transition-colors cursor-pointer whitespace-nowrap inline-flex items-center gap-1.5"
                   >
-                    فتح كافة الأقسام
+                    <RefreshCw className="w-3.5 h-3.5 text-[#C26D4A]" />
+                    <span>عينة جديدة</span>
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => setAllBosletSections(false)}
-                    className="h-10 px-3.5 rounded-xl bg-white hover:bg-[#FAF6EE] text-[#2C221E] border border-[#DFD1BE] text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
-                  >
-                    طي الأقسام
-                  </button>
-                </>
+                ) : undefined
               }
             />
 
             {/* ===============================================================
-                INDEPENDENT COLLAPSIBLE BOX 0: محرك استعلام بوصلة الجذور
+                TOP UNIFIED SAMPLE INPUT BAR (شريط إدخال العينة في الأعلى)
             =============================================================== */}
-            <div
-              className={`rounded-3xl transition-all duration-300 overflow-hidden ${
-                bosletExpandedSections.searchBox
-                  ? 'border border-[#D97757]/50 bg-[#F5F1E8] p-5 sm:p-6 shadow-xs space-y-4'
-                  : 'border border-[#D8C7B2] bg-[#F5F1E8] hover:border-[#D97757]/60 px-5 py-4 shadow-2xs'
-              }`}
-            >
-              <div
-                onClick={() => toggleBosletSection('searchBox')}
-                className={`flex flex-wrap items-center justify-between gap-3 cursor-pointer select-none ${
-                  bosletExpandedSections.searchBox
-                    ? 'border-b border-[#D8C7B2] pb-3.5'
-                    : ''
-                }`}
-              >
-                <div className="flex items-center gap-3">
-                  <div
-                    className={`w-9 h-9 rounded-xl flex items-center justify-center transition-all ${
-                      bosletExpandedSections.searchBox
-                        ? 'bg-[#D97757] text-[#F5F1E8] shadow-2xs'
-                        : 'bg-[#F5F1E8] text-[#D97757] border border-[#D97757]/50'
-                    }`}
-                  >
+            <div className="rounded-3xl border border-[#E2D5C3] bg-[#FCF9F4] p-5 sm:p-6 shadow-2xs space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#E2D5C3]/80">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-9 h-9 rounded-xl bg-[#C26D4A] text-[#FAF6EE] flex items-center justify-center shadow-2xs shrink-0">
                     <Search className="w-4 h-4" />
                   </div>
                   <div>
-                    <h3 className="text-sm sm:text-base font-extrabold font-display text-[#1F1F1C]">
-                      مدخلات الفحص والاستعلام المرجعي في بوصلة الجذور
+                    <h3 className="text-sm sm:text-base font-extrabold font-display text-[#2C221E]">
+                      بيانات عينة الاختبار (عمود نسب العميل)
                     </h3>
-                    <p className="text-xs text-[#1F1F1C]/70 mt-0.5">
-                      ابحث باسم العائلة أو القبيلة أو الفرع لتشغيل الفحص التشخيصي عبر بحيرات البيانات وشجرة آدم
+                    <p className="text-xs text-[#2C221E]/65 mt-0.5">
+                      أدخل بيانات العينة لتشغيل المحاكاة الحية ومقارنة «ما يظهر للعميل» بـ «ما يظهر للباحث في مرصد البحوث»
                     </p>
                   </div>
                 </div>
-
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    toggleBosletSection('searchBox');
-                  }}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
-                    bosletExpandedSections.searchBox
-                      ? 'bg-[#E8DED2] text-[#1F1F1C] border-[#D97757]/50'
-                      : 'bg-[#F5F1E8] text-[#D97757] border-[#D97757]/40 hover:bg-[#E8DED2]/60'
-                  }`}
-                >
-                  <span>
-                    {bosletExpandedSections.searchBox
-                      ? 'طي نافذة البحث'
-                      : 'فتح وإبراز نافذة البحث'}
-                  </span>
-                  {bosletExpandedSections.searchBox ? (
-                    <ChevronUp className="w-4 h-4" />
-                  ) : (
-                    <ChevronDown className="w-4 h-4" />
-                  )}
-                </button>
               </div>
 
-              {bosletExpandedSections.searchBox && (
-                <form
-                  onSubmit={handleExecuteDirectSearch}
-                  className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 bg-[#F5F1E8] p-4 rounded-2xl border border-[#D8C7B2]"
-                >
+              <form onSubmit={handleExecuteDirectSearch} className="space-y-3.5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                   <div>
-                    <label className="block text-[11px] font-bold text-[#D97757] mb-1">
-                      اسم العائلة / الشهرة (FE0)
+                    <label className="block text-[11px] font-bold text-[#C26D4A] mb-1">
+                      الاسم الأول
+                    </label>
+                    <input
+                      type="text"
+                      value={directSearchFirstName}
+                      onChange={(e) => setDirectSearchFirstName(e.target.value)}
+                      placeholder="مثال: محمد، خالد، حسن..."
+                      className="w-full px-3 py-2 rounded-xl border border-[#E2D5C3] bg-[#FAF6EE] text-[#2C221E] placeholder-[#2C221E]/40 text-xs font-bold focus:outline-none focus:border-[#C26D4A]"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-bold text-[#C26D4A] mb-1">
+                      الأب
+                    </label>
+                    <input
+                      type="text"
+                      value={directSearchFatherName}
+                      onChange={(e) => setDirectSearchFatherName(e.target.value)}
+                      placeholder="مثال: عبد الله، صالح، زهير..."
+                      className="w-full px-3 py-2 rounded-xl border border-[#E2D5C3] bg-[#FAF6EE] text-[#2C221E] placeholder-[#2C221E]/40 text-xs font-bold focus:outline-none focus:border-[#C26D4A]"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-bold text-[#C26D4A] mb-1">
+                      الجد
+                    </label>
+                    <input
+                      type="text"
+                      value={directSearchGrandfatherName}
+                      onChange={(e) =>
+                        setDirectSearchGrandfatherName(e.target.value)
+                      }
+                      placeholder="مثال: إبراهيم، سعد، علي..."
+                      className="w-full px-3 py-2 rounded-xl border border-[#E2D5C3] bg-[#FAF6EE] text-[#2C221E] placeholder-[#2C221E]/40 text-xs font-bold focus:outline-none focus:border-[#C26D4A]"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-bold text-[#C26D4A] mb-1">
+                      اسم العائلة / اللقب
                     </label>
                     <input
                       type="text"
                       value={directSearchFamilyName}
                       onChange={(e) => setDirectSearchFamilyName(e.target.value)}
-                      placeholder="مثال: قدم، ال قحيم، بيت جنديل، آل مقيت..."
-                      className="w-full px-3 py-2 rounded-xl border border-[#D8C7B2] bg-[#F5F1E8] text-[#1F1F1C] placeholder-[#1F1F1C]/60 text-xs font-bold focus:outline-none focus:border-[#D97757]"
+                      placeholder="مثال: آل مقيت، قدم، بيت جنديل..."
+                      className="w-full px-3 py-2 rounded-xl border border-[#E2D5C3] bg-[#FAF6EE] text-[#2C221E] placeholder-[#2C221E]/40 text-xs font-bold focus:outline-none focus:border-[#C26D4A]"
                     />
                   </div>
 
                   <div>
-                    <label className="block text-[11px] font-bold text-[#D97757] mb-1">
-                      القبيلة (اختياري)
-                    </label>
-                    <input
-                      type="text"
-                      value={directSearchTribeName}
-                      onChange={(e) => setDirectSearchTribeName(e.target.value)}
-                      placeholder="مثال: قحطان، همدان، بني لام..."
-                      className="w-full px-3 py-2 rounded-xl border border-[#D8C7B2] bg-[#F5F1E8] text-[#1F1F1C] placeholder-[#1F1F1C]/60 text-xs font-bold focus:outline-none focus:border-[#D97757]"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-[11px] font-bold text-[#D97757] mb-1">
+                    <label className="block text-[11px] font-bold text-[#C26D4A] mb-1">
                       الفخذ / الفرع (اختياري)
                     </label>
                     <input
                       type="text"
                       value={directSearchBranchName}
                       onChange={(e) => setDirectSearchBranchName(e.target.value)}
-                      placeholder="مثال: حاشد، البلاسم، آل برمان..."
-                      className="w-full px-3 py-2 rounded-xl border border-[#D8C7B2] bg-[#F5F1E8] text-[#1F1F1C] placeholder-[#1F1F1C]/60 text-xs font-bold focus:outline-none focus:border-[#D97757]"
+                      placeholder="مثال: آل برمان، حاشد، البلاسم..."
+                      className="w-full px-3 py-2 rounded-xl border border-[#E2D5C3] bg-[#FAF6EE] text-[#2C221E] placeholder-[#2C221E]/40 text-xs font-bold focus:outline-none focus:border-[#C26D4A]"
                     />
                   </div>
 
                   <div>
-                    <label className="block text-[11px] font-bold text-[#D97757] mb-1">
+                    <label className="block text-[11px] font-bold text-[#C26D4A] mb-1">
+                      القبيلة (اختياري)
+                    </label>
+                    <input
+                      type="text"
+                      value={directSearchTribeName}
+                      onChange={(e) => setDirectSearchTribeName(e.target.value)}
+                      placeholder="مثال: قحطان، بني بشر، بني لام..."
+                      className="w-full px-3 py-2 rounded-xl border border-[#E2D5C3] bg-[#FAF6EE] text-[#2C221E] placeholder-[#2C221E]/40 text-xs font-bold focus:outline-none focus:border-[#C26D4A]"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-bold text-[#C26D4A] mb-1">
                       الدولة
                     </label>
                     <select
                       value={directSearchCountry}
                       onChange={(e) => setDirectSearchCountry(e.target.value)}
-                      className="w-full px-3 py-2 rounded-xl border border-[#D8C7B2] bg-[#F5F1E8] text-[#1F1F1C] text-xs font-bold focus:outline-none focus:border-[#D97757]"
+                      className="w-full px-3 py-2 rounded-xl border border-[#E2D5C3] bg-[#FAF6EE] text-[#2C221E] text-xs font-bold focus:outline-none focus:border-[#C26D4A]"
                     >
-                      <option value="غير محدد / كل الدول">
-                        غير محدد / كل الدول
-                      </option>
-                      {RESEARCHER_ARAB_COUNTRIES.map((c) => (
+                      <option value="بقية العالم">بقية العالم</option>
+                      {RESEARCHER_ARAB_COUNTRIES.filter(
+                        (c) => c !== 'بقية العالم'
+                      ).map((c) => (
                         <option key={c} value={c}>
                           {c}
                         </option>
                       ))}
+                      <option value="غير محدد / كل الدول">
+                        غير محدد / كل الدول
+                      </option>
                     </select>
                   </div>
 
                   <div>
-                    <label className="block text-[11px] font-bold text-[#D97757] mb-1">
-                      الموطن الأصلي
+                    <label className="block text-[11px] font-bold text-[#C26D4A] mb-1">
+                      الموضع / القرية / الوادي
                     </label>
                     <input
                       type="text"
                       list="researcher-locality-datalist"
                       value={directSearchLocality}
                       onChange={(e) => setDirectSearchLocality(e.target.value)}
-                      placeholder="مثال: العمارة، نجران، دير الزور..."
-                      className="w-full px-3 py-2 rounded-xl border border-[#D8C7B2] bg-[#F5F1E8] text-[#1F1F1C] placeholder-[#1F1F1C]/60 text-xs font-bold focus:outline-none focus:border-[#D97757]"
+                      placeholder="مثال: سراة عبيدة، العمارة، دير الزور..."
+                      className="w-full px-3 py-2 rounded-xl border border-[#E2D5C3] bg-[#FAF6EE] text-[#2C221E] placeholder-[#2C221E]/40 text-xs font-bold focus:outline-none focus:border-[#C26D4A]"
                     />
                     <datalist id="researcher-locality-datalist">
                       {ORIGIN_REGION_SUGGESTIONS.map((loc) => (
@@ -10014,43 +10355,46 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                       ))}
                     </datalist>
                   </div>
+                </div>
 
-                  <div className="flex items-end">
-                    <button
-                      type="submit"
-                      disabled={isDirectSearching}
-                      data-testid="direct-search-submit-btn"
-                      className={`w-full py-2.5 px-4 rounded-xl text-xs font-extrabold transition-all duration-150 flex items-center justify-center gap-2 ${
-                        isDirectSearching
-                          ? 'bg-gradient-to-l from-[#D97757] via-[#D97757] to-[#D97757] text-[#F5F1E8] animate-pulse shadow-md ring-2 ring-[#D97757]/70 cursor-wait'
-                          : 'bg-[#D97757] hover:bg-[#D97757]/90 active:scale-[0.98] text-[#F5F1E8] shadow-2xs cursor-pointer'
-                      }`}
-                    >
-                      {isDirectSearching ? (
-                        <>
-                          <Loader2 className="w-4 h-4 animate-spin shrink-0" />
-                          <span>جاري فحص المسار...</span>
-                        </>
-                      ) : (
-                        <>
-                          <Search className="w-4 h-4 shrink-0" />
-                          <span>فحص مسار الجذر</span>
-                        </>
-                      )}
-                    </button>
-                  </div>
-                </form>
-              )}
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                  <span className="text-[11px] text-[#2C221E]/60">
+                    يتم إرسال كافة الحقول المدخلة مباشرةً إلى محرك المطابقة مع التبديل الفوري بين الباقات الثلاث.
+                  </span>
+                  <button
+                    type="submit"
+                    disabled={isDirectSearching}
+                    data-testid="direct-search-submit-btn"
+                    className={`min-w-[200px] py-2.5 px-6 rounded-xl text-xs sm:text-sm font-extrabold transition-all duration-150 flex items-center justify-center gap-2 ${
+                      isDirectSearching
+                        ? 'bg-[#C26D4A] text-[#FAF6EE] animate-pulse shadow-md ring-2 ring-[#C26D4A]/60 cursor-wait'
+                        : 'bg-[#C26D4A] hover:bg-[#AE5D3D] active:scale-[0.98] text-[#FAF6EE] shadow-xs cursor-pointer'
+                    }`}
+                  >
+                    {isDirectSearching ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                        <span>جاري تشغيل المحاكاة...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Search className="w-4 h-4 shrink-0" />
+                        <span>تشغيل المحاكاة</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </form>
             </div>
 
             {!directSearchResult ? (
-              <div className="rounded-3xl border-2 border-dashed border-[#D97757]/50 bg-[#F5F1E8] p-10 text-center space-y-2">
-                <Search className="w-9 h-9 text-[#D97757] mx-auto mb-2" />
-                <p className="text-base font-bold font-display text-[#1F1F1C]">
-                  أدخل اسم العائلة أو القبيلة واضغط على «فحص مسار الجذر» لتشغيل بوصلة الجذور
+              <div className="rounded-3xl border-2 border-dashed border-[#C26D4A]/40 bg-[#FCF9F4] p-10 text-center space-y-2.5">
+                <Compass className="w-10 h-10 text-[#C26D4A] mx-auto" />
+                <p className="text-base font-extrabold font-display text-[#2C221E]">
+                  أدخل بيانات العينة بالأعلى واضغط على «تشغيل المحاكاة»
                 </p>
-                <p className="text-xs text-[#1F1F1C]/70">
-                  ستظهر لك الأقسام المستقلة للمصادر الخام، ومحرك العنقدة والخياطة، والسلسلة المخيطة، ومحاكي التحقق قابلة للطي والإبراز
+                <p className="text-xs text-[#2C221E]/65 max-w-xl mx-auto leading-relaxed">
+                  سيظهر أولاً قسم «ما يظهر للعميل في صفحة عمود نسبي» مع مفتاح التبديل الفوري بين الباقة المجانية والأساسية والمميزة ومحطات الاستكشاف القصصي، ويليه مباشرةً قسم «ما يظهر للباحث في مرصد البحوث» بكامل أدلة المحرك الخام.
                 </p>
               </div>
             ) : (
@@ -10099,27 +10443,44 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                         rawEvidenceList
                       );
 
+                const activeSimStoryModal =
+                  resolveEffectiveStorytellingModal(directSearchResult);
+                const hasLiveStorytellingDisambiguation = Boolean(
+                  directSearchResult.requiresBlindDisambiguation &&
+                    activeSimStoryModal
+                );
+                const rawServerAlphaForXRay: CorroboratingAlphaEvidence[] =
+                  directSearchResult.corroborating_alpha_evidence_for_researcher ||
+                  [];
+                const rawServerLake3ForXRay: Lake3UnlinkedProjectRecord[] =
+                  directSearchResult.lake3_unlinked_projects_for_researcher || [];
+                const rawServerStitchedForXRay: UpperAncestorNode[] =
+                  directSearchResult.full_stitched_lineage_for_researcher || [];
+
                 const isDirectDeepResearchP1 =
-                  rawEvidenceList.length === 0 ||
-                  diagnosticClusters.length === 0;
+                  !hasLiveStorytellingDisambiguation &&
+                  !simStoryEscalatedNote &&
+                  simStoryHistory.length === 0 &&
+                  rawServerAlphaForXRay.length === 0 &&
+                  rawServerLake3ForXRay.length === 0 &&
+                  rawServerStitchedForXRay.length === 0 &&
+                  (rawEvidenceList.length === 0 ||
+                    diagnosticClusters.length === 0);
 
                 const primaryCluster =
                   diagnosticClusters.find((c) => c.isConsensusWinner) ||
                   diagnosticClusters[0];
 
-                // Rule 3: If `primaryCluster` is an Explicit Locality Match Winner (`hasExplicitLocalityMatch === true`),
-                // and all other clusters are unspecified-locality clusters (`isUnspecifiedLocalityOnly === true`),
-                // the Locality Match Winner resolves directly without forcing a customer disambiguation modal,
-                // while keeping the unspecified-locality clusters visible in the researcher's matrix!
                 const hasOtherExplicitCluster = diagnosticClusters
                   .slice(1)
                   .some((c) => !c.isUnspecifiedLocalityOnly);
 
                 const hasCompetingDisambiguationPaths =
-                  !isDirectDeepResearchP1 &&
-                  diagnosticClusters.length >= 2 &&
-                  (!primaryCluster?.hasExplicitLocalityMatch ||
-                    hasOtherExplicitCluster);
+                  hasLiveStorytellingDisambiguation ||
+                  (!isDirectDeepResearchP1 &&
+                    diagnosticClusters.length >= 2 &&
+                    (!primaryCluster?.hasExplicitLocalityMatch ||
+                      hasOtherExplicitCluster));
 
                 const activeOptionIndex =
                   diagnosticSimChoice === 'option_b'
@@ -11157,1853 +11518,68 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                       };
 
                 return (
-                  <div className="space-y-8">
-                    {/* =========================================================
-                        STANDALONE CENTERED TICKET CREATION BUTTON (NO SURROUNDING CARD/BOX)
-                    ========================================================= */}
-                    <div
-                      data-testid="boslet-top-create-ticket-action-bar"
-                      className="flex flex-wrap items-center justify-center gap-3 my-4"
-                    >
-                      {!createdAssignedTicketId ? (
-                        <>
-                          {activeResearchManagers.length > 0 && (
-                            <div className="w-full max-w-xl">
-                              <ResearcherAssignmentPicker
-                                compact
-                                staffList={activeResearchManagers}
-                                selectedResearcherId={selectedAssigneeManagerId}
-                                geoCountry={
-                                  activeSearchCountryForFilter ||
-                                  effectiveFinalResultForShowcase.originCountry ||
-                                  ''
-                                }
-                                mmCode={inferMmCodeFromLineageContext(
-                                  `${
-                                    effectiveFinalResultForShowcase.familyName || ''
-                                  } ${
-                                    effectiveFinalResultForShowcase.rootTribeName || ''
-                                  }`
-                                )}
-                                contextText={`${
-                                  effectiveFinalResultForShowcase.familyName || ''
-                                } ${
-                                  effectiveFinalResultForShowcase.rootTribeName || ''
-                                }`}
-                                label="🎯 إسناد التكليف إلى مدير البحوث المختص:"
-                                onSelectResearcher={(member, meta) => {
-                                  setSelectedAssigneeManagerId(member.id);
-                                  setDirectiveOverrideConfirmed(
-                                    meta.overrideConfirmed
-                                  );
-                                }}
-                              />
-                            </div>
-                          )}
-                          <button
-                            type="button"
-                            disabled={isSavingAssignedTicket}
-                            data-testid="top-create-assigned-ticket-btn"
-                            onClick={() =>
-                              handleTransferDiagnosticToTicketRoom(
-                                effectiveFinalResultForShowcase,
-                                rawEvidenceList,
-                                finalStitchedStations,
-                                {
-                                  diagnosticClusters,
-                                  searchLocation: [
-                                    activeSearchCountryForFilter,
-                                    activeSearchLocalityForFilter,
-                                  ]
-                                    .filter(Boolean)
-                                    .join(' — '),
-                                }
-                              )
-                            }
-                            className="px-6 py-2.5 rounded-xl bg-gradient-to-l from-[#D97757] via-[#D97757] to-[#D97757] hover:from-[#D97757] hover:to-[#D97757] disabled:opacity-65 text-[#F5F1E8] text-xs sm:text-sm font-extrabold cursor-pointer transition-all shadow-sm hover:shadow-md flex items-center gap-2"
-                          >
-                            {isSavingAssignedTicket ? (
-                              <Loader2 className="w-4 h-4 shrink-0 animate-spin" />
-                            ) : (
-                              <Plus className="w-4 h-4 shrink-0" />
-                            )}
-                            <span>
-                              {isSavingAssignedTicket
-                                ? 'جارٍ حفظ وإسناد التذكرة في مرصد البحوث...'
-                                : 'إنشاء تذكرة بحثية في مرصد البحوث'}
-                            </span>
-                          </button>
-                        </>
-                      ) : (
-                        <button
-                          type="button"
-                          data-testid="created-assigned-ticket-confirm-badge"
-                          onClick={() => {
-                            setInboxCategoryFilter('ASSIGNED_RESEARCH');
-                            setSelectedTicketId(createdAssignedTicketId);
-                            setActiveSubTab('ticket_inbox');
-                            onSelectPortalSection?.('research_studio');
-                          }}
-                          className="px-6 py-2.5 rounded-xl bg-[#D97757] hover:bg-[#C46546] text-[#F5F1E8] text-xs sm:text-sm font-extrabold cursor-pointer transition-all shadow-sm flex items-center gap-2"
-                        >
-                          <CheckCircle2 className="w-4 h-4 shrink-0" />
-                          <span>✓ تم إنشاء التذكرة في مرصد البحوث — فتحها الآن</span>
-                        </button>
-                      )}
-                    </div>
-
-                    {/* =========================================================
-                        CONTAINER 1: [🌳 فحص التطابق في شجرة آدم للأجداد]
-                        Unified Warm Heritage Background matching Container 2 & 3
-                    ========================================================= */}
-                    <div
-                      data-testid="boslet-container1-adam-tree"
-                      className="rounded-3xl border-2 border-[#D97757]/80 bg-[#F5F1E8]/70 p-5 sm:p-6 shadow-sm text-[#1F1F1C] space-y-4"
-                    >
-                      <div
-                        onClick={() =>
-                          setIsAdamBundleManualOverride(!isContainer1Expanded)
+                  <SimulatorWorkshopResults
+                    directSearchResult={directSearchResult}
+                    effectiveFinalResultForShowcase={
+                      effectiveFinalResultForShowcase
+                    }
+                    simSubscriptionTier={simSubscriptionTier}
+                    isSimTierSwitching={isSimTierSwitching}
+                    onTierSwitch={handleSimTierSwitch}
+                    firstName={directSearchFirstName}
+                    fatherName={directSearchFatherName}
+                    grandfatherName={directSearchGrandfatherName}
+                    simStoryHistory={simStoryHistory}
+                    simStoryEscalatedNote={simStoryEscalatedNote}
+                    isSimAdvancingStory={isSimAdvancingStory}
+                    simLoadingChoiceId={simLoadingChoiceId}
+                    onSelectStorytellingOption={handleSimSelectStorytellingOption}
+                    onResetStoryJourney={handleSimResetStoryJourney}
+                    rawServerStitchedForXRay={rawServerStitchedForXRay}
+                    finalStitchedStations={finalStitchedStations}
+                    rawServerAlphaForXRay={rawServerAlphaForXRay}
+                    rawEvidenceList={rawEvidenceList}
+                    rawServerLake3ForXRay={rawServerLake3ForXRay}
+                    diagnosticClusters={diagnosticClusters}
+                    showAdvancedDiagnosticMatrix={showAdvancedDiagnosticMatrix}
+                    onToggleAdvancedDiagnosticMatrix={() =>
+                      setShowAdvancedDiagnosticMatrix((prev) => !prev)
+                    }
+                    activeResearchManagers={activeResearchManagers}
+                    selectedAssigneeManagerId={selectedAssigneeManagerId}
+                    onSelectAssigneeManager={(member, meta) => {
+                      setSelectedAssigneeManagerId(member.id);
+                      setDirectiveOverrideConfirmed(meta.overrideConfirmed);
+                    }}
+                    activeSearchCountryForFilter={activeSearchCountryForFilter}
+                    activeSearchLocalityForFilter={activeSearchLocalityForFilter}
+                    createdAssignedTicketId={createdAssignedTicketId}
+                    isSavingAssignedTicket={isSavingAssignedTicket}
+                    onCreateAssignedTicket={() =>
+                      handleTransferDiagnosticToTicketRoom(
+                        effectiveFinalResultForShowcase,
+                        rawEvidenceList,
+                        finalStitchedStations,
+                        {
+                          diagnosticClusters,
+                          searchLocation: [
+                            activeSearchCountryForFilter,
+                            activeSearchLocalityForFilter,
+                          ]
+                            .filter(Boolean)
+                            .join(" — "),
                         }
-                        className={`flex flex-wrap items-center justify-between gap-3 cursor-pointer select-none ${
-                          isContainer1Expanded
-                            ? 'border-b-2 border-[#D8C7B2] pb-4'
-                            : ''
-                        }`}
-                      >
-                        <div className="flex items-center gap-3.5">
-                          <div className="w-11 h-11 rounded-2xl bg-[#D97757] text-[#F5F1E8] flex items-center justify-center text-xl shrink-0 shadow-xs">
-                            🌳
-                          </div>
-                          <div>
-                            {hasClearConfirmedAdamMatch && (
-                              <div className="flex flex-wrap items-center gap-2 mb-1">
-                                <span
-                                  data-testid="adam-container-header-counter"
-                                  className="px-2.5 py-0.5 rounded-full bg-[#F5F1E8] border border-[#D8C7B2] text-[#1F1F1C]/70 text-[10px] font-bold"
-                                >
-                                  {adamMatchedCandidates.length === 1
-                                    ? 'عُقد مرصودة في شجرة آدم: 1 (مرتبطة وموثقة ✓)'
-                                    : `عُقد مرصودة في شجرة آدم: ${adamMatchedCandidates.length} (تعدد عُقد متشابهة)`}
-                                </span>
-                              </div>
-                            )}
-                            <h3 className="text-base sm:text-lg font-extrabold font-display text-[#1F1F1C]">
-                              فحص التطابق في شجرة آدم للأجداد
-                            </h3>
-                          </div>
-                        </div>
-
-                        <div className="flex flex-wrap items-center gap-2.5">
-                          {hasClearConfirmedAdamMatch &&
-                            adamMatchedCandidates.length === 1 && (
-                              <span className="px-3.5 py-1.5 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] text-[#1F1F1C] text-xs font-extrabold">
-                                ✅ تطابق مرجعي موثق ومرتبط في شجرة آدم للأجداد
-                              </span>
-                            )}
-                          {hasClearConfirmedAdamMatch &&
-                            adamMatchedCandidates.length > 1 && (
-                              <span className="px-3.5 py-1.5 rounded-xl bg-[#F5F1E8] border border-[#D97757] text-[#D97757] text-xs font-extrabold">
-                                🔍 تعدد نتائج متشابهة في شجرة آدم ({adamMatchedCandidates.length} عُقد) — يتطلب سؤال تحقق
-                              </span>
-                            )}
-                          {!hasClearConfirmedAdamMatch && (
-                            <span
-                              data-testid="adam-container-auto-collapsed-badge"
-                              className="px-3.5 py-1.5 rounded-xl bg-transparent border border-[#D97757] text-[#D97757] text-xs font-extrabold"
-                            >
-                              لم يتم العثور على تطابق واضح للعائلة أو لموطنها الأصلي مع البيانات المسجلة في شجرة آدم للأجداد
-                            </span>
-                          )}
-
-                          <button
-                            type="button"
-                            data-testid="toggle-container1-adam-btn"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setIsAdamBundleManualOverride(
-                                !isContainer1Expanded
-                              );
-                            }}
-                            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#F5F1E8] hover:bg-[#E8DED2] text-[#D97757] border border-[#D97757]/50 text-xs font-extrabold transition-all cursor-pointer shadow-2xs"
-                          >
-                            <span>
-                              {isContainer1Expanded
-                                ? 'طي حزمة شجرة آدم ▲'
-                                : 'فتح حزمة شجرة آدم ▼'}
-                            </span>
-                          </button>
-                        </div>
-                      </div>
-
-                      {isContainer1Expanded && (
-                        <div className="space-y-4">
-                          {/* CASE A: SINGLE DIRECT OR LINKED MATCH IN ADAM MASTER TREE (1 Match) */}
-                          {adamMatchedCandidates.length === 1 &&
-                            activeAdamCandidate && (
-                              <div
-                                data-testid="adam-container-single-match"
-                                className="rounded-2xl bg-[#F5F1E8] text-[#1F1F1C] border-2 border-[#D97757] p-4 sm:p-5 space-y-4 shadow-sm"
-                              >
-                                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#D8C7B2] pb-3">
-                                  <div className="flex flex-wrap items-center gap-2">
-                                    <span className="px-3 py-1 rounded-xl bg-[#D97757] text-[#F5F1E8] text-xs font-extrabold">
-                                      عقدة البداية: {activeAdamCandidate.node.name}
-                                    </span>
-                                    <span className="px-3 py-1 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] text-[#1F1F1C] text-xs font-extrabold">
-                                      نقطة الربط / الفرع الحاضن: {activeAdamCandidate.parentConnectionLabel}
-                                    </span>
-                                    <span className="px-2.5 py-1 rounded-lg bg-[#F5F1E8] border border-[#D97757]/60 text-[#D97757] text-xs font-extrabold">
-                                      القبيلة الأم: {activeAdamCandidate.motherTribeName}
-                                    </span>
-                                    <span className="px-2.5 py-1 rounded-lg bg-[#F5F1E8] border border-[#D8C7B2] text-[#1F1F1C]/70 font-mono text-xs font-bold">
-                                      معرف العقدة: #{activeAdamCandidate.node.node_id}
-                                    </span>
-                                  </div>
-
-                                  {!isAdamSimulatorLockedForSearch ? (
-                                    <span className="px-3 py-1 rounded-full bg-[#F5F1E8] border border-[#D8C7B2] text-[#1F1F1C] text-xs font-extrabold">
-                                      ✅ تطابق مرجعي موثق ومرتبط في شجرة آدم الكبرى (SINGLE_ADAM_MATCH)
-                                    </span>
-                                  ) : (
-                                    <span className="px-3 py-1 rounded-full bg-[#F5F1E8] border border-[#D97757] text-[#D97757] text-xs font-extrabold">
-                                      ⚠️ الموضع الجغرافي للعقدة لا يطابق الموطن المدخل في البحث
-                                    </span>
-                                  )}
-                                </div>
-
-                                {/* Full Connected Chain Up To Adam (AS) */}
-                                <div className="space-y-2">
-                                  <div className="text-xs font-extrabold text-[#D97757]">
-                                    شريط سلسلة الأجداد الكاملة في شجرة آدم من العائلة صعوداً حتى قمة السلسلة ({activeAdamCandidate.chainAscending.length} محطة موثقة):
-                                  </div>
-                                  <div className="flex flex-wrap items-center gap-1.5 bg-[#F5F1E8] p-3.5 rounded-xl border border-[#D8C7B2]">
-                                    {activeAdamCandidate.chainAscending.map(
-                                      (st, sIdx) => (
-                                        <React.Fragment key={`${st.node_id}-${sIdx}`}>
-                                          <span
-                                            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold border ${
-                                              sIdx === 0
-                                                ? 'bg-[#F5F1E8] text-[#D97757] border-[#D97757] font-extrabold'
-                                                : st.name.includes('آدم')
-                                                ? 'bg-[#F5F1E8] text-[#D97757] border-[#D97757] font-extrabold'
-                                                : 'bg-[#F5F1E8] text-[#1F1F1C] border-[#D8C7B2]'
-                                            }`}
-                                          >
-                                            <span>
-                                              {st.name.replace(/\s*\(#\d+\)\s*$/, '')}
-                                            </span>
-                                            {st.arc_code &&
-                                              st.arc_code !== 'UNASSIGNED' && (
-                                                <span
-                                                  className={`text-[10px] font-mono px-1.5 py-0.2 rounded ${
-                                                    sIdx === 0
-                                                      ? 'bg-[#F5F1E8] text-[#D97757] border border-[#D97757]/60'
-                                                      : 'bg-[#F5F1E8] text-[#D97757] border border-[#D97757]/40'
-                                                  }`}
-                                                >
-                                                  {st.arc_code}
-                                                </span>
-                                              )}
-                                          </span>
-                                          {sIdx <
-                                            activeAdamCandidate.chainAscending
-                                              .length -
-                                              1 && (
-                                            <span className="text-[#D97757] text-xs font-bold px-0.5">
-                                              ←
-                                            </span>
-                                          )}
-                                        </React.Fragment>
-                                      )
-                                    )}
-                                  </div>
-                                </div>
-
-                                {/* Documented Locations, Branches & Researcher Direct Retrieval Note */}
-                                <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-1">
-                                  <div className="rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] p-3 space-y-1">
-                                    <span className="text-[11px] font-extrabold text-[#D97757] block">
-                                      📍 المواضع والنطاق الجغرافي الموثق:
-                                    </span>
-                                    <p className="text-xs font-bold text-[#1F1F1C]">
-                                      {activeAdamCandidate.documentedLocations
-                                        .length > 0
-                                        ? activeAdamCandidate.documentedLocations.join(
-                                            ' · '
-                                          )
-                                        : directSearchResult.originRegion ||
-                                          'الجزيرة العربية'}
-                                    </p>
-                                  </div>
-                                  <div className="rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] p-3 space-y-1">
-                                    <span className="text-[11px] font-extrabold text-[#D97757] block">
-                                      🌿 الفروع والأبناء الموثقون في العقدة:
-                                    </span>
-                                    <p className="text-xs font-bold text-[#1F1F1C]">
-                                      {activeAdamCandidate.documentedBranches
-                                        .length > 0
-                                        ? activeAdamCandidate.documentedBranches.join(
-                                            ' ، '
-                                          )
-                                        : 'عقدة طرفية موثقة مباشرة في عمود النسب'}
-                                    </p>
-                                  </div>
-                                  <div className="rounded-xl bg-[#F5F1E8]/70 border border-[#D8C7B2] p-3 space-y-1">
-                                    <span className="text-[11px] font-extrabold text-[#1F1F1C] block">
-                                      💡 ملاحظة للباحث:
-                                    </span>
-                                    <p className="text-xs font-extrabold text-[#1F1F1C]">
-                                      {isAdamSimulatorLockedForSearch
-                                        ? 'نظراً لاختلاف الموطن الجغرافي عن مدخلات البحث، لا يُعتمد هذا المسار تلقائياً للعميل إلا بعد التحقق.'
-                                        : 'تم استرجاع المسار مباشرة من شجرة آدم الكبرى دون الحاجة لأسئلة تحقق إضافية'}
-                                    </p>
-                                  </div>
-                                </div>
-
-                                {isAdamSimulatorLockedForSearch && (
-                                  <div
-                                    data-testid="adam-tree-simulator-locked-notice"
-                                    className="rounded-2xl bg-[#F5F1E8] border-2 border-[#D97757] p-4 text-xs sm:text-sm font-extrabold text-[#D97757] leading-relaxed"
-                                  >
-                                    🔒 تم إغلاق محاكي التحقق في شجرة آدم لهذا البحث — نظراً لعدم تطابق الموطن الأصلي أو عدم وضوح/اكتمال الربط القبلي للعُقد المرصودة، لا يتم عرض أسئلة تحقق عشوائية للعميل ولا يُعتمد على بيانات شجرة آدم هنا إلا بعد البحث المدقق.
-                                  </div>
-                                )}
-                              </div>
-                            )}
-
-                          {/* CASE B: MULTIPLE SIMILAR MATCHES IN ADAM MASTER TREE (> 1 Matches) */}
-                          {adamMatchedCandidates.length > 1 && (
-                            <div
-                              data-testid="adam-container-multiple-matches"
-                              className="space-y-4"
-                            >
-                              {/* List of all similar nodes detected in Adam Tree */}
-                              <div className="rounded-2xl bg-[#F5F1E8] text-[#1F1F1C] border border-[#D8C7B2] p-4 space-y-3">
-                                <div className="flex flex-wrap items-center justify-between gap-2">
-                                  <h4 className="text-xs sm:text-sm font-extrabold font-display text-[#D97757]">
-                                    📋 قائمة العُقد المتشابهة المرصودة في شجرة آدم ({adamMatchedCandidates.length} عُقد مطابقة للاسم):
-                                  </h4>
-                                  <span className="text-[11px] font-bold text-[#1F1F1C]/70">
-                                    {isAdamSimulatorLockedForSearch
-                                      ? 'عُقد مرجعية للباحث فقط (غير مطابقة للموطن الأصلي المدخل)'
-                                      : 'انقر على أي عقدة أو خيار في محاكي أسئلة التحقق في شجرة آدم أدناه لمعاينة حسم المسار'}
-                                  </span>
-                                </div>
-
-                                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                                  {adamMatchedCandidates.map((cand, cIdx) => {
-                                    const isSelected = cIdx === safeSelectedAdamIdx;
-                                    return (
-                                      <div
-                                        key={cand.node.node_id}
-                                        onClick={() => setSelectedAdamMatchIndex(cIdx)}
-                                        className={`rounded-xl p-3.5 border-2 transition-all cursor-pointer space-y-2 ${
-                                          isSelected
-                                            ? 'bg-[#F5F1E8]/70 border-[#D97757] shadow-xs'
-                                            : 'bg-[#F5F1E8] border-[#D8C7B2] hover:border-[#D97757]'
-                                        }`}
-                                      >
-                                        <div className="flex flex-wrap items-center justify-between gap-2">
-                                          <div className="flex items-center gap-2">
-                                            <span className="px-2 py-0.5 rounded bg-[#D97757] text-[#F5F1E8] font-mono text-[11px] font-extrabold">
-                                              #{cand.node.node_id}
-                                            </span>
-                                            <span className="text-xs sm:text-sm font-extrabold text-[#1F1F1C]">
-                                              {cand.node.name}
-                                            </span>
-                                            <span className="px-2 py-0.5 rounded bg-[#F5F1E8] border border-[#D97757]/50 text-[#D97757] font-mono text-[10px] font-bold">
-                                              {cand.node.arc_code}
-                                            </span>
-                                          </div>
-                                          <span className="px-2.5 py-0.5 rounded-full bg-[#F5F1E8] border border-[#D97757]/60 text-[#D97757] text-[11px] font-extrabold">
-                                            القبيلة الأم: {cand.motherTribeName}
-                                          </span>
-                                        </div>
-
-                                        <div className="text-[11px] text-[#1F1F1C] bg-[#F5F1E8] p-2.5 rounded-lg border border-[#D8C7B2] leading-relaxed">
-                                          <strong className="text-[#D97757]">
-                                            السلسلة في شجرة آدم:
-                                          </strong>{' '}
-                                          {cand.chainAscending
-                                            .map((n) =>
-                                              n.name.replace(/\s*\(#\d+\)\s*$/, '')
-                                            )
-                                            .join(' ← ')}
-                                        </div>
-                                      </div>
-                                    );
-                                  })}
-                                </div>
-                              </div>
-
-                              {/* Adam Tree Disambiguation Simulator (Locked when locality/tribe mismatches) */}
-                              <div
-                                data-testid="adam-tree-disambiguation-simulator"
-                                className="rounded-2xl bg-[#F5F1E8] text-[#1F1F1C] border-2 border-[#D97757] p-4 sm:p-5 space-y-3.5 shadow-sm"
-                              >
-                                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#D8C7B2] pb-3">
-                                  <div className="flex items-center gap-2">
-                                    <span className="px-3 py-1 rounded-full bg-[#D97757] text-[#F5F1E8] text-xs font-extrabold">
-                                      🎯 محاكي أسئلة التحقق في شجرة آدم
-                                    </span>
-                                    <span className="text-xs font-bold text-[#1F1F1C]/70">
-                                      تفريق تفاعلي للعميل بين العُقد المتشابهة حسب القبيلة الأم والفرع الجامع والنطاق الجغرافي
-                                    </span>
-                                  </div>
-                                  {!isAdamSimulatorLockedForSearch &&
-                                    activeAdamCandidate && (
-                                      <span className="px-3 py-1 rounded-lg bg-[#F5F1E8] border border-[#D8C7B2] text-[#1F1F1C] text-xs font-extrabold">
-                                        المسار المعاين حالياً: #{activeAdamCandidate.node.node_id} ({activeAdamCandidate.motherTribeName})
-                                      </span>
-                                    )}
-                                </div>
-
-                                {isAdamSimulatorLockedForSearch ? (
-                                  <div
-                                    data-testid="adam-tree-simulator-locked-notice"
-                                    className="rounded-2xl bg-[#F5F1E8] border border-[#D97757] p-4 text-xs sm:text-sm font-extrabold text-[#D97757] leading-relaxed"
-                                  >
-                                    🔒 تم إغلاق محاكي التحقق في شجرة آدم لهذا البحث — نظراً لعدم تطابق الموطن الأصلي أو عدم وضوح/اكتمال الربط القبلي للعُقد المرصودة، لا يتم عرض أسئلة تحقق عشوائية للعميل ولا يُعتمد على بيانات شجرة آدم هنا إلا بعد البحث المدقق.
-                                  </div>
-                                ) : (
-                                  <>
-                                    <div className="text-xs sm:text-sm font-extrabold font-display text-[#1F1F1C]">
-                                      سؤال التحقق للعميل: «رصدت شجرة آدم ({adamMatchedCandidates.length}) عُقد موثقة تحمل اسم ({cleanQueryName})؛ أيٌّ من هذه الفروع والقبائل الأم والمواضع يرتبط بأسرتكم؟»
-                                    </div>
-
-                                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                                      {adamMatchedCandidates.map((cand, cIdx) => {
-                                        const isSelected =
-                                          cIdx === safeSelectedAdamIdx;
-                                        return (
-                                          <button
-                                            key={`sim-adam-${cand.node.node_id}`}
-                                            type="button"
-                                            onClick={() =>
-                                              setSelectedAdamMatchIndex(cIdx)
-                                            }
-                                            className={`text-right p-3.5 rounded-xl border-2 transition-all cursor-pointer space-y-2 flex flex-col justify-between ${
-                                              isSelected
-                                                ? 'bg-[#F5F1E8]/90 border-[#D97757] shadow-xs'
-                                                : 'bg-[#F5F1E8] border-[#D8C7B2] hover:border-[#D97757]'
-                                            }`}
-                                          >
-                                            <div className="space-y-1.5">
-                                              <div className="flex items-center justify-between gap-2">
-                                                <span className="text-xs font-extrabold text-[#1F1F1C]">
-                                                  🔘 الخيار #{cIdx + 1}: فرع {cand.subRootName} ({cand.motherTribeName})
-                                                </span>
-                                                {isSelected && (
-                                                  <span className="px-2 py-0.5 rounded bg-[#D97757] text-[#F5F1E8] text-[10px] font-extrabold">
-                                                    قيد المعاينة ✓
-                                                  </span>
-                                                )}
-                                              </div>
-                                              <div className="text-[11px] text-[#1F1F1C]/70 font-bold">
-                                                📍 الموضع:{' '}
-                                                {cand.documentedLocations.join(
-                                                  ' · '
-                                                ) || 'الجزيرة العربية'}
-                                              </div>
-                                            </div>
-
-                                            <div className="text-[11px] bg-[#F5F1E8] p-2 rounded-lg border border-[#D8C7B2] text-[#1F1F1C] font-bold">
-                                              يحسم العمود إلى: {cand.node.name} ←{' '}
-                                              {cand.parentConnectionLabel} ← آدم عليه السلام
-                                            </div>
-                                          </button>
-                                        );
-                                      })}
-                                    </div>
-                                  </>
-                                )}
-                              </div>
-                            </div>
-                          )}
-                        </div>
-                      )}
-                    </div>
-
-                    {/* =========================================================
-                        CONTAINER 2: [📦 تحليل المشاريع الغير مربوطة بشجرة آدم للأجداد]
-                        Unified Bordered Master Card wrapping Diagnostic Sections 1 to 5
-                    ========================================================= */}
-                    <div
-                      data-testid="boslet-container2-raw-bundle"
-                      className="rounded-3xl border-2 border-[#D97757]/80 bg-[#F5F1E8]/70 p-5 sm:p-6 shadow-sm space-y-5"
-                    >
-                      {/* Master Header of Container 2 */}
-                      <div
-                        onClick={() =>
-                          setIsRawBundleManualOverride(!isContainer2Expanded)
-                        }
-                        className={`flex flex-wrap items-center justify-between gap-4 cursor-pointer select-none ${
-                          isContainer2Expanded
-                            ? 'border-b-2 border-[#D8C7B2] pb-4'
-                            : ''
-                        }`}
-                      >
-                        <div className="flex items-center gap-3.5">
-                          <div className="w-11 h-11 rounded-2xl bg-[#D97757] text-[#F5F1E8] flex items-center justify-center text-xl shrink-0 shadow-xs">
-                            📦
-                          </div>
-                          <div>
-                            <h3 className="text-base sm:text-lg font-extrabold font-display text-[#1F1F1C]">
-                              تحليل المشاريع الغير مربوطة بشجرة آدم للأجداد
-                            </h3>
-                          </div>
-                        </div>
-
-                        <div className="flex flex-wrap items-center gap-2.5">
-                          {isServedFromAdamOnlyWithZeroAlpha && (
-                            <span
-                              data-testid="raw-bundle-adam-served-badge"
-                              className="px-3 py-1.5 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] text-[#1F1F1C] text-xs font-extrabold"
-                            >
-                              ✓ المسار موثق بالكامل في شجرة آدم (الحزمة الأولى) — لا توجد سجلات خام معلقة في بحيرة ألفا لهذا الاسم
-                            </span>
-                          )}
-                          {hasZeroUnlinkedResultsWithoutAdamMatch && (
-                            <span
-                              data-testid="raw-bundle-no-unlinked-results-badge"
-                              className="px-3.5 py-1.5 rounded-xl bg-transparent border border-[#D97757] text-[#D97757] text-xs font-extrabold"
-                            >
-                              المسار لا توجد نتائج لهذا الإسم في المشاريع الغير مربوطة
-                            </span>
-                          )}
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setIsRawBundleManualOverride(!isContainer2Expanded);
-                            }}
-                            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#F5F1E8] hover:bg-[#E8DED2] text-[#D97757] border border-[#D97757]/50 text-xs font-extrabold transition-all cursor-pointer shadow-2xs"
-                          >
-                            <span>
-                              {isContainer2Expanded
-                                ? 'طي حزمة مصادر المشاريع'
-                                : 'فتح حزمة مصادر المشاريع'}
-                            </span>
-                            {isContainer2Expanded ? (
-                              <ChevronUp className="w-4 h-4" />
-                            ) : (
-                              <ChevronDown className="w-4 h-4" />
-                            )}
-                          </button>
-                        </div>
-                      </div>
-
-                      {isContainer2Expanded && (
-                        <div className="space-y-5">
-                          {/* =========================================================
-                              STEP 1 INDEPENDENT COLLAPSIBLE CARD:
-                              القسم الأول — المصادر الخام المستخرجة من المعاجم (Raw Sources)
-                          ========================================================= */}
-                    <div
-                      data-testid="diagnostic-step1-raw-sources"
-                      className={`rounded-3xl transition-all duration-300 overflow-hidden ${
-                        bosletExpandedSections.step1
-                          ? 'border border-[#D97757]/50 bg-[#F5F1E8] p-5 sm:p-6 shadow-xs space-y-4'
-                          : 'border border-[#D8C7B2] bg-[#F5F1E8] hover:border-[#D97757]/60 px-5 py-4 shadow-2xs'
-                      }`}
-                    >
-                      <div
-                        onClick={() => toggleBosletSection('step1')}
-                        className={`flex flex-wrap items-center justify-between gap-3 cursor-pointer select-none ${
-                          bosletExpandedSections.step1
-                            ? 'border-b border-[#D8C7B2] pb-3.5'
-                            : ''
-                        }`}
-                      >
-                        <div className="flex items-center gap-3">
-                          <span
-                            className={`w-8 h-8 rounded-xl font-mono text-sm font-extrabold flex items-center justify-center shrink-0 transition-all ${
-                              bosletExpandedSections.step1
-                                ? 'bg-[#D97757] text-[#F5F1E8] shadow-2xs'
-                                : 'bg-[#F5F1E8] text-[#D97757] border border-[#D97757]/50'
-                            }`}
-                          >
-                            1
-                          </span>
-                          <div>
-                            <h3 className="text-sm sm:text-base font-extrabold font-display text-[#1F1F1C]">
-                              القسم الأول: المصادر الخام المستخرجة من المعاجم وأمهات الكتب (Raw Sources)
-                            </h3>
-                            <p className="text-xs text-[#1F1F1C]/70 mt-0.5">
-                              عرض نص وسلسلة كل مصدر خام كما وردت في المعجم أو المخطوطة بشكل منفصل مع التوثيق المرجعي الدقيق وشارة بحيرة البيانات للباحث
-                            </p>
-                          </div>
-                        </div>
-
-                        <div className="flex flex-wrap items-center gap-2.5">
-                          <span className="px-3 py-1 rounded-xl bg-[#F5F1E8] border border-[#D97757]/45 text-[#D97757] text-xs font-bold">
-                            إجمالي المصادر الخام المرصودة: {rawEvidenceList.length}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              toggleBosletSection('step1');
-                            }}
-                            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
-                              bosletExpandedSections.step1
-                                ? 'bg-[#E8DED2] text-[#1F1F1C] border-[#D97757]/50'
-                                : 'bg-[#F5F1E8] text-[#D97757] border-[#D97757]/40 hover:bg-[#E8DED2]/60'
-                            }`}
-                          >
-                            <span>
-                              {bosletExpandedSections.step1
-                                ? 'طي القسم'
-                                : 'فتح وإبراز القسم'}
-                            </span>
-                            {bosletExpandedSections.step1 ? (
-                              <ChevronUp className="w-4 h-4" />
-                            ) : (
-                              <ChevronDown className="w-4 h-4" />
-                            )}
-                          </button>
-                        </div>
-                      </div>
-
-                      {bosletExpandedSections.step1 && (
-                        <>
-                          {rawEvidenceList.length === 0 ? (
-                            <div
-                              data-testid="step1-no-matching-records-notice"
-                              className="rounded-2xl bg-[#F5F1E8] border border-[#D8C7B2] p-4 text-xs font-bold text-[#D97757]"
-                            >
-                              {activeSearchLocalityForFilter
-                                ? `لا يوجد سجل مطابق للموطن الأصلي (${activeSearchLocalityForFilter}) في الدولة المحددة (${
-                                    activeSearchCountryForFilter || 'الدولة المحددة'
-                                  }) لعائلة (${
-                                    activeSearchFamilyForFilter ||
-                                    directSearchResult.familyName
-                                  }).`
-                                : activeSearchCountryForFilter
-                                ? `لا يوجد سجل مطابق لعائلة (${
-                                    activeSearchFamilyForFilter ||
-                                    directSearchResult.familyName
-                                  }) في الدولة المحددة (${activeSearchCountryForFilter}).`
-                                : 'لم يتم رصد مصادر خام مطابقة في قواعد البيانات الحالية، تم الإحالة للبحث المعمق'}
-                            </div>
-                          ) : (
-                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                              {rawEvidenceList.map((ev, idx) => {
-                                const rawTokens = extractRawRecordAncestors(ev);
-                                const displayChainCapsules =
-                                  rawTokens.length > 0
-                                    ? rawTokens
-                                    : [
-                                        ev.lineage_ancestors ||
-                                          ev.record_name ||
-                                          directSearchResult.familyName,
-                                      ];
-                                const refBadgeText = formatAlphaReferenceBadge(ev);
-                                const lakeBadge = resolveResearcherDataLakeBadge(ev);
-                                const validCardOtherLeads =
-                                  Array.isArray(ev.parsed_other_sources) &&
-                                  ev.parsed_other_sources.length > 0
-                                    ? ev.parsed_other_sources.filter(
-                                        isValidParsedOtherSourceLead
-                                      )
-                                    : ev.other_sources
-                                    ? parseOtherSourcesStringIntoLeads(
-                                        ev.other_sources,
-                                        ev.alpha_id,
-                                        ev.record_name || directSearchResult.familyName
-                                      )
-                                    : [];
-                                const isCardInWinningCluster =
-                                  primaryCluster?.records.some(
-                                    (r) => r.alpha_id === ev.alpha_id
-                                  ) ?? ev.is_consensus_winner !== false;
-                                const isUnspecifiedLocalityCard =
-                                  ev.locality_match_status ===
-                                    'UNSPECIFIED_NON_CONFLICTING_LOCALITY' ||
-                                  (extractSpecificLocalityTokens(
-                                    ev.locations,
-                                    activeSearchCountryForFilter
-                                  ).length === 0 &&
-                                    (!ev.locations ||
-                                      ev.locations.trim() === '' ||
-                                      ev.locations.trim() === '—' ||
-                                      ev.locations.includes('لم يُذكر موطن')));
-                                const isExplicitLocalityWinnerCard =
-                                  ev.locality_match_status ===
-                                  'EXPLICIT_LOCALITY_MATCH';
-
-                                return (
-                                  <div
-                                    key={ev.alpha_id || idx}
-                                    className="rounded-2xl bg-[#F5F1E8] border border-[#D8C7B2] p-4 shadow-2xs space-y-3 flex flex-col justify-between hover:border-[#D97757] transition-all"
-                                  >
-                                    <div className="space-y-2.5">
-                                      <div className="flex flex-wrap items-center justify-between gap-2">
-                                        <div className="flex flex-wrap items-center gap-1.5">
-                                          <span className="px-2.5 py-0.5 rounded-lg bg-[#D97757] text-[#F5F1E8] text-[11px] font-extrabold">
-                                            المصدر الخام #{idx + 1}
-                                          </span>
-                                          <span
-                                            className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${
-                                              isCardInWinningCluster
-                                                ? 'bg-[#F5F1E8] text-[#1F1F1C] border-[#D8C7B2]'
-                                                : 'bg-[#F5F1E8] text-[#D97757] border-[#D97757]/45'
-                                            }`}
-                                          >
-                                            {isCardInWinningCluster
-                                              ? 'ضمن عنقود التوافق الأساسي'
-                                              : isUnspecifiedLocalityCard
-                                              ? 'مسار مرجعي محتمل غير متعارض جغرافياً'
-                                              : 'مسار منافس مستقل'}
-                                          </span>
-                                          {isExplicitLocalityWinnerCard && (
-                                            <span
-                                              data-testid={`raw-source-locality-winner-badge-${idx}`}
-                                              className="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-[#F5F1E8] text-[#1F1F1C] border border-[#D8C7B2]"
-                                            >
-                                              {EXPLICIT_LOCALITY_WINNER_BADGE_TEXT}
-                                            </span>
-                                          )}
-                                          {isUnspecifiedLocalityCard && (
-                                            <span
-                                              data-testid={`raw-source-unspecified-locality-badge-${idx}`}
-                                              className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-[#F5F1E8] text-[#1F1F1C]/70 border border-[#D8C7B2]"
-                                            >
-                                              {UNSPECIFIED_LOCALITY_BADGE_TEXT}
-                                            </span>
-                                          )}
-                                        </div>
-
-                                        <div className="flex flex-wrap items-center gap-1.5">
-                                          <span
-                                            data-testid={`raw-source-ref-badge-${idx}`}
-                                            className="inline-flex items-center px-2.5 py-1 rounded-lg bg-[#F5F1E8] border border-[#D97757]/45 text-[#D97757] text-[11px] font-bold shadow-2xs"
-                                          >
-                                            {refBadgeText}
-                                          </span>
-                                          <span
-                                            data-testid={`raw-source-lake-badge-${idx}`}
-                                            className={`px-2 py-0.5 rounded-md text-[11px] font-extrabold border ${lakeBadge.colorClass}`}
-                                          >
-                                            {lakeBadge.tag}
-                                          </span>
-                                        </div>
-                                      </div>
-
-                                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#1F1F1C]/70">
-                                        <div className="flex items-center gap-1.5">
-                                          <span>اسم السجل في المعجم:</span>
-                                          <strong className="text-[#1F1F1C]">
-                                            {ev.record_name || directSearchResult.familyName}
-                                          </strong>
-                                        </div>
-                                        {validCardOtherLeads.length > 0 && (
-                                          <span
-                                            data-testid={`raw-source-other-sources-badge-${idx}`}
-                                            className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#F5F1E8] border border-[#D97757]/50 text-[#D97757] text-[10px] font-extrabold"
-                                          >
-                                            <span>📜</span>
-                                            <span>
-                                              إحالات لمصادر أخرى في الهامش (
-                                              {validCardOtherLeads.length})
-                                            </span>
-                                          </span>
-                                        )}
-                                      </div>
-
-                                      {/* Requirement 2(ب): Single Sequential Capsule Chain Box */}
-                                      <div className="rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] p-3 space-y-2">
-                                        <span className="text-[11px] font-bold text-[#D97757] block">
-                                          السلسلة الخام كما وردت في المصدر:
-                                        </span>
-                                        <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                                          {displayChainCapsules.map((tok, tIdx) => (
-                                            <React.Fragment key={tIdx}>
-                                              <span className="px-2.5 py-1 rounded-lg bg-[#F5F1E8] border border-[#D8C7B2] text-xs font-bold text-[#1F1F1C] shadow-2xs">
-                                                {tok}
-                                              </span>
-                                              {tIdx < displayChainCapsules.length - 1 && (
-                                                <span className="text-[#D97757] font-bold text-xs">
-                                                  ⬅️
-                                                </span>
-                                              )}
-                                            </React.Fragment>
-                                          ))}
-                                        </div>
-                                      </div>
-                                    </div>
-
-                                    <div className="grid grid-cols-2 gap-2 pt-2 border-t border-[#D8C7B2] text-[11px]">
-                                      <div>
-                                        <span className="text-[#1F1F1C]/70 block">
-                                          الفروع الأبناء في المصدر:
-                                        </span>
-                                        <span className="font-bold text-[#1F1F1C]">
-                                          {ev.child_branches || '—'}
-                                        </span>
-                                      </div>
-                                      <div>
-                                        <span className="text-[#1F1F1C]/70 block">
-                                          النطاق الجغرافي في المصدر:
-                                        </span>
-                                        <span className="font-bold text-[#D97757]">
-                                          {isUnspecifiedLocalityCard
-                                            ? ev.locations &&
-                                              ev.locations.trim() &&
-                                              ev.locations.trim() !== '—' &&
-                                              !ev.locations.includes('لم يُذكر موطن')
-                                              ? `${ev.locations} · ${UNSPECIFIED_LOCALITY_BADGE_TEXT}`
-                                              : UNSPECIFIED_LOCALITY_BADGE_TEXT
-                                            : ev.locations || '—'}
-                                        </span>
-                                      </div>
-                                    </div>
-                                  </div>
-                                );
-                              })}
-                            </div>
-                          )}
-                        </>
-                      )}
-                    </div>
-
-                    {/* =========================================================
-                        STEP 2 INDEPENDENT COLLAPSIBLE CARD:
-                        القسم الثاني — محرك العنقدة والخياطة (Stitching Engine Logic)
-                    ========================================================= */}
-                    <div
-                      data-testid="diagnostic-step2-stitching-logic"
-                      className={`rounded-3xl transition-all duration-300 overflow-hidden ${
-                        bosletExpandedSections.step2
-                          ? 'border border-[#D97757]/50 bg-[#F5F1E8] p-5 sm:p-6 shadow-xs space-y-4'
-                          : 'border border-[#D8C7B2] bg-[#F5F1E8] hover:border-[#D97757]/60 px-5 py-4 shadow-2xs'
-                      }`}
-                    >
-                      <div
-                        onClick={() => toggleBosletSection('step2')}
-                        className={`flex flex-wrap items-center justify-between gap-3 cursor-pointer select-none ${
-                          bosletExpandedSections.step2
-                            ? 'border-b border-[#D8C7B2] pb-3.5'
-                            : ''
-                        }`}
-                      >
-                        <div className="flex items-center gap-3">
-                          <span
-                            className={`w-8 h-8 rounded-xl font-mono text-sm font-extrabold flex items-center justify-center shrink-0 transition-all ${
-                              bosletExpandedSections.step2
-                                ? 'bg-[#D97757] text-[#F5F1E8] shadow-2xs'
-                                : 'bg-[#F5F1E8] text-[#D97757] border border-[#D97757]/50'
-                            }`}
-                          >
-                            2
-                          </span>
-                          <div>
-                            <h3 className="text-sm sm:text-base font-extrabold font-display text-[#1F1F1C]">
-                              القسم الثاني: محرك العنقدة والخياطة — السجل التشخيصي الكامل (Complete Automated Pipeline Audit)
-                            </h3>
-                            <p className="text-xs text-[#1F1F1C]/70 mt-0.5">
-                              توثيق تفصيلي لكافة العمليات الخوارزمية المطبقة فعلياً على السجلات المرصودة من التنظيف والتفكيك حتى اختيار عقدتي الجذر
-                            </p>
-                          </div>
-                        </div>
-
-                        <div className="flex flex-wrap items-center gap-2.5">
-                          <span className="px-3 py-1 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] text-[#1F1F1C] font-mono text-xs font-bold">
-                            Complete Pipeline Audit (8 Stages)
-                          </span>
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              toggleBosletSection('step2');
-                            }}
-                            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
-                              bosletExpandedSections.step2
-                                ? 'bg-[#E8DED2] text-[#1F1F1C] border-[#D97757]/50'
-                                : 'bg-[#F5F1E8] text-[#D97757] border-[#D97757]/40 hover:bg-[#E8DED2]/60'
-                            }`}
-                          >
-                            <span>
-                              {bosletExpandedSections.step2
-                                ? 'طي القسم'
-                                : 'فتح وإبراز القسم'}
-                            </span>
-                            {bosletExpandedSections.step2 ? (
-                              <ChevronUp className="w-4 h-4" />
-                            ) : (
-                              <ChevronDown className="w-4 h-4" />
-                            )}
-                          </button>
-                        </div>
-                      </div>
-
-                      {bosletExpandedSections.step2 && (
-                        <div className="rounded-2xl bg-[#F5F1E8] border border-[#D8C7B2] p-4 sm:p-5">
-                          {isDirectDeepResearchP1 ? (
-                            <ul className="space-y-3 text-xs sm:text-sm text-[#1F1F1C]">
-                              <li className="flex items-start gap-2.5 leading-relaxed">
-                                <span className="shrink-0">⚓</span>
-                                <div>
-                                  <strong className="text-[#D97757]">المحاذاة الطوبولوجية:</strong>{' '}
-                                  لا توجد سلاسل خام مرصودة لاسم ({directSearchResult.familyName}) لإجراء محاذاة أو خياطة آلية.
-                                </div>
-                              </li>
-                              <li className="flex items-start gap-2.5 leading-relaxed">
-                                <span className="shrink-0">🧬</span>
-                                <div>
-                                  <strong className="text-[#D97757]">قرينة التوافق:</strong>{' '}
-                                  0 عناقيد مطابقة في قواعد البيانات الحالية.
-                                </div>
-                              </li>
-                              <li className="flex items-start gap-2.5 leading-relaxed">
-                                <span className="shrink-0">⚠️</span>
-                                <div>
-                                  <strong className="text-[#D97757]">قرار التوجيه الآلي:</strong>{' '}
-                                  لم يتم رصد مصادر خام مطابقة في قواعد البيانات الحالية، تم الإحالة لمسار تحقيق نسب مشترك.
-                                </div>
-                              </li>
-                            </ul>
-                          ) : (
-                            <ul className="space-y-3 text-xs sm:text-sm text-[#1F1F1C]">
-                              <li className="flex items-start gap-2.5 leading-relaxed">
-                                <span className="shrink-0">🌿</span>
-                                <div>
-                                  <strong className="text-[#D97757]">
-                                    إسناد الفرع للحاضنة الأم (Branch-to-Parent Attribution):
-                                  </strong>{' '}
-                                  {parentAttributionList.length > 0
-                                    ? `تم رصد (${directSearchResult.familyName}) وإسناده إلى السجل الأم الحاضن (${parentAttributionList.join(' ، ')}) كأول محطة تلي العائلة في عمود النسب.`
-                                    : `تطابق مباشر مع عنوان السجل الرئيس (${directSearchResult.familyName}) في المعاجم دون الحاجة لإسناد فرعي من حقل الفروع الأبناء.`}
-                                </div>
-                              </li>
-
-                              <li className="flex items-start gap-2.5 leading-relaxed">
-                                <span className="shrink-0">🔗</span>
-                                <div>
-                                  <strong className="text-[#D97757]">
-                                    تفكيك الأسماء المركبة (Compound Name Unrolling):
-                                  </strong>{' '}
-                                  {compoundUnrollList.length > 0
-                                    ? `تم تفكيك المركبات النسبية المحتوية على (بن/ابن) آلياً إلى محطات مستقلة متتالية: ${compoundUnrollList.join(' ، ')}.`
-                                    : `جميع المحطات المرصودة في السجلات الخام وردت مفردة؛ لم يتطلب المسار تفكيك تراكيب إضافية (بن/ابن).`}
-                                </div>
-                              </li>
-
-                              <li className="flex items-start gap-2.5 leading-relaxed">
-                                <span className="shrink-0">👑</span>
-                                <div>
-                                  <strong className="text-[#D97757]">
-                                    دمج الألقاب التاريخية المفصولة وتوحيد التصحيف (Detached Epithet & Title Fusion):
-                                  </strong>{' '}
-                                  {detachedEpithetExamplesList.length > 0
-                                    ? `تم رصد ودمج الألقاب التاريخية التي فُصلت بفاصلة منقوطة عن أصحابها في التفريغ وتوحيدها في محطة قياسية واحدة عبر المراجع: ${detachedEpithetExamplesList.join(' ، ')}.`
-                                    : `تم فحص السلسلة لدمج أي ألقاب تاريخية مفصولة في التفريغ (مثل: البهلول، مزيقياء، ماء السماء، الغطريف، البطريق، العنقاء) وتوحيدها مع المراجع الموازية.`}
-                                </div>
-                              </li>
-
-                              <li className="flex items-start gap-2.5 leading-relaxed">
-                                <span className="shrink-0">🔤</span>
-                                <div>
-                                  <strong className="text-[#D97757]">
-                                    توحيد الرسم الإملائي والتصحيف المطبعي (Orthographic & OCR Normalization):
-                                  </strong>{' '}
-                                  {mergedVariantGroups.length > 0
-                                    ? `تم توحيد الصيغ والبادئات (بنو/بني/آل/بيت/البو) ومعالجة التصحيفات المطبعية بين المعاجم لدمج: ${mergedVariantGroups.join(' ، ')}.`
-                                    : `تم تجريد البادئات (بنو/بني/آل/بيت/البو) وتوحيد التاء المربوطة/الهاء والهمزات لضمان تطابق الجذور الصرفية عبر المراجع.`}
-                                </div>
-                              </li>
-
-                              <li className="flex items-start gap-2.5 leading-relaxed">
-                                <span className="shrink-0">♻️</span>
-                                <div>
-                                  <strong className="text-[#D97757]">
-                                    تنظيف التكرار الدائري ومقدمات الاختصار (Loop & Prefix Deduplication):
-                                  </strong>{' '}
-                                  {deduplicatedNodesList.length > 0
-                                    ? `تم رصد وحذف العُقد المكررة ومقدمات الاختصار داخل السلسلة (${deduplicatedNodesList.join(' ، ')}) مع الاحتفاظ بأعلى موضع طبقي للجد لمنع الدوران.`
-                                    : `تم فحص السلسلة ضد التكرار الدائري وتجريد تكرار اسم العائلة (${directSearchResult.familyName}) في مطلع خانة الأجداد.`}
-                                </div>
-                              </li>
-
-                              <li className="flex items-start gap-2.5 leading-relaxed">
-                                <span className="shrink-0">🧹</span>
-                                <div>
-                                  <strong className="text-[#D97757]">
-                                    فلترة الشوائب الجغرافية والوصفية (Noise & Geo-Token Filtering):
-                                  </strong>{' '}
-                                  {filteredNoiseList.length > 0
-                                    ? `تم استبعاد وتصفية الألفاظ المكانية والعبارات الوصفية من خانات الأجداد: (${filteredNoiseList.join(' ، ')}).`
-                                    : `تم فحص جميع محطات الأجداد للتأكد من خلوّها من أسماء المدن أو العبارات الوصفية (مثل: تدّعي، الأصل قيل، مساكنهم).`}
-                                </div>
-                              </li>
-
-                              <li className="flex items-start gap-2.5 leading-relaxed">
-                                <span className="shrink-0">🔄</span>
-                                <div>
-                                  <strong className="text-[#D97757]">
-                                    إصلاح التمهيد المعكوس في التفريغ (Preamble Inversion Correction):
-                                  </strong>{' '}
-                                  {invertedPreambleExamples.length > 0
-                                    ? invertedPreambleExamples.join(' — ')
-                                    : `تم فحص مطلع السلسلة ضد التمهيد المعكوس للقبائل الكبرى؛ لم يُرصد انقلاب تمهيدي يسبق اسم صاحب السجل (${directSearchResult.familyName}).`}
-                                </div>
-                              </li>
-
-                              <li className="flex items-start gap-2.5 leading-relaxed">
-                                <span className="shrink-0">⚓</span>
-                                <div>
-                                  <strong className="text-[#D97757]">
-                                    المحاذاة الطوبولوجية بالارتكاز (Anchor-Based Topological Alignment):
-                                  </strong>{' '}
-                                  {sharedAnchorNames.length > 0
-                                    ? `تم استخدام عُقد الارتكاز المشتركة (${sharedAnchorNames.join(' ، ')}) كجسور لمحاذاة وإدراج البطون الوسيطة في موضعها الطبقي التصاعدي من (${directSearchResult.familyName}) حتى (${directSearchResult.rootTribeName}).`
-                                    : `تم ترتيب المحطات تصاعدياً من عقدة العائلة (${directSearchResult.familyName}) حتى الجذر الأعلى (${directSearchResult.rootTribeName}).`}
-                                </div>
-                              </li>
-
-                              <li className="flex items-start gap-2.5 leading-relaxed">
-                                <span className="shrink-0">🧬</span>
-                                <div>
-                                  <strong className="text-[#D97757]">
-                                    قرينة التوافق الجغرافي والمرجعي (Geo & Book Priority Consensus):
-                                  </strong>{' '}
-                                  {primaryCluster
-                                    ? `توافق (${primaryCluster.sourcesCount}) مراجع في العنقود المتصدر ضمن النطاق الجغرافي المشترك (${primaryCluster.geographicScope})${
-                                        sharedChildBranches.length > 0
-                                          ? ` مع تقاطع الفروع الأبناء (${sharedChildBranches.join('، ')})`
-                                          : ''
-                                      }؛ إجمالي العناقيد المستقلة المرصودة: (${diagnosticClusters.length}).`
-                                    : `تم تجميع الشواهد المرجعية وفق النطاق الجغرافي المرصود (${directSearchResult.matched_location || directSearchResult.originRegion || '—'}).`}
-                                </div>
-                              </li>
-
-                              <li className="flex items-start gap-2.5 leading-relaxed">
-                                <span className="shrink-0">⚖️</span>
-                                <div>
-                                  <strong className="text-[#D97757]">
-                                    معادلة الأوزان واختيار عقدتي الجذر للـ 5$ (Weighted 2-Root Selection):
-                                  </strong>{' '}
-                                  تم اختيار عقدة الفرع الجامع (<strong className="text-[#1F1F1C]">B2: {directSearchResult.rootBranchName}</strong>) وعقدة القبيلة الأم العليا (<strong className="text-[#D97757]">B0: {directSearchResult.rootTribeName}</strong>) بناءً على ثقل التكرار المرجعي والوزن القبلي، مع طيّ (<strong className="text-[#D97757]">🔒 +{hiddenIntermediateCount} في السلسلة</strong>) من المحطات الوسيطة داخل كبسولة عمود النسب.
-                                </div>
-                              </li>
-                            </ul>
-                          )}
-                        </div>
-                      )}
-                    </div>
-
-                    {/* =========================================================
-                        STEP 3 INDEPENDENT COLLAPSIBLE CARD:
-                        القسم الثالث — النتيجة المجمعة والخياطة النهائية (Final Stitched Chain)
-                    ========================================================= */}
-                    {!isDirectDeepResearchP1 && (
-                      <div
-                        data-testid="diagnostic-step3-final-stitched-chain"
-                        className={`rounded-3xl transition-all duration-300 overflow-hidden ${
-                          bosletExpandedSections.step3
-                            ? 'border border-[#D8C7B2] bg-[#F5F1E8] p-5 sm:p-6 shadow-xs space-y-4'
-                            : 'border border-[#D8C7B2] bg-[#F5F1E8] hover:border-[#D8C7B2] px-5 py-4 shadow-2xs'
-                        }`}
-                      >
-                        <div
-                          onClick={() => toggleBosletSection('step3')}
-                          className={`flex flex-wrap items-center justify-between gap-3 cursor-pointer select-none ${
-                            bosletExpandedSections.step3
-                              ? 'border-b border-[#D8C7B2] pb-3.5'
-                              : ''
-                          }`}
-                        >
-                          <div className="flex items-center gap-3">
-                            <span
-                              className={`w-8 h-8 rounded-xl font-mono text-sm font-extrabold flex items-center justify-center shrink-0 transition-all ${
-                                bosletExpandedSections.step3
-                                  ? 'bg-[#D97757] text-[#F5F1E8] shadow-2xs'
-                                  : 'bg-[#F5F1E8] text-[#1F1F1C] border border-[#D8C7B2]'
-                              }`}
-                            >
-                              3
-                            </span>
-                            <div>
-                              <h3 className="text-sm sm:text-base font-extrabold font-display text-[#1F1F1C]">
-                                القسم الثالث: النتيجة المجمعة والخياطة النهائية (Final Stitched Chain)
-                              </h3>
-                              <p className="text-xs text-[#1F1F1C]/70 mt-0.5">
-                                عمود النسب النهائي المخيّط بعد دمج كافة المصادر المتوافقة ومحاذاة الأجداد من الأسفل إلى الأعلى
-                              </p>
-                            </div>
-                          </div>
-
-                          <div className="flex flex-wrap items-center gap-2.5">
-                            <span className="px-3 py-1 rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] text-[#1F1F1C] text-xs font-extrabold">
-                              {finalStitchedStations.length} محطة مخيطة وموثقة ✓
-                            </span>
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                toggleBosletSection('step3');
-                              }}
-                              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
-                                bosletExpandedSections.step3
-                                  ? 'bg-[#E8DED2] text-[#1F1F1C] border-[#D97757]/50'
-                                  : 'bg-[#F5F1E8] text-[#D97757] border-[#D97757]/40 hover:bg-[#E8DED2]/60'
-                              }`}
-                            >
-                              <span>
-                                {bosletExpandedSections.step3
-                                  ? 'طي القسم'
-                                  : 'فتح وإبراز القسم'}
-                              </span>
-                              {bosletExpandedSections.step3 ? (
-                                <ChevronUp className="w-4 h-4" />
-                              ) : (
-                                <ChevronDown className="w-4 h-4" />
-                              )}
-                            </button>
-                          </div>
-                        </div>
-
-                        {bosletExpandedSections.step3 && (
-                          <div className="rounded-2xl bg-[#F5F1E8] border border-[#D8C7B2] p-4 space-y-4">
-                            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                              <span className="font-bold text-[#1F1F1C]">
-                                تسلسل المحطات المخيطة (من العائلة FE0 صعوداً إلى الجذر الأعلى):
-                              </span>
-                              <span className="text-[11px] font-bold text-[#D97757] bg-[#F5F1E8] px-3 py-1 rounded-lg border border-[#D97757]/45">
-                                الفرع الجامع (B2): {directSearchResult.rootBranchName} · القبيلة الأم (B0): {directSearchResult.rootTribeName}
-                              </span>
-                            </div>
-
-                            <div className="flex flex-wrap items-center gap-2 pt-1">
-                              {finalStitchedStations.map((node, nIdx) => {
-                                const isFamily = node.orderNumber === 1 || node.code === 'FE0';
-                                const isRoot =
-                                  node.code === 'B2' ||
-                                  node.code === 'B1' ||
-                                  node.code === 'B0' ||
-                                  node.code === 'MT';
-                                return (
-                                  <React.Fragment key={node.id || nIdx}>
-                                    <div
-                                      className={`px-3 py-2 rounded-xl border text-xs flex items-center gap-2 shadow-2xs ${
-                                        isFamily
-                                          ? 'bg-[#F5F1E8] border-[#D8C7B2] text-[#1F1F1C] font-extrabold'
-                                          : isRoot
-                                          ? 'bg-[#F5F1E8] border-[#D97757] text-[#D97757] font-extrabold'
-                                          : 'bg-[#F5F1E8] border-[#D8C7B2] text-[#1F1F1C] font-bold'
-                                      }`}
-                                    >
-                                      <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[#E8DED2] text-[#1F1F1C]/70">
-                                        #{nIdx + 1}
-                                      </span>
-                                      <span>{node.name}</span>
-                                      {node.code && (
-                                        <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[#F5F1E8] border border-[#D97757]/45 text-[#D97757]">
-                                          {node.code}
-                                        </span>
-                                      )}
-                                    </div>
-                                    {nIdx < finalStitchedStations.length - 1 && (
-                                      <span className="text-[#D97757] font-bold text-xs">
-                                        ⬅️
-                                      </span>
-                                    )}
-                                  </React.Fragment>
-                                );
-                              })}
-                            </div>
-
-                            {/* SUB-SECTION BELOW FINAL STITCHED CHAIN: المراجع المساهمة في هذا المسار */}
-                            <div
-                              data-testid="contributing-references-subsection"
-                              className="pt-3.5 border-t border-[#D8C7B2] space-y-2.5"
-                            >
-                              <div className="flex flex-wrap items-center justify-between gap-2">
-                                <h4 className="text-xs font-extrabold font-display text-[#D97757] flex items-center gap-1.5">
-                                  <span>📚</span>
-                                  <span>المراجع المساهمة في هذا المسار</span>
-                                </h4>
-                                <span className="text-[11px] font-bold text-[#1F1F1C] bg-[#F5F1E8] px-2.5 py-0.5 rounded-md border border-[#D8C7B2]">
-                                  {contributingReferencesForStitchedPath.length}{' '}
-                                  {contributingReferencesForStitchedPath.length === 1
-                                    ? 'مرجع معتمد في الخياطة'
-                                    : 'مراجع معتمدة في الخياطة'}
-                                </span>
-                              </div>
-
-                              <div className="flex flex-wrap items-center gap-2">
-                                {contributingReferencesForStitchedPath.map(
-                                  (refEv, rIdx) => {
-                                    const lakeBadge = resolveResearcherDataLakeBadge(refEv);
-                                    return (
-                                      <span
-                                        key={refEv.alpha_id || rIdx}
-                                        className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-[#F5F1E8] border border-[#D8C7B2] text-[#1F1F1C] text-[11px] font-bold shadow-2xs"
-                                      >
-                                        <span>{formatAlphaReferenceBadge(refEv)}</span>
-                                        <span
-                                          className={`px-1.5 py-0.5 rounded text-[10px] font-extrabold border ${lakeBadge.colorClass}`}
-                                        >
-                                          {lakeBadge.tag}
-                                        </span>
-                                      </span>
-                                    );
-                                  }
-                                )}
-                              </div>
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    )}
-
-                    {/* =========================================================
-                        STEP 4 INDEPENDENT COLLAPSIBLE CARD:
-                        القسم الرابع — محاكي أسئلة التحقق للعميل وحسم التوافق السيبراني
-                    ========================================================= */}
-                    <div
-                      data-testid="diagnostic-step4-disambiguation-simulator"
-                      className={`rounded-3xl transition-all duration-300 overflow-hidden ${
-                        bosletExpandedSections.step4
-                          ? 'border border-[#D97757]/50 bg-[#F5F1E8] p-5 sm:p-6 shadow-xs space-y-5'
-                          : 'border border-[#D8C7B2] bg-[#F5F1E8] hover:border-[#D97757]/60 px-5 py-4 shadow-2xs'
-                      }`}
-                    >
-                      <div
-                        onClick={() => toggleBosletSection('step4')}
-                        className={`flex flex-wrap items-center justify-between gap-3 cursor-pointer select-none ${
-                          bosletExpandedSections.step4
-                            ? 'border-b border-[#D8C7B2] pb-3.5'
-                            : ''
-                        }`}
-                      >
-                        <div className="flex items-center gap-3">
-                          <span
-                            className={`w-8 h-8 rounded-xl font-mono text-sm font-extrabold flex items-center justify-center shrink-0 transition-all ${
-                              bosletExpandedSections.step4
-                                ? 'bg-[#D97757] text-[#F5F1E8] shadow-2xs'
-                                : 'bg-[#F5F1E8] text-[#D97757] border border-[#D97757]/50'
-                            }`}
-                          >
-                            4
-                          </span>
-                          <div>
-                            <h3 className="text-sm sm:text-base font-extrabold font-display text-[#1F1F1C]">
-                              {isDirectDeepResearchP1
-                                ? 'القسم الرابع: التوجيه المباشر لتذكرة تحقيق نسب مشترك'
-                                : 'القسم الرابع: مصفوفة التوافق ومحاكي أسئلة التحقق للمشترك'}
-                            </h3>
-                            <p className="text-xs text-[#1F1F1C]/70 mt-0.5">
-                              {isDirectDeepResearchP1
-                                ? 'عدم وجود مصادر خام مطابقة — إحالة مباشرة إلى مسار تحقيق نسب مشترك'
-                                : hasCompetingDisambiguationPaths
-                                ? `عرض شامل لكافة العناقيد المتنافسة للباحث (${diagnosticClusters.length} مسارات)، مع تقليص سؤال المشترك إلى أقوى خيارين فقط + خيار «لا أعرف»`
-                                : 'تطابق موحد في المصادر (عنقود واحد) — لا يُعرض سؤال تحقق للمشترك بل ينتقل مباشرة لبطاقة الجذر ($5)'}
-                            </p>
-                          </div>
-                        </div>
-
-                        <div className="flex flex-wrap items-center gap-2.5">
-                          <span
-                            className={`px-3 py-1 rounded-xl text-xs font-bold border ${
-                              isDirectDeepResearchP1
-                                ? 'bg-[#F5F1E8] border-[#D97757]/50 text-[#D97757]'
-                                : hasCompetingDisambiguationPaths
-                                ? 'bg-[#F5F1E8] border-[#D97757]/50 text-[#D97757]'
-                                : 'bg-[#F5F1E8] border-[#D8C7B2] text-[#1F1F1C]'
-                            }`}
-                          >
-                            {isDirectDeepResearchP1
-                              ? 'المخرج (ب) · تحقيق نسب مشترك'
-                              : hasCompetingDisambiguationPaths
-                              ? `يُعرض للعميل خياران فقط (أقوى مسارين من أصل ${diagnosticClusters.length} مسارات مرصودة للباحث)`
-                              : 'SINGLE_MATCH · تطابق وحيد مباشر (بطاقة الجذر $5)'}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              toggleBosletSection('step4');
-                            }}
-                            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
-                              bosletExpandedSections.step4
-                                ? 'bg-[#E8DED2] text-[#1F1F1C] border-[#D97757]/50'
-                                : 'bg-[#F5F1E8] text-[#D97757] border-[#D97757]/40 hover:bg-[#E8DED2]/60'
-                            }`}
-                          >
-                            <span>
-                              {bosletExpandedSections.step4
-                                ? 'طي القسم'
-                                : 'فتح وإبراز القسم'}
-                            </span>
-                            {bosletExpandedSections.step4 ? (
-                              <ChevronUp className="w-4 h-4" />
-                            ) : (
-                              <ChevronDown className="w-4 h-4" />
-                            )}
-                          </button>
-                        </div>
-                      </div>
-
-                      {bosletExpandedSections.step4 && (
-                        <>
-                          {isDirectDeepResearchP1 ? (
-                            <div
-                              data-testid="direct-deep-research-p1-card"
-                              className="p-5 rounded-2xl border border-[#D97757]/50 bg-[#F5F1E8] space-y-3 shadow-2xs"
-                            >
-                              <div className="flex flex-wrap items-center justify-between gap-2">
-                                <div className="flex items-center gap-2">
-                                  <span className="px-3 py-1 rounded-lg bg-[#D97757] text-[#F5F1E8] text-xs font-extrabold">
-                                    المخرج (ب) · البحث المعمق
-                                  </span>
-                                  <span className="px-2.5 py-1 rounded-lg bg-[#F5F1E8] border border-[#D8C7B2] text-[#D97757] text-xs font-extrabold">
-                                    تذكرة تحقيق نسب مشترك نشطة
-                                  </span>
-                                </div>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    const newTkt = buildTicketFromLineageResult(
-                                      directSearchResult,
-                                      `فحص باحث (${directSearchResult.familyName})`
-                                    );
-                                    newTkt.firestoreDocId =
-                                      normalizeResearchTicketDocId(newTkt.id);
-                                    saveGeneratedResearchTicketToFirebase({
-                                      ticketId: newTkt.id,
-                                      adamNodeId: newTkt.adamNodeId,
-                                      ticketCategory: 'P1_CUSTOMER_SEARCH',
-                                      familyName: newTkt.familyName,
-                                      subRootName: newTkt.subRootName,
-                                      motherTribeName: newTkt.motherTribeName,
-                                      originCountry:
-                                        newTkt.inferredCountries?.[0] ||
-                                        'الجزيرة العربية',
-                                      originRegion: newTkt.locationLabel,
-                                      clientName: newTkt.clientName,
-                                      verifiedSources: [],
-                                      corroboratingAlphaEvidence: [],
-                                      precomputedDiagnostic:
-                                        newTkt.precomputed_diagnostic,
-                                    })
-                                      .then((savedDoc) => {
-                                        setTickets((prev) =>
-                                          prev.map((item) =>
-                                            item.id === newTkt.id
-                                              ? {
-                                                  ...item,
-                                                  firestoreDocId: savedDoc.id,
-                                                }
-                                              : item
-                                          )
-                                        );
-                                      })
-                                      .catch(() => {});
-                                    setTickets((prev) => [
-                                      newTkt,
-                                      ...prev.filter(
-                                        (existing) => existing.id !== newTkt.id
-                                      ),
-                                    ]);
-                                    setSelectedTicketId(newTkt.id);
-                                    setActiveSubTab('ticket_inbox');
-                                    onSelectPortalSection?.('research_studio');
-                                  }}
-                                  className="px-3.5 py-1.5 rounded-xl bg-[#D97757] hover:bg-[#D97757]/90 text-[#F5F1E8] text-xs font-extrabold cursor-pointer transition-colors"
-                                >
-                                  فتح كتذكرة تحقيق نسب مشترك
-                                </button>
-                              </div>
-                              <div className="rounded-xl bg-[#F5F1E8] p-4 border border-[#D8C7B2] space-y-1.5">
-                                <p className="text-sm font-extrabold font-display text-[#D97757]">
-                                  لم يتم رصد مصادر خام مطابقة في قواعد البيانات الحالية، تم الإحالة للبحث المعمق
-                                </p>
-                                <p className="text-xs text-[#1F1F1C] leading-relaxed">
-                                  نظراً لعدم وجود سجلات خام أو عناقيد مطابقة لاسم ({directSearchResult.familyName}) في قواعد البيانات الحالية، لا يُعرض للمشترك أي سؤال تحقق آلي ولا يُطالب بدفع $5، بل يتم توجيهه مباشرة إلى مسار <strong className="text-[#D97757]">«المخرج (ب) · تحقيق نسب مشترك»</strong> ليتولى فريق الباحثين التحقيق في المخطوطات والأوقاف.
-                                </p>
-                              </div>
-                            </div>
-                          ) : (
-                            <>
-                              {renderConsensusAndCompetingPathsMatrix(
-                                directSearchResult.familyName,
-                                rawEvidenceList,
-                                'direct_search'
-                              )}
-
-                              {!hasCompetingDisambiguationPaths ? (
-                                <div
-                                  data-testid="sim-single-match-resolved"
-                                  className="rounded-2xl border border-[#D8C7B2] bg-[#F5F1E8]/40 p-5 space-y-3 shadow-2xs"
-                                >
-                                  <div className="flex flex-wrap items-center justify-between gap-2">
-                                    <span className="px-3 py-1 rounded-full bg-[#D97757] text-[#F5F1E8] text-xs font-extrabold">
-                                      🎯 محاكاة حية لما يراه العميل في الواجهة الأمامية (SINGLE_MATCH)
-                                    </span>
-                                    <span className="px-2.5 py-1 rounded-lg bg-[#F5F1E8] border border-[#D8C7B2] text-[#1F1F1C] text-xs font-mono font-bold">
-                                      requires_disambiguation = false
-                                    </span>
-                                  </div>
-                                  <div className="rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] p-4 space-y-2">
-                                    <p className="text-sm sm:text-base font-extrabold font-display text-[#1F1F1C]">
-                                      ✅ المسار محسوم آلياً بتوافق المراجع — لا يُعرض سؤال تحقق للعميل بل ينتقل مباشرة لبطاقة الجذر (5$)
-                                    </p>
-                                    <p className="text-xs text-[#1F1F1C] leading-relaxed">
-                                      بفضل توحيد الرسم الإملائي وتطابق الأجداد الوسيطين والنطاق الجغرافي ({primaryCluster?.geographicScope || directSearchResult.matched_location}) عبر ({primaryCluster?.sourcesCount || rawEvidenceList.length}) مراجع، تم دمج كافة السجلات في مسار توافق واحد (<strong className="text-[#D97757]">{directSearchResult.familyName} ⬅️ {directSearchResult.rootBranchName} ⬅️ {directSearchResult.rootTribeName}</strong>) وإسقاط سؤال التحقق الثنائي.
-                                    </p>
-                                  </div>
-                                </div>
-                              ) : (
-                                /* Interactive Customer Verification Simulator when 2+ competing paths exist */
-                                <div className="rounded-2xl border border-[#D97757]/50 bg-[#F5F1E8] p-5 space-y-4">
-                                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#D8C7B2] pb-3">
-                                    <div className="flex flex-wrap items-center gap-2">
-                                      <span className="px-3 py-1 rounded-full bg-[#F5F1E8] border border-[#D97757]/50 text-[#D97757] text-xs font-extrabold">
-                                        🎯 محاكاة حية لما يراه العميل في الواجهة الأمامية (أقوى مسارين فقط + خيار لا أعرف)
-                                      </span>
-                                    </div>
-                                    <div className="flex items-center gap-2">
-                                      <button
-                                        type="button"
-                                        onClick={() => setDiagnosticSimStage(1)}
-                                        className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer transition-all ${
-                                          diagnosticSimStage === 1
-                                            ? 'bg-[#D97757] text-[#F5F1E8]'
-                                            : 'bg-[#F5F1E8] text-[#D97757] border border-[#D8C7B2]'
-                                        }`}
-                                      >
-                                        المرحلة 1: سؤال الأصل والقبيلة
-                                      </button>
-                                      <button
-                                        type="button"
-                                        onClick={() => setDiagnosticSimStage(2)}
-                                        className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer transition-all ${
-                                          diagnosticSimStage === 2
-                                            ? 'bg-[#D97757] text-[#F5F1E8]'
-                                            : 'bg-[#F5F1E8] text-[#D97757] border border-[#D8C7B2]'
-                                        }`}
-                                      >
-                                        المرحلة 2: سؤال الجغرافيا والمواضع
-                                      </button>
-                                    </div>
-                                  </div>
-
-                                  {diagnosticSimStage === 1 ? (
-                                    <div className="space-y-3">
-                                      <div className="text-sm font-extrabold font-display text-[#1F1F1C]">
-                                        نص سؤال المرحلة 1 للعميل: «لتثبيت الجذر الصحيح لعائلة ({directSearchResult.familyName})، أيٌّ من هذين الأصلين يرتبط بأسرتكم؟»
-                                      </div>
-                                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                                        {candidateDisambigOptions.slice(0, 2).map((opt, oIdx) => {
-                                          const isSelected = diagnosticSimChoice === opt.id;
-                                          const overrideObj =
-                                            oIdx === 1
-                                              ? directSearchResult.optionBResultOverride
-                                              : oIdx === 2
-                                              ? directSearchResult.optionCResultOverride
-                                              : directSearchResult.optionAResultOverride;
-                                          const matchedClusterForOpt =
-                                            diagnosticClusters[oIdx] ||
-                                            diagnosticClusters.find(
-                                              (c) =>
-                                                (opt.choice_id &&
-                                                  c.records.some(
-                                                    (r) =>
-                                                      r.alpha_id &&
-                                                      opt.choice_id?.includes(r.alpha_id)
-                                                  )) ||
-                                                stemTribeToken(c.originTribeLabel) ===
-                                                  stemTribeToken(
-                                                    opt.originTribeLabel || opt.title
-                                                  )
-                                            );
-
-                                          const optSources: CorroboratingAlphaEvidence[] =
-                                            opt.contributingSources &&
-                                            opt.contributingSources.length > 0
-                                              ? opt.contributingSources
-                                              : matchedClusterForOpt?.records &&
-                                                matchedClusterForOpt.records.length > 0
-                                              ? matchedClusterForOpt.records
-                                              : overrideObj
-                                                  ?.corroborating_alpha_evidence_for_researcher &&
-                                                overrideObj
-                                                  .corroborating_alpha_evidence_for_researcher
-                                                  .length > 0
-                                              ? overrideObj.corroborating_alpha_evidence_for_researcher
-                                              : rawEvidenceList.slice(oIdx, oIdx + 1);
-
-                                          const fullStitchedChainForOpt =
-                                            matchedClusterForOpt &&
-                                            matchedClusterForOpt.fullChainNodes.length > 1
-                                              ? matchedClusterForOpt.fullChainNodes.join(' ⬅️ ')
-                                              : overrideObj?.full_stitched_lineage_for_researcher &&
-                                                overrideObj.full_stitched_lineage_for_researcher
-                                                  .length > 1
-                                              ? overrideObj.full_stitched_lineage_for_researcher
-                                                  .map((n) => n.name)
-                                                  .join(' ⬅️ ')
-                                              : `${directSearchResult.familyName} ⬅️ ${
-                                                  opt.originTribeLabel || opt.title
-                                                }`;
-
-                                          return (
-                                            <div
-                                              key={opt.id}
-                                              onClick={() => {
-                                                setDiagnosticSimChoice(opt.id);
-                                                if (overrideObj) {
-                                                  setDirectSearchResult({
-                                                    ...directSearchResult,
-                                                    ...overrideObj,
-                                                  });
-                                                }
-                                              }}
-                                              className={`p-3.5 rounded-xl border-2 transition-all cursor-pointer space-y-2.5 ${
-                                                isSelected
-                                                  ? 'bg-[#F5F1E8] border-[#D97757] shadow-xs'
-                                                  : 'bg-[#F5F1E8]/90 border-[#D8C7B2] hover:border-[#D97757]'
-                                              }`}
-                                            >
-                                              <div className="flex items-center justify-between gap-2">
-                                                <span className="text-xs sm:text-sm font-extrabold font-display text-[#1F1F1C]">
-                                                  🔘 الخيار #{oIdx + 1}: {opt.originTribeLabel || opt.title}
-                                                </span>
-                                                <span className="px-2 py-0.5 rounded-full bg-[#F5F1E8] border border-[#D8C7B2] text-[#1F1F1C] text-[10px] font-bold">
-                                                  {opt.badge}
-                                                </span>
-                                              </div>
-
-                                              <div
-                                                data-testid={`sim-stage1-option-sources-${oIdx}`}
-                                                className="rounded-lg bg-[#F5F1E8] border border-[#D8C7B2] p-2.5 space-y-1.5"
-                                              >
-                                                <div className="text-[11px] font-bold text-[#1F1F1C]/70 flex flex-wrap items-center gap-1.5">
-                                                  <span>
-                                                    توافق ({optSources.length}){' '}
-                                                    {optSources.length === 1 ? 'مصدر:' : 'مصادر:'}
-                                                  </span>
-                                                  {optSources.map((srcEv, sIdx) => {
-                                                    const parsedRef =
-                                                      extractBookVolPageFromEvidence(srcEv);
-                                                    return (
-                                                      <React.Fragment key={srcEv.alpha_id || sIdx}>
-                                                        <span className="inline-flex items-center px-2 py-0.5 rounded bg-[#F5F1E8] border border-[#D97757]/45 text-[#D97757] text-[11px] font-bold">
-                                                          {`[${parsedRef.book} - ج: ${parsedRef.volume || '1'} - ص: ${parsedRef.page || '—'}]`}
-                                                        </span>
-                                                        {sIdx < optSources.length - 1 && (
-                                                          <span className="text-[#D97757] font-bold">،</span>
-                                                        )}
-                                                      </React.Fragment>
-                                                    );
-                                                  })}
-                                                </div>
-                                              </div>
-
-                                              <div className="text-[11px] text-[#1F1F1C] bg-[#F5F1E8] p-2.5 rounded-lg border border-[#D8C7B2] space-y-1">
-                                                <div>
-                                                  <strong className="text-[#D97757]">المسار الناتج:</strong>{' '}
-                                                  {fullStitchedChainForOpt}
-                                                </div>
-                                                <div className="text-[#1F1F1C] font-bold">
-                                                  <strong>الخطوة التالية للعميل (المخرج أ):</strong>{' '}
-                                                  تُغلق نافذة التحقق وتظهر له بطاقة الجذر المقفلة (🔒 الجذر · افتح الآن $5)
-                                                </div>
-                                              </div>
-                                            </div>
-                                          );
-                                        })}
-
-                                        {/* Stage 1 "لا أعرف" Option */}
-                                        <div
-                                          onClick={() => {
-                                            setDiagnosticSimChoice('not_sure_stage1');
-                                            setDiagnosticSimStage(2);
-                                          }}
-                                          className="p-3.5 rounded-xl border-2 border-dashed border-[#D97757] bg-[#F5F1E8] hover:bg-[#E8DED2] transition-all cursor-pointer space-y-2"
-                                        >
-                                          <div className="flex items-center justify-between gap-2">
-                                            <span className="text-xs sm:text-sm font-extrabold font-display text-[#D97757]">
-                                              🔘 خيار: لا أعرف / لست متأكداً (الاحتكام للمواضع الجغرافية)
-                                            </span>
-                                            <span className="px-2 py-0.5 rounded bg-[#F5F1E8] border border-[#D97757]/50 text-[10px] font-mono font-bold text-[#D97757]">
-                                              NEED_LOCATION_STEP
-                                            </span>
-                                          </div>
-                                          <div className="text-[11px] text-[#1F1F1C] bg-[#F5F1E8] p-2.5 rounded-lg border border-[#D8C7B2]">
-                                            <strong className="text-[#1F1F1C]">الخطوة التالية للعميل:</strong> ينتقل العميل مجاناً وفوراً إلى <strong className="text-[#D97757]">المرحلة 2 (سؤال الجغرافيا والمواضع)</strong> دون مطالبته بدفع $5. (اضغط هنا لمعاينة المرحلة 2)
-                                          </div>
-                                        </div>
-                                      </div>
-                                    </div>
-                                  ) : (
-                                    <div className="space-y-3">
-                                      <div className="text-sm font-extrabold font-display text-[#1F1F1C]">
-                                        نص سؤال المرحلة 2 للعميل: «لتحديد المسار النسبي آلياً، أيٌّ من هذه الحواضر أو المواضع يرتبط بأسرتكم؟»
-                                      </div>
-                                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                                        {candidateDisambigOptions.slice(0, 2).map((opt, oIdx) => {
-                                          const isSelected = diagnosticSimChoice === opt.id;
-                                          const overrideObj =
-                                            oIdx === 1
-                                              ? directSearchResult.optionBResultOverride
-                                              : oIdx === 2
-                                              ? directSearchResult.optionCResultOverride
-                                              : directSearchResult.optionAResultOverride;
-                                          const matchedClusterForOpt =
-                                            diagnosticClusters.find(
-                                              (c) =>
-                                                (opt.choice_id &&
-                                                  c.records.some(
-                                                    (r) =>
-                                                      r.alpha_id &&
-                                                      opt.choice_id?.includes(r.alpha_id)
-                                                  )) ||
-                                                stemTribeToken(c.originTribeLabel) ===
-                                                  stemTribeToken(
-                                                    opt.originTribeLabel || opt.title
-                                                  )
-                                            ) || diagnosticClusters[oIdx];
-                                          const resultingTribe =
-                                            matchedClusterForOpt?.originTribeLabel ||
-                                            overrideObj?.rootTribeName ||
-                                            opt.originTribeLabel ||
-                                            opt.title;
-
-                                          const optSources: CorroboratingAlphaEvidence[] =
-                                            opt.contributingSources &&
-                                            opt.contributingSources.length > 0
-                                              ? opt.contributingSources
-                                              : matchedClusterForOpt?.records &&
-                                                matchedClusterForOpt.records.length > 0
-                                              ? matchedClusterForOpt.records
-                                              : overrideObj
-                                                  ?.corroborating_alpha_evidence_for_researcher &&
-                                                overrideObj
-                                                  .corroborating_alpha_evidence_for_researcher
-                                                  .length > 0
-                                              ? overrideObj.corroborating_alpha_evidence_for_researcher
-                                              : rawEvidenceList.slice(oIdx, oIdx + 1);
-
-                                          const fullStitchedChainForOpt =
-                                            matchedClusterForOpt &&
-                                            matchedClusterForOpt.fullChainNodes.length > 1
-                                              ? matchedClusterForOpt.fullChainNodes.join(' ⬅️ ')
-                                              : overrideObj?.full_stitched_lineage_for_researcher &&
-                                                overrideObj.full_stitched_lineage_for_researcher
-                                                  .length > 1
-                                              ? overrideObj.full_stitched_lineage_for_researcher
-                                                  .map((n) => n.name)
-                                                  .join(' ⬅️ ')
-                                              : `${directSearchResult.familyName} ⬅️ ${resultingTribe}`;
-
-                                          return (
-                                            <div
-                                              key={opt.id}
-                                              onClick={() => {
-                                                setDiagnosticSimChoice(opt.id);
-                                                if (overrideObj) {
-                                                  setDirectSearchResult({
-                                                    ...directSearchResult,
-                                                    ...overrideObj,
-                                                  });
-                                                }
-                                              }}
-                                              className={`p-3.5 rounded-xl border-2 transition-all cursor-pointer space-y-2.5 ${
-                                                isSelected
-                                                  ? 'bg-[#F5F1E8] border-[#D97757] shadow-xs'
-                                                  : 'bg-[#F5F1E8]/90 border-[#D8C7B2] hover:border-[#D97757]'
-                                              }`}
-                                            >
-                                              <div className="flex items-center justify-between gap-2">
-                                                <span className="text-xs sm:text-sm font-extrabold font-display text-[#1F1F1C]">
-                                                  📍 الموضع الجغرافي #{oIdx + 1}: {opt.geographicScope}
-                                                </span>
-                                                <span className="px-2 py-0.5 rounded bg-[#F5F1E8] border border-[#D8C7B2] text-[#1F1F1C] text-[10px] font-bold">
-                                                  يحسم لصالح: {resultingTribe}
-                                                </span>
-                                              </div>
-
-                                              <div
-                                                data-testid={`sim-stage2-option-sources-${oIdx}`}
-                                                className="rounded-lg bg-[#F5F1E8] border border-[#D8C7B2] p-2.5 space-y-1.5"
-                                              >
-                                                <div className="text-[11px] font-bold text-[#1F1F1C]/70 flex flex-wrap items-center gap-1.5">
-                                                  <span>
-                                                    توافق ({optSources.length}){' '}
-                                                    {optSources.length === 1 ? 'مصدر:' : 'مصادر:'}
-                                                  </span>
-                                                  {optSources.map((srcEv, sIdx) => {
-                                                    const parsedRef =
-                                                      extractBookVolPageFromEvidence(srcEv);
-                                                    return (
-                                                      <React.Fragment key={srcEv.alpha_id || sIdx}>
-                                                        <span className="inline-flex items-center px-2 py-0.5 rounded bg-[#F5F1E8] border border-[#D97757]/45 text-[#D97757] text-[11px] font-bold">
-                                                          {`[${parsedRef.book} - ج: ${parsedRef.volume || '1'} - ص: ${parsedRef.page || '—'}]`}
-                                                        </span>
-                                                        {sIdx < optSources.length - 1 && (
-                                                          <span className="text-[#D97757] font-bold">،</span>
-                                                        )}
-                                                      </React.Fragment>
-                                                    );
-                                                  })}
-                                                </div>
-                                              </div>
-
-                                              <div className="text-[11px] text-[#1F1F1C] bg-[#F5F1E8] p-2.5 rounded-lg border border-[#D8C7B2] space-y-1">
-                                                <div>
-                                                  <strong className="text-[#D97757]">المسار الناتج:</strong>{' '}
-                                                  {fullStitchedChainForOpt}
-                                                </div>
-                                                <div className="text-[#1F1F1C] font-bold">
-                                                  <strong>الخطوة التالية للعميل (المخرج أ):</strong>{' '}
-                                                  تُغلق نافذة التحقق وتظهر له بطاقة الجذر المقفلة (🔒 الجذر · افتح الآن $5)
-                                                </div>
-                                              </div>
-                                            </div>
-                                          );
-                                        })}
-
-                                        {/* Stage 2 "لا أعرف / موضع آخر" Option -> Outcome B */}
-                                        <div
-                                          onClick={() =>
-                                            setDiagnosticSimChoice('not_sure_escalate')
-                                          }
-                                          className={`p-3.5 rounded-xl border-2 border-dashed transition-all cursor-pointer space-y-2 ${
-                                            diagnosticSimChoice === 'not_sure_escalate'
-                                              ? 'border-[#D97757] bg-[#F5F1E8]'
-                                              : 'border-[#D97757] bg-[#F5F1E8]/90 hover:bg-[#F5F1E8]'
-                                          }`}
-                                        >
-                                          <div className="flex items-center justify-between gap-2">
-                                            <span className="text-xs sm:text-sm font-extrabold font-display text-[#D97757]">
-                                              🔘 خيار: لا أعرف / موضع آخر (فشل التحقق في المرحلتين)
-                                            </span>
-                                            <span className="px-2 py-0.5 rounded bg-[#D97757] text-[#F5F1E8] text-[10px] font-bold">
-                                              المخرج (ب) · البحث المعمق
-                                            </span>
-                                          </div>
-                                          <div className="text-[11px] text-[#1F1F1C] bg-[#F5F1E8] p-2.5 rounded-lg border border-[#D8C7B2] space-y-1">
-                                            <div>
-                                              <strong className="text-[#D97757]">الخطوة التالية للعميل (المخرج ب):</strong>{' '}
-                                              يتم نقل العميل فوراً إلى شاشة <strong className="text-[#1F1F1C]">«البحث المعمق» (Deep Research)</strong> ليُطلب منه الاشتراك السنوي لفتح تذكرة بحث خاصة لدى الباحثين، دون مطالبته بدفع الـ $5 الخاصة بالجذر الآلي!
-                                            </div>
-                                          </div>
-                                        </div>
-                                      </div>
-                                    </div>
-                                  )}
-                                </div>
-                              )}
-                            </>
-                          )}
-                        </>
-                      )}
-                    </div>
-
-                          {/* =========================================================
-                              STEP 5 INDEPENDENT COLLAPSIBLE CARD:
-                              القسم الخامس — المصادر الأخرى الخام (Read-Only Compact View)
-                          ========================================================= */}
-                          {renderCompactReadOnlyOtherSourcesSection(
-                            directSearchResult.familyName,
-                            rawEvidenceList
-                          )}
-                        </div>
-                      )}
-                    </div>
-
-                    {/* =========================================================
-                        VISUAL SEPARATOR BEFORE FINAL RESULT SHOWCASE CONTAINER
-                    ========================================================= */}
-                    <div className="relative py-2 flex items-center justify-center">
-                      <div className="w-full border-t-2 border-dashed border-[#D97757]/60" />
-                      <span className="absolute px-4 py-1 rounded-full bg-[#F5F1E8] border border-[#D97757] text-[#D97757] text-xs font-extrabold shadow-2xs">
-                        👑 المخرج النهائي المعتمد للعميل
-                      </span>
-                    </div>
-
-                    {/* =========================================================
-                        CONTAINER 3: [👑 حزمة النتيجة النهائية — المخرج المعتمد وعمود النسب للعميل]
-                        Final Result Showcase Container
-                    ========================================================= */}
-                    <div
-                      data-testid="boslet-container3-final-result"
-                      className={`rounded-3xl transition-all duration-300 overflow-hidden ${
-                        bosletExpandedSections.spinePreview
-                          ? 'border-2 border-[#D97757] bg-gradient-to-b from-[#F5F1E8] via-[#F5F1E8] to-[#F5F1E8] p-5 sm:p-6 shadow-md space-y-5'
-                          : 'border-2 border-[#D97757]/70 bg-[#F5F1E8] hover:border-[#D97757] px-5 py-4 shadow-2xs'
-                      }`}
-                    >
-                      <div
-                        onClick={() => toggleBosletSection('spinePreview')}
-                        className={`flex flex-wrap items-center justify-between gap-4 cursor-pointer select-none ${
-                          bosletExpandedSections.spinePreview
-                            ? 'border-b-2 border-[#D8C7B2] pb-4'
-                            : ''
-                        }`}
-                      >
-                        <div className="flex items-center gap-3.5">
-                          <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-[#D97757] to-[#D97757] text-[#F5F1E8] flex items-center justify-center text-xl shrink-0 shadow-xs">
-                            👑
-                          </div>
-                          <div>
-                            <h3 className="text-base sm:text-lg font-extrabold font-display text-[#1F1F1C]">
-                              النتيجة النهائية للفحص — معاينة بطاقة عمود النسب المعتمدة للعميل
-                            </h3>
-                            <p className="text-xs text-[#1F1F1C]/70 mt-0.5">
-                              معاينة حية لبطاقة عمود نسب عائلة ({effectiveFinalResultForShowcase.familyName}) بكامل عقدها المتسلسلة، حالة الجذر المفتوح، المصادر المجمعة، والفروع الشقيقة
-                            </p>
-                          </div>
-                        </div>
-
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            toggleBosletSection('spinePreview');
-                          }}
-                          className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-extrabold border transition-all cursor-pointer ${
-                            bosletExpandedSections.spinePreview
-                              ? 'bg-[#E8DED2] text-[#1F1F1C] border-[#D97757]/50'
-                              : 'bg-[#F5F1E8] text-[#D97757] border-[#D97757]/40 hover:bg-[#E8DED2]/60'
-                          }`}
-                        >
-                          <span>
-                            {bosletExpandedSections.spinePreview
-                              ? 'طي الحزمة النهائية'
-                              : 'فتح وإبراز الحزمة النهائية'}
-                          </span>
-                          {bosletExpandedSections.spinePreview ? (
-                            <ChevronUp className="w-4 h-4" />
-                          ) : (
-                            <ChevronDown className="w-4 h-4" />
-                          )}
-                        </button>
-                      </div>
-
-                      {bosletExpandedSections.spinePreview && (
-                        <div className="pt-1">
-                          <LineageSpineColumn
-                            stateMode={DashboardStateMode.AnnualVip}
-                            accountType={AccountLegalType.RecordKeeper}
-                            result={effectiveFinalResultForShowcase}
-                            bridgedAncestors={[]}
-                            onAddBridgedAncestor={() => {}}
-                            onUnlockRoot5Usd={() => {}}
-                            onUpgradeAnnualVip={() => {}}
-                            unlockedCapsules={(
-                              effectiveFinalResultForShowcase.capsules || []
-                            ).map((c) => c.id)}
-                            onRequestUnlockCapsule={() => {}}
-                            walletBalance={25}
-                            isResearcherDirectPreview={true}
-                          />
-                        </div>
-                      )}
-                    </div>
-                  </div>
+                      )
+                    }
+                    onOpenCreatedTicketInObservatory={() => {
+                      setInboxCategoryFilter('ASSIGNED_RESEARCH');
+                      if (createdAssignedTicketId) {
+                        setSelectedTicketId(createdAssignedTicketId);
+                      }
+                      setActiveSubTab('ticket_inbox');
+                      onSelectPortalSection?.('research_studio');
+                    }}
+                  />
                 );
               })()
             )}

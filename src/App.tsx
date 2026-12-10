@@ -1655,10 +1655,11 @@ export function App() {
                         clientName: resolvedFirst || liveRes.clientName,
                         fatherName: resolvedFather || liveRes.fatherName,
                         grandfatherName: resolvedGrand || liveRes.grandfatherName,
-                        requiresBlindDisambiguation:
-                          resolvedTribe ||
-                          resolvedBranch ||
-                          profile?.disambiguationChoiceId
+                        requiresBlindDisambiguation: liveRes.disambiguation_modal
+                          ? liveRes.requiresBlindDisambiguation
+                          : resolvedTribe ||
+                              resolvedBranch ||
+                              profile?.disambiguationChoiceId
                             ? false
                             : liveRes.requiresBlindDisambiguation,
                       };
@@ -3940,10 +3941,11 @@ export function App() {
             clientName: payload.firstName || liveRes.clientName,
             fatherName: payload.fatherName || liveRes.fatherName,
             grandfatherName: payload.grandfatherName || liveRes.grandfatherName,
-            requiresBlindDisambiguation:
-              payload.tribeName ||
-              payload.branchName ||
-              existingProfile?.disambiguationChoiceId
+            requiresBlindDisambiguation: liveRes.disambiguation_modal
+              ? liveRes.requiresBlindDisambiguation
+              : payload.tribeName ||
+                  payload.branchName ||
+                  existingProfile?.disambiguationChoiceId
                 ? false
                 : liveRes.requiresBlindDisambiguation,
           };
@@ -3999,8 +4001,9 @@ export function App() {
         clientName: targetForm.firstName || refreshed.clientName,
         fatherName: targetForm.fatherName || refreshed.fatherName,
         grandfatherName: targetForm.grandfatherName || refreshed.grandfatherName,
-        requiresBlindDisambiguation:
-          targetForm.tribeName || targetForm.branchName
+        requiresBlindDisambiguation: refreshed.disambiguation_modal
+          ? refreshed.requiresBlindDisambiguation
+          : targetForm.tribeName || targetForm.branchName
             ? false
             : refreshed.requiresBlindDisambiguation,
       };

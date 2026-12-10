@@ -227,13 +227,53 @@ export interface BlindDisambiguationOption {
   choice_id?: string;
   badge: string;
   title: string;
+  subtitle_ar?: string;
   originTribeLabel?: string; // Stage 1 short origin/tribe label without intermediate chain spoilers (e.g. "بني لام", "بنو سعيد")
   geographicScope: string; // Stage 2 geographic localities (e.g. "العمارة / ميسان / واسط", "سوق الشيوخ / المنتفق / ذي قار")
   nearBranchHint: string;
   isConsensusWinner?: boolean;
   consensusBadge?: string; // e.g. "توافق (3) مصادر"
   sourcesCount?: number;
+  is_story_continue?: boolean;
+  is_escalate?: boolean;
   contributingSources?: CorroboratingAlphaEvidence[];
+}
+
+export interface StorytellingDisambiguationOption {
+  choice_id: string;
+  title: string;
+  subtitle_ar?: string;
+  consensus_badge?: string;
+  badge?: string;
+  origin_tribe_label?: string;
+  geographic_scope?: string;
+  sources_count?: number;
+  is_story_continue?: boolean;
+  is_escalate?: boolean;
+  is_consensus_winner?: boolean;
+  contributing_sources?: CorroboratingAlphaEvidence[];
+}
+
+export interface StorytellingDisambiguationModal {
+  stage?: string;
+  chapter_badge?: string;
+  step_number?: number;
+  total_steps?: number;
+  candidates_count?: number;
+  title?: string;
+  question_ar?: string;
+  subtitle_ar?: string;
+  options: StorytellingDisambiguationOption[];
+}
+
+export interface StorytellingChoiceHistoryEntry {
+  step_number: number;
+  stage?: string;
+  chapter_badge?: string;
+  choice_id: string;
+  choice_title: string;
+  choice_subtitle?: string;
+  chosen_at: string;
 }
 
 export interface ConsensusClusterGroup {
@@ -313,7 +353,9 @@ export interface LineageSearchResult {
   ai_research_hypotheses?: string[];
   capsules: AncestorCapsule[];
   requiresBlindDisambiguation: boolean;
-  disambiguation_stage?: 'STAGE_1_TRIBE_ROOT' | 'STAGE_2_GEOGRAPHY';
+  disambiguation_stage?: string;
+  disambiguation_modal?: StorytellingDisambiguationModal;
+  storytellingChoiceHistory?: StorytellingChoiceHistoryEntry[];
   disambiguationOptions: BlindDisambiguationOption[];
   optionAResultOverride?: Partial<LineageSearchResult>;
   optionBResultOverride?: Partial<LineageSearchResult>;
@@ -333,6 +375,7 @@ export interface LineageSearchResult {
   corroborating_alpha_evidence_for_researcher?: CorroboratingAlphaEvidence[];
   verifiedAddonSources?: VerifiedAddonSourceItem[];
   background_researcher_ticket?: BackgroundResearcherTicketPayload;
+  query_time_ms?: number;
   historicalRegion: string;
   conflictingNarrativesNote: string;
   confidenceLabel: string;

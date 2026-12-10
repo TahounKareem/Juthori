@@ -20,6 +20,8 @@ import {
   Round1MatchOutcome,
   Round2NarrowingAnswers,
   SpineConnectorLabel,
+  StorytellingDisambiguationModal,
+  StorytellingDisambiguationOption,
   SuggestedAdamBridgeForResearcher,
   UpperAncestorNode,
   VerifiedAddonSourceItem,
@@ -7990,25 +7992,194 @@ export function parsePort8090UniversalResponse(
     form.originRegion
   );
 
+  // Helper: normalize raw Lake 3 records from API without dropping them on storytelling / escalation responses
+  const rawApiLake3Records: Lake3UnlinkedProjectRecord[] = Array.isArray(
+    apiData.lake3_unlinked_projects_for_researcher
+  )
+    ? // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      apiData.lake3_unlinked_projects_for_researcher.map((rec: any, idx: number) => ({
+        record_id: String(rec?.record_id || rec?.id || `L3_RAW_${idx}`),
+        project_source: String(
+          rec?.project_source ||
+            rec?.source_project ||
+            'روافد المشاريع الإضافية (البحيرة 3)'
+        ).trim(),
+        family_or_tribe_name: String(
+          rec?.family_or_tribe_name || rec?.record_name || displayFamilyName
+        ).trim(),
+        snippet: String(rec?.snippet || rec?.lineage_text || rec?.text || '').trim(),
+        locations: String(rec?.locations || '').trim() || undefined,
+        notes: String(rec?.notes || '').trim() || undefined,
+      }))
+    : [];
+
+  // Helper: normalize raw full_stitched_lineage_for_researcher if returned directly by API
+  const rawApiFullStitchedLineage: UpperAncestorNode[] | undefined =
+    Array.isArray(apiData.full_stitched_lineage_for_researcher) &&
+    apiData.full_stitched_lineage_for_researcher.length > 0
+      ? // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        apiData.full_stitched_lineage_for_researcher.map((n: any, idx: number) => {
+          if (typeof n === 'string') {
+            return {
+              id: `api-stitched-${idx + 1}`,
+              orderNumber: idx + 1,
+              name: n,
+              code: idx === 0 ? 'FE0' : undefined,
+              rankLabel:
+                idx === 0 ? 'عقدة العائلة' : 'محطة نسب مخيطة من المحرك المرجعي',
+              isCodedStation: idx === 0,
+              region: form.originRegion || form.originCountry || '',
+              eraNote: 'مسار مخيط من محرك البحث المرجعي',
+            };
+          }
+          return {
+            id: String(n?.id || n?.node_id || `api-stitched-${idx + 1}`),
+            orderNumber: Number(n?.orderNumber || idx + 1),
+            name: String(n?.name || n?.title || ''),
+            code: n?.code || n?.arc_code || (idx === 0 ? 'FE0' : undefined),
+            rankLabel: String(
+              n?.rankLabel ||
+                (idx === 0 ? 'عقدة العائلة' : 'محطة نسب مخيطة من المحرك المرجعي')
+            ),
+            isCodedStation: Boolean(n?.isCodedStation || n?.arc_code || idx === 0),
+            region: String(n?.region || form.originRegion || form.originCountry || ''),
+            eraNote: String(n?.eraNote || 'مسار مخيط من محرك البحث المرجعي'),
+            dataLakeSource: n?.dataLakeSource,
+            representation: n?.representation as NodeRepresentation | undefined,
+          };
+        })
+      : undefined;
+
+  // Helper: normalize upgraded Storytelling Multi-Stage Disambiguation Modal faithfully
+  const normalizedStoryModal: StorytellingDisambiguationModal | undefined = (() => {
+    const rawModal = apiData.disambiguation_modal;
+    if (!rawModal || typeof rawModal !== 'object') return undefined;
+    const rawOpts = Array.isArray(rawModal.options) ? rawModal.options : [];
+    if (rawOpts.length === 0) return undefined;
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const normalizedOptions: StorytellingDisambiguationOption[] = rawOpts.map((opt: any, idx: number) => {
+      const choiceId = String(opt?.choice_id || opt?.id || `OPTION_${idx + 1}`).trim();
+      const isStoryContinue =
+        Boolean(opt?.is_story_continue) ||
+        choiceId.startsWith('NEXT_STORY_STAGE::') ||
+        choiceId === 'NEED_LOCATION_STEP';
+      const isEscalate =
+        Boolean(opt?.is_escalate) ||
+        choiceId === 'DONT_KNOW_ESCALATE' ||
+        choiceId === 'NOT_SURE_ESCALATE_P1' ||
+        choiceId === 'not_sure_ticket';
+
+      return {
+        choice_id: choiceId,
+        title: String(opt?.title || opt?.label || opt?.origin_tribe_label || choiceId).trim(),
+        subtitle_ar: opt?.subtitle_ar ? String(opt.subtitle_ar).trim() : undefined,
+        consensus_badge: opt?.consensus_badge
+          ? String(opt.consensus_badge).trim()
+          : opt?.badge
+          ? String(opt.badge).trim()
+          : undefined,
+        badge: opt?.badge ? String(opt.badge).trim() : undefined,
+        origin_tribe_label: opt?.origin_tribe_label
+          ? String(opt.origin_tribe_label).trim()
+          : undefined,
+        geographic_scope: opt?.geographic_scope
+          ? String(opt.geographic_scope).trim()
+          : undefined,
+        sources_count:
+          typeof opt?.sources_count === 'number' ? opt.sources_count : undefined,
+        is_story_continue: isStoryContinue,
+        is_escalate: isEscalate,
+        is_consensus_winner: Boolean(opt?.is_consensus_winner),
+      };
+    });
+
+    const stageStr = String(
+      apiData.disambiguation_stage || rawModal.stage || 'STAGE_1_TRIBE_ROOT'
+    ).trim();
+
+    return {
+      stage: stageStr,
+      chapter_badge: rawModal.chapter_badge
+        ? String(rawModal.chapter_badge).trim()
+        : undefined,
+      step_number:
+        typeof rawModal.step_number === 'number'
+          ? rawModal.step_number
+          : typeof apiData.step_number === 'number'
+          ? apiData.step_number
+          : undefined,
+      total_steps:
+        typeof rawModal.total_steps === 'number'
+          ? rawModal.total_steps
+          : typeof apiData.total_steps === 'number'
+          ? apiData.total_steps
+          : undefined,
+      candidates_count:
+        typeof rawModal.candidates_count === 'number'
+          ? rawModal.candidates_count
+          : typeof apiData.candidates_count === 'number'
+          ? apiData.candidates_count
+          : undefined,
+      title: rawModal.title ? String(rawModal.title).trim() : undefined,
+      question_ar: rawModal.question_ar
+        ? String(rawModal.question_ar).trim()
+        : rawModal.question
+        ? String(rawModal.question).trim()
+        : undefined,
+      subtitle_ar: rawModal.subtitle_ar
+        ? String(rawModal.subtitle_ar).trim()
+        : undefined,
+      options: normalizedOptions,
+    };
+  })();
+
+  const isStorytellingModalResponse = Boolean(
+    normalizedStoryModal &&
+      (normalizedStoryModal.chapter_badge ||
+        normalizedStoryModal.step_number !== undefined ||
+        normalizedStoryModal.question_ar ||
+        normalizedStoryModal.options.some(
+          (o) =>
+            o.is_story_continue ||
+            o.is_escalate ||
+            o.choice_id.startsWith('FILTER_BUCKET::') ||
+            o.choice_id.startsWith('NEXT_STORY_STAGE::') ||
+            o.choice_id === 'DONT_KNOW_ESCALATE' ||
+            o.choice_id.startsWith('ADAM_NODE_') ||
+            o.choice_id.startsWith('ALPHA_CL_') ||
+            o.choice_id.startsWith('LAKE3_CL_')
+        ))
+  );
+
+  // If the server explicitly declared `match_found: false` and `requires_disambiguation: false`
+  // (e.g., after `DONT_KNOW_ESCALATE` or zero matches), respect that immediately while preserving researcher evidence!
+  const isExplicitServerUnmatched =
+    apiData.match_found === false && !apiData.requires_disambiguation;
+
   // If the user specified an explicit locality or country and all raw evidence was filtered out by strict geography,
-  // do NOT allow unfiltered API disambiguation or foreign chain_nodes to leak through!
+  // do NOT allow unfiltered API disambiguation or foreign chain_nodes to leak through (unless server returned an explicit storytelling modal)!
   const wasRejectedByStrictGeography =
-    rawExtractedApiEvidence.length > 0 && extractedApiEvidence.length === 0;
+    !isStorytellingModalResponse &&
+    rawExtractedApiEvidence.length > 0 &&
+    extractedApiEvidence.length === 0;
 
   const hasApiChainNodes =
+    !isExplicitServerUnmatched &&
     !wasRejectedByStrictGeography &&
     Array.isArray(apiData.chain_nodes) &&
     apiData.chain_nodes.length > 0 &&
     (apiData.primary_source_of_truth === 'ADAM_MASTER_TREE' ||
-      apiData.primary_source_of_truth === 'TIER_1_ADAM_MASTER_TREE');
+      apiData.primary_source_of_truth === 'TIER_1_ADAM_MASTER_TREE' ||
+      apiData.match_found === true);
+
   const hasApiDisambiguation =
     !wasRejectedByStrictGeography &&
-    extractedApiEvidence.length > 1 &&
     Boolean(apiData.requires_disambiguation) &&
-    Array.isArray(apiData.disambiguation_modal?.options) &&
-    apiData.disambiguation_modal.options.length > 0;
+    Boolean(normalizedStoryModal) &&
+    (normalizedStoryModal?.options.length || 0) > 0;
 
-  const matchFound = wasRejectedByStrictGeography
+  const matchFound = isExplicitServerUnmatched || wasRejectedByStrictGeography
     ? false
     : extractedApiEvidence.length > 0 ||
       hasApiChainNodes ||
@@ -8024,9 +8195,19 @@ export function parsePort8090UniversalResponse(
         ? form.originCountry.trim()
         : geoOntology.canonicalCountry) || 'الدولة المحددة';
     const cleanLocalityLabel = (form.originRegion || '').trim();
-    const unmatchedGeoMessage = cleanLocalityLabel
-      ? `لا يوجد سجل مطابق للموطن الأصلي (${cleanLocalityLabel}) في (${cleanCountryLabel}) لعائلة (${displayFamilyName}).`
-      : `لا يوجد سجل مطابق لعائلة (${displayFamilyName}) في (${cleanCountryLabel}).`;
+    const serverMessage =
+      typeof apiData.message_ar === 'string' && apiData.message_ar.trim()
+        ? apiData.message_ar.trim()
+        : '';
+    const unmatchedGeoMessage =
+      serverMessage ||
+      (cleanLocalityLabel
+        ? `لا يوجد سجل مطابق للموطن الأصلي (${cleanLocalityLabel}) في (${cleanCountryLabel}) لعائلة (${displayFamilyName}).`
+        : `لا يوجد سجل مطابق لعائلة (${displayFamilyName}) في (${cleanCountryLabel}).`);
+
+    const researcherPreservedEvidence = isExplicitServerUnmatched
+      ? rawExtractedApiEvidence
+      : [];
 
     return {
       ...localFallback,
@@ -8040,40 +8221,127 @@ export function parsePort8090UniversalResponse(
       conflictingNarrativesNote: unmatchedGeoMessage,
       confidenceLabel: unmatchedGeoMessage,
       requiresBlindDisambiguation: false,
+      disambiguation_stage: undefined,
+      disambiguation_modal: undefined,
       disambiguationOptions: [],
-      alpha_evidence: [],
-      corroborating_alpha_evidence_for_researcher: [],
-      consensusClusterGroups: [],
+      alpha_evidence: researcherPreservedEvidence,
+      corroborating_alpha_evidence_for_researcher: researcherPreservedEvidence,
+      lake3_unlinked_projects_for_researcher: isExplicitServerUnmatched
+        ? rawApiLake3Records
+        : [],
+      consensusClusterGroups:
+        researcherPreservedEvidence.length > 0
+          ? computeCrossSourceConsensusClusters(
+              displayFamilyName,
+              researcherPreservedEvidence
+            )
+          : [],
       verified_sources: [],
       secondarySources: [],
       verifiedSourceCitation: '',
-      full_stitched_lineage_for_researcher: [],
+      full_stitched_lineage_for_researcher: isExplicitServerUnmatched
+        ? rawApiFullStitchedLineage || []
+        : [],
       suggested_adam_bridge_for_researcher: undefined,
       recommendedInitialState: DashboardStateMode.State3Unmatched,
     };
   }
 
-  // Case A: Disambiguation Required from Port 8090 (STAGE_1_TRIBE_ROOT or STAGE_2_GEOGRAPHY)
-  if (apiData.requires_disambiguation && apiData.disambiguation_modal) {
-    const rawOptions = Array.isArray(apiData.disambiguation_modal.options)
-      ? apiData.disambiguation_modal.options
-      : [];
-    const disambigStage: 'STAGE_1_TRIBE_ROOT' | 'STAGE_2_GEOGRAPHY' =
-      apiData.disambiguation_modal.stage === 'STAGE_2_GEOGRAPHY' ||
-      apiData.disambiguation_stage === 'STAGE_2_GEOGRAPHY'
-        ? 'STAGE_2_GEOGRAPHY'
-        : 'STAGE_1_TRIBE_ROOT';
+  // Case A: Multi-Stage Storytelling Disambiguation or Legacy 2-Stage Disambiguation from Port 8090
+  if (hasApiDisambiguation && normalizedStoryModal) {
+    const disambigStage: string =
+      normalizedStoryModal.stage ||
+      String(apiData.disambiguation_stage || 'STAGE_1_TRIBE_ROOT');
 
-    const rawDisambigEvidence: CorroboratingAlphaEvidence[] = extractedApiEvidence;
+    const rawDisambigEvidence: CorroboratingAlphaEvidence[] =
+      extractedApiEvidence.length > 0
+        ? extractedApiEvidence
+        : rawExtractedApiEvidence;
 
     const disambigClusters =
       rawDisambigEvidence.length > 0
         ? computeCrossSourceConsensusClusters(displayFamilyName, rawDisambigEvidence)
         : [];
 
-    // Geographic Locality Tie-Breaker: If the customer specified an explicit locality (`originRegion`, e.g., `أبو حماد` or `مغاغة`)
-    // or country (`originCountry`, e.g., `مصر`) that matches a specific cluster (`Locality Match Winner`),
-    // prioritize & auto-resolve to that cluster while preserving any non-conflicting unspecified-locality cluster for the researcher!
+    // For upgraded multi-stage storytelling modals from the server, NEVER auto-suppress
+    // `requires_disambiguation` or truncate options — faithfully render the server's storytelling journey!
+    if (isStorytellingModalResponse) {
+      const primarySelectableOptions = normalizedStoryModal.options.filter(
+        (o) => !o.is_story_continue && !o.is_escalate
+      );
+      const legacyOptionIds: Array<'option_a' | 'option_b' | 'option_c'> = [
+        'option_a',
+        'option_b',
+        'option_c',
+      ];
+      const legacyMappedOptions: BlindDisambiguationOption[] =
+        primarySelectableOptions
+          .slice(0, 3)
+          .map((opt, idx): BlindDisambiguationOption => ({
+            id: legacyOptionIds[idx] || 'option_a',
+            choice_id: opt.choice_id,
+            badge:
+              opt.consensus_badge ||
+              opt.badge ||
+              normalizedStoryModal.chapter_badge ||
+              `مسار مرشّح #${idx + 1}`,
+            title: opt.title,
+            subtitle_ar: opt.subtitle_ar,
+            originTribeLabel: opt.origin_tribe_label || opt.title,
+            geographicScope:
+              opt.geographic_scope || opt.subtitle_ar || 'النطاق الجغرافي المرصود',
+            nearBranchHint: opt.subtitle_ar || opt.title,
+            isConsensusWinner: opt.is_consensus_winner,
+            consensusBadge: opt.consensus_badge,
+            sourcesCount: opt.sources_count,
+            is_story_continue: opt.is_story_continue,
+            is_escalate: opt.is_escalate,
+          }));
+
+      const taggedDisambigEvidence =
+        rawDisambigEvidence.length > 0
+          ? tagConsensusWinnersOnEvidence(displayFamilyName, rawDisambigEvidence)
+          : [];
+
+      const disambigUnifiedSources = extractUnifiedVerifiedSourcesList({
+        alphaEvidence: taggedDisambigEvidence,
+        apiVerifiedSourcesList:
+          apiData.verified_sources_list || apiData.data?.verified_sources_list,
+        apiVerifiedSources:
+          apiData.verified_sources || apiData.data?.verified_sources,
+      });
+
+      return {
+        ...localFallback,
+        matched: true,
+        engineSource: 'live_german_engine',
+        primary_source_of_truth: 'DISAMBIGUATION_REQUIRED',
+        isAlphaOnlyBeforeMerge: true,
+        isAlphaMergedIntoAdam: false,
+        requiresBlindDisambiguation: true,
+        disambiguation_stage: disambigStage,
+        disambiguation_modal: normalizedStoryModal,
+        disambiguationOptions: legacyMappedOptions,
+        verified_sources: disambigUnifiedSources,
+        secondarySources: disambigUnifiedSources,
+        verifiedSourceCitation:
+          disambigUnifiedSources.slice(0, 3).join(' | ') ||
+          'سجل مشاريع جذوري الموثق متعدد المصادر',
+        alpha_evidence: taggedDisambigEvidence,
+        corroborating_alpha_evidence_for_researcher: taggedDisambigEvidence,
+        lake3_unlinked_projects_for_researcher: rawApiLake3Records,
+        full_stitched_lineage_for_researcher: rawApiFullStitchedLineage,
+        consensusClusterGroups: disambigClusters,
+        verifiedAddonSources: getVerifiedAddonSourcesForEvidence(taggedDisambigEvidence),
+        recommendedInitialState: DashboardStateMode.State2MatchedUnpaid,
+      };
+    }
+
+    // Legacy 2-stage fallback path when backend didn't send storytelling metadata
+    const rawOptions = Array.isArray(apiData.disambiguation_modal?.options)
+      ? apiData.disambiguation_modal.options
+      : [];
+
     const enteredRegionNorm = normalizeArabic(form.originRegion || '');
     const enteredCountryNorm = normalizeArabic(
       geoOntology.canonicalCountry || form.originCountry || ''
@@ -8119,7 +8387,6 @@ export function parsePort8090UniversalResponse(
         scoredClusters[0].geoScore > 0 &&
         scoredClusters[0].geoScore > (scoredClusters[1]?.geoScore ?? 0)
       ) {
-        // Reorder disambigClusters so the Locality Match Winner is #1 and drop blind disambiguation
         disambigClusters.splice(
           0,
           disambigClusters.length,
@@ -8131,20 +8398,15 @@ export function parsePort8090UniversalResponse(
       }
     }
 
-    // Requirement 4(أ): If our clustering & orthographic/OCR normalization engine unified all records
-    // into a SINGLE consensus cluster (`disambigClusters.length === 1`), DROP `requires_disambiguation` and fall through to Case C (`SINGLE_MATCH`)!
     if (disambigClusters.length === 1 || !apiData.requires_disambiguation) {
       apiData.requires_disambiguation = false;
       apiData.primary_source_of_truth = 'ALPHA_PROJECTS_MULTI_SOURCE_AGGREGATED';
     } else if (disambigClusters.length >= 2) {
-      // Requirement 4(ب): Synchronize `disambiguationOptions` 100% with `disambigClusters` (`consensusClusterGroups`)
-      // so the top comparison matrix and the bottom Customer Simulator in Step 4 match 100%!
       const optionIds: Array<'option_a' | 'option_b'> = ['option_a', 'option_b'];
 
       const mappedOptions: BlindDisambiguationOption[] = disambigClusters
         .slice(0, 2)
         .map((cluster, idx): BlindDisambiguationOption => {
-          // Match corresponding API option if available for choice_id
           // eslint-disable-next-line @typescript-eslint/no-explicit-any
           const matchingApiOpt = rawOptions.find((opt: any) => {
             const cId = String(opt?.choice_id || '');
@@ -8212,6 +8474,7 @@ export function parsePort8090UniversalResponse(
         isAlphaMergedIntoAdam: false,
         requiresBlindDisambiguation: mappedOptions.length >= 2,
         disambiguation_stage: disambigStage,
+        disambiguation_modal: normalizedStoryModal,
         disambiguationOptions: mappedOptions,
         verified_sources: disambigUnifiedSources,
         secondarySources: disambigUnifiedSources,
@@ -8220,6 +8483,8 @@ export function parsePort8090UniversalResponse(
           'سجل مشاريع ألفا الموثق متعدد المصادر',
         alpha_evidence: taggedDisambigEvidence,
         corroborating_alpha_evidence_for_researcher: taggedDisambigEvidence,
+        lake3_unlinked_projects_for_researcher: rawApiLake3Records,
+        full_stitched_lineage_for_researcher: rawApiFullStitchedLineage,
         consensusClusterGroups: disambigClusters,
         verifiedAddonSources: getVerifiedAddonSourcesForEvidence(taggedDisambigEvidence),
       };
@@ -8263,6 +8528,7 @@ export function parsePort8090UniversalResponse(
         engineSource: 'live_german_engine',
         requiresBlindDisambiguation: mappedOptions.length >= 2,
         disambiguation_stage: disambigStage,
+        disambiguation_modal: normalizedStoryModal,
         disambiguationOptions: mappedOptions,
         verified_sources:
           optA?.verified_sources && optA.verified_sources.length > 0
@@ -8274,6 +8540,67 @@ export function parsePort8090UniversalResponse(
             : disambigUnifiedSources,
         alpha_evidence: taggedDisambigEvidence,
         corroborating_alpha_evidence_for_researcher: taggedDisambigEvidence,
+        lake3_unlinked_projects_for_researcher: rawApiLake3Records,
+        full_stitched_lineage_for_researcher:
+          rawApiFullStitchedLineage || optA?.full_stitched_lineage_for_researcher,
+        suggested_adam_bridge_for_researcher:
+          apiData.suggested_adam_bridge_for_researcher &&
+          typeof apiData.suggested_adam_bridge_for_researcher === 'object'
+            ? {
+                matched_station_name: String(
+                  apiData.suggested_adam_bridge_for_researcher.matched_station_name ||
+                    apiData.suggested_adam_bridge_for_researcher.adam_node_name ||
+                    ''
+                ),
+                adam_node_id: String(
+                  apiData.suggested_adam_bridge_for_researcher.adam_node_id || ''
+                ),
+                adam_node_name: String(
+                  apiData.suggested_adam_bridge_for_researcher.adam_node_name || ''
+                ),
+                adam_chain_preview: String(
+                  apiData.suggested_adam_bridge_for_researcher.adam_chain_preview ||
+                    apiData.suggested_adam_bridge_for_researcher.adam_node_name ||
+                    ''
+                ),
+                confidence_label: apiData.suggested_adam_bridge_for_researcher
+                  .confidence_label
+                  ? String(
+                      apiData.suggested_adam_bridge_for_researcher.confidence_label
+                    )
+                  : undefined,
+              }
+            : optA?.suggested_adam_bridge_for_researcher,
+        ai_research_hypotheses: Array.isArray(apiData.ai_research_hypotheses)
+          ? apiData.ai_research_hypotheses.map((h: any) =>
+              typeof h === 'string'
+                ? h
+                : String(h?.hypothesis_ar || h?.description_ar || h?.text || '')
+            ).filter(Boolean)
+          : optA?.ai_research_hypotheses,
+        background_researcher_ticket:
+          apiData.background_researcher_ticket &&
+          typeof apiData.background_researcher_ticket === 'object'
+            ? {
+                ticket_id: String(
+                  apiData.background_researcher_ticket.ticket_id || ''
+                ),
+                ticket_type: String(
+                  apiData.background_researcher_ticket.ticket_type ||
+                    'RESEARCH_VERIFICATION'
+                ),
+                priority: String(
+                  apiData.background_researcher_ticket.priority || 'P2'
+                ),
+                sources_count: Number(
+                  apiData.background_researcher_ticket.sources_count ||
+                    taggedDisambigEvidence.length
+                ),
+                description_ar: String(
+                  apiData.background_researcher_ticket.description_ar || ''
+                ),
+              }
+            : optA?.background_researcher_ticket,
         consensusClusterGroups: disambigClusters,
         verifiedAddonSources: getVerifiedAddonSourcesForEvidence(taggedDisambigEvidence),
         optionAResultOverride: optA,
@@ -8337,18 +8664,26 @@ export function parsePort8090UniversalResponse(
       .slice(1, Math.max(2, enrichedChain.length - 1))
       .filter((n) => !isBannedMacroApexForRoot(n.name) && !isHighApexStopNode(n.name));
 
+    const rawApiB2Source =
+      apiData.subtribe_b2_name ||
+      apiData.root_connection?.subtribe_b2_name ||
+      apiData.root_connection_5usd_tier?.subtribe_b2_name;
     const apiCandidateB2 =
-      apiData.root_connection_5usd_tier?.subtribe_b2_name &&
-      !String(apiData.root_connection_5usd_tier.subtribe_b2_name).includes('مقفل') &&
-      !isBannedMacroApexForRoot(String(apiData.root_connection_5usd_tier.subtribe_b2_name))
-        ? String(apiData.root_connection_5usd_tier.subtribe_b2_name)
+      rawApiB2Source &&
+      !String(rawApiB2Source).includes('مقفل') &&
+      !isBannedMacroApexForRoot(String(rawApiB2Source))
+        ? String(rawApiB2Source)
         : '';
 
+    const rawApiB0Source =
+      apiData.mother_tribe_b0_name ||
+      apiData.root_connection?.mother_tribe_b0_name ||
+      apiData.root_connection_5usd_tier?.mother_tribe_b0_name;
     const apiCandidateB0 =
-      apiData.root_connection_5usd_tier?.mother_tribe_b0_name &&
-      !String(apiData.root_connection_5usd_tier.mother_tribe_b0_name).includes('مقفل') &&
-      !isBannedMacroApexForRoot(String(apiData.root_connection_5usd_tier.mother_tribe_b0_name))
-        ? String(apiData.root_connection_5usd_tier.mother_tribe_b0_name)
+      rawApiB0Source &&
+      !String(rawApiB0Source).includes('مقفل') &&
+      !isBannedMacroApexForRoot(String(rawApiB0Source))
+        ? String(rawApiB0Source)
         : '';
 
     const rootB2 =
@@ -8442,6 +8777,7 @@ export function parsePort8090UniversalResponse(
       secondarySources: mergedVerifiedSources,
       alpha_evidence: parallelAlphaEvidence,
       corroborating_alpha_evidence_for_researcher: parallelAlphaEvidence,
+      lake3_unlinked_projects_for_researcher: rawApiLake3Records,
       verifiedAddonSources: getVerifiedAddonSourcesForEvidence(parallelAlphaEvidence),
       background_researcher_ticket: parallelAgg.background_researcher_ticket,
       alphaBackgroundTicketCode: parallelAgg.background_researcher_ticket.ticket_id,
@@ -8583,17 +8919,25 @@ export function parsePort8090UniversalResponse(
         ? rawCleanedApiChain
         : primaryEvidenceWithLineage?.lineage_ancestors || '');
 
+    const rawAlphaB2Source =
+      apiData.subtribe_b2_name ||
+      apiData.root_connection?.subtribe_b2_name ||
+      apiData.root_connection_5usd_tier?.subtribe_b2_name;
     const rawB2 =
-      apiData.root_connection_5usd_tier?.subtribe_b2_name &&
-      !String(apiData.root_connection_5usd_tier.subtribe_b2_name).includes('مقفل') &&
-      !isBannedMacroApexForRoot(String(apiData.root_connection_5usd_tier.subtribe_b2_name))
-        ? String(apiData.root_connection_5usd_tier.subtribe_b2_name)
+      rawAlphaB2Source &&
+      !String(rawAlphaB2Source).includes('مقفل') &&
+      !isBannedMacroApexForRoot(String(rawAlphaB2Source))
+        ? String(rawAlphaB2Source)
         : '';
+    const rawAlphaB0Source =
+      apiData.mother_tribe_b0_name ||
+      apiData.root_connection?.mother_tribe_b0_name ||
+      apiData.root_connection_5usd_tier?.mother_tribe_b0_name;
     const rawB0 =
-      apiData.root_connection_5usd_tier?.mother_tribe_b0_name &&
-      !String(apiData.root_connection_5usd_tier.mother_tribe_b0_name).includes('مقفل') &&
-      !isBannedMacroApexForRoot(String(apiData.root_connection_5usd_tier.mother_tribe_b0_name))
-        ? String(apiData.root_connection_5usd_tier.mother_tribe_b0_name)
+      rawAlphaB0Source &&
+      !String(rawAlphaB0Source).includes('مقفل') &&
+      !isBannedMacroApexForRoot(String(rawAlphaB0Source))
+        ? String(rawAlphaB0Source)
         : '';
 
     const dynamicSpine = buildDynamicAlphaSpineFromAncestors(
@@ -9272,8 +9616,15 @@ export async function searchJuthoriLineage(
   form: RegistrationFormState,
   geo?: { ip_country: string; ip_city: string },
   disambiguationChoiceId?: string,
-  externalSignal?: AbortSignal
+  externalSignal?: AbortSignal,
+  disambiguationStep?: string,
+  tierOptions?: {
+    subscriptionTier?: 'free' | 'basic' | 'premium' | 'annual_vip';
+    unlockAllCapsules?: boolean;
+  }
 ): Promise<LineageSearchResult> {
+  const searchStartedAtMs =
+    typeof performance !== 'undefined' ? performance.now() : Date.now();
   const geoOntology = resolveGeoAdministrativeOntology(
     form.originCountry,
     form.originRegion
@@ -9292,8 +9643,7 @@ export async function searchJuthoriLineage(
   const cleanFather = (form.fatherName || '').trim();
   const cleanGrandfather = (form.grandfatherName || '').trim();
 
-  // Prioritize ancestral country inferred from `originRegion` (أصل العائلة / المنطقة);
-  // never let current residence country (`originCountry`) block a diaspora user's historical match.
+  // Prioritize explicit ancestral country from `originRegion`, preserving `بقية العالم` when chosen.
   const explicitOriginCountry =
     ancestralCountryFromRegion ||
     (form.originCountry?.trim() &&
@@ -9303,27 +9653,37 @@ export async function searchJuthoriLineage(
       : geoOntology.inferredClientCountries[0] ?? null);
   const explicitOriginLocality = form.originRegion?.trim() || null;
 
+  const resolvedSubscriptionTier = tierOptions?.subscriptionTier || 'annual_vip';
+  const resolvedUnlockAllCapsules =
+    typeof tierOptions?.unlockAllCapsules === 'boolean'
+      ? tierOptions.unlockAllCapsules
+      : tierOptions?.subscriptionTier
+      ? tierOptions.subscriptionTier === 'premium' ||
+        tierOptions.subscriptionTier === 'annual_vip'
+      : true;
+
   const requestPayload = {
     account_type: form.accountType || 'individual',
-    first_name: form.firstName.trim() || 'كريم',
+    first_name: (form.firstName || '').trim() || 'كريم',
     father_name: cleanFather && cleanFather !== '—' ? cleanFather : null,
     grandfather_name:
       cleanGrandfather && cleanGrandfather !== '—' ? cleanGrandfather : null,
-    family_name: form.familyName.trim(),
+    family_name: (form.familyName || '').trim(),
     origin_country: explicitOriginCountry || 'غير محدد',
     origin_locality: explicitOriginLocality,
     optional_tribe: (form.tribeName || '').trim() || null,
     optional_subtribe: (form.branchName || '').trim() || null,
     disambiguation_choice_id: disambiguationChoiceId || null,
-    subscription_tier: 'annual_vip',
+    disambiguation_step: disambiguationStep || null,
+    subscription_tier: resolvedSubscriptionTier,
     unlocked_capsule_ids: [],
-    unlock_all_capsules: true,
+    unlock_all_capsules: resolvedUnlockAllCapsules,
     ip_country: geo?.ip_country || 'السعودية',
     ip_city: geo?.ip_city || 'الرياض',
   };
 
   // Build prefix-expanded family name variants (e.g. searching `عرفات` also queries `أولاد عرفات`, and vice versa)
-  const enteredFamilyTrimmed = form.familyName.trim();
+  const enteredFamilyTrimmed = (form.familyName || '').trim();
   const bareFamilyCore = stripPrefixes(enteredFamilyTrimmed);
   const secondaryFamilyVariants = Array.from(
     new Set(
@@ -9374,31 +9734,36 @@ export async function searchJuthoriLineage(
       }
     };
 
+    // When a storytelling / disambiguation choice is submitted, execute the exact server step directly!
+    if (disambiguationChoiceId) {
+      const directStepPayload = await fetchSinglePayload(requestPayload);
+      return directStepPayload && typeof directStepPayload === 'object'
+        ? directStepPayload
+        : null;
+    }
+
     const parallelBodies: Array<Record<string, unknown>> = [
       requestPayload,
-      ...(!disambiguationChoiceId
+      ...secondaryFamilyVariants.map((variantFamily) => ({
+        ...requestPayload,
+        family_name: variantFamily,
+      })),
+      ...(explicitOriginLocality
         ? [
-            ...secondaryFamilyVariants.map((variantFamily) => ({
+            {
               ...requestPayload,
-              family_name: variantFamily,
-            })),
-            ...(explicitOriginLocality
-              ? [
-                  {
-                    ...requestPayload,
-                    origin_locality: null,
-                  },
-                ]
-              : []),
-            // Diaspora-safe country-agnostic parallel query: ensures current residence country never blocks a historical match
-            ...(explicitOriginCountry && !ancestralCountryFromRegion
-              ? [
-                  {
-                    ...requestPayload,
-                    origin_country: 'غير محدد',
-                  },
-                ]
-              : []),
+              origin_locality: null,
+            },
+          ]
+        : []),
+      ...(explicitOriginCountry &&
+      !ancestralCountryFromRegion &&
+      explicitOriginCountry !== 'بقية العالم'
+        ? [
+            {
+              ...requestPayload,
+              origin_country: 'غير محدد',
+            },
           ]
         : []),
     ];
@@ -9431,10 +9796,11 @@ export async function searchJuthoriLineage(
       }
     );
 
-    // Only fire optionPayloads if disambiguation options exist AND initial wave lacked raw evidence
+    // Never auto-prefetch storytelling bucket/continue/escalate choices!
+    // Only fire optionPayloads for legacy cluster choices if initial wave lacked raw evidence.
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     let optionPayloads: any[] = [];
-    if (!disambiguationChoiceId && !initialWaveHasEvidence) {
+    if (!initialWaveHasEvidence) {
       const allDisambigChoiceIds = new Set<string>();
       for (const candidatePayload of [basePayload, ...prefixVariantPayloads]) {
         if (
@@ -9446,7 +9812,12 @@ export async function searchJuthoriLineage(
             if (
               cid &&
               cid !== 'NEED_LOCATION_STEP' &&
-              cid !== 'NOT_SURE_ESCALATE_P1'
+              cid !== 'NOT_SURE_ESCALATE_P1' &&
+              cid !== 'DONT_KNOW_ESCALATE' &&
+              !cid.startsWith('FILTER_BUCKET::') &&
+              !cid.startsWith('NEXT_STORY_STAGE::') &&
+              !o?.is_story_continue &&
+              !o?.is_escalate
             ) {
               allDisambigChoiceIds.add(cid);
             }
@@ -9505,8 +9876,16 @@ export async function searchJuthoriLineage(
         return {
           ...primaryResolved,
           ...basePayload,
+          requires_disambiguation: basePayload.requires_disambiguation,
+          disambiguation_stage:
+            basePayload.disambiguation_stage || primaryResolved.disambiguation_stage,
+          disambiguation_modal:
+            basePayload.disambiguation_modal || primaryResolved.disambiguation_modal,
           alpha_evidence: allMergedEvidence,
           corroborating_alpha_evidence_for_researcher: allMergedEvidence,
+          lake3_unlinked_projects_for_researcher:
+            basePayload.lake3_unlinked_projects_for_researcher ||
+            primaryResolved.lake3_unlinked_projects_for_researcher,
           verified_sources:
             basePayload.verified_sources || primaryResolved.verified_sources,
           verified_sources_list:
@@ -9528,26 +9907,60 @@ export async function searchJuthoriLineage(
     return basePayload;
   };
 
+  const attachQueryTiming = (
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    rawPayload: Record<string, any> | null,
+    parsed: LineageSearchResult
+  ): LineageSearchResult => {
+    const serverMs = Number(rawPayload?.query_time_ms);
+    const elapsedMs = Math.max(
+      1,
+      Math.round(
+        (typeof performance !== 'undefined' ? performance.now() : Date.now()) -
+          searchStartedAtMs
+      )
+    );
+    return {
+      ...parsed,
+      query_time_ms:
+        Number.isFinite(serverMs) && serverMs > 0
+          ? Math.round(serverMs)
+          : elapsedMs,
+    };
+  };
+
   // Attempt 1: Direct HTTPS call to German Engine Tunnel in a single parallel wave
   const directHydrated = await runParallelEndpointWave(
     DIRECT_ENGINE_URL,
     false
   );
   if (directHydrated) {
-    return parsePort8090UniversalResponse(directHydrated, form);
+    return attachQueryTiming(
+      directHydrated,
+      parsePort8090UniversalResponse(directHydrated, form)
+    );
   }
 
   if (externalSignal?.aborted) {
-    return resolveDeterministicLineage(form, 'neo4j_verified_graph');
+    return attachQueryTiming(
+      null,
+      resolveDeterministicLineage(form, 'neo4j_verified_graph')
+    );
   }
 
   // Attempt 2: Server-side proxy to German Engine
   const proxyHydrated = await runParallelEndpointWave(PROXY_ENGINE_URL, true);
   if (proxyHydrated) {
-    return parsePort8090UniversalResponse(proxyHydrated, form);
+    return attachQueryTiming(
+      proxyHydrated,
+      parsePort8090UniversalResponse(proxyHydrated, form)
+    );
   }
 
-  return resolveDeterministicLineage(form, 'neo4j_verified_graph');
+  return attachQueryTiming(
+    null,
+    resolveDeterministicLineage(form, 'neo4j_verified_graph')
+  );
 }
 
 export const FOUNDER_PRESETS: Array<{

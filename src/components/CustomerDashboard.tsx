@@ -99,6 +99,8 @@ import {
   SilentGeoMetadata,
   SilentInternalResearchTicketDossier,
   SilentInternalTicketCaseType,
+  StorytellingChoiceHistoryEntry,
+  StorytellingDisambiguationOption,
   VerifiedAddonSourceItem,
 } from '../types/juthori';
 import { ORIGIN_COUNTRY_OPTIONS } from '../data/arabCountries';
@@ -551,6 +553,22 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({
     null
   );
   const [isSavingProfile, setIsSavingProfile] = useState(false);
+
+  // Multi-Stage Storytelling Discovery State
+  const [isAdvancingStoryStage, setIsAdvancingStoryStage] = useState(false);
+  const [loadingStoryChoiceId, setLoadingStoryChoiceId] = useState<
+    string | null
+  >(null);
+  const [storyChoiceHistory, setStoryChoiceHistory] = useState<
+    StorytellingChoiceHistoryEntry[]
+  >(() =>
+    Array.isArray(result.storytellingChoiceHistory)
+      ? result.storytellingChoiceHistory
+      : []
+  );
+  const [storyResolvedBanner, setStoryResolvedBanner] = useState<string | null>(
+    null
+  );
 
   // Security, Non-Blocking Email Verification & Wallet Shortfall State
   const isGoogleAuthSession = Boolean(
@@ -2382,18 +2400,33 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({
       ) {
         return;
       }
+      const highestEnteredAncestor =
+        bridgedAncestors.length > 0
+          ? bridgedAncestors[bridgedAncestors.length - 1]
+          : activeResult.grandfatherName &&
+            activeResult.grandfatherName !== '—'
+          ? activeResult.grandfatherName
+          : editGrandfatherName || '';
       searchJuthoriLineage(
         {
           accountType,
           firstName: activeResult.clientName || editFirstName || 'عميل',
-          fatherName: activeResult.fatherName || editFatherName || '',
-          grandfatherName:
-            activeResult.grandfatherName || editGrandfatherName || '',
+          fatherName:
+            activeResult.fatherName && activeResult.fatherName !== '—'
+              ? activeResult.fatherName
+              : editFatherName || '',
+          grandfatherName: highestEnteredAncestor,
           familyName: activeResult.familyName,
           originCountry: activeResult.originCountry || editOriginCountry,
           originRegion: activeResult.originRegion || editOriginRegion || '',
-          tribeName: activeResult.rootTribeName || '',
-          branchName: activeResult.rootBranchName || '',
+          tribeName:
+            activeResult.round1Snapshot?.tribeName ||
+            activeResult.rootTribeName ||
+            '',
+          branchName:
+            activeResult.round1Snapshot?.branchName ||
+            activeResult.rootBranchName ||
+            '',
           email: userEmail,
           password: '',
           agreedToTerms: true,
@@ -3062,14 +3095,20 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({
 
     // 4. If Port 8090 choice_id is present, also fetch deep server chain in background
     if (chosenOpt?.choice_id) {
+      const highestAncestorForChoice =
+        bridgedAncestors.length > 0
+          ? bridgedAncestors[bridgedAncestors.length - 1]
+          : merged.grandfatherName && merged.grandfatherName !== '—'
+          ? merged.grandfatherName
+          : editGrandfatherName || '';
       searchJuthoriLineage(
         {
           firstName: merged.clientName,
-          fatherName: merged.fatherName || '',
-          grandfatherName: merged.grandfatherName || '',
+          fatherName: merged.fatherName || editFatherName || '',
+          grandfatherName: highestAncestorForChoice,
           familyName: merged.familyName,
-          originCountry: merged.originCountry,
-          originRegion: merged.originRegion || '',
+          originCountry: merged.originCountry || editOriginCountry,
+          originRegion: merged.originRegion || editOriginRegion || '',
           tribeName: merged.rootTribeName,
           branchName: merged.rootBranchName,
           accountType,
@@ -3081,7 +3120,9 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({
           ip_country: silentGeo.ip_country,
           ip_city: silentGeo.ip_city,
         },
-        chosenOpt.choice_id
+        chosenOpt.choice_id,
+        undefined,
+        result.disambiguation_stage || result.disambiguation_modal?.stage
       )
         .then((liveResolved) => {
           if (
@@ -3117,11 +3158,90 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({
     );
   };
 
-  const handleEscalateVerificationToTicket = () => {
+  const buildFullClientLineageFormForStory = (): RegistrationFormState => {
+    const cleanFirst = (editFirstName || activeResult.clientName || 'عميل').trim();
+    const cleanFather = (
+      editFatherName ||
+      (activeResult.fatherName && activeResult.fatherName !== '—'
+        ? activeResult.fatherName
+        : '')
+    ).trim();
+    const highestAncestor =
+      bridgedAncestors.length > 0
+        ? bridgedAncestors[bridgedAncestors.length - 1].trim()
+        : (
+            editGrandfatherName ||
+            (activeResult.grandfatherName && activeResult.grandfatherName !== '—'
+              ? activeResult.grandfatherName
+              : '')
+          ).trim();
+    const optionalTribe = (
+      activeResult.round1Snapshot?.tribeName ||
+      (activeResult.requiresBlindDisambiguation ? '' : activeResult.rootTribeName) ||
+      ''
+    ).trim();
+    const optionalSubtribe = (
+      activeResult.round1Snapshot?.branchName ||
+      (activeResult.requiresBlindDisambiguation ? '' : activeResult.rootBranchName) ||
+      ''
+    ).trim();
+
+    return {
+      accountType,
+      firstName: cleanFirst,
+      fatherName: cleanFather,
+      grandfatherName: highestAncestor,
+      familyName: (editFamilyName || activeResult.familyName || '').trim(),
+      originCountry: (
+        editOriginCountry ||
+        activeResult.originCountry ||
+        ''
+      ).trim(),
+      originRegion: (
+        editOriginRegion ||
+        activeResult.originRegion ||
+        ''
+      ).trim(),
+      tribeName: optionalTribe,
+      branchName: optionalSubtribe,
+      email: userEmail,
+      password: '',
+      agreedToTerms: true,
+    };
+  };
+
+  const formatStorytellingJourneySummaryForTicket = (
+    history: StorytellingChoiceHistoryEntry[]
+  ): string => {
+    if (!history || history.length === 0) {
+      return 'اختار العميل الإحالة المباشرة لمرصد البحوث من المحطة الأولى.';
+    }
+    return history
+      .map(
+        (entry, idx) =>
+          `المحطة ${entry.step_number || idx + 1}${
+            entry.chapter_badge ? ` (${entry.chapter_badge})` : ''
+          }: «${entry.choice_title}» [${entry.choice_id}]`
+      )
+      .join(' ← ');
+  };
+
+  const handleEscalateVerificationToTicket = (
+    explicitHistory?: StorytellingChoiceHistoryEntry[],
+    serverUnmatchedResult?: LineageSearchResult
+  ) => {
+    const finalHistory = explicitHistory || storyChoiceHistory;
+    const journeySummary =
+      formatStorytellingJourneySummaryForTicket(finalHistory);
+    const baseSource = serverUnmatchedResult || activeResult;
+
     const escalated: LineageSearchResult = {
-      ...result,
+      ...baseSource,
       matched: false,
       requiresBlindDisambiguation: false,
+      disambiguation_modal: undefined,
+      storytellingChoiceHistory: finalHistory,
+      disambiguationPathsSummaryForTicket: journeySummary,
       recommendedInitialState: DashboardStateMode.State3Unmatched,
     };
     setVerifiedResultOverride(escalated);
@@ -3134,20 +3254,331 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({
       userId ||
       auth.currentUser?.uid ||
       `usr_${userEmail.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+    const fullName = [
+      editFirstName || escalated.clientName,
+      editFatherName || escalated.fatherName,
+      editGrandfatherName || escalated.grandfatherName,
+      escalated.familyName,
+    ]
+      .filter((s) => s && s !== '—')
+      .join(' ');
+
     const escalatedSnap = buildVerifiedLineageSnapshot(
       escalated,
-      'not_sure_ticket'
+      'DONT_KNOW_ESCALATE'
     );
     updateUserProfile(activeUid, {
-      disambiguationChoiceId: 'not_sure_ticket',
+      disambiguationChoiceId: 'DONT_KNOW_ESCALATE',
       verifiedLineageSnapshot: escalatedSnap,
       lineageSnapshot: escalatedSnap,
     }).catch(() => {});
 
+    // Automatically log a reference verification ticket in Research Observatory with the customer's full choice trail
+    syncClientLineageTicketToFirebase({
+      userId: activeUid,
+      userFullName: fullName || escalated.familyName,
+      userEmail,
+      userPhone: editPhone,
+      familyName: escalated.familyName,
+      originCountry: editOriginCountry || escalated.originCountry,
+      originRegion: editOriginRegion || escalated.originRegion,
+      rootBranchName: escalated.rootBranchName || '',
+      rootTribeName: escalated.rootTribeName || '',
+      matched: false,
+      isAlphaOnlyBeforeMerge: true,
+      isAlphaMergedIntoAdam: false,
+      subscriptionTier:
+        stateMode === DashboardStateMode.AnnualVip
+          ? 'premium_annual'
+          : 'basic_verified',
+      verifiedSources: escalated.verified_sources,
+      corroboratingAlphaEvidence:
+        escalated.corroborating_alpha_evidence_for_researcher,
+      fullStitchedLineage: escalated.full_stitched_lineage_for_researcher,
+      verificationChoiceLabel: 'إحالة لمرصد البحوث بعد رحلة استكشاف الجذور',
+      additionalNotes: `تم تحويل ملف العميل لمرصد البحوث بعد اختيار (DONT_KNOW_ESCALATE) خلال رحلة استكشاف الجذور القصصية.\nمسار اختيارات العميل: ${journeySummary}`,
+      allowAutoRegistrationTicket: true,
+    }).catch(() => {});
+
     appendActivity(
-      'تحديث حالة مطابقة العائلة',
-      `طلب مراجعة مسار عائلة (${result.familyName})`
+      'تحويل الملف إلى مرصد البحوث',
+      `حفظ مسار اختيارات رحلة الاستكشاف لعائلة (${escalated.familyName}) للتحقيق المرجعي`
     );
+  };
+
+  const handleSelectStorytellingOption = async (
+    option: StorytellingDisambiguationOption
+  ) => {
+    const activeModal = activeResult.disambiguation_modal;
+    const currentStepNum =
+      activeModal?.step_number || storyChoiceHistory.length + 1;
+    const currentStage =
+      activeResult.disambiguation_stage || activeModal?.stage || undefined;
+
+    const nextEntry: StorytellingChoiceHistoryEntry = {
+      step_number: currentStepNum,
+      stage: currentStage,
+      chapter_badge: activeModal?.chapter_badge,
+      choice_id: option.choice_id,
+      choice_title: option.title,
+      choice_subtitle: option.subtitle_ar,
+      chosen_at: new Date().toISOString(),
+    };
+    const nextHistory = [...storyChoiceHistory, nextEntry];
+
+    setIsAdvancingStoryStage(true);
+    setLoadingStoryChoiceId(option.choice_id);
+    setStoryResolvedBanner(null);
+
+    const searchForm = buildFullClientLineageFormForStory();
+
+    try {
+      const liveRes = await searchJuthoriLineage(
+        searchForm,
+        {
+          ip_country: silentGeo.ip_country,
+          ip_city: silentGeo.ip_city,
+        },
+        option.choice_id,
+        undefined,
+        currentStage
+      );
+
+      setStoryChoiceHistory(nextHistory);
+
+      // Case 1: Escalate to Research Observatory (`DONT_KNOW_ESCALATE` or server returned `match_found: false`)
+      if (
+        option.is_escalate ||
+        option.choice_id === 'DONT_KNOW_ESCALATE' ||
+        (!liveRes.requiresBlindDisambiguation && !liveRes.matched)
+      ) {
+        handleEscalateVerificationToTicket(nextHistory, liveRes);
+        return;
+      }
+
+      // Case 2: Next storytelling stage returned by server (`requires_disambiguation: true`)
+      if (liveRes.requiresBlindDisambiguation && liveRes.disambiguation_modal) {
+        const nextStageResult: LineageSearchResult = {
+          ...liveRes,
+          clientName: searchForm.firstName || liveRes.clientName,
+          fatherName: searchForm.fatherName || liveRes.fatherName,
+          grandfatherName: searchForm.grandfatherName || liveRes.grandfatherName,
+          storytellingChoiceHistory: nextHistory,
+        };
+        setVerifiedResultOverride(nextStageResult);
+        if (onUpdateLineageResult) {
+          onUpdateLineageResult(nextStageResult);
+        }
+        const activeUid =
+          userId ||
+          auth.currentUser?.uid ||
+          `usr_${userEmail.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+        const snap = buildVerifiedLineageSnapshot(
+          nextStageResult,
+          option.choice_id
+        );
+        updateUserProfile(activeUid, {
+          disambiguationChoiceId: option.choice_id,
+          verifiedLineageSnapshot: snap,
+          lineageSnapshot: snap,
+        }).catch(() => {});
+        return;
+      }
+
+      // Case 3: Root resolved! (`requires_disambiguation: false` & `match_found: true`)
+      const resolvedFinal: LineageSearchResult = {
+        ...liveRes,
+        clientName: searchForm.firstName || liveRes.clientName,
+        fatherName: searchForm.fatherName || liveRes.fatherName,
+        grandfatherName: searchForm.grandfatherName || liveRes.grandfatherName,
+        matched: true,
+        requiresBlindDisambiguation: false,
+        disambiguation_modal: undefined,
+        storytellingChoiceHistory: nextHistory,
+      };
+
+      setVerifiedResultOverride(resolvedFinal);
+      if (onUpdateLineageResult) {
+        onUpdateLineageResult(resolvedFinal);
+      }
+
+      const resolvedRootSummary = [
+        resolvedFinal.rootBranchName,
+        resolvedFinal.rootTribeName,
+      ]
+        .filter(Boolean)
+        .join(' ⬅️ ');
+      setStoryResolvedBanner(
+        resolvedRootSummary
+          ? `تم حسم جذر عائلة (${resolvedFinal.familyName}) بنجاح: ${resolvedRootSummary}`
+          : `تم حسم جذر عائلة (${resolvedFinal.familyName}) بنجاح في عمود نسبك`
+      );
+
+      const activeUid =
+        userId ||
+        auth.currentUser?.uid ||
+        `usr_${userEmail.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+      const fullName = [
+        resolvedFinal.clientName,
+        resolvedFinal.fatherName,
+        resolvedFinal.grandfatherName,
+        resolvedFinal.familyName,
+      ]
+        .filter((s) => s && s !== '—')
+        .join(' ');
+
+      if (onUpdateProfileDetails) {
+        onUpdateProfileDetails({
+          firstName: resolvedFinal.clientName || editFirstName,
+          fatherName:
+            resolvedFinal.fatherName && resolvedFinal.fatherName !== '—'
+              ? resolvedFinal.fatherName
+              : editFatherName,
+          grandfatherName:
+            resolvedFinal.grandfatherName &&
+            resolvedFinal.grandfatherName !== '—'
+              ? resolvedFinal.grandfatherName
+              : editGrandfatherName,
+          familyName: resolvedFinal.familyName,
+          phone: editPhone,
+          defaultCountry: editDefaultCountry,
+          originCountry: resolvedFinal.originCountry,
+          originRegion: resolvedFinal.originRegion || editOriginRegion,
+          tribeName: resolvedFinal.rootTribeName,
+          branchName: resolvedFinal.rootBranchName,
+          avatarUrl,
+        });
+      }
+
+      const resolvedSnap = buildVerifiedLineageSnapshot(
+        resolvedFinal,
+        option.choice_id
+      );
+      updateUserProfile(activeUid, {
+        tribeName: resolvedFinal.rootTribeName,
+        familyBranch: resolvedFinal.rootBranchName,
+        originCountry: resolvedFinal.originCountry,
+        originRegion: resolvedFinal.originRegion || editOriginRegion,
+        disambiguationChoiceId: option.choice_id,
+        verifiedLineageSnapshot: resolvedSnap,
+        lineageSnapshot: resolvedSnap,
+      }).catch(() => {});
+
+      const journeySummary =
+        formatStorytellingJourneySummaryForTicket(nextHistory);
+      if (stateMode === DashboardStateMode.AnnualVip) {
+        syncClientLineageTicketToFirebase({
+          userId: activeUid,
+          userFullName: fullName,
+          userEmail,
+          userPhone: editPhone,
+          familyName: resolvedFinal.familyName,
+          originCountry: resolvedFinal.originCountry,
+          originRegion: resolvedFinal.originRegion,
+          rootBranchName: resolvedFinal.rootBranchName,
+          rootTribeName: resolvedFinal.rootTribeName,
+          matched: true,
+          isAlphaOnlyBeforeMerge: resolvedFinal.isAlphaOnlyBeforeMerge,
+          isAlphaMergedIntoAdam: resolvedFinal.isAlphaMergedIntoAdam,
+          subscriptionTier: 'premium_annual',
+          adamNodeId: resolvedFinal.adamNodeId,
+          alphaBackgroundTicketCode: resolvedFinal.alphaBackgroundTicketCode,
+          verifiedSources: resolvedFinal.verified_sources,
+          corroboratingAlphaEvidence:
+            resolvedFinal.corroborating_alpha_evidence_for_researcher,
+          siblingBranches: resolvedFinal.sibling_branches_in_record,
+          notablesInRecord: resolvedFinal.notables_in_record,
+          enrichedLocations: resolvedFinal.enrichedLocations,
+          adamSpineNodesCount: resolvedFinal.adamSpineNodes?.length || 3,
+          adamSpineNodes: resolvedFinal.adamSpineNodes,
+          fullStitchedLineage: resolvedFinal.full_stitched_lineage_for_researcher,
+          verificationChoiceLabel: resolvedRootSummary || option.title,
+          additionalNotes: `تم حسم الجذر عبر رحلة الاستكشاف القصصية: ${journeySummary}`,
+        }).catch(() => {});
+      }
+
+      const orderDocId = `ORD-${activeUid.slice(-6).toUpperCase()}`;
+      upsertCustomerOrderInFirebase({
+        id: orderDocId,
+        userId: activeUid,
+        fullName,
+        firstName: resolvedFinal.clientName,
+        fatherName: resolvedFinal.fatherName || '—',
+        grandfatherName: resolvedFinal.grandfatherName || '—',
+        familyName: resolvedFinal.familyName,
+        originCountry: resolvedFinal.originCountry,
+        originRegion:
+          resolvedFinal.originRegion || editOriginRegion || 'غير محدد',
+        email: userEmail,
+        phone: editPhone || '—',
+        legalRole: accountType,
+        accountStatus:
+          stateMode === DashboardStateMode.AnnualVip
+            ? 'annual_vip'
+            : caps.isRootUnlocked
+            ? 'paid_5_root'
+            : 'free',
+        walletBalanceUsd: walletBalance,
+        paidRevenueUsd:
+          stateMode === DashboardStateMode.AnnualVip
+            ? 60
+            : caps.isRootUnlocked
+            ? 5
+            : 0,
+        matchStatus: resolvedFinal.isAlphaOnlyBeforeMerge
+          ? 'staged_3_nodes'
+          : 'auto_adam_full',
+        ticketId:
+          resolvedFinal.alphaBackgroundTicketCode ||
+          `ALP-ADAM-${resolvedFinal.familyName}`,
+        ticketType: resolvedFinal.isAlphaOnlyBeforeMerge
+          ? 'إثراء شجرة آدم P2'
+          : 'آلي مكتمل',
+        assignedResearcher: 'فريق التحقيق النَّسبي',
+        slaStatus: 'قيد العمل',
+        nodesCountLabel: `${resolvedFinal.adamSpineNodes?.length || 3} محطة (${resolvedRootSummary || resolvedFinal.familyName})`,
+      }).catch(() => {});
+
+      appendActivity(
+        'كشف الجذر عبر رحلة الاستكشاف القصصية',
+        `تم تثبيت مسار (${resolvedRootSummary || option.title}) لعائلة ${resolvedFinal.familyName}`
+      );
+    } catch {
+      if (option.is_escalate || option.choice_id === 'DONT_KNOW_ESCALATE') {
+        handleEscalateVerificationToTicket(nextHistory);
+      }
+    } finally {
+      setIsAdvancingStoryStage(false);
+      setLoadingStoryChoiceId(null);
+    }
+  };
+
+  const handleResetStorytellingJourney = async () => {
+    setIsAdvancingStoryStage(true);
+    setLoadingStoryChoiceId(null);
+    setStoryChoiceHistory([]);
+    setStoryResolvedBanner(null);
+    try {
+      const searchForm = buildFullClientLineageFormForStory();
+      const fresh = await searchJuthoriLineage(searchForm, {
+        ip_country: silentGeo.ip_country,
+        ip_city: silentGeo.ip_city,
+      });
+      setVerifiedResultOverride({
+        ...fresh,
+        clientName: searchForm.firstName || fresh.clientName,
+        fatherName: searchForm.fatherName || fresh.fatherName,
+        grandfatherName: searchForm.grandfatherName || fresh.grandfatherName,
+        storytellingChoiceHistory: [],
+      });
+      if (onUpdateLineageResult) {
+        onUpdateLineageResult(fresh);
+      }
+    } catch {
+      // Keep current view if reset fails
+    } finally {
+      setIsAdvancingStoryStage(false);
+    }
   };
 
   // Load real Ambassador Time & Capacity rewards (`+25` seats per free invite up to `+100`, `+1` free month per paid subscriber)
@@ -4683,7 +5114,7 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({
                         onClick={handleUnlockRoot5Usd}
                         className="px-4 py-2 rounded-xl bg-[#D97757] hover:bg-[#D97757]/90 text-[#F5F1E8] text-xs font-display font-bold whitespace-nowrap cursor-pointer"
                       >
-                        فتح الجذر ($5)
+                        فتح الجذر — الباقة الأساسية
                       </button>
                     )}
                     {n.actionType === 'upgrade_vip' && !caps.isVip && (
@@ -4692,7 +5123,7 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({
                         onClick={handleUpgradeAnnualVip}
                         className="px-4 py-2 rounded-xl bg-[#D97757] hover:bg-[#C46546] text-[#F5F1E8] text-xs font-display font-bold whitespace-nowrap cursor-pointer"
                       >
-                        ترقية لبريميوم
+                        الترقية للباقة المميزة
                       </button>
                     )}
                     {(n.id.startsWith('notif_') ||
@@ -4861,65 +5292,91 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({
             )}
           </div>
         ) : activeTab === DashboardTab.Lineage ? (
-          <LineageSpineColumn
-            stateMode={stateMode}
-            accountType={accountType}
-            result={activeResult}
-            bridgedAncestors={bridgedAncestors}
-            onAddBridgedAncestor={(name) => {
-              setBridgedAncestors((prev) => [...prev, name]);
-              appendActivity(
-                'إضافة جد وسيط (+ الخامس)',
-                `إضافة «${name}» بين العائلة والجذر`
-              );
-            }}
-            onUnlockRoot5Usd={handleUnlockRoot5Usd}
-            onUpgradeAnnualVip={handleUpgradeAnnualVip}
-            onRequirePremiumAction={requestPremiumAction}
-            unlockedCapsules={unlockedCapsules}
-            onRequestUnlockCapsule={handleRequestUnlockCapsule}
-            onRequestUnlockAllCapsulesBundle={handleRequestUnlockAllCapsulesBundle}
-            walletBalance={walletBalance}
-            onUpdateImmediateParents={onUpdateImmediateParents}
-            userAvatarUrl={avatarUrl || undefined}
-            onSelectVerificationPath={handleSelectVerificationPath}
-            onEscalateVerificationToTicket={handleEscalateVerificationToTicket}
-            unlockedAddonSourceIds={unlockedAddonSourceIds}
-            onUnlockVerifiedAddonSource={handleUnlockVerifiedAddonSource}
-            onOpenMyTreeTab={() => {
-              const treeTab = DASHBOARD_TABS.find(
-                (t) => t.id === DashboardTab.MyTree
-              );
-              if (treeTab) handleTabClick(treeTab);
-            }}
-            onOpenResearchTicketsTab={() => {
-              setActiveUtilityDrawer(null);
-              setActiveTab(DashboardTab.MyExplorer);
-            }}
-            onResyncLineage={onResyncLineageFromEngine}
-            isResyncingLineage={isResyncingLineage}
-            userId={resolvedCustomerUid}
-            userEmail={userEmail}
-            onOpenVaultForPerson={(personId) => {
-              setVaultPersonFilterId(personId);
-              setActiveUtilityDrawer(null);
-              setActiveTab(DashboardTab.MyVault);
-            }}
-            onSignCharterAndEnableTree={handleSignCharterAndOpenTree}
-            onLogActivity={appendActivity}
-            freeLeadRadarSignal={freeLeadRadarSignal}
-            lineageResearchStatus={lineageResearchStatus}
-            lineageResearchStatusNote={lineageResearchStatusNote}
-            onConfirmVerifiedConnection={handleConfirmVerifiedConnection}
-            onDisputeVerifiedConnection={handleDisputeVerifiedConnection}
-            onOpenMySpaceTab={() => {
-              setActiveUtilityDrawer(null);
-              setActiveTab(DashboardTab.Home);
-            }}
-            onOpenRound2Narrowing={() => {
-              setActivePostUpgradeFlow('scenario_b_round2');
-            }}
-          />
+          <div className="space-y-4">
+            {storyResolvedBanner && (
+              <div
+                role="status"
+                className="rounded-2xl bg-[#FCF9F4] border border-[#C26D4A]/45 px-4 py-3 shadow-xs flex items-center justify-between gap-3"
+              >
+                <div className="flex items-center gap-2.5 text-xs sm:text-sm font-display font-bold text-[#2C221E]">
+                  <CheckCircle2 className="w-5 h-5 text-[#C26D4A] shrink-0" />
+                  <span>{storyResolvedBanner}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setStoryResolvedBanner(null)}
+                  className="p-1 rounded-lg text-[#6E5A48] hover:text-[#2C221E] hover:bg-[#F4E6DC] transition-colors cursor-pointer"
+                  aria-label="إغلاق الإشعار"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            )}
+            <LineageSpineColumn
+              stateMode={stateMode}
+              accountType={accountType}
+              result={activeResult}
+              bridgedAncestors={bridgedAncestors}
+              onAddBridgedAncestor={(name) => {
+                setBridgedAncestors((prev) => [...prev, name]);
+                appendActivity(
+                  'إضافة جد وسيط (+ الخامس)',
+                  `إضافة «${name}» بين العائلة والجذر`
+                );
+              }}
+              onUnlockRoot5Usd={handleUnlockRoot5Usd}
+              onUpgradeAnnualVip={handleUpgradeAnnualVip}
+              onRequirePremiumAction={requestPremiumAction}
+              unlockedCapsules={unlockedCapsules}
+              onRequestUnlockCapsule={handleRequestUnlockCapsule}
+              onRequestUnlockAllCapsulesBundle={handleRequestUnlockAllCapsulesBundle}
+              walletBalance={walletBalance}
+              onUpdateImmediateParents={onUpdateImmediateParents}
+              userAvatarUrl={avatarUrl || undefined}
+              onSelectVerificationPath={handleSelectVerificationPath}
+              onEscalateVerificationToTicket={handleEscalateVerificationToTicket}
+              onSelectStorytellingOption={handleSelectStorytellingOption}
+              onResetStorytellingJourney={handleResetStorytellingJourney}
+              isAdvancingStoryStage={isAdvancingStoryStage}
+              loadingStoryChoiceId={loadingStoryChoiceId}
+              storyChoiceHistory={storyChoiceHistory}
+              unlockedAddonSourceIds={unlockedAddonSourceIds}
+              onUnlockVerifiedAddonSource={handleUnlockVerifiedAddonSource}
+              onOpenMyTreeTab={() => {
+                const treeTab = DASHBOARD_TABS.find(
+                  (t) => t.id === DashboardTab.MyTree
+                );
+                if (treeTab) handleTabClick(treeTab);
+              }}
+              onOpenResearchTicketsTab={() => {
+                setActiveUtilityDrawer(null);
+                setActiveTab(DashboardTab.MyExplorer);
+              }}
+              onResyncLineage={onResyncLineageFromEngine}
+              isResyncingLineage={isResyncingLineage}
+              userId={resolvedCustomerUid}
+              userEmail={userEmail}
+              onOpenVaultForPerson={(personId) => {
+                setVaultPersonFilterId(personId);
+                setActiveUtilityDrawer(null);
+                setActiveTab(DashboardTab.MyVault);
+              }}
+              onSignCharterAndEnableTree={handleSignCharterAndOpenTree}
+              onLogActivity={appendActivity}
+              freeLeadRadarSignal={freeLeadRadarSignal}
+              lineageResearchStatus={lineageResearchStatus}
+              lineageResearchStatusNote={lineageResearchStatusNote}
+              onConfirmVerifiedConnection={handleConfirmVerifiedConnection}
+              onDisputeVerifiedConnection={handleDisputeVerifiedConnection}
+              onOpenMySpaceTab={() => {
+                setActiveUtilityDrawer(null);
+                setActiveTab(DashboardTab.Home);
+              }}
+              onOpenRound2Narrowing={() => {
+                setActivePostUpgradeFlow('scenario_b_round2');
+              }}
+            />
+          </div>
         ) : activeTab === DashboardTab.MyExplorer ? (
           <KashafiHubView
             result={activeResult}
