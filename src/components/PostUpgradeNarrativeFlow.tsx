@@ -13,12 +13,19 @@ import {
   RegistrationFormState,
   Round2NarrowingAnswers,
   SilentInternalTicketCaseType,
+  StorytellingChoiceHistoryEntry,
+  StorytellingDisambiguationModal,
+  StorytellingDisambiguationOption,
 } from '../types/juthori';
 import {
   generateRound2NarrowingQuestions,
   runRound2LineageNarrowing,
 } from '../utils/lineageEngine';
 import { JuthoriLogo } from './JuthoriLogo';
+import {
+  StorytellingDiscoveryCard,
+  resolveEffectiveStorytellingModal,
+} from './StorytellingDiscoveryCard';
 
 export type PostUpgradeNarrativeMode =
   | 'scenario_b_round2'
@@ -43,6 +50,22 @@ interface PostUpgradeNarrativeFlowProps {
     }
   ) => Promise<void> | void;
   onContinueToMySpace: () => void;
+  /** When true, renders inline inside Simulator Section 1 without fixed full-screen overlay */
+  inlineEmbedded?: boolean;
+  /** When true, skips firing live silent tickets to Firestore (for simulator preview) */
+  skipSilentTicketWrites?: boolean;
+  /** Live server storytelling handlers for Scenario B candidate chips + free-text clue */
+  onSelectStorytellingOption?: (
+    option: StorytellingDisambiguationOption
+  ) => void | Promise<void>;
+  onSubmitStorytellingCustomAnswer?: (
+    customText: string,
+    modal: StorytellingDisambiguationModal
+  ) => void | Promise<void>;
+  onResetStorytellingJourney?: () => void | Promise<void>;
+  isAdvancingStoryStage?: boolean;
+  loadingStoryChoiceId?: string | null;
+  storyChoiceHistory?: StorytellingChoiceHistoryEntry[];
 }
 
 type Round2Stage =
@@ -63,6 +86,14 @@ export const PostUpgradeNarrativeFlow: React.FC<
   onRound2VerifiedMatch,
   onTriggerSilentTicket,
   onContinueToMySpace,
+  inlineEmbedded = false,
+  skipSilentTicketWrites = false,
+  onSelectStorytellingOption,
+  onSubmitStorytellingCustomAnswer,
+  onResetStorytellingJourney,
+  isAdvancingStoryStage = false,
+  loadingStoryChoiceId = null,
+  storyChoiceHistory = [],
 }) => {
   const questions = useMemo(
     () =>
@@ -94,7 +125,11 @@ export const PostUpgradeNarrativeFlow: React.FC<
   // Ensure Scenario C fires its silent internal research ticket exactly once on entry
   const scenarioCTicketFiredRef = useRef<boolean>(false);
   useEffect(() => {
-    if (mode !== 'scenario_c_review' || scenarioCTicketFiredRef.current) {
+    if (
+      mode !== 'scenario_c_review' ||
+      scenarioCTicketFiredRef.current ||
+      skipSilentTicketWrites
+    ) {
       return;
     }
     scenarioCTicketFiredRef.current = true;
@@ -126,9 +161,44 @@ export const PostUpgradeNarrativeFlow: React.FC<
     mode,
     onTriggerSilentTicket,
     result,
+    skipSilentTicketWrites,
   ]);
 
   const activeQuestion = questions[currentQuestionIdx];
+  const liveStoryModal = useMemo(
+    () =>
+      result.requiresBlindDisambiguation
+        ? resolveEffectiveStorytellingModal(result)
+        : null,
+    [result]
+  );
+
+  // Sync live server storytelling resolution when user completes candidate chips / custom input
+  useEffect(() => {
+    if (
+      mode !== 'scenario_b_round2' ||
+      round2Stage !== 'questions' ||
+      !onSelectStorytellingOption
+    ) {
+      return;
+    }
+    if (!result.requiresBlindDisambiguation && result.matched) {
+      onRound2VerifiedMatch(result, []);
+    } else if (
+      !result.requiresBlindDisambiguation &&
+      !result.matched &&
+      storyChoiceHistory.length > 0
+    ) {
+      setRound2Stage('unresolved_b');
+    }
+  }, [
+    mode,
+    onRound2VerifiedMatch,
+    onSelectStorytellingOption,
+    result,
+    round2Stage,
+    storyChoiceHistory.length,
+  ]);
 
   const handleAdvanceQuestion = (skipCurrent = false) => {
     if (skipCurrent && activeQuestion) {
@@ -160,35 +230,41 @@ export const PostUpgradeNarrativeFlow: React.FC<
       }
 
       if (outcomeRes.outcome === 'potential_match') {
+        if (!skipSilentTicketWrites) {
+          await Promise.resolve(
+            onTriggerSilentTicket('B_UNRESOLVED', {
+              result: outcomeRes.result,
+              round2Answers: outcomeRes.result.round2Answers,
+              testedCriteria: outcomeRes.testedCriteria,
+            })
+          );
+        }
+        setRound2Stage('unresolved_b');
+        return;
+      }
+
+      if (!skipSilentTicketWrites) {
         await Promise.resolve(
-          onTriggerSilentTicket('B_UNRESOLVED', {
+          onTriggerSilentTicket('C_NO_RELIABLE_MATCH', {
             result: outcomeRes.result,
             round2Answers: outcomeRes.result.round2Answers,
             testedCriteria: outcomeRes.testedCriteria,
           })
         );
-        setRound2Stage('unresolved_b');
-        return;
       }
-
-      await Promise.resolve(
-        onTriggerSilentTicket('C_NO_RELIABLE_MATCH', {
-          result: outcomeRes.result,
-          round2Answers: outcomeRes.result.round2Answers,
-          testedCriteria: outcomeRes.testedCriteria,
-        })
-      );
       setRound2Stage('unresolved_c');
     } catch {
-      await Promise.resolve(
-        onTriggerSilentTicket('B_UNRESOLVED', {
-          result,
-          round2Answers: answers,
-          testedCriteria: [
-            `اسم العائلة: ${baseForm.familyName || result.familyName}`,
-          ],
-        })
-      );
+      if (!skipSilentTicketWrites) {
+        await Promise.resolve(
+          onTriggerSilentTicket('B_UNRESOLVED', {
+            result,
+            round2Answers: answers,
+            testedCriteria: [
+              `اسم العائلة: ${baseForm.familyName || result.familyName}`,
+            ],
+          })
+        );
+      }
       setRound2Stage('unresolved_b');
     }
   };
@@ -224,7 +300,7 @@ export const PostUpgradeNarrativeFlow: React.FC<
               onClick={onContinueToMySpace}
               className="w-full py-3.5 px-6 rounded-xl bg-[#D97757] hover:bg-[#C46546] text-[#F5F1E8] text-sm sm:text-base font-display font-extrabold transition-colors cursor-pointer shadow-xs"
             >
-              متابعة إلى مساحتي
+              متابعة إلى عالمي
             </button>
           </div>
         </div>
@@ -249,10 +325,8 @@ export const PostUpgradeNarrativeFlow: React.FC<
               مراجعة اتصال عائلتك
             </h1>
             <p className="text-sm sm:text-base text-[#1F1F1C]/85 leading-relaxed">
-              لم نتمكن من إثبات اتصال موثوق بالمعلومات المتاحة حتى الآن.
-            </p>
-            <p className="text-sm sm:text-base text-[#1F1F1C]/80 leading-relaxed">
-              تمت إتاحة مراجعة إضافية لحالتك، وسنراجع المعلومات والمصادر المتاحة
+              لم نتمكن من إثبات اتصال موثوق بالمعلومات المتاحة حتى الآن. تمت
+              إتاحة مراجعة إضافية لحالتك، وسنراجع المعلومات والمصادر المتاحة
               للبحث عن أي معطيات قد تساعد في الوصول إلى اتصال موثوق.
             </p>
           </div>
@@ -268,7 +342,7 @@ export const PostUpgradeNarrativeFlow: React.FC<
               onClick={onContinueToMySpace}
               className="w-full py-3.5 px-6 rounded-xl bg-[#D97757] hover:bg-[#C46546] text-[#F5F1E8] text-sm sm:text-base font-display font-extrabold transition-colors cursor-pointer shadow-xs"
             >
-              متابعة إلى مساحتي
+              متابعة إلى عالمي
             </button>
           </div>
         </div>
@@ -290,7 +364,7 @@ export const PostUpgradeNarrativeFlow: React.FC<
 
           <div className="space-y-3">
             <h1 className="text-2xl sm:text-3xl font-display font-extrabold text-[#1F1F1C] leading-snug">
-              لنضيّق نطاق البحث
+              لتضييق نطاق البحث
             </h1>
             <p className="text-sm sm:text-base text-[#1F1F1C]/85 leading-relaxed">
               وجدنا مؤشرات قد تقود إلى اتصال موثوق، لكننا نحتاج إلى بعض المعلومات
@@ -319,13 +393,38 @@ export const PostUpgradeNarrativeFlow: React.FC<
       );
     }
 
-    if (round2Stage === 'questions' && activeQuestion) {
+    if (round2Stage === 'questions') {
+      // Live server candidate chips + optional free-text input + single quiet skip link
+      if (liveStoryModal && onSelectStorytellingOption) {
+        return (
+          <div data-testid="post-upgrade-scenario-b-live-chips">
+            <StorytellingDiscoveryCard
+              frameless={true}
+              familyName={baseForm.familyName || result.familyName || 'عائلتك'}
+              modal={liveStoryModal}
+              isLoading={isAdvancingStoryStage}
+              loadingChoiceId={loadingStoryChoiceId}
+              choiceHistory={
+                storyChoiceHistory.length > 0
+                  ? storyChoiceHistory
+                  : result.storytellingChoiceHistory || []
+              }
+              onSelectOption={onSelectStorytellingOption}
+              onSubmitCustomAnswer={onSubmitStorytellingCustomAnswer}
+              onResetJourney={onResetStorytellingJourney}
+            />
+          </div>
+        );
+      }
+
+      if (!activeQuestion) return null;
+
       const currentVal = String(answers[activeQuestion.id] || '');
       const isLastQuestion = currentQuestionIdx + 1 >= questions.length;
       return (
         <div
           data-testid={`post-upgrade-scenario-b-question-${currentQuestionIdx}`}
-          className="space-y-6 text-right"
+          className="space-y-5 text-right"
         >
           {/* Quiet step progress indicator */}
           <div className="space-y-2">
@@ -348,7 +447,7 @@ export const PostUpgradeNarrativeFlow: React.FC<
             </div>
             <div className="h-1.5 w-full rounded-full bg-[#E8DED2] overflow-hidden">
               <div
-                className="h-full rounded-full bg-[#D97757] transition-all duration-300"
+                className="h-full rounded-full bg-[#C26D4A] transition-all duration-300"
                 style={{
                   width: `${Math.round(
                     ((currentQuestionIdx + 1) / questions.length) * 100
@@ -358,19 +457,20 @@ export const PostUpgradeNarrativeFlow: React.FC<
             </div>
           </div>
 
-          <div className="space-y-2.5">
-            <h2 className="text-xl sm:text-2xl font-display font-extrabold text-[#1F1F1C] leading-snug">
+          <div className="space-y-1.5">
+            <h2 className="text-lg sm:text-xl font-display font-extrabold text-[#2C221E] leading-snug">
               {activeQuestion.questionAr}
             </h2>
           </div>
 
-          <div className="space-y-2">
-            <label
-              htmlFor={`round2-field-${activeQuestion.id}`}
-              className="block text-xs font-display font-bold text-[#1F1F1C]/75"
-            >
-              {activeQuestion.inputLabelAr}
-            </label>
+          {/* Lightweight optional text input + small confirm button */}
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              handleAdvanceQuestion(false);
+            }}
+            className="flex items-center gap-2"
+          >
             <input
               id={`round2-field-${activeQuestion.id}`}
               type="text"
@@ -381,32 +481,32 @@ export const PostUpgradeNarrativeFlow: React.FC<
                   [activeQuestion.id]: e.target.value,
                 }))
               }
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') {
-                  e.preventDefault();
-                  handleAdvanceQuestion(false);
-                }
-              }}
-              placeholder={activeQuestion.placeholderAr}
+              placeholder="أو اكتب ما تعرفه هنا..."
+              aria-label={activeQuestion.inputLabelAr}
               autoFocus
-              className="w-full rounded-xl bg-[#FDFBF7] border border-[#D8C7B2] focus:border-[#D97757] focus:outline-none px-4 py-3.5 text-sm sm:text-base text-[#1F1F1C] placeholder:text-[#1F1F1C]/40 transition-colors"
+              className="flex-1 min-w-0 rounded-2xl bg-[#FDFBF7] border border-[#DFD1BE] focus:border-[#C26D4A] focus:bg-white focus:outline-none px-4 py-2.5 text-sm text-[#2C221E] placeholder:text-[#7A6857]/65 transition-colors"
             />
-          </div>
-
-          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 pt-1">
             <button
-              type="button"
-              onClick={() => handleAdvanceQuestion(false)}
-              className="flex-1 py-3.5 px-6 rounded-xl bg-[#D97757] hover:bg-[#C46546] text-[#F5F1E8] text-sm sm:text-base font-display font-extrabold transition-colors cursor-pointer shadow-xs"
+              type="submit"
+              className="inline-flex items-center justify-center gap-1.5 shrink-0 rounded-2xl px-4 py-2.5 text-xs sm:text-sm font-display font-bold bg-[#C26D4A] hover:bg-[#A85838] text-[#FAF6EE] transition-colors cursor-pointer shadow-2xs"
             >
-              {isLastQuestion ? 'إنهاء الأسئلة' : 'التالي'}
+              <span>{isLastQuestion ? 'متابعة' : 'تأكيد'}</span>
+              <ArrowLeft className="w-3.5 h-3.5" />
             </button>
+          </form>
+
+          {/* Single quiet skip / next-question text link */}
+          <div className="pt-1 flex justify-center text-center">
             <button
               type="button"
               onClick={() => handleAdvanceQuestion(true)}
-              className="py-3.5 px-5 rounded-xl bg-[#FAF7F2] hover:bg-[#E8DED2] text-[#1F1F1C]/75 border border-[#D8C7B2] text-xs sm:text-sm font-display font-bold transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 py-1 px-2 text-xs font-medium text-[#7A6857] hover:text-[#9E4F2F] underline-offset-4 hover:underline transition-colors cursor-pointer"
             >
-              لا أعرف / تخطي
+              <span>
+                {isLastQuestion
+                  ? 'لا أعرف تحديداً — تخطي'
+                  : 'لا أعرف — الانتقال للسؤال التالي'}
+              </span>
             </button>
           </div>
         </div>
@@ -495,7 +595,7 @@ export const PostUpgradeNarrativeFlow: React.FC<
               onClick={onContinueToMySpace}
               className="w-full py-3.5 px-6 rounded-xl bg-[#D97757] hover:bg-[#C46546] text-[#F5F1E8] text-sm sm:text-base font-display font-extrabold transition-colors cursor-pointer shadow-xs"
             >
-              متابعة إلى مساحتي
+              متابعة إلى عالمي
             </button>
           </div>
         </div>
@@ -517,8 +617,8 @@ export const PostUpgradeNarrativeFlow: React.FC<
             لم نتمكن من إثبات اتصال موثوق حتى الآن.
           </h1>
           <p className="text-sm sm:text-base text-[#1F1F1C]/80 leading-relaxed">
-            تم حفظ المعلومات التي شاركتها، وتظل المراجعة متاحة مستقبلاً عند توفر
-            مصادر أو معطيات إضافية تساعد على إثبات اتصال موثوق.
+            تم حفظ المعلومات التي شاركتها، وتظل إمكانية إعادة المراجعة متاحة
+            مستقبلاً عند توفر معلومات أو مصادر جديدة.
           </p>
         </div>
 
@@ -528,12 +628,24 @@ export const PostUpgradeNarrativeFlow: React.FC<
             onClick={onContinueToMySpace}
             className="w-full py-3.5 px-6 rounded-xl bg-[#D97757] hover:bg-[#C46546] text-[#F5F1E8] text-sm sm:text-base font-display font-extrabold transition-colors cursor-pointer shadow-xs"
           >
-            متابعة إلى مساحتي
+            متابعة إلى عالمي
           </button>
         </div>
       </div>
     );
   };
+
+  if (inlineEmbedded) {
+    return (
+      <div
+        dir="rtl"
+        data-testid="post-upgrade-inline-card"
+        className="w-full max-w-xl mx-auto my-2 rounded-3xl bg-[#FDFBF7] border border-[#D8C7B2] shadow-[0_14px_40px_-20px_rgba(31,31,28,0.12)] p-6 sm:p-9"
+      >
+        {renderCardBody()}
+      </div>
+    );
+  }
 
   return (
     <div

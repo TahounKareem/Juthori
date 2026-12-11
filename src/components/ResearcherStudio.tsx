@@ -89,6 +89,7 @@ import {
   Lake3UnlinkedProjectRecord,
   LineageSearchResult,
   ParsedOtherSourceLead,
+  RegistrationFormState,
   SilentInternalResearchTicketDossier,
   StorytellingChoiceHistoryEntry,
   StorytellingDisambiguationOption,
@@ -165,6 +166,7 @@ import {
 import { LineageSpineColumn } from './LineageSpineColumn';
 import {
   StorytellingDiscoveryCard,
+  applyStorytellingCustomAnswerToForm,
   resolveEffectiveStorytellingModal,
 } from './StorytellingDiscoveryCard';
 import { onAuthStateChanged } from 'firebase/auth';
@@ -1394,6 +1396,8 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
     setSimStoryEscalatedNote(null);
     setSimResolvedChoiceId(null);
     setSimResolvedStage(null);
+    setActiveTicketWorkflowStep(1);
+    setShowAllWorkflowStepsAtOnce(false);
     triggerLiveEngineInspection({
       firstName: directSearchFirstName,
       familyName: directSearchFamilyName,
@@ -1531,6 +1535,138 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
           'تم تحويل الحالة إلى تذكرة تحقيق مرجعي في مرصد البحوث.'
         );
       }
+    } finally {
+      setIsSimAdvancingStory(false);
+      setSimLoadingChoiceId(null);
+    }
+  };
+
+  const handleSimSubmitStorytellingCustomAnswer = async (
+    customText: string,
+    modal: NonNullable<LineageSearchResult['disambiguation_modal']>
+  ) => {
+    const trimmed = customText.trim();
+    if (!trimmed || !directSearchResult || isSimAdvancingStory) return;
+
+    const activeStage =
+      directSearchResult.disambiguation_stage || modal?.stage || undefined;
+    const stepNum = modal?.step_number || simStoryHistory.length + 1;
+
+    const resolvedFirstName = directSearchFirstName.trim() || 'كريم';
+    const resolvedFatherName = directSearchFatherName.trim();
+    const resolvedGrandfatherName = directSearchGrandfatherName.trim();
+    const targetQueryName =
+      directSearchFamilyName.trim() ||
+      directSearchTribeName.trim() ||
+      directSearchBranchName.trim() ||
+      directSearchResult.familyName ||
+      'غير محدد';
+
+    const baseSimForm: RegistrationFormState = {
+      accountType: AccountLegalType.RecordKeeper,
+      firstName: resolvedFirstName,
+      fatherName: resolvedFatherName,
+      grandfatherName: resolvedGrandfatherName,
+      familyName: targetQueryName,
+      originCountry:
+        directSearchCountry === 'غير محدد / كل الدول'
+          ? ''
+          : directSearchCountry,
+      originRegion: directSearchLocality.trim(),
+      tribeName: directSearchTribeName.trim(),
+      branchName: directSearchBranchName.trim(),
+      email: '',
+      password: '',
+      agreedToTerms: true,
+    };
+
+    const { nextForm, matchedOption } = applyStorytellingCustomAnswerToForm(
+      baseSimForm,
+      trimmed,
+      modal
+    );
+    const customChoiceId =
+      matchedOption?.choice_id || `CUSTOM_USER_CLUE::${trimmed}`;
+
+    const historyEntry: StorytellingChoiceHistoryEntry = {
+      step_number: stepNum,
+      stage: activeStage || `STAGE_${stepNum}`,
+      chapter_badge: modal?.chapter_badge,
+      choice_id: customChoiceId,
+      choice_title: trimmed,
+      chosen_at: new Date().toISOString(),
+    };
+    const nextHistory = [...simStoryHistory, historyEntry];
+
+    setIsSimAdvancingStory(true);
+    setSimLoadingChoiceId(customChoiceId);
+
+    try {
+      const liveRes = await searchJuthoriLineage(
+        nextForm,
+        undefined,
+        matchedOption?.choice_id,
+        undefined,
+        activeStage,
+        {
+          subscriptionTier: simSubscriptionTier,
+          unlockAllCapsules: simSubscriptionTier === 'premium',
+          customHintText: trimmed,
+        }
+      );
+
+      setSimStoryHistory(nextHistory);
+      const mergedResult: LineageSearchResult = {
+        ...liveRes,
+        clientName: nextForm.firstName,
+        fatherName: nextForm.fatherName,
+        grandfatherName: nextForm.grandfatherName,
+        originRegion: nextForm.originRegion || liveRes.originRegion,
+        storytellingChoiceHistory: nextHistory,
+        corroborating_alpha_evidence_for_researcher:
+          liveRes.corroborating_alpha_evidence_for_researcher?.length
+            ? liveRes.corroborating_alpha_evidence_for_researcher
+            : directSearchResult.corroborating_alpha_evidence_for_researcher,
+        lake3_unlinked_projects_for_researcher:
+          liveRes.lake3_unlinked_projects_for_researcher?.length
+            ? liveRes.lake3_unlinked_projects_for_researcher
+            : directSearchResult.lake3_unlinked_projects_for_researcher,
+        full_stitched_lineage_for_researcher:
+          liveRes.full_stitched_lineage_for_researcher?.length
+            ? liveRes.full_stitched_lineage_for_researcher
+            : directSearchResult.full_stitched_lineage_for_researcher,
+        suggested_adam_bridge_for_researcher:
+          liveRes.suggested_adam_bridge_for_researcher ||
+          directSearchResult.suggested_adam_bridge_for_researcher,
+        ai_research_hypotheses:
+          liveRes.ai_research_hypotheses?.length
+            ? liveRes.ai_research_hypotheses
+            : directSearchResult.ai_research_hypotheses,
+        background_researcher_ticket:
+          liveRes.background_researcher_ticket ||
+          directSearchResult.background_researcher_ticket,
+      };
+      setDirectSearchResult(mergedResult);
+      const extracted = extractRawSourcesFromResult(mergedResult);
+      if (extracted.length > 0) {
+        setRawSources(extracted);
+      }
+
+      if (!mergedResult.requiresBlindDisambiguation && !mergedResult.matched) {
+        setSimResolvedChoiceId(null);
+        setSimResolvedStage(null);
+        setSimStoryEscalatedNote(
+          'ما زلنا بحاجة إلى معلومات إضافية لتأكيد الاتصال.'
+        );
+      } else {
+        setSimStoryEscalatedNote(null);
+        if (!mergedResult.requiresBlindDisambiguation && mergedResult.matched) {
+          setSimResolvedChoiceId(matchedOption?.choice_id || null);
+          setSimResolvedStage(activeStage || null);
+        }
+      }
+    } catch {
+      // Keep current stage if network request fails
     } finally {
       setIsSimAdvancingStory(false);
       setSimLoadingChoiceId(null);
@@ -5063,8 +5199,10 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
   // =========================================================================
   const renderGamifiedTicketOperationsWorkspace = (
     ticket: ResearcherStudioTicket,
-    step1DeepCompassSlot?: React.ReactNode
+    step1DeepCompassSlot?: React.ReactNode,
+    options?: { ticketlessSimulationMode?: boolean }
   ) => {
+    const isTicketlessSim = Boolean(options?.ticketlessSimulationMode);
     const liveNodes = getLivePreviewNodesForTicket(ticket);
     const allTicketEvidence: CorroboratingAlphaEvidence[] =
       ticket.corroboratingEvidence && ticket.corroboratingEvidence.length > 0
@@ -7049,48 +7187,54 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
               )}
             </div>
 
-            {/* LEFT SIDE: Always-Visible Final Decision Controls */}
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setShowClarificationBox((prev) => !prev)}
-                className="min-h-[38px] px-3 py-1.5 rounded-xl bg-[#FFFFFF] hover:bg-[#EFE7DA] text-[#1F1F1C] border border-[#D8C7B2] text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer whitespace-nowrap"
-              >
-                <span>💬 طلب إيضاح أو وثيقة من العميل</span>
-              </button>
-
-              {isResearchManagerOrAdmin ? (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => handleActionBEnrichExistingAdamNode(ticket)}
-                    className="min-h-[38px] px-3 py-1.5 rounded-xl bg-[#FAF7F2] hover:bg-[#EFE7DA] text-[#D97757] border border-[#D97757] text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer whitespace-nowrap"
-                  >
-                    <span>✨ اعتماد إثراء المراجع والفروع فقط</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => handleActionAApproveAndLinkToAdam(ticket)}
-                    className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[#D97757] hover:bg-[#C46546] text-[#F5F1E8] text-xs font-extrabold inline-flex items-center justify-center gap-1.5 shadow-2xs transition-all cursor-pointer whitespace-nowrap"
-                  >
-                    <span>✓ اعتماد الربط وإثراء شجرة آدم وإغلاق التذكرة</span>
-                  </button>
-                </>
-              ) : (
+            {/* LEFT SIDE: Final Decision Controls (Hidden in Ticketless Simulation Mode) */}
+            {!isTicketlessSim ? (
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => handleResearcherSubmitForManagerReview(ticket)}
-                  className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[#D97757] hover:bg-[#C46546] text-[#F5F1E8] text-xs font-extrabold inline-flex items-center justify-center gap-1.5 shadow-2xs transition-all cursor-pointer whitespace-nowrap"
+                  onClick={() => setShowClarificationBox((prev) => !prev)}
+                  className="min-h-[38px] px-3 py-1.5 rounded-xl bg-[#FFFFFF] hover:bg-[#EFE7DA] text-[#1F1F1C] border border-[#D8C7B2] text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer whitespace-nowrap"
                 >
-                  <span>📤 رفع تجهيز الربط والمصادر لمدير البحوث للمراجعة</span>
+                  <span>💬 طلب إيضاح أو وثيقة من العميل</span>
                 </button>
-              )}
-            </div>
+
+                {isResearchManagerOrAdmin ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => handleActionBEnrichExistingAdamNode(ticket)}
+                      className="min-h-[38px] px-3 py-1.5 rounded-xl bg-[#FAF7F2] hover:bg-[#EFE7DA] text-[#D97757] border border-[#D97757] text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer whitespace-nowrap"
+                    >
+                      <span>✨ اعتماد إثراء المراجع والفروع فقط</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => handleActionAApproveAndLinkToAdam(ticket)}
+                      className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[#D97757] hover:bg-[#C46546] text-[#F5F1E8] text-xs font-extrabold inline-flex items-center justify-center gap-1.5 shadow-2xs transition-all cursor-pointer whitespace-nowrap"
+                    >
+                      <span>✓ اعتماد الربط وإثراء شجرة آدم وإغلاق التذكرة</span>
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => handleResearcherSubmitForManagerReview(ticket)}
+                    className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[#D97757] hover:bg-[#C46546] text-[#F5F1E8] text-xs font-extrabold inline-flex items-center justify-center gap-1.5 shadow-2xs transition-all cursor-pointer whitespace-nowrap"
+                  >
+                    <span>📤 رفع تجهيز الربط والمصادر لمدير البحوث للمراجعة</span>
+                  </button>
+                )}
+              </div>
+            ) : (
+              <span className="text-[11px] font-bold text-[#2C221E]/60 px-2.5 py-1 rounded-lg bg-[#FFFFFF]/80 border border-[#D8C7B2]">
+                وضع المحاكاة التفاعلي — فحص علمي بدون تعديل السجلات
+              </span>
+            )}
           </div>
 
-          {/* INLINE CLARIFICATION BOX FOR ACTION C */}
-          {showClarificationBox && (
+          {/* INLINE CLARIFICATION BOX FOR ACTION C (Hidden in Ticketless Simulation Mode) */}
+          {!isTicketlessSim && showClarificationBox && (
             <div className="pt-2.5 border-t border-[#D8C7B2] space-y-2.5">
               <label className="block text-xs font-bold text-[#1F1F1C]">
                 اكتب رسالة الاستيضاح التي ستصل فوراً إلى إشعارات العميل ({ticket.clientName}):
@@ -11517,6 +11661,365 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                         alpha_evidence: effectiveEvidenceForSources,
                       };
 
+                // =================================================================
+                // HYDRATE VIRTUAL SIMULATION TICKET FOR 1:1 4-STAGE OBSERVATORY
+                // (Ticketless Simulation Mode — Reuses Exact مرصد البحوث Workbench)
+                // =================================================================
+                const simCleanFam = (
+                  effectiveFinalResultForShowcase.familyName ||
+                  directSearchFamilyName ||
+                  'عينة'
+                )
+                  .replace(/^عائلة\s+/, '')
+                  .trim();
+                const simVirtualTicketId = `SIM_LIVE_${
+                  normalizeArabicForSearch(simCleanFam) || 'sample'
+                }_${
+                  normalizeArabicForSearch(
+                    activeSearchCountryForFilter || 'global'
+                  ) || 'global'
+                }`;
+
+                const simMergedAlphaBase: CorroboratingAlphaEvidence[] =
+                  rawServerAlphaForXRay.length > 0
+                    ? rawServerAlphaForXRay
+                    : rawEvidenceList;
+                const simHydratedAlpha: CorroboratingAlphaEvidence[] =
+                  simMergedAlphaBase.map((ev) => {
+                    const parsedLeads =
+                      Array.isArray(ev.parsed_other_sources) &&
+                      ev.parsed_other_sources.length > 0
+                        ? ev.parsed_other_sources
+                        : ev.other_sources && ev.other_sources.trim()
+                        ? parseOtherSourcesStringIntoLeads(
+                            ev.other_sources,
+                            ev.alpha_id,
+                            ev.record_name || simCleanFam
+                          )
+                        : [];
+                    return {
+                      ...ev,
+                      parsed_other_sources: parsedLeads,
+                    };
+                  });
+
+                const simCandidateTracks: CandidateTrackSnapshot[] =
+                  diagnosticClusters.map((cluster, idx) => {
+                    const firstSubRoot =
+                      cluster.fullChainNodes.length > 1
+                        ? cluster.fullChainNodes[1]
+                        : cluster.originTribeLabel || '';
+                    const motherTribeLabel = cluster.originTribeLabel || '';
+                    const label =
+                      firstSubRoot &&
+                      motherTribeLabel &&
+                      stemTribeToken(firstSubRoot) !==
+                        stemTribeToken(motherTribeLabel)
+                        ? `${firstSubRoot} (${motherTribeLabel})`
+                        : motherTribeLabel || `المسار المرشح #${idx + 1}`;
+                    const sourceBooks = Array.from(
+                      new Set(
+                        (cluster.records || [])
+                          .map((ev) => formatAlphaEvidenceCitation(ev))
+                          .filter(Boolean)
+                      )
+                    );
+                    return {
+                      track_id: cluster.clusterId || `sim_track_${idx + 1}`,
+                      label,
+                      sub_root: firstSubRoot,
+                      mother_tribe: motherTribeLabel,
+                      lineage_chain: cluster.fullChainNodes || [],
+                      geographic_scope: cluster.geographicScope || '',
+                      sources_count:
+                        cluster.sourcesCount || cluster.records?.length || 0,
+                      is_consensus_winner: Boolean(cluster.isConsensusWinner),
+                      source_books: sourceBooks,
+                      evidences: (cluster.records || []).slice(0, 8),
+                    };
+                  });
+
+                const simSearchLocLabel = [
+                  activeSearchCountryForFilter,
+                  activeSearchLocalityForFilter,
+                ]
+                  .filter(Boolean)
+                  .join(' — ');
+
+                const baseSimTicket = buildTicketFromLineageResult(
+                  {
+                    ...effectiveFinalResultForShowcase,
+                    alpha_evidence: simHydratedAlpha,
+                    corroborating_alpha_evidence_for_researcher:
+                      simHydratedAlpha,
+                    lake3_unlinked_projects_for_researcher:
+                      rawServerLake3ForXRay.length > 0
+                        ? rawServerLake3ForXRay
+                        : effectiveFinalResultForShowcase.lake3_unlinked_projects_for_researcher,
+                    full_stitched_lineage_for_researcher:
+                      rawServerStitchedForXRay.length > 0
+                        ? rawServerStitchedForXRay
+                        : finalStitchedStations,
+                  },
+                  directSearchFirstName.trim() || 'عينة محاكاة',
+                  simVirtualTicketId
+                );
+
+                const simVirtualTicket: ResearcherStudioTicket = {
+                  ...baseSimTicket,
+                  id: simVirtualTicketId,
+                  searchLocation:
+                    simSearchLocLabel || baseSimTicket.locationLabel,
+                  locationLabel:
+                    simSearchLocLabel || baseSimTicket.locationLabel,
+                  candidateTracks: simCandidateTracks,
+                  corroboratingEvidence:
+                    simHydratedAlpha.length > 0
+                      ? simHydratedAlpha
+                      : baseSimTicket.corroboratingEvidence,
+                  lake3UnlinkedProjects:
+                    rawServerLake3ForXRay.length > 0
+                      ? rawServerLake3ForXRay
+                      : baseSimTicket.lake3UnlinkedProjects,
+                  fullStitchedLineage:
+                    rawServerStitchedForXRay.length > 0
+                      ? rawServerStitchedForXRay
+                      : finalStitchedStations.length > 0
+                      ? finalStitchedStations
+                      : baseSimTicket.fullStitchedLineage,
+                };
+
+                const simActiveTrackId =
+                  selectedCandidateTrackIdByTicket[simVirtualTicket.id] || null;
+                const simActiveTrack =
+                  simCandidateTracks.find(
+                    (tr) => tr.track_id === simActiveTrackId
+                  ) || null;
+                const simHasMultiTracks = simCandidateTracks.length > 1;
+                const simCompassTribeHint = simActiveTrack
+                  ? simActiveTrack.mother_tribe || ''
+                  : simHasMultiTracks
+                  ? ''
+                  : simVirtualTicket.motherTribeName || '';
+                const simCompassAncestorsHints = simActiveTrack
+                  ? simActiveTrack.lineage_chain
+                  : simHasMultiTracks
+                  ? []
+                  : [
+                      simVirtualTicket.subRootName || '',
+                      simVirtualTicket.motherTribeName || '',
+                      ...(simVirtualTicket.fullStitchedLineage || []).map(
+                        (st) => st.name
+                      ),
+                      ...(simVirtualTicket.fullAdamSpineStations || []),
+                    ];
+
+                const simStep1DeepCompassSlot = (
+                  <div className="space-y-4">
+                    {simCandidateTracks.length > 0 && (
+                      <section
+                        data-testid="sim-candidate-tracks-comparison-matrix"
+                        className="rounded-2xl bg-[#FAF7F2] border border-[#D8C7B2] p-4 space-y-3"
+                      >
+                        <div className="flex flex-wrap items-start justify-between gap-2.5">
+                          <div className="space-y-1">
+                            <h4 className="text-sm font-display font-extrabold text-[#6B3FA0]">
+                              ⚖️ مقارنة المسارات النسبية المحتملة (
+                              {simCandidateTracks.length} مسارات مرصودة)
+                            </h4>
+                            <p className="text-xs text-[#1F1F1C]/70 leading-relaxed">
+                              النطاق الجغرافي الأصلي للبحث:{' '}
+                              <strong className="text-[#1F1F1C]">
+                                {simSearchLocLabel || 'غير مقيد'}
+                              </strong>{' '}
+                              · اختر مساراً محدداً بيدك لاختباره في «بوصلة
+                              الاستقصاء العميق»، أو اترك الاختيار محايداً للبحث
+                              باسم العائلة والنطاق الأصلي فقط.
+                            </p>
+                          </div>
+
+                          {simActiveTrack && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setSelectedCandidateTrackIdByTicket((prev) => ({
+                                  ...prev,
+                                  [simVirtualTicket.id]: null,
+                                }))
+                              }
+                              className="px-3 py-1.5 rounded-xl bg-[#F5F1E8] hover:bg-[#E8DED2] border border-[#D8C7B2] text-xs font-bold text-[#1F1F1C] cursor-pointer whitespace-nowrap"
+                            >
+                              ↺ العودة للبحث المحايد (بلا تحديد مسار)
+                            </button>
+                          )}
+                        </div>
+
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                          {simCandidateTracks.map((tr, trIdx) => {
+                            const isChosen = simActiveTrackId === tr.track_id;
+                            return (
+                              <div
+                                key={`${simVirtualTicket.id}_track_${tr.track_id}_${trIdx}`}
+                                className={`rounded-2xl p-3.5 border transition-colors space-y-2.5 ${
+                                  isChosen
+                                    ? 'bg-[#F4EFF9] border-[#6B3FA0]'
+                                    : 'bg-[#F5F1E8] border-[#D8C7B2]'
+                                }`}
+                              >
+                                <div className="flex items-start justify-between gap-2">
+                                  <div className="space-y-0.5 min-w-0">
+                                    <div className="text-xs font-display font-extrabold text-[#1F1F1C]">
+                                      المسار {trIdx + 1}: {tr.label}
+                                    </div>
+                                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-[#1F1F1C]/65 tabular-nums">
+                                      <span>{tr.sources_count} مصادر مرصودة</span>
+                                      {tr.geographic_scope && (
+                                        <>
+                                          <span aria-hidden="true">·</span>
+                                          <span>📍 {tr.geographic_scope}</span>
+                                        </>
+                                      )}
+                                    </div>
+                                  </div>
+                                  {isChosen && (
+                                    <span className="px-2 py-0.5 rounded-md bg-[#6B3FA0] text-[#FAF7F2] text-[10px] font-extrabold shrink-0">
+                                      نشط بالبوصلة
+                                    </span>
+                                  )}
+                                </div>
+
+                                {tr.lineage_chain.length > 0 && (
+                                  <div className="text-[11.5px] text-[#1F1F1C]/85 bg-[#FAF7F2] border border-[#D8C7B2]/80 rounded-xl px-2.5 py-2 leading-relaxed">
+                                    {tr.lineage_chain.join(' ← ')}
+                                  </div>
+                                )}
+
+                                {tr.source_books.length > 0 && (
+                                  <div className="text-[11px] text-[#1F1F1C]/70 space-y-0.5">
+                                    <span className="font-bold text-[#9A6B2F]">
+                                      المصادر:
+                                    </span>{' '}
+                                    <span>
+                                      {tr.source_books.slice(0, 3).join(' · ')}
+                                      {tr.source_books.length > 3
+                                        ? ` (+${tr.source_books.length - 3})`
+                                        : ''}
+                                    </span>
+                                  </div>
+                                )}
+
+                                <div className="flex flex-wrap items-center gap-2 pt-1">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setSelectedCandidateTrackIdByTicket(
+                                        (prev) => ({
+                                          ...prev,
+                                          [simVirtualTicket.id]: isChosen
+                                            ? null
+                                            : tr.track_id,
+                                        })
+                                      )
+                                    }
+                                    className={`px-3 py-1.5 rounded-xl text-[11px] font-display font-extrabold cursor-pointer transition-colors ${
+                                      isChosen
+                                        ? 'bg-[#6B3FA0] text-[#FAF7F2]'
+                                        : 'bg-[#FAF7F2] hover:bg-[#EFE7DA] border border-[#A585CE] text-[#6B3FA0]'
+                                    }`}
+                                  >
+                                    {isChosen
+                                      ? '✓ مُختار لاختبار البوصلة (إلغاء)'
+                                      : '🧭 اختيار هذا المسار لاختباره بالبوصلة'}
+                                  </button>
+
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const nextNodes: ExtractableLineageNode[] =
+                                        tr.lineage_chain.map(
+                                          (stationName, sIdx) => ({
+                                            id: `sim-adopted-track-${tr.track_id}-${sIdx}`,
+                                            name: stationName,
+                                            nodeCode:
+                                              sIdx === 0
+                                                ? 'FE0'
+                                                : sIdx ===
+                                                  tr.lineage_chain.length - 1
+                                                ? 'B0'
+                                                : sIdx === 1
+                                                ? 'B2'
+                                                : 'B1',
+                                            relationType: 'bin',
+                                            region:
+                                              tr.geographic_scope ||
+                                              simSearchLocLabel ||
+                                              '—',
+                                          })
+                                        );
+                                      if (nextNodes.length > 0) {
+                                        setLivePreviewNodesByTicket((prev) => ({
+                                          ...prev,
+                                          [simVirtualTicket.id]: nextNodes,
+                                        }));
+                                      }
+                                      setSelectedCandidateTrackIdByTicket(
+                                        (prev) => ({
+                                          ...prev,
+                                          [simVirtualTicket.id]: tr.track_id,
+                                        })
+                                      );
+                                      showToast(
+                                        `✓ تم اعتماد المسار «${tr.label}» كمسودة عمل في المحاكي.`
+                                      );
+                                    }}
+                                    className="px-3 py-1.5 rounded-xl bg-[#FAF7F2] hover:bg-[#E8DED2] border border-[#D8C7B2] text-[#1F1F1C] text-[11px] font-bold cursor-pointer"
+                                  >
+                                    اعتماد كمسودة للمحاكاة
+                                  </button>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </section>
+                    )}
+
+                    <ResearchCompassTicketPanel
+                      ticketId={simVirtualTicket.id}
+                      familyName={simVirtualTicket.familyName}
+                      initialTribeHint={simCompassTribeHint}
+                      initialLocationHint={simSearchLocLabel}
+                      ancestorsHints={simCompassAncestorsHints}
+                      existingTicketBookTitles={[
+                        ...(simVirtualTicket.corroboratingEvidence || []).map(
+                          (ev) => ev.source_book
+                        ),
+                        ...(simVirtualTicket.copilotSources || []).map(
+                          (cs) => cs.bookCitation
+                        ),
+                      ]}
+                      onOpenBookInLens={({ source, openLake3NoteCard }) => {
+                        setSourceInspectorState({
+                          isOpen: true,
+                          source,
+                          sourceIndex: 0,
+                          ticket: simVirtualTicket,
+                          readOnlyPreviewMode: false,
+                          previewFamilyName: simVirtualTicket.familyName,
+                          openLake3NoteCardInitially: openLake3NoteCard,
+                        });
+                      }}
+                    />
+                  </div>
+                );
+
+                const researcherObservatoryWorkbenchSlot =
+                  renderGamifiedTicketOperationsWorkspace(
+                    simVirtualTicket,
+                    simStep1DeepCompassSlot,
+                    { ticketlessSimulationMode: true }
+                  );
+
                 return (
                   <SimulatorWorkshopResults
                     directSearchResult={directSearchResult}
@@ -11534,16 +12037,12 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                     isSimAdvancingStory={isSimAdvancingStory}
                     simLoadingChoiceId={simLoadingChoiceId}
                     onSelectStorytellingOption={handleSimSelectStorytellingOption}
+                    onSubmitStorytellingCustomAnswer={
+                      handleSimSubmitStorytellingCustomAnswer
+                    }
                     onResetStoryJourney={handleSimResetStoryJourney}
-                    rawServerStitchedForXRay={rawServerStitchedForXRay}
-                    finalStitchedStations={finalStitchedStations}
-                    rawServerAlphaForXRay={rawServerAlphaForXRay}
-                    rawEvidenceList={rawEvidenceList}
-                    rawServerLake3ForXRay={rawServerLake3ForXRay}
-                    diagnosticClusters={diagnosticClusters}
-                    showAdvancedDiagnosticMatrix={showAdvancedDiagnosticMatrix}
-                    onToggleAdvancedDiagnosticMatrix={() =>
-                      setShowAdvancedDiagnosticMatrix((prev) => !prev)
+                    researcherObservatoryWorkbenchSlot={
+                      researcherObservatoryWorkbenchSlot
                     }
                     activeResearchManagers={activeResearchManagers}
                     selectedAssigneeManagerId={selectedAssigneeManagerId}
@@ -11552,7 +12051,6 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                       setDirectiveOverrideConfirmed(meta.overrideConfirmed);
                     }}
                     activeSearchCountryForFilter={activeSearchCountryForFilter}
-                    activeSearchLocalityForFilter={activeSearchLocalityForFilter}
                     createdAssignedTicketId={createdAssignedTicketId}
                     isSavingAssignedTicket={isSavingAssignedTicket}
                     onCreateAssignedTicket={() =>
@@ -11567,7 +12065,7 @@ export const ResearcherStudio: React.FC<ResearcherStudioProps> = ({
                             activeSearchLocalityForFilter,
                           ]
                             .filter(Boolean)
-                            .join(" — "),
+                            .join(' — '),
                         }
                       )
                     }

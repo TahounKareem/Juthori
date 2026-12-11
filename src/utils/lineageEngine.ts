@@ -9621,6 +9621,7 @@ export async function searchJuthoriLineage(
   tierOptions?: {
     subscriptionTier?: 'free' | 'basic' | 'premium' | 'annual_vip';
     unlockAllCapsules?: boolean;
+    customHintText?: string;
   }
 ): Promise<LineageSearchResult> {
   const searchStartedAtMs =
@@ -9675,6 +9676,7 @@ export async function searchJuthoriLineage(
     optional_subtribe: (form.branchName || '').trim() || null,
     disambiguation_choice_id: disambiguationChoiceId || null,
     disambiguation_step: disambiguationStep || null,
+    custom_answer_text: tierOptions?.customHintText?.trim() || null,
     subscription_tier: resolvedSubscriptionTier,
     unlocked_capsule_ids: [],
     unlock_all_capsules: resolvedUnlockAllCapsules,
@@ -11786,7 +11788,17 @@ export function generateRound2NarrowingQuestions(params: {
 
   const questions: SmartNarrowingQuestion[] = [];
 
-  // 1. Highest known ancestor (always high value unless already clearly provided as a multi-part ancestor chain)
+  // 1. Precise ancestral locality (only ask if missing or too general like a country name)
+  if (isRegionGenericOrMissing) {
+    questions.push({
+      id: 'preciseOriginLocality',
+      questionAr: 'ما المنطقة أو البلدة التي تعرف أن عائلتك ترجع إليها؟',
+      inputLabelAr: 'المنطقة أو البلدة',
+      placeholderAr: 'مثال: سراة عبيدة، الزلفي، مغاغة، الكرك، ريف حلب...',
+    });
+  }
+
+  // 2. Highest known ancestor (always high value unless already clearly provided as a multi-part ancestor chain)
   if (!cleanGrandfather || cleanGrandfather.split(/\s+/).length < 2) {
     questions.push({
       id: 'highestKnownAncestor',
@@ -11797,23 +11809,13 @@ export function generateRound2NarrowingQuestions(params: {
     });
   }
 
-  // 2. Precise ancestral locality (only ask if missing or too general like a country name)
-  if (isRegionGenericOrMissing) {
-    questions.push({
-      id: 'preciseOriginLocality',
-      questionAr: 'ما المنطقة أو البلدة التي تعرف أن عائلتك ترجع إليها؟',
-      inputLabelAr: 'المنطقة أو البلدة',
-      placeholderAr: 'مثال: سراة عبيدة، الزلفي، مغاغة، الكرك، ريف حلب...',
-    });
-  }
-
   // 3. Family branch / subtribe (skip if the user already provided branchName clearly in Screen 01)
   if (!cleanBranch) {
     questions.push({
       id: 'familyBranchOrSubtribe',
       questionAr: 'هل تعرف اسم الفرع أو الفخذ الذي تنتمي إليه عائلتك؟',
       inputLabelAr: 'اسم الفرع أو الفخذ',
-      placeholderAr: 'مثال: اسم الفخذ أو البطن القريب إن كان معروفًا',
+      placeholderAr: 'مثال: اسم الفخذ أو البطن القريب إن كان معروفاً',
     });
   }
 

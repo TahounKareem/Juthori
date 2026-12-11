@@ -1,45 +1,45 @@
-import React from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
-  BookOpen,
+  ArrowDown,
   CheckCircle2,
-  ChevronDown,
-  ChevronUp,
   Clock,
-  Compass,
   Crown,
   Database,
   Eye,
-  GitBranch,
-  Layers,
-  Link2,
+  Home,
   Loader2,
   Lock,
-  MapPin,
   Microscope,
   RotateCcw,
   Send,
   ShieldCheck,
   Sparkles,
-  Ticket,
-  Users,
 } from 'lucide-react';
 import {
   AccountLegalType,
-  ConsensusClusterGroup,
-  CorroboratingAlphaEvidence,
   DashboardStateMode,
-  Lake3UnlinkedProjectRecord,
   LineageSearchResult,
+  RegistrationFormState,
+  Round1MatchOutcome,
   StorytellingChoiceHistoryEntry,
+  StorytellingDisambiguationModal,
   StorytellingDisambiguationOption,
-  UpperAncestorNode,
 } from '../types/juthori';
 import { TeamMemberRecord } from '../services/firestoreService';
+import { classifyRound1Outcome } from '../utils/lineageEngine';
 import { LineageSpineColumn } from './LineageSpineColumn';
+import { PostUpgradeNarrativeFlow } from './PostUpgradeNarrativeFlow';
 import { ResearcherAssignmentPicker } from './ResearcherAssignmentPicker';
 import { inferMmCodeFromLineageContext } from '../services/jurisdictionService';
 
 export type SimulatorTierKey = 'free' | 'basic' | 'premium';
+
+type SimCustomerFlowStage =
+  | 'initial'
+  | 'a_confirmed_my_world'
+  | 'a_disputed'
+  | 'b_verified_spine'
+  | 'my_world';
 
 interface SimulatorWorkshopResultsProps {
   directSearchResult: LineageSearchResult;
@@ -57,15 +57,13 @@ interface SimulatorWorkshopResultsProps {
   onSelectStorytellingOption: (
     option: StorytellingDisambiguationOption
   ) => void | Promise<void>;
+  onSubmitStorytellingCustomAnswer?: (
+    customText: string,
+    modal: StorytellingDisambiguationModal
+  ) => void | Promise<void>;
   onResetStoryJourney: () => void | Promise<void>;
-  rawServerStitchedForXRay: UpperAncestorNode[];
-  finalStitchedStations: UpperAncestorNode[];
-  rawServerAlphaForXRay: CorroboratingAlphaEvidence[];
-  rawEvidenceList: CorroboratingAlphaEvidence[];
-  rawServerLake3ForXRay: Lake3UnlinkedProjectRecord[];
-  diagnosticClusters: ConsensusClusterGroup[];
-  showAdvancedDiagnosticMatrix: boolean;
-  onToggleAdvancedDiagnosticMatrix: () => void;
+  /** Exact 1:1 4-stage Researcher Observatory workbench in Ticketless Simulation Mode */
+  researcherObservatoryWorkbenchSlot: React.ReactNode;
   activeResearchManagers: TeamMemberRecord[];
   selectedAssigneeManagerId: string;
   onSelectAssigneeManager: (
@@ -73,7 +71,6 @@ interface SimulatorWorkshopResultsProps {
     meta: { overrideConfirmed: boolean }
   ) => void;
   activeSearchCountryForFilter: string;
-  activeSearchLocalityForFilter: string;
   createdAssignedTicketId: string | null;
   isSavingAssignedTicket: boolean;
   onCreateAssignedTicket: () => void;
@@ -89,19 +86,19 @@ const TIER_OPTIONS: Array<{
   {
     key: 'free',
     label: 'الباقة المجانية',
-    shortDesc: 'تأكيد وجود الجذر مع إبقاء العقدتين والكبسولات والمصادر مغلقة',
+    shortDesc: 'مخارج البحث الأول قبل الاشتراك بدون أي أسئلة ترجيحية',
     icon: 'lock',
   },
   {
     key: 'basic',
     label: 'الباقة الأساسية',
-    shortDesc: 'إظهار العقدتين الأساسيتين فقط مع إبقاء الوسيطين والمصادر للترقية',
+    shortDesc: 'تجربة ما بعد الاشتراك بالباقة الأساسية (طبقتا الاتصال أو مسار التضييق/المراجعة)',
     icon: 'shield',
   },
   {
     key: 'premium',
     label: 'الباقة المميزة',
-    shortDesc: 'فتح عمود النسب المتصل بالكامل وجميع الكبسولات والمصادر الموثقة',
+    shortDesc: 'تجربة ما بعد الاشتراك بالباقة المميزة (السلسلة الكاملة والمصادر أو مسار التضييق/المراجعة)',
     icon: 'crown',
   },
 ];
@@ -109,17 +106,17 @@ const TIER_OPTIONS: Array<{
 function formatPrimarySourceLabel(raw?: string): string {
   switch (raw) {
     case 'ADAM_MASTER_TREE':
-      return 'شجرة آدم المرجعية الكبرى (ADAM_MASTER_TREE)';
+      return 'شجرة آدم المرجعية الكبرى';
     case 'ALPHA_CONSENSUS':
-      return 'إجماع مشاريع ألفا المرجعية (ALPHA_CONSENSUS)';
+      return 'إجماع مشاريع ألفا المرجعية';
     case 'LAKE3_UNLINKED':
-      return 'مشاريع البحيرة الثالثة غير المربوطة (LAKE3_UNLINKED)';
+      return 'مشاريع البحيرة الثالثة غير المربوطة';
     case 'STORYTELLING_DISAMBIGUATION':
-      return 'رحلة التحقق القصصي متعددة المحطات (STORYTELLING_DISAMBIGUATION)';
+      return 'رحلة التحقق القصصي متعددة المحطات';
     case 'NO_DIRECT_MATCH':
-      return 'لم يُعثر على مطابقة مباشرة — تحقيق بشري (NO_DIRECT_MATCH)';
+      return 'تحقيق مرجعي مباشر';
     default:
-      return raw || 'محرك المطابقة الحي (Juthori Engine)';
+      return raw || 'محرك المطابقة الحي';
   }
 }
 
@@ -139,25 +136,62 @@ export const SimulatorWorkshopResults: React.FC<
   isSimAdvancingStory,
   simLoadingChoiceId,
   onSelectStorytellingOption,
+  onSubmitStorytellingCustomAnswer,
   onResetStoryJourney,
-  rawServerStitchedForXRay,
-  finalStitchedStations,
-  rawServerAlphaForXRay,
-  rawEvidenceList,
-  rawServerLake3ForXRay,
-  diagnosticClusters,
-  showAdvancedDiagnosticMatrix,
-  onToggleAdvancedDiagnosticMatrix,
+  researcherObservatoryWorkbenchSlot,
   activeResearchManagers,
   selectedAssigneeManagerId,
   onSelectAssigneeManager,
   activeSearchCountryForFilter,
-  activeSearchLocalityForFilter,
   createdAssignedTicketId,
   isSavingAssignedTicket,
   onCreateAssignedTicket,
   onOpenCreatedTicketInObservatory,
 }) => {
+  const [showOptionalTicketDispatch, setShowOptionalTicketDispatch] =
+    useState(false);
+  const [simCustomerStage, setSimCustomerStage] =
+    useState<SimCustomerFlowStage>('initial');
+  const [simRound2VerifiedResult, setSimRound2VerifiedResult] =
+    useState<LineageSearchResult | null>(null);
+  const [simFlowResetKey, setSimFlowResetKey] = useState(0);
+
+  const simRound1Outcome: Round1MatchOutcome = useMemo(() => {
+    if (directSearchResult.requiresBlindDisambiguation) {
+      return 'potential_match';
+    }
+    if (
+      directSearchResult.round1Outcome === 'verified_match' ||
+      directSearchResult.round1Outcome === 'potential_match' ||
+      directSearchResult.round1Outcome === 'no_reliable_match'
+    ) {
+      return directSearchResult.round1Outcome;
+    }
+    if (directSearchResult.matched || effectiveFinalResultForShowcase.matched) {
+      return 'verified_match';
+    }
+    return classifyRound1Outcome(directSearchResult);
+  }, [directSearchResult, effectiveFinalResultForShowcase.matched]);
+
+  // Reset sub-flow whenever a new sample result arrives
+  const sampleFingerprint = `${directSearchResult.familyName || ''}|${
+    directSearchResult.matched ? '1' : '0'
+  }|${directSearchResult.requiresBlindDisambiguation ? '1' : '0'}|${simRound1Outcome}`;
+
+  useEffect(() => {
+    setSimCustomerStage('initial');
+    setSimRound2VerifiedResult(null);
+    setSimFlowResetKey((k) => k + 1);
+  }, [sampleFingerprint]);
+
+  // Switching back to Free resets the interactive post-upgrade stage
+  useEffect(() => {
+    if (simSubscriptionTier === 'free') {
+      setSimCustomerStage('initial');
+      setSimRound2VerifiedResult(null);
+    }
+  }, [simSubscriptionTier]);
+
   const simStateMode: DashboardStateMode =
     simSubscriptionTier === 'premium'
       ? DashboardStateMode.AnnualVip
@@ -165,12 +199,32 @@ export const SimulatorWorkshopResults: React.FC<
       ? DashboardStateMode.State1Paid5Basic
       : DashboardStateMode.State2MatchedUnpaid;
 
-  const baseCustomerResult = directSearchResult.requiresBlindDisambiguation
-    ? directSearchResult
-    : effectiveFinalResultForShowcase;
+  const baseCustomerResult =
+    simRound2VerifiedResult ||
+    (directSearchResult.requiresBlindDisambiguation
+      ? directSearchResult
+      : effectiveFinalResultForShowcase);
 
   const customerPreviewResult: LineageSearchResult = {
     ...baseCustomerResult,
+    matched:
+      simCustomerStage === 'b_verified_spine'
+        ? true
+        : baseCustomerResult.matched,
+    requiresBlindDisambiguation:
+      simCustomerStage === 'b_verified_spine'
+        ? false
+        : baseCustomerResult.requiresBlindDisambiguation,
+    round1Outcome:
+      simCustomerStage === 'b_verified_spine'
+        ? 'verified_match'
+        : simRound1Outcome,
+    lineageConfirmationStatus:
+      simCustomerStage === 'a_confirmed_my_world'
+        ? 'confirmed_by_user'
+        : simCustomerStage === 'a_disputed'
+        ? 'disputed_by_user'
+        : 'pending',
     clientName: firstName.trim() || baseCustomerResult.clientName || 'كريم',
     fatherName: fatherName.trim() || baseCustomerResult.fatherName || '',
     grandfatherName:
@@ -181,6 +235,39 @@ export const SimulatorWorkshopResults: React.FC<
         : baseCustomerResult.storytellingChoiceHistory,
   };
 
+  const simBaseForm: RegistrationFormState = useMemo(
+    () => ({
+      accountType: AccountLegalType.RecordKeeper,
+      firstName: firstName.trim() || customerPreviewResult.clientName || 'كريم',
+      fatherName: fatherName.trim() || customerPreviewResult.fatherName || '',
+      grandfatherName:
+        grandfatherName.trim() || customerPreviewResult.grandfatherName || '',
+      familyName: customerPreviewResult.familyName || '',
+      originCountry:
+        activeSearchCountryForFilter ||
+        customerPreviewResult.originCountry ||
+        '',
+      originRegion: customerPreviewResult.originRegion || '',
+      tribeName: '',
+      branchName: '',
+      email: '',
+      password: '',
+      agreedToTerms: true,
+    }),
+    [
+      activeSearchCountryForFilter,
+      customerPreviewResult.clientName,
+      customerPreviewResult.familyName,
+      customerPreviewResult.fatherName,
+      customerPreviewResult.grandfatherName,
+      customerPreviewResult.originCountry,
+      customerPreviewResult.originRegion,
+      fatherName,
+      firstName,
+      grandfatherName,
+    ]
+  );
+
   const simUnlockedCapsules: string[] =
     simSubscriptionTier === 'premium'
       ? (customerPreviewResult.capsules || []).map((c) => c.id)
@@ -189,27 +276,6 @@ export const SimulatorWorkshopResults: React.FC<
   const activeTierMeta =
     TIER_OPTIONS.find((t) => t.key === simSubscriptionTier) || TIER_OPTIONS[0];
 
-  const stitchedNodesForDisplay: UpperAncestorNode[] =
-    rawServerStitchedForXRay.length > 0
-      ? rawServerStitchedForXRay
-      : finalStitchedStations;
-
-  const alphaRecordsForObservatory: CorroboratingAlphaEvidence[] =
-    rawServerAlphaForXRay.length > 0 ? rawServerAlphaForXRay : rawEvidenceList;
-
-  const suggestedBridge =
-    directSearchResult.suggested_adam_bridge_for_researcher ||
-    effectiveFinalResultForShowcase.suggested_adam_bridge_for_researcher ||
-    null;
-  const aiHypotheses =
-    directSearchResult.ai_research_hypotheses?.length
-      ? directSearchResult.ai_research_hypotheses
-      : effectiveFinalResultForShowcase.ai_research_hypotheses || [];
-  const bgTicket =
-    directSearchResult.background_researcher_ticket ||
-    effectiveFinalResultForShowcase.background_researcher_ticket ||
-    null;
-
   const queryTimeMs =
     directSearchResult.query_time_ms ??
     effectiveFinalResultForShowcase.query_time_ms;
@@ -217,10 +283,371 @@ export const SimulatorWorkshopResults: React.FC<
     directSearchResult.primary_source_of_truth ||
     effectiveFinalResultForShowcase.primary_source_of_truth;
 
+  const handleResetCustomerPreviewStage = () => {
+    setSimCustomerStage('initial');
+    setSimRound2VerifiedResult(null);
+    setSimFlowResetKey((k) => k + 1);
+    void onResetStoryJourney();
+  };
+
+  const renderSection1CustomerExperience = () => {
+    const familyLabel = customerPreviewResult.familyName || 'عائلتك';
+
+    // -----------------------------------------------------------------------
+    // 1) PRE-SUBSCRIPTION (الباقة المجانية) — VERBATIM OUTCOMES A / B / C ONLY
+    //    ZERO narrowing questions before subscription!
+    // -----------------------------------------------------------------------
+    if (simSubscriptionTier === 'free') {
+      if (simRound1Outcome === 'verified_match') {
+        return (
+          <div
+            data-testid="sim-free-outcome-a"
+            className="max-w-xl mx-auto my-2 rounded-3xl bg-[#FDFBF7] border border-[#D8C7B2] shadow-[0_14px_40px_-20px_rgba(31,31,28,0.12)] p-6 sm:p-9 text-center space-y-6"
+          >
+            <div className="space-y-2">
+              <h4 className="text-2xl sm:text-3xl font-display font-extrabold text-[#1F1F1C] leading-snug">
+                وجدنا اتصالاً موثوقاً
+              </h4>
+              <p className="text-sm sm:text-base text-[#1F1F1C]/75 leading-relaxed">
+                يبدو أن عائلتك ترتبط ببيانات موجودة في جذوري
+              </p>
+            </div>
+
+            {/* Small Vertical Locked Preview */}
+            <div className="max-w-xs mx-auto flex flex-col items-center">
+              <div className="w-full rounded-2xl bg-[#FAF7F2] border border-[#D97757]/60 px-5 py-3 text-center shadow-2xs">
+                <span className="text-sm sm:text-base font-display font-extrabold text-[#1F1F1C]">
+                  {familyLabel}
+                </span>
+              </div>
+
+              <div
+                aria-hidden="true"
+                className="flex flex-col items-center py-1 text-[#D97757]/75"
+              >
+                <span className="w-px h-3.5 bg-[#D8C7B2]" />
+                <ArrowDown className="w-4 h-4 -mt-1" />
+              </div>
+
+              <div className="w-full rounded-2xl bg-[#F5F1E8] border border-[#D8C7B2] px-5 py-3 flex items-center justify-between gap-3">
+                <span className="text-xs sm:text-sm font-display font-extrabold text-[#C26D4A]">
+                  [الطبقة المتصلة] مقفل
+                </span>
+                <span className="w-7 h-7 rounded-full bg-[#E8DED2] border border-[#D8C7B2] text-[#C26D4A] flex items-center justify-center shrink-0">
+                  <Lock className="w-3.5 h-3.5" />
+                </span>
+              </div>
+
+              <div
+                aria-hidden="true"
+                className="flex flex-col items-center py-1 text-[#D97757]/55"
+              >
+                <span className="w-px h-3.5 bg-[#D8C7B2]" />
+                <ArrowDown className="w-4 h-4 -mt-1" />
+              </div>
+
+              <div className="w-full rounded-2xl bg-[#F5F1E8]/80 border border-[#D8C7B2]/85 px-5 py-3 flex items-center justify-between gap-3">
+                <span className="text-xs sm:text-sm font-display font-bold text-[#1F1F1C]/70">
+                  [طبقة أعلى] مقفل
+                </span>
+                <span className="w-7 h-7 rounded-full bg-[#E8DED2] border border-[#D8C7B2] text-[#1F1F1C]/55 flex items-center justify-center shrink-0">
+                  <Lock className="w-3.5 h-3.5" />
+                </span>
+              </div>
+            </div>
+
+            <p className="text-sm sm:text-base text-[#1F1F1C]/80 leading-relaxed max-w-md mx-auto">
+              أصبحت نتيجتك جاهزة للاكتشاف. قم بترقية حسابك للوصول إلى اتصالك
+              النسبي ومعرفة أين يلتقي نسب عائلتك بما هو موثق في جذوري
+            </p>
+
+            <div className="max-w-sm mx-auto">
+              <button
+                type="button"
+                onClick={() => onTierSwitch('basic')}
+                className="w-full py-3.5 px-6 rounded-2xl bg-[#D97757] hover:bg-[#C46546] text-[#F5F1E8] text-sm sm:text-base font-display font-extrabold transition-colors cursor-pointer shadow-xs"
+              >
+                اكتشف اتصالك
+              </button>
+            </div>
+          </div>
+        );
+      }
+
+      if (simRound1Outcome === 'potential_match') {
+        return (
+          <div
+            data-testid="sim-free-outcome-b"
+            className="max-w-xl mx-auto my-2 rounded-3xl bg-[#FDFBF7] border border-[#D8C7B2] shadow-[0_14px_40px_-20px_rgba(31,31,28,0.12)] p-6 sm:p-9 text-center space-y-6"
+          >
+            <div className="w-12 h-12 mx-auto rounded-2xl bg-[#EFE6D8] border border-[#D8C7B2] text-[#D97757] flex items-center justify-center">
+              <Sparkles className="w-5 h-5" aria-hidden="true" />
+            </div>
+
+            <p className="text-base sm:text-lg font-display font-bold text-[#1F1F1C] leading-relaxed max-w-md mx-auto">
+              وجدنا مؤشرات تستحق مزيداً من البحث. المعلومات المتاحة تشير إلى
+              احتمال وجود اتصال، لكنها لا تكفي لتأكيده. ترقَّ لمواصلة العمل على
+              مطابقة حالتك والبحث عن معلومات قد تساعد في الوصول إلى اتصال موثوق.
+            </p>
+
+            <div className="max-w-sm mx-auto">
+              <button
+                type="button"
+                onClick={() => onTierSwitch('basic')}
+                className="w-full py-3.5 px-6 rounded-2xl bg-[#D97757] hover:bg-[#C46546] text-[#F5F1E8] text-sm sm:text-base font-display font-extrabold transition-colors cursor-pointer shadow-xs"
+              >
+                مواصلة البحث
+              </button>
+            </div>
+          </div>
+        );
+      }
+
+      // Outcome C — No Reliable Match (Free)
+      return (
+        <div
+          data-testid="sim-free-outcome-c"
+          className="max-w-xl mx-auto my-2 rounded-3xl bg-[#FDFBF7] border border-[#D8C7B2] shadow-[0_14px_40px_-20px_rgba(31,31,28,0.12)] p-6 sm:p-9 text-center space-y-6"
+        >
+          <div className="space-y-3 max-w-md mx-auto">
+            <h4 className="text-2xl sm:text-3xl font-display font-extrabold text-[#1F1F1C] leading-snug">
+              لم نتمكن من إثبات اتصال موثوق حتى الآن
+            </h4>
+            <p className="text-sm sm:text-base text-[#1F1F1C]/80 leading-relaxed">
+              المعلومات المتاحة لم تكن كافية لإثبات اتصال في هذه المرحلة. يمكنك
+              الترقية لإتاحة مراجعة إضافية لحالتك، وإدراجها ضمن الحالات التي
+              يمكن لفريق البحث العمل عليها عند توفر معلومات أو مصادر مناسبة.
+            </p>
+          </div>
+
+          <div className="max-w-sm mx-auto space-y-3">
+            <button
+              type="button"
+              onClick={() => onTierSwitch('basic')}
+              className="w-full py-3.5 px-6 rounded-2xl bg-[#D97757] hover:bg-[#C46546] text-[#F5F1E8] text-sm sm:text-base font-display font-extrabold transition-colors cursor-pointer shadow-xs"
+            >
+              إتاحة مراجعة إضافية
+            </button>
+            <p className="text-xs text-[#1F1F1C]/65 leading-relaxed">
+              الترقية لا تضمن العثور على اتصال، وإنما تتيح مستوى أوسع من العمل
+              على الحالة وفق المعلومات والمصادر المتاحة.
+            </p>
+          </div>
+        </div>
+      );
+    }
+
+    // -----------------------------------------------------------------------
+    // 2) POST-SUBSCRIPTION (الباقة الأساسية / الباقة المميزة)
+    // -----------------------------------------------------------------------
+
+    // 2A. Landed in «عالمي — مساحتي» after confirming or completing flow
+    if (
+      simCustomerStage === 'a_confirmed_my_world' ||
+      simCustomerStage === 'my_world'
+    ) {
+      return (
+        <div
+          data-testid="sim-my-world-landing-preview"
+          className="max-w-xl mx-auto my-2 rounded-3xl bg-[#FDFBF7] border border-[#D8C7B2] shadow-[0_14px_40px_-20px_rgba(31,31,28,0.12)] p-6 sm:p-9 text-right space-y-5"
+        >
+          {simCustomerStage === 'a_confirmed_my_world' && (
+            <div className="rounded-2xl bg-[#FAF7F2] border border-[#D97757]/45 px-4 py-3 flex items-center gap-3">
+              <div className="w-8 h-8 rounded-xl bg-[#D97757] text-[#F5F1E8] flex items-center justify-center shrink-0">
+                <CheckCircle2 className="w-4 h-4" />
+              </div>
+              <span className="text-sm font-display font-extrabold text-[#1F1F1C]">
+                تم تأكيد اتصالك النسبي.
+              </span>
+            </div>
+          )}
+
+          <div className="flex items-start gap-3.5">
+            <div className="w-11 h-11 rounded-2xl bg-[#FAF7F2] border border-[#D8C7B2] text-[#C26D4A] flex items-center justify-center shrink-0">
+              <Home className="w-5 h-5" />
+            </div>
+            <div className="space-y-1.5">
+              <h4 className="text-xl font-display font-extrabold text-[#1F1F1C]">
+                عالمي — مساحتي
+              </h4>
+              <p className="text-sm text-[#1F1F1C]/75 leading-relaxed">
+                وصل العميل الآن إلى مساحته الخاصة في «عالمي» بتجربة{' '}
+                <strong className="text-[#1F1F1C]">
+                  {simSubscriptionTier === 'premium'
+                    ? 'الباقة المميزة'
+                    : 'الباقة الأساسية'}
+                </strong>{' '}
+                لعائلة «{familyLabel}».
+              </p>
+            </div>
+          </div>
+
+          <div className="pt-1 flex justify-end">
+            <button
+              type="button"
+              onClick={handleResetCustomerPreviewStage}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#FAF7F2] hover:bg-[#EFE6D8] border border-[#D8C7B2] text-xs font-extrabold text-[#2C221E] transition-colors cursor-pointer"
+            >
+              <RotateCcw className="w-3.5 h-3.5 text-[#C26D4A]" />
+              <span>العودة لمعاينة مسار العميل</span>
+            </button>
+          </div>
+        </div>
+      );
+    }
+
+    // 2B. Scenario A Disputed («✕ هذا ليس اتصالي» -> «سنراجع اتصال عائلتك»)
+    if (simCustomerStage === 'a_disputed') {
+      return (
+        <PostUpgradeNarrativeFlow
+          key={`sim-disputed-${simFlowResetKey}`}
+          mode="scenario_a_disputed"
+          baseForm={simBaseForm}
+          result={customerPreviewResult}
+          inlineEmbedded={true}
+          skipSilentTicketWrites={true}
+          onRound2VerifiedMatch={() => {}}
+          onTriggerSilentTicket={() => {}}
+          onContinueToMySpace={() => setSimCustomerStage('my_world')}
+        />
+      );
+    }
+
+    // 2C. Path A (Verified Match) OR Path B resolved to Verified Match -> «عمودي النسبي»
+    if (
+      simRound1Outcome === 'verified_match' ||
+      simCustomerStage === 'b_verified_spine'
+    ) {
+      return (
+        <LineageSpineColumn
+          stateMode={simStateMode}
+          accountType={AccountLegalType.RecordKeeper}
+          result={customerPreviewResult}
+          bridgedAncestors={[]}
+          onAddBridgedAncestor={() => {}}
+          onUnlockRoot5Usd={() => onTierSwitch('basic')}
+          onUpgradeAnnualVip={() => onTierSwitch('premium')}
+          unlockedCapsules={simUnlockedCapsules}
+          onRequestUnlockCapsule={() => onTierSwitch('premium')}
+          onRequestUnlockAllCapsulesBundle={() => onTierSwitch('premium')}
+          walletBalance={0}
+          isSimulatorPreview={true}
+          isResearcherDirectPreview={false}
+          onSelectStorytellingOption={onSelectStorytellingOption}
+          onSubmitStorytellingCustomAnswer={onSubmitStorytellingCustomAnswer}
+          onResetStorytellingJourney={onResetStoryJourney}
+          isAdvancingStoryStage={isSimAdvancingStory}
+          loadingStoryChoiceId={simLoadingChoiceId}
+          storyChoiceHistory={simStoryHistory}
+          onConfirmVerifiedConnection={() => {
+            window.setTimeout(() => {
+              setSimCustomerStage('a_confirmed_my_world');
+            }, 900);
+          }}
+          onDisputeVerifiedConnection={() => {
+            setSimCustomerStage('a_disputed');
+          }}
+          onOpenMySpaceTab={() => setSimCustomerStage('a_confirmed_my_world')}
+        />
+      );
+    }
+
+    // 2D-Escalated: User escalated / skipped to end from Path B smart questions
+    if (
+      simStoryEscalatedNote &&
+      simStoryHistory.length > 0 &&
+      !customerPreviewResult.matched &&
+      !customerPreviewResult.requiresBlindDisambiguation
+    ) {
+      return (
+        <div
+          data-testid="sim-path-b-escalated-closing"
+          className="w-full max-w-xl mx-auto my-2 rounded-3xl bg-[#FDFBF7] border border-[#D8C7B2] shadow-[0_14px_40px_-20px_rgba(31,31,28,0.12)] p-6 sm:p-9 text-right space-y-6"
+        >
+          <div className="w-12 h-12 rounded-2xl bg-[#FAF7F2] border border-[#D8C7B2] flex items-center justify-center text-[#D97757]">
+            <Sparkles className="w-6 h-6" />
+          </div>
+
+          <div className="space-y-3">
+            <h4 className="text-2xl sm:text-3xl font-display font-extrabold text-[#1F1F1C] leading-snug">
+              ما زلنا بحاجة إلى معلومات إضافية لتأكيد الاتصال.
+            </h4>
+            <p className="text-sm sm:text-base text-[#1F1F1C]/80 leading-relaxed">
+              حفظنا المعلومات التي شاركتها، وسنراجع المعلومات والمصادر المتاحة
+              للبحث عن أي معطيات تساعد على الوصول إلى اتصال موثوق لعائلة «
+              {familyLabel}».
+            </p>
+          </div>
+
+          <div className="pt-2">
+            <button
+              type="button"
+              onClick={() => setSimCustomerStage('my_world')}
+              className="w-full py-3.5 px-6 rounded-xl bg-[#D97757] hover:bg-[#C46546] text-[#F5F1E8] text-sm sm:text-base font-display font-extrabold transition-colors cursor-pointer shadow-xs"
+            >
+              متابعة إلى عالمي
+            </button>
+          </div>
+        </div>
+      );
+    }
+
+    // 2D. Path B (Potential Match) -> Verbatim Intro + Live Candidate Chips & Smart Input + Closing
+    if (simRound1Outcome === 'potential_match') {
+      return (
+        <PostUpgradeNarrativeFlow
+          key={`sim-round2-${simFlowResetKey}`}
+          mode="scenario_b_round2"
+          baseForm={simBaseForm}
+          result={customerPreviewResult}
+          geo={{
+            ip_country: activeSearchCountryForFilter || '',
+            ip_city: customerPreviewResult.originRegion || '',
+          }}
+          inlineEmbedded={true}
+          skipSilentTicketWrites={true}
+          onSelectStorytellingOption={onSelectStorytellingOption}
+          onSubmitStorytellingCustomAnswer={onSubmitStorytellingCustomAnswer}
+          onResetStorytellingJourney={onResetStoryJourney}
+          isAdvancingStoryStage={isSimAdvancingStory}
+          loadingStoryChoiceId={simLoadingChoiceId}
+          storyChoiceHistory={simStoryHistory}
+          onRound2VerifiedMatch={(nextRes) => {
+            setSimRound2VerifiedResult({
+              ...nextRes,
+              matched: true,
+              requiresBlindDisambiguation: false,
+              round1Outcome: 'verified_match',
+              lineageConfirmationStatus: 'pending',
+            });
+            setSimCustomerStage('b_verified_spine');
+          }}
+          onTriggerSilentTicket={() => {}}
+          onContinueToMySpace={() => setSimCustomerStage('my_world')}
+        />
+      );
+    }
+
+    // 2E. Path C (No Reliable Match) -> Direct Honest Review Screen (NO questions!)
+    return (
+      <PostUpgradeNarrativeFlow
+        key={`sim-c-review-${simFlowResetKey}`}
+        mode="scenario_c_review"
+        baseForm={simBaseForm}
+        result={customerPreviewResult}
+        inlineEmbedded={true}
+        skipSilentTicketWrites={true}
+        onRound2VerifiedMatch={() => {}}
+        onTriggerSilentTicket={() => {}}
+        onContinueToMySpace={() => setSimCustomerStage('my_world')}
+      />
+    );
+  };
+
   return (
     <div className="space-y-8" data-testid="simulator-workshop-results">
       {/* =====================================================================
-          SECTION 1 (FULL WIDTH — TOP): ما يظهر للعميل في صفحة عمود نسبي
+          SECTION 1 (FULL WIDTH — TOP): معاينة شاشة العميل («عمودي النسبي» والرحلة)
           With Instant 3-Tier Segmented Toggle (المجانية · الأساسية · المميزة)
       ===================================================================== */}
       <section
@@ -236,7 +663,7 @@ export const SimulatorWorkshopResults: React.FC<
             <div>
               <div className="flex flex-wrap items-center gap-2">
                 <h3 className="text-base sm:text-lg font-extrabold font-display text-[#2C221E]">
-                  ما يظهر للعميل في صفحة «عمود نسبي»
+                  معاينة شاشة العميل («عمودي النسبي»)
                 </h3>
                 {isSimTierSwitching && (
                   <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#C26D4A]/10 border border-[#C26D4A]/30 text-[#C26D4A] text-[11px] font-bold">
@@ -251,672 +678,204 @@ export const SimulatorWorkshopResults: React.FC<
             </div>
           </div>
 
-          {/* 3-Tier Segmented Toggle */}
-          <div
-            role="tablist"
-            aria-label="تبديل باقة معاينة العميل"
-            data-testid="sim-tier-segmented-toggle"
-            className="inline-flex flex-wrap sm:flex-nowrap items-center p-1 rounded-2xl bg-[#EFE6D8] border border-[#E2D5C3] gap-1 self-start lg:self-auto"
-          >
-            {TIER_OPTIONS.map((tier) => {
-              const isActive = simSubscriptionTier === tier.key;
-              return (
-                <button
-                  key={tier.key}
-                  type="button"
-                  role="tab"
-                  aria-selected={isActive}
-                  data-testid={`sim-tier-btn-${tier.key}`}
-                  onClick={() => onTierSwitch(tier.key)}
-                  className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-extrabold transition-all duration-150 cursor-pointer whitespace-nowrap ${
-                    isActive
-                      ? 'bg-[#C26D4A] text-[#FAF6EE] shadow-xs'
-                      : 'text-[#2C221E]/75 hover:text-[#2C221E] hover:bg-[#FAF6EE]/70'
-                  }`}
-                >
-                  {tier.icon === 'lock' && <Lock className="w-3.5 h-3.5 shrink-0" />}
-                  {tier.icon === 'shield' && (
-                    <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-                  )}
-                  {tier.icon === 'crown' && <Crown className="w-3.5 h-3.5 shrink-0" />}
-                  <span>{tier.label}</span>
-                </button>
-              );
-            })}
+          <div className="flex flex-wrap items-center gap-2 self-start lg:self-auto">
+            {simCustomerStage !== 'initial' && (
+              <button
+                type="button"
+                onClick={handleResetCustomerPreviewStage}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#FCF9F4] hover:bg-[#EFE6D8] border border-[#E2D5C3] text-xs font-extrabold text-[#2C221E] transition-colors cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5 text-[#C26D4A]" />
+                <span>إعادة الجولة</span>
+              </button>
+            )}
+
+            {/* 3-Tier Segmented Toggle */}
+            <div
+              role="tablist"
+              aria-label="تبديل باقة معاينة العميل"
+              data-testid="sim-tier-segmented-toggle"
+              className="inline-flex flex-wrap sm:flex-nowrap items-center p-1 rounded-2xl bg-[#EFE6D8] border border-[#E2D5C3] gap-1"
+            >
+              {TIER_OPTIONS.map((tier) => {
+                const isActive = simSubscriptionTier === tier.key;
+                return (
+                  <button
+                    key={tier.key}
+                    type="button"
+                    role="tab"
+                    aria-selected={isActive}
+                    data-testid={`sim-tier-btn-${tier.key}`}
+                    onClick={() => onTierSwitch(tier.key)}
+                    className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-extrabold transition-all duration-150 cursor-pointer whitespace-nowrap ${
+                      isActive
+                        ? 'bg-[#C26D4A] text-[#FAF6EE] shadow-xs'
+                        : 'text-[#2C221E]/75 hover:text-[#2C221E] hover:bg-[#FAF6EE]/70'
+                    }`}
+                  >
+                    {tier.icon === 'lock' && <Lock className="w-3.5 h-3.5 shrink-0" />}
+                    {tier.icon === 'shield' && (
+                      <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                    )}
+                    {tier.icon === 'crown' && <Crown className="w-3.5 h-3.5 shrink-0" />}
+                    <span>{tier.label}</span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
         </div>
 
-        {/* Storytelling Journey Breadcrumb (if client stepped through multi-stage questions) */}
-        {(simStoryHistory.length > 0 || simStoryEscalatedNote) && (
-          <div className="px-5 py-3 sm:px-6 bg-[#F6EFE2] border-b border-[#E2D5C3] flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-2 text-xs">
-              <span className="inline-flex items-center gap-1.5 font-extrabold text-[#2C221E]">
-                <Compass className="w-3.5 h-3.5 text-[#C26D4A]" />
-                مسار رحلة الاستكشاف القصصي:
-              </span>
-              {simStoryHistory.map((step, idx) => (
-                <React.Fragment key={`${step.choice_id}-${idx}`}>
-                  <span className="px-2.5 py-1 rounded-lg bg-[#FCF9F4] border border-[#E2D5C3] text-[#2C221E] font-bold">
-                    {step.chapter_badge ? `${step.chapter_badge}: ` : `محطة ${step.step_number}: `}
-                    {step.choice_title}
-                  </span>
-                  {idx < simStoryHistory.length - 1 && (
-                    <span className="text-[#C26D4A] font-bold">←</span>
-                  )}
-                </React.Fragment>
-              ))}
-            </div>
-            <button
-              type="button"
-              onClick={onResetStoryJourney}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#FCF9F4] border border-[#C26D4A]/40 text-[#C26D4A] hover:bg-[#C26D4A] hover:text-[#FAF6EE] text-xs font-extrabold transition-colors cursor-pointer"
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-              <span>إعادة رحلة الاستكشاف</span>
-            </button>
-          </div>
-        )}
-
-        {simStoryEscalatedNote && (
-          <div className="mx-5 mt-4 sm:mx-6 rounded-2xl border border-[#C26D4A]/40 bg-[#C26D4A]/10 px-4 py-3 text-xs font-bold text-[#2C221E] flex items-center gap-2.5">
-            <Ticket className="w-4 h-4 text-[#C26D4A] shrink-0" />
-            <span>{simStoryEscalatedNote}</span>
-          </div>
-        )}
-
-        {/* Exact Customer Lineage Spine Column View */}
+        {/* Exact Customer Flow View (Zero Technical Details) */}
         <div className="p-4 sm:p-6 bg-[#FAF6EE]/60">
-          <LineageSpineColumn
-            stateMode={simStateMode}
-            accountType={AccountLegalType.RecordKeeper}
-            result={customerPreviewResult}
-            bridgedAncestors={[]}
-            onAddBridgedAncestor={() => {}}
-            onUnlockRoot5Usd={() => onTierSwitch('basic')}
-            onUpgradeAnnualVip={() => onTierSwitch('premium')}
-            unlockedCapsules={simUnlockedCapsules}
-            onRequestUnlockCapsule={() => onTierSwitch('premium')}
-            onRequestUnlockAllCapsulesBundle={() => onTierSwitch('premium')}
-            walletBalance={0}
-            isSimulatorPreview={true}
-            isResearcherDirectPreview={false}
-            onSelectStorytellingOption={onSelectStorytellingOption}
-            onResetStorytellingJourney={onResetStoryJourney}
-            isAdvancingStoryStage={isSimAdvancingStory}
-            loadingStoryChoiceId={simLoadingChoiceId}
-            storyChoiceHistory={simStoryHistory}
-            onEscalateVerificationToTicket={() => onCreateAssignedTicket()}
-            onCreateResearchTicket={() => onCreateAssignedTicket()}
-          />
+          {renderSection1CustomerExperience()}
         </div>
       </section>
 
       {/* =====================================================================
           SECTION 2 (FULL WIDTH — BELOW SECTION 1): ما يظهر للباحث في مرصد البحوث
-          100% Unredacted Researcher X-Ray & Engine Evidence
+          1:1 Shared 4-Stage Research Workbench (Ticketless Simulation Mode)
       ===================================================================== */}
       <section
         data-testid="simulator-researcher-observatory-section"
-        className="rounded-3xl border-2 border-[#2C221E]/20 bg-[#FCF9F4] shadow-sm overflow-hidden"
+        className="rounded-3xl border-2 border-[#D8C7B2] bg-[#F5F1E8] shadow-sm overflow-hidden"
       >
-        {/* Section 2 Header + Ticket Creation & Assignment Bar */}
-        <div className="bg-[#2C221E] text-[#FAF6EE] px-5 py-4 sm:px-6 sm:py-5 flex flex-col gap-4">
+        {/* Quiet Section 2 Title Bar + Optional Ticket Conversion Trigger */}
+        <div className="bg-[#FAF6EE] border-b border-[#E2D5C3] px-5 py-4 sm:px-6 flex flex-col gap-3">
           <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
             <div className="flex items-start gap-3.5">
-              <div className="w-11 h-11 rounded-2xl bg-[#C26D4A] text-[#FAF6EE] flex items-center justify-center shrink-0">
+              <div className="w-11 h-11 rounded-2xl bg-[#2C221E] text-[#FAF6EE] flex items-center justify-center shrink-0 shadow-xs">
                 <Microscope className="w-5 h-5" />
               </div>
               <div>
-                <h3 className="text-base sm:text-lg font-extrabold font-display text-[#FAF6EE]">
+                <h3 className="text-base sm:text-lg font-extrabold font-display text-[#2C221E]">
                   ما يظهر للباحث في «مرصد البحوث»
                 </h3>
-                <p className="text-xs text-[#FAF6EE]/75 mt-0.5">
-                  كامل البيانات التشخيصية والأدلة المرجعية الخام كما تصل للباحث في تذكرة المرصد دون أي حجب
-                </p>
+                <div className="flex flex-wrap items-center gap-2 mt-1">
+                  <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#2C221E]/70">
+                    <Database className="w-3.5 h-3.5 text-[#C26D4A]" />
+                    <span>{formatPrimarySourceLabel(primarySourceOfTruth)}</span>
+                  </span>
+                  {typeof queryTimeMs === 'number' && (
+                    <span
+                      data-testid="sim-query-time-badge"
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#EFE6D8] border border-[#E2D5C3] text-[#2C221E] text-[11px] font-bold tabular-nums"
+                    >
+                      <Clock className="w-3 h-3 text-[#C26D4A]" />
+                      <span>{queryTimeMs} ms</span>
+                    </span>
+                  )}
+                </div>
               </div>
             </div>
 
-            {/* Metadata chips: Source of Truth + Latency */}
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#FAF6EE]/10 border border-[#FAF6EE]/20 text-[#FAF6EE] text-[11px] font-bold">
-                <Database className="w-3.5 h-3.5 text-[#E5A382]" />
-                <span>{formatPrimarySourceLabel(primarySourceOfTruth)}</span>
-              </span>
-              {typeof queryTimeMs === 'number' && (
-                <span
-                  data-testid="sim-query-time-badge"
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#C26D4A]/25 border border-[#C26D4A]/50 text-[#FAF6EE] text-[11px] font-extrabold"
-                >
-                  <Clock className="w-3.5 h-3.5 text-[#E5A382]" />
-                  <span>زمن الاستجابة: {queryTimeMs} ms</span>
-                </span>
-              )}
-            </div>
-          </div>
-
-          {/* Ticket Dispatch Bar */}
-          <div
-            data-testid="boslet-top-create-ticket-action-bar"
-            className="pt-3 border-t border-[#FAF6EE]/15 flex flex-col md:flex-row md:items-center justify-between gap-3"
-          >
-            {!createdAssignedTicketId ? (
-              <>
-                {activeResearchManagers.length > 0 ? (
-                  <div className="flex-1 max-w-xl bg-[#FAF6EE] text-[#2C221E] rounded-2xl p-2">
-                    <ResearcherAssignmentPicker
-                      compact
-                      staffList={activeResearchManagers}
-                      selectedResearcherId={selectedAssigneeManagerId}
-                      geoCountry={
-                        activeSearchCountryForFilter ||
-                        effectiveFinalResultForShowcase.originCountry ||
-                        ''
-                      }
-                      mmCode={inferMmCodeFromLineageContext(
-                        `${effectiveFinalResultForShowcase.familyName || ''} ${
-                          effectiveFinalResultForShowcase.rootTribeName || ''
-                        }`
-                      )}
-                      contextText={`${
-                        effectiveFinalResultForShowcase.familyName || ''
-                      } ${effectiveFinalResultForShowcase.rootTribeName || ''}`}
-                      label="إسناد التكليف إلى مدير البحوث المختص:"
-                      onSelectResearcher={onSelectAssigneeManager}
-                    />
-                  </div>
-                ) : (
-                  <span className="text-xs text-[#FAF6EE]/70">
-                    يمكنك تحويل هذه العينة بكامل أدلتها الخام مباشرة إلى تذكرة بحثية في مرصد البحوث.
-                  </span>
-                )}
+            {/* Quiet Optional Button to Convert Sample into a Real Ticket in مرصد البحوث */}
+            <div
+              data-testid="boslet-top-create-ticket-action-bar"
+              className="flex flex-wrap items-center gap-2 self-start lg:self-auto"
+            >
+              {!createdAssignedTicketId ? (
                 <button
                   type="button"
-                  disabled={isSavingAssignedTicket}
                   data-testid="top-create-assigned-ticket-btn"
-                  onClick={onCreateAssignedTicket}
-                  className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-[#C26D4A] hover:bg-[#AE5D3D] text-[#FAF6EE] text-xs font-extrabold transition-colors cursor-pointer disabled:opacity-60 shrink-0"
+                  disabled={isSavingAssignedTicket}
+                  onClick={() => {
+                    if (
+                      activeResearchManagers.length > 0 &&
+                      !showOptionalTicketDispatch
+                    ) {
+                      setShowOptionalTicketDispatch(true);
+                    } else {
+                      onCreateAssignedTicket();
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#FCF9F4] hover:bg-[#EFE6D8] border border-[#D8C7B2] text-[#2C221E] text-xs font-extrabold transition-colors cursor-pointer disabled:opacity-60"
                 >
                   {isSavingAssignedTicket ? (
                     <>
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                      <span>جاري إنشاء التذكرة...</span>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin text-[#C26D4A]" />
+                      <span>جاري التحويل...</span>
                     </>
                   ) : (
                     <>
-                      <Send className="w-4 h-4" />
+                      <Send className="w-3.5 h-3.5 text-[#C26D4A]" />
                       <span>تحويل العينة إلى تذكرة في مرصد البحوث</span>
                     </>
                   )}
                 </button>
-              </>
-            ) : (
-              <div className="w-full flex flex-wrap items-center justify-between gap-3 bg-[#FAF6EE]/10 border border-[#FAF6EE]/20 rounded-2xl px-4 py-2.5">
-                <span className="inline-flex items-center gap-2 text-xs font-extrabold text-[#FAF6EE]">
-                  <CheckCircle2 className="w-4 h-4 text-[#8AD3A2]" />
-                  <span>
-                    تم إنشاء التذكرة وحفظ كامل الأدلة الخام في مرصد البحوث ({createdAssignedTicketId})
-                  </span>
-                </span>
+              ) : (
                 <button
                   type="button"
+                  data-testid="created-assigned-ticket-confirm-badge"
                   onClick={onOpenCreatedTicketInObservatory}
-                  className="px-4 py-1.5 rounded-xl bg-[#C26D4A] hover:bg-[#AE5D3D] text-[#FAF6EE] text-xs font-extrabold transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#C26D4A] hover:bg-[#AE5D3D] text-[#FAF6EE] text-xs font-extrabold transition-colors cursor-pointer"
                 >
-                  فتح التذكرة في مرصد البحوث
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  <span>تم إنشاء التذكرة — فتحها في مرصد البحوث</span>
                 </button>
+              )}
+            </div>
+          </div>
+
+          {/* Optional Compact Assignee Picker (Only Revealed If Manager Clicks Convert to Ticket) */}
+          {showOptionalTicketDispatch &&
+            !createdAssignedTicketId &&
+            activeResearchManagers.length > 0 && (
+              <div className="pt-3 border-t border-[#E2D5C3] flex flex-col md:flex-row md:items-center justify-between gap-3">
+                <div className="flex-1 max-w-xl">
+                  <ResearcherAssignmentPicker
+                    compact
+                    staffList={activeResearchManagers}
+                    selectedResearcherId={selectedAssigneeManagerId}
+                    geoCountry={
+                      activeSearchCountryForFilter ||
+                      effectiveFinalResultForShowcase.originCountry ||
+                      ''
+                    }
+                    mmCode={inferMmCodeFromLineageContext(
+                      `${effectiveFinalResultForShowcase.familyName || ''} ${
+                        effectiveFinalResultForShowcase.rootTribeName || ''
+                      }`
+                    )}
+                    contextText={`${
+                      effectiveFinalResultForShowcase.familyName || ''
+                    } ${effectiveFinalResultForShowcase.rootTribeName || ''}`}
+                    label="إسناد التذكرة إلى مدير البحوث المختص:"
+                    onSelectResearcher={onSelectAssigneeManager}
+                  />
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setShowOptionalTicketDispatch(false)}
+                    className="px-3 py-2 rounded-xl bg-[#FCF9F4] border border-[#D8C7B2] text-xs font-bold text-[#2C221E]/75 cursor-pointer"
+                  >
+                    إلغاء
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isSavingAssignedTicket}
+                    onClick={onCreateAssignedTicket}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#C26D4A] hover:bg-[#AE5D3D] text-[#FAF6EE] text-xs font-extrabold cursor-pointer disabled:opacity-60"
+                  >
+                    {isSavingAssignedTicket ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Send className="w-3.5 h-3.5" />
+                    )}
+                    <span>تأكيد وإنشاء التذكرة</span>
+                  </button>
+                </div>
               </div>
             )}
-          </div>
         </div>
 
-        {/* Section 2 Body — 4 Unredacted Observatory Modules */}
-        <div className="p-5 sm:p-6 space-y-6">
-          {/* ---------------------------------------------------------------
-              BLOCK 1: عمود النسب المخيّط الكامل للباحث (full_stitched_lineage_for_researcher)
-          --------------------------------------------------------------- */}
-          <div
-            data-testid="researcher-stitched-lineage-block"
-            className="rounded-2xl border border-[#E2D5C3] bg-[#FAF6EE] p-4 sm:p-5 space-y-3.5"
-          >
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E2D5C3] pb-3">
-              <div className="flex items-center gap-2.5">
-                <GitBranch className="w-4 h-4 text-[#C26D4A]" />
-                <h4 className="text-sm font-extrabold text-[#2C221E]">
-                  1. عمود النسب المخيّط الكامل للباحث
-                </h4>
-              </div>
-              <span className="text-[11px] font-bold text-[#2C221E]/70 bg-[#FCF9F4] border border-[#E2D5C3] px-2.5 py-1 rounded-lg">
-                {stitchedNodesForDisplay.length} محطة موثقة
-              </span>
-            </div>
-
-            {stitchedNodesForDisplay.length > 0 ? (
-              <div className="flex flex-wrap items-center gap-2">
-                {stitchedNodesForDisplay.map((node, idx) => (
-                  <React.Fragment key={`${node.id || node.name}-${idx}`}>
-                    <div className="px-3 py-2 rounded-xl bg-[#FCF9F4] border border-[#E2D5C3] flex flex-col gap-0.5 min-w-[110px]">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-[10px] font-extrabold text-[#C26D4A]">
-                          #{node.orderNumber || idx + 1}
-                        </span>
-                        {node.code && (
-                          <span className="px-1.5 py-0.5 rounded bg-[#2C221E] text-[#FAF6EE] text-[9px] font-mono font-bold">
-                            {node.code}
-                          </span>
-                        )}
-                      </div>
-                      <span className="text-xs font-extrabold text-[#2C221E]">
-                        {node.name}
-                      </span>
-                      {(node.rankLabel || node.region) && (
-                        <span className="text-[10px] text-[#2C221E]/60 truncate max-w-[180px]">
-                          {node.rankLabel}
-                          {node.region ? ` · ${node.region}` : ''}
-                        </span>
-                      )}
-                    </div>
-                    {idx < stitchedNodesForDisplay.length - 1 && (
-                      <span className="text-[#C26D4A] font-extrabold text-sm">
-                        ←
-                      </span>
-                    )}
-                  </React.Fragment>
-                ))}
-              </div>
-            ) : (
-              <p className="text-xs text-[#2C221E]/65 bg-[#FCF9F4] border border-dashed border-[#E2D5C3] rounded-xl p-4">
-                لم يُعد المحرك سلسلة مخيّطة مكتملة لهذه العينة بعد (قد تكون الحالة في مرحلة الاستكشاف القصصي أو بانتظار تحقيق الباحث).
-              </p>
-            )}
-          </div>
-
-          {/* ---------------------------------------------------------------
-              BLOCK 2: جسر الربط بشجرة آدم + الفرضيات الاستدلالية + التذكرة الخلفية
-          --------------------------------------------------------------- */}
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-            {/* 2A: Suggested Adam Bridge */}
-            <div
-              data-testid="researcher-adam-bridge-block"
-              className="rounded-2xl border border-[#E2D5C3] bg-[#FAF6EE] p-4 space-y-3"
-            >
-              <div className="flex items-center gap-2 border-b border-[#E2D5C3] pb-2.5">
-                <Link2 className="w-4 h-4 text-[#C26D4A]" />
-                <h4 className="text-xs sm:text-sm font-extrabold text-[#2C221E]">
-                  2. جسر الربط المقترح بشجرة آدم
-                </h4>
-              </div>
-              {suggestedBridge ? (
-                <div className="space-y-2 text-xs">
-                  <div className="rounded-xl bg-[#FCF9F4] border border-[#E2D5C3] p-3 space-y-1.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[#2C221E]/60 font-bold">العقدة المطابقة:</span>
-                      <span className="font-extrabold text-[#2C221E]">
-                        {suggestedBridge.adam_node_name || suggestedBridge.matched_station_name}
-                      </span>
-                    </div>
-                    {suggestedBridge.adam_node_id && (
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-[#2C221E]/60 font-bold">معرّف عقدة آدم:</span>
-                        <span className="font-mono text-[11px] font-bold text-[#C26D4A]">
-                          {suggestedBridge.adam_node_id}
-                        </span>
-                      </div>
-                    )}
-                    {suggestedBridge.confidence_label && (
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-[#2C221E]/60 font-bold">درجة التطابق:</span>
-                        <span className="px-2 py-0.5 rounded-md bg-[#C26D4A]/15 text-[#C26D4A] font-extrabold text-[11px]">
-                          {suggestedBridge.confidence_label}
-                        </span>
-                      </div>
-                    )}
-                  </div>
-                  {suggestedBridge.adam_chain_preview && (
-                    <div className="rounded-xl bg-[#FCF9F4] border border-[#E2D5C3] p-3">
-                      <div className="text-[11px] font-bold text-[#2C221E]/60 mb-1">
-                        معاينة سلسلة الربط نحو آدم:
-                      </div>
-                      <p className="text-xs font-bold text-[#2C221E] leading-relaxed">
-                        {suggestedBridge.adam_chain_preview}
-                      </p>
-                    </div>
-                  )}
-                </div>
-              ) : (
-                <p className="text-xs text-[#2C221E]/60 leading-relaxed">
-                  لا يوجد جسر ربط تلقائي مقترح بشجرة آدم في استجابة المحرك لهذه العينة.
-                </p>
-              )}
-            </div>
-
-            {/* 2B: AI / Inferential Research Hypotheses */}
-            <div
-              data-testid="researcher-hypotheses-block"
-              className="rounded-2xl border border-[#E2D5C3] bg-[#FAF6EE] p-4 space-y-3"
-            >
-              <div className="flex items-center justify-between gap-2 border-b border-[#E2D5C3] pb-2.5">
-                <div className="flex items-center gap-2">
-                  <Sparkles className="w-4 h-4 text-[#C26D4A]" />
-                  <h4 className="text-xs sm:text-sm font-extrabold text-[#2C221E]">
-                    الفرضيات البحثية الاستدلالية
-                  </h4>
-                </div>
-                <span className="text-[11px] font-bold text-[#C26D4A]">
-                  {aiHypotheses.length}
-                </span>
-              </div>
-              {aiHypotheses.length > 0 ? (
-                <ul className="space-y-2">
-                  {aiHypotheses.map((hyp, hIdx) => (
-                    <li
-                      key={hIdx}
-                      className="rounded-xl bg-[#FCF9F4] border border-[#E2D5C3] p-2.5 text-xs text-[#2C221E] leading-relaxed flex items-start gap-2"
-                    >
-                      <span className="w-5 h-5 rounded-full bg-[#C26D4A]/15 text-[#C26D4A] text-[10px] font-extrabold flex items-center justify-center shrink-0 mt-0.5">
-                        {hIdx + 1}
-                      </span>
-                      <span>{hyp}</span>
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p className="text-xs text-[#2C221E]/60 leading-relaxed">
-                  لم يُصدر المحرك فرضيات استدلالية إضافية لهذه العينة.
-                </p>
-              )}
-            </div>
-
-            {/* 2C: Background Researcher Ticket Payload */}
-            <div
-              data-testid="researcher-background-ticket-block"
-              className="rounded-2xl border border-[#E2D5C3] bg-[#FAF6EE] p-4 space-y-3"
-            >
-              <div className="flex items-center gap-2 border-b border-[#E2D5C3] pb-2.5">
-                <Ticket className="w-4 h-4 text-[#C26D4A]" />
-                <h4 className="text-xs sm:text-sm font-extrabold text-[#2C221E]">
-                  تفاصيل التذكرة الخلفية للباحث
-                </h4>
-              </div>
-              {bgTicket ? (
-                <div className="space-y-2 text-xs">
-                  <div className="flex flex-wrap gap-1.5">
-                    {bgTicket.ticket_id && (
-                      <span className="px-2 py-0.5 rounded-md bg-[#2C221E] text-[#FAF6EE] font-mono text-[10px] font-bold">
-                        {bgTicket.ticket_id}
-                      </span>
-                    )}
-                    {bgTicket.priority && (
-                      <span className="px-2 py-0.5 rounded-md bg-[#C26D4A]/15 text-[#C26D4A] text-[10px] font-extrabold">
-                        الأولوية: {bgTicket.priority}
-                      </span>
-                    )}
-                    {bgTicket.ticket_type && (
-                      <span className="px-2 py-0.5 rounded-md bg-[#FCF9F4] border border-[#E2D5C3] text-[#2C221E] text-[10px] font-bold">
-                        {bgTicket.ticket_type}
-                      </span>
-                    )}
-                    {typeof bgTicket.sources_count === 'number' && (
-                      <span className="px-2 py-0.5 rounded-md bg-[#FCF9F4] border border-[#E2D5C3] text-[#2C221E] text-[10px] font-bold">
-                        المصادر: {bgTicket.sources_count}
-                      </span>
-                    )}
-                  </div>
-                  {bgTicket.description_ar && (
-                    <p className="rounded-xl bg-[#FCF9F4] border border-[#E2D5C3] p-3 text-xs text-[#2C221E] leading-relaxed">
-                      {bgTicket.description_ar}
-                    </p>
-                  )}
-                </div>
-              ) : (
-                <p className="text-xs text-[#2C221E]/60 leading-relaxed">
-                  لا توجد تذكرة خلفية تلقائية مُولّدة لهذه العينة من المحرك.
-                </p>
-              )}
-            </div>
-          </div>
-
-          {/* ---------------------------------------------------------------
-              BLOCK 3: شواهد وسجلات مشاريع ألفا المرجعية والبديلة
-          --------------------------------------------------------------- */}
-          <div
-            data-testid="researcher-alpha-evidence-block"
-            className="rounded-2xl border border-[#E2D5C3] bg-[#FAF6EE] p-4 sm:p-5 space-y-3.5"
-          >
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E2D5C3] pb-3">
-              <div className="flex items-center gap-2.5">
-                <BookOpen className="w-4 h-4 text-[#C26D4A]" />
-                <h4 className="text-sm font-extrabold text-[#2C221E]">
-                  3. شواهد وسجلات مشاريع ألفا المرجعية والبديلة
-                </h4>
-              </div>
-              <span className="text-[11px] font-bold text-[#2C221E]/70 bg-[#FCF9F4] border border-[#E2D5C3] px-2.5 py-1 rounded-lg">
-                {alphaRecordsForObservatory.length} شاهد مرجعي
-              </span>
-            </div>
-
-            {alphaRecordsForObservatory.length > 0 ? (
-              <div className="grid grid-cols-1 xl:grid-cols-2 gap-3.5">
-                {alphaRecordsForObservatory.map((ev, idx) => (
-                  <div
-                    key={`${ev.alpha_id || ev.record_name}-${idx}`}
-                    className="rounded-2xl border border-[#E2D5C3] bg-[#FCF9F4] p-4 space-y-2.5"
-                  >
-                    {/* Record Header */}
-                    <div className="flex flex-wrap items-start justify-between gap-2">
-                      <div>
-                        <div className="text-sm font-extrabold text-[#2C221E]">
-                          {ev.record_name || 'سجل مرجعي'}
-                        </div>
-                        <div className="text-xs font-bold text-[#C26D4A] mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                          <span>{ev.source_book || 'مرجع غير محدد'}</span>
-                          {ev.volume && <span>· الجزء/المجلد: {ev.volume}</span>}
-                          {ev.page && <span>· ص {ev.page}</span>}
-                        </div>
-                      </div>
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        {ev.alpha_id && (
-                          <span className="px-2 py-0.5 rounded bg-[#2C221E]/10 text-[#2C221E] font-mono text-[10px] font-bold">
-                            {ev.alpha_id}
-                          </span>
-                        )}
-                        {ev.consensus_badge && (
-                          <span className="px-2 py-0.5 rounded bg-[#C26D4A]/15 text-[#C26D4A] text-[10px] font-extrabold">
-                            {ev.consensus_badge}
-                          </span>
-                        )}
-                        {ev.locality_status_badge && (
-                          <span className="px-2 py-0.5 rounded bg-[#FAF6EE] border border-[#E2D5C3] text-[#2C221E]/80 text-[10px] font-bold">
-                            {ev.locality_status_badge}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-
-                    {/* Structured Evidence Fields */}
-                    <div className="space-y-1.5 text-xs pt-1 border-t border-[#E2D5C3]/70">
-                      {ev.lineage_ancestors && (
-                        <div>
-                          <span className="font-extrabold text-[#2C221E]/70">
-                            سلسلة النسب:{' '}
-                          </span>
-                          <span className="font-bold text-[#2C221E] leading-relaxed">
-                            {ev.lineage_ancestors}
-                          </span>
-                        </div>
-                      )}
-                      {ev.child_branches && (
-                        <div>
-                          <span className="font-extrabold text-[#2C221E]/70">
-                            الفروع والأفخاذ:{' '}
-                          </span>
-                          <span className="text-[#2C221E]/85 leading-relaxed">
-                            {ev.child_branches}
-                          </span>
-                        </div>
-                      )}
-                      {ev.locations && (
-                        <div className="flex items-start gap-1.5">
-                          <MapPin className="w-3.5 h-3.5 text-[#C26D4A] shrink-0 mt-0.5" />
-                          <span>
-                            <strong className="text-[#2C221E]/70">المواضع والديار: </strong>
-                            <span className="text-[#2C221E]/85">{ev.locations}</span>
-                          </span>
-                        </div>
-                      )}
-                      {ev.notables && (
-                        <div className="flex items-start gap-1.5">
-                          <Users className="w-3.5 h-3.5 text-[#C26D4A] shrink-0 mt-0.5" />
-                          <span>
-                            <strong className="text-[#2C221E]/70">الأعلام والشخصيات: </strong>
-                            <span className="text-[#2C221E]/85">{ev.notables}</span>
-                          </span>
-                        </div>
-                      )}
-                      {ev.other_sources && (
-                        <div>
-                          <span className="font-extrabold text-[#2C221E]/70">
-                            مصادر مساندة:{' '}
-                          </span>
-                          <span className="text-[#2C221E]/75">{ev.other_sources}</span>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <p className="text-xs text-[#2C221E]/65 bg-[#FCF9F4] border border-dashed border-[#E2D5C3] rounded-xl p-4">
-                لا توجد شواهد أو سجلات بديلة في مشاريع ألفا لهذه العينة.
-              </p>
-            )}
-          </div>
-
-          {/* ---------------------------------------------------------------
-              BLOCK 4: المشاريع المحفوظة غير المربوطة بشجرة آدم بعد (Lake 3)
-          --------------------------------------------------------------- */}
-          <div
-            data-testid="researcher-lake3-block"
-            className="rounded-2xl border border-[#E2D5C3] bg-[#FAF6EE] p-4 sm:p-5 space-y-3.5"
-          >
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E2D5C3] pb-3">
-              <div className="flex items-center gap-2.5">
-                <Layers className="w-4 h-4 text-[#C26D4A]" />
-                <h4 className="text-sm font-extrabold text-[#2C221E]">
-                  4. المشاريع المحفوظة غير المربوطة بشجرة آدم بعد (Lake 3)
-                </h4>
-              </div>
-              <span className="text-[11px] font-bold text-[#2C221E]/70 bg-[#FCF9F4] border border-[#E2D5C3] px-2.5 py-1 rounded-lg">
-                {rawServerLake3ForXRay.length} مشروع محفوظ
-              </span>
-            </div>
-
-            {rawServerLake3ForXRay.length > 0 ? (
-              <div className="grid grid-cols-1 xl:grid-cols-2 gap-3.5">
-                {rawServerLake3ForXRay.map((rec, lIdx) => (
-                  <div
-                    key={`${rec.record_id || rec.family_or_tribe_name}-${lIdx}`}
-                    className="rounded-2xl border border-[#E2D5C3] bg-[#FCF9F4] p-4 space-y-2"
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-sm font-extrabold text-[#2C221E]">
-                        {rec.family_or_tribe_name}
-                      </span>
-                      <div className="flex items-center gap-1.5">
-                        {rec.project_source && (
-                          <span className="px-2 py-0.5 rounded bg-[#C26D4A]/15 text-[#C26D4A] text-[10px] font-extrabold">
-                            {rec.project_source}
-                          </span>
-                        )}
-                        {rec.record_id && (
-                          <span className="px-2 py-0.5 rounded bg-[#2C221E]/10 text-[#2C221E] font-mono text-[10px] font-bold">
-                            {rec.record_id}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                    {rec.snippet && (
-                      <p className="text-xs text-[#2C221E]/85 leading-relaxed">
-                        {rec.snippet}
-                      </p>
-                    )}
-                    {rec.locations && (
-                      <div className="text-[11px] text-[#2C221E]/70 flex items-center gap-1.5">
-                        <MapPin className="w-3.5 h-3.5 text-[#C26D4A] shrink-0" />
-                        <span>{rec.locations}</span>
-                      </div>
-                    )}
-                    {rec.notes && (
-                      <p className="text-[11px] text-[#2C221E]/65 border-t border-[#E2D5C3]/70 pt-1.5">
-                        {rec.notes}
-                      </p>
-                    )}
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <p className="text-xs text-[#2C221E]/65 bg-[#FCF9F4] border border-dashed border-[#E2D5C3] rounded-xl p-4">
-                لا توجد سجلات محفوظة غير مربوطة بشجرة آدم (Lake 3) لهذه العينة.
-              </p>
-            )}
-          </div>
-
-          {/* ---------------------------------------------------------------
-              OPTIONAL COLLAPSED DRAWER: مصفوفة العنقدة والتوافق المتقدمة
-          --------------------------------------------------------------- */}
-          {diagnosticClusters.length > 0 && (
-            <div className="rounded-2xl border border-[#E2D5C3] bg-[#FAF6EE]/70 overflow-hidden">
-              <button
-                type="button"
-                onClick={onToggleAdvancedDiagnosticMatrix}
-                className="w-full px-4 py-3 flex items-center justify-between gap-3 text-xs font-extrabold text-[#2C221E] hover:bg-[#FAF6EE] transition-colors cursor-pointer"
-              >
-                <span>
-                  مصفوفة العنقدة والتوافق المتقدمة ({diagnosticClusters.length}{' '}
-                  {diagnosticClusters.length === 1 ? 'عنقود' : 'عناقيد'})
-                </span>
-                {showAdvancedDiagnosticMatrix ? (
-                  <ChevronUp className="w-4 h-4 text-[#C26D4A]" />
-                ) : (
-                  <ChevronDown className="w-4 h-4 text-[#C26D4A]" />
-                )}
-              </button>
-
-              {showAdvancedDiagnosticMatrix && (
-                <div className="px-4 pb-4 pt-1 grid grid-cols-1 md:grid-cols-2 gap-3 border-t border-[#E2D5C3]">
-                  {diagnosticClusters.map((cluster, cIdx) => (
-                    <div
-                      key={cluster.clusterId || cIdx}
-                      className="rounded-xl border border-[#E2D5C3] bg-[#FCF9F4] p-3 space-y-1.5 text-xs"
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="font-extrabold text-[#2C221E]">
-                          {cluster.originTribeLabel ||
-                            cluster.rootPreviewLabel ||
-                            `عنقود ${cIdx + 1}`}
-                        </span>
-                        <span className="px-2 py-0.5 rounded bg-[#C26D4A]/15 text-[#C26D4A] text-[10px] font-extrabold">
-                          {cluster.isConsensusWinner
-                            ? 'المسار المرجّح'
-                            : 'مسار بديل'}{' '}
-                          · {cluster.records.length} مصادر
-                        </span>
-                      </div>
-                      {cluster.rootPreviewLabel && (
-                        <div className="text-[11px] text-[#2C221E]/75">
-                          معاينة الجذر: {cluster.rootPreviewLabel}
-                        </div>
-                      )}
-                      {cluster.geographicScope && (
-                        <div className="text-[11px] text-[#2C221E]/65">
-                          النطاق الجغرافي: {cluster.geographicScope}
-                        </div>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
+        {/* Exact 1:1 4-Stage Researcher Workbench (Ticketless Simulation Mode) */}
+        <div
+          data-testid="simulator-4stage-observatory-workbench"
+          className="p-4 sm:p-6 bg-[#F5F1E8]"
+        >
+          {researcherObservatoryWorkbenchSlot}
         </div>
       </section>
     </div>

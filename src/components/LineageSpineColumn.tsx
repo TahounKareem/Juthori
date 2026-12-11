@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowDown,
   CheckCircle2,
   ChevronDown,
   ChevronLeft,
@@ -40,6 +41,7 @@ import {
   LineageConnectionDecisionStatus,
   LineageSearchResult,
   StorytellingChoiceHistoryEntry,
+  StorytellingDisambiguationModal,
   StorytellingDisambiguationOption,
   UpperAncestorNode,
   VerifiedAddonSourceItem,
@@ -145,6 +147,10 @@ interface LineageSpineColumnProps {
   ) => void;
   onSelectStorytellingOption?: (
     option: StorytellingDisambiguationOption
+  ) => void | Promise<void>;
+  onSubmitStorytellingCustomAnswer?: (
+    customText: string,
+    modal: StorytellingDisambiguationModal
   ) => void | Promise<void>;
   onResetStorytellingJourney?: () => void | Promise<void>;
   isAdvancingStoryStage?: boolean;
@@ -349,6 +355,7 @@ export const LineageSpineColumn: React.FC<LineageSpineColumnProps> = ({
   onSelectVerificationPath,
   onEscalateVerificationToTicket,
   onSelectStorytellingOption,
+  onSubmitStorytellingCustomAnswer,
   onResetStorytellingJourney,
   isAdvancingStoryStage = false,
   loadingStoryChoiceId = null,
@@ -702,7 +709,7 @@ export const LineageSpineColumn: React.FC<LineageSpineColumnProps> = ({
 
   const isVerificationPending =
     Boolean(effectiveResult.requiresBlindDisambiguation) &&
-    (caps.isRootUnlocked || Boolean(effectiveResult.disambiguation_modal)) &&
+    caps.isRootUnlocked &&
     !isResearcherDirectPreview &&
     localResolvedOption === null;
 
@@ -1574,101 +1581,106 @@ export const LineageSpineColumn: React.FC<LineageSpineColumnProps> = ({
       (effectiveResult.requiresBlindDisambiguation &&
         effectiveResult.round1Outcome !== 'verified_match');
 
+    if (isPotentialRound1) {
+      return (
+        <div
+          data-testid="root-unlock-5usd-card"
+          className="max-w-[480px] w-full mx-auto rounded-2xl p-6 sm:p-7 bg-[#FAF7F2] border-2 border-[#D97757]/55 shadow-[0_10px_28px_-14px_rgba(31,31,28,0.14)] relative z-20 text-center space-y-5"
+        >
+          <div className="w-11 h-11 mx-auto rounded-2xl bg-[#EFE6D8] border border-[#D8C7B2] text-[#D97757] flex items-center justify-center">
+            <Sparkles className="w-5 h-5" aria-hidden="true" />
+          </div>
+
+          <p className="text-sm sm:text-base font-display font-bold leading-relaxed text-[#1F1F1C]">
+            وجدنا مؤشرات تستحق مزيداً من البحث. المعلومات المتاحة تشير إلى احتمال
+            وجود اتصال، لكنها لا تكفي لتأكيده. ترقَّ لمواصلة العمل على مطابقة
+            حالتك والبحث عن معلومات قد تساعد في الوصول إلى اتصال موثوق.
+          </p>
+
+          <button
+            type="button"
+            onClick={() =>
+              triggerLineageBasicUpgrade(
+                `مواصلة البحث على مطابقة عائلة «${effectiveResult.familyName}»`
+              )
+            }
+            className="w-full py-3.5 px-5 rounded-xl text-sm font-display font-extrabold bg-[#D97757] hover:bg-[#C46546] text-[#F5F1E8] shadow-xs transition-colors cursor-pointer"
+          >
+            مواصلة البحث
+          </button>
+        </div>
+      );
+    }
+
     return (
       <div
         data-testid="root-unlock-5usd-card"
-        onClick={() =>
-          triggerLineageBasicUpgrade(
-            isPotentialRound1
-              ? `مواصلة البحث على مطابقة عائلة «${effectiveResult.familyName}»`
-              : `اكتشف اتصال عائلة «${effectiveResult.familyName}» بجذورها الموثّقة`
-          )
-        }
-        role="button"
-        tabIndex={0}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' || e.key === ' ') {
-            e.preventDefault();
-            triggerLineageBasicUpgrade(
-              isPotentialRound1
-                ? `مواصلة البحث على مطابقة عائلة «${effectiveResult.familyName}»`
-                : `اكتشف اتصال عائلة «${effectiveResult.familyName}» بجذورها الموثّقة`
-            );
-          }
-        }}
-        title="قم بترقية حسابك للوصول إلى اتصالك النسبي"
-        className="max-w-[480px] w-full mx-auto rounded-2xl p-5 sm:p-6 bg-[#FAF7F2] border-2 border-[#D97757]/60 shadow-[0_10px_28px_-14px_rgba(31,31,28,0.14)] hover:border-[#D97757] transition-all cursor-pointer group relative z-20 text-right overflow-hidden space-y-4"
+        className="max-w-[480px] w-full mx-auto rounded-2xl p-6 sm:p-7 bg-[#FAF7F2] border-2 border-[#D97757]/55 shadow-[0_10px_28px_-14px_rgba(31,31,28,0.14)] relative z-20 text-center space-y-5"
       >
-        <div className="flex items-center justify-between gap-2 relative z-10">
-          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-display font-bold bg-[#F5F1E8] border border-[#D8C7B2] text-[#D97757]">
-            <span>{isPotentialRound1 ? '✦ مؤشرات واعدة للبحث' : '✦ اتصال موثوق جاهز للاكتشاف'}</span>
-          </span>
-          <span className="text-[11px] font-display font-bold text-[#1F1F1C]/65">
-            متاح في الباقة الأساسية والمميزة
-          </span>
-        </div>
-
-        <div className="space-y-2 relative z-10">
-          <h3 className="text-sm sm:text-base font-display font-extrabold leading-relaxed text-[#1F1F1C]">
-            {isPotentialRound1
-              ? 'وجدنا مؤشرات تستحق مزيدًا من البحث.'
-              : 'وجدنا اتصالًا موثوقًا.'}
+        <div className="space-y-1.5">
+          <h3 className="text-lg sm:text-xl font-display font-extrabold leading-snug text-[#1F1F1C]">
+            وجدنا اتصالاً موثوقاً
           </h3>
-          <p className="text-xs font-medium leading-relaxed text-[#1F1F1C]/80">
-            {isPotentialRound1
-              ? 'المعلومات المتاحة تشير إلى احتمال وجود اتصال، لكنها لا تكفي لتأكيده. ترقَّ لمواصلة العمل على مطابقة حالتك والبحث عن معلومات قد تساعد في الوصول إلى اتصال موثوق.'
-              : 'أصبحت نتيجتك جاهزة للاكتشاف. قم بترقية حسابك للوصول إلى اتصالك النسبي ومعرفة أين يلتقي نسب عائلتك بما هو موثق في جذوري.'}
+          <p className="text-xs sm:text-sm font-medium leading-relaxed text-[#1F1F1C]/75">
+            يبدو أن عائلتك ترتبط ببيانات موجودة في جذوري
           </p>
         </div>
 
-        {!isPotentialRound1 && (
-          <div className="relative z-10 space-y-2">
-            <div className="rounded-xl px-4 py-2.5 flex items-center justify-between gap-3 bg-[#F5F1E8] border border-[#D8C7B2]">
-              <div className="min-w-0">
-                <div className="text-[11px] font-display font-extrabold text-[#C26D4A]">
-                  🔒 الجذر والعقدتان الأساسيتان — يُفتح في الباقة الأساسية
-                </div>
-                <div
-                  className="text-xs font-display font-bold blur-[4px] select-none text-[#2C221E]/80 mt-0.5"
-                  aria-hidden="true"
-                >
-                  الفرع الحاضن والقبيلة الأم المتصلة بعائلتك
-                </div>
-              </div>
-              <span
-                className="w-8 h-8 rounded-full flex items-center justify-center shrink-0 bg-[#E8DED2] border border-[#D8C7B2] text-[#C26D4A]"
-                aria-hidden="true"
-              >
-                <Lock className="w-3.5 h-3.5" />
-              </span>
-            </div>
-            <div className="rounded-xl px-4 py-2.5 flex items-center justify-between gap-3 bg-[#F5F1E8]/80 border border-[#D8C7B2]/80">
-              <div className="min-w-0">
-                <div className="text-[11px] font-display font-bold text-[#2C221E]/70">
-                  🔒 الكبسولات والمصادر الموثقة — يُفتح في الباقة المميزة
-                </div>
-                <div
-                  className="text-xs font-display font-bold blur-[5px] select-none text-[#2C221E]/70 mt-0.5"
-                  aria-hidden="true"
-                >
-                  امتداد النسب والمصادر التاريخية وأرقام الصفحات
-                </div>
-              </div>
-              <span
-                className="w-8 h-8 rounded-full flex items-center justify-center shrink-0 bg-[#E8DED2] border border-[#D8C7B2] text-[#2C221E]/60"
-                aria-hidden="true"
-              >
-                <Lock className="w-3.5 h-3.5" />
-              </span>
-            </div>
+        {/* Small Vertical Locked Preview (Zero Upper Station Name Spoilers) */}
+        <div className="max-w-[300px] mx-auto flex flex-col items-center">
+          <div className="w-full rounded-xl bg-[#FDFBF7] border border-[#D97757]/60 px-4 py-2.5 text-center shadow-2xs">
+            <span className="text-xs sm:text-sm font-display font-extrabold text-[#1F1F1C]">
+              {effectiveResult.familyName}
+            </span>
           </div>
-        )}
 
-        <div className="pt-1 relative z-10">
-          <div className="w-full py-3 px-4 rounded-xl text-xs sm:text-sm font-display font-extrabold bg-[#D97757] group-hover:bg-[#C46546] text-[#F5F1E8] shadow-xs flex items-center justify-center transition-colors">
-            <span>{isPotentialRound1 ? 'مواصلة البحث' : 'اكتشف اتصالك'}</span>
+          <div
+            aria-hidden="true"
+            className="flex flex-col items-center py-1 text-[#D97757]/75"
+          >
+            <span className="w-px h-3 bg-[#D8C7B2]" />
+            <ArrowDown className="w-3.5 h-3.5 -mt-0.5" />
+          </div>
+
+          <div className="w-full rounded-xl bg-[#F5F1E8] border border-[#D8C7B2] px-4 py-2.5 flex items-center justify-between gap-2">
+            <span className="text-xs font-display font-extrabold text-[#C26D4A]">
+              [الطبقة المتصلة] مقفل
+            </span>
+            <Lock className="w-3.5 h-3.5 text-[#C26D4A] shrink-0" />
+          </div>
+
+          <div
+            aria-hidden="true"
+            className="flex flex-col items-center py-1 text-[#D97757]/55"
+          >
+            <span className="w-px h-3 bg-[#D8C7B2]" />
+            <ArrowDown className="w-3.5 h-3.5 -mt-0.5" />
+          </div>
+
+          <div className="w-full rounded-xl bg-[#F5F1E8]/80 border border-[#D8C7B2]/85 px-4 py-2.5 flex items-center justify-between gap-2">
+            <span className="text-xs font-display font-bold text-[#1F1F1C]/70">
+              [طبقة أعلى] مقفل
+            </span>
+            <Lock className="w-3.5 h-3.5 text-[#1F1F1C]/55 shrink-0" />
           </div>
         </div>
+
+        <p className="text-xs sm:text-sm font-medium leading-relaxed text-[#1F1F1C]/80">
+          أصبحت نتيجتك جاهزة للاكتشاف. قم بترقية حسابك للوصول إلى اتصالك النسبي
+          ومعرفة أين يلتقي نسب عائلتك بما هو موثق في جذوري
+        </p>
+
+        <button
+          type="button"
+          onClick={() =>
+            triggerLineageBasicUpgrade(
+              `اكتشف اتصال عائلة «${effectiveResult.familyName}» بجذورها الموثّقة`
+            )
+          }
+          className="w-full py-3.5 px-5 rounded-xl text-sm font-display font-extrabold bg-[#D97757] hover:bg-[#C46546] text-[#F5F1E8] shadow-xs transition-colors cursor-pointer"
+        >
+          اكتشف اتصالك
+        </button>
       </div>
     );
   };
@@ -1717,6 +1729,7 @@ export const LineageSpineColumn: React.FC<LineageSpineColumnProps> = ({
           loadingChoiceId={loadingStoryChoiceId}
           choiceHistory={activeHistory}
           onSelectOption={handleStoryChoice}
+          onSubmitCustomAnswer={onSubmitStorytellingCustomAnswer}
           onResetJourney={onResetStorytellingJourney}
         />
       </div>
@@ -1726,73 +1739,78 @@ export const LineageSpineColumn: React.FC<LineageSpineColumnProps> = ({
   const renderUnmatchedFamilyUpperSection = () => {
     if (!hasLineageConnectionAccess) {
       const isPotentialOutcome =
-        effectiveResult.round1Outcome === 'potential_match';
+        effectiveResult.round1Outcome === 'potential_match' ||
+        Boolean(effectiveResult.requiresBlindDisambiguation);
+
+      if (freeLeadRadarSignal?.active) {
+        return renderLockedRoot5UsdCard();
+      }
+
+      if (isPotentialOutcome) {
+        return (
+          <div
+            data-testid="unmatched-special-research-paywall-card"
+            className="max-w-[480px] w-full mx-auto rounded-2xl p-6 sm:p-7 bg-[#FAF7F2] border border-[#D8C7B2] shadow-[0_6px_22px_-10px_rgba(31,31,28,0.12)] relative z-20 text-center space-y-5"
+          >
+            <div className="w-11 h-11 mx-auto rounded-2xl bg-[#EFE6D8] border border-[#D8C7B2] text-[#D97757] flex items-center justify-center">
+              <Sparkles className="w-5 h-5" aria-hidden="true" />
+            </div>
+
+            <p className="text-sm sm:text-base font-display font-bold leading-relaxed text-[#1F1F1C]">
+              وجدنا مؤشرات تستحق مزيداً من البحث. المعلومات المتاحة تشير إلى
+              احتمال وجود اتصال، لكنها لا تكفي لتأكيده. ترقَّ لمواصلة العمل على
+              مطابقة حالتك والبحث عن معلومات قد تساعد في الوصول إلى اتصال موثوق.
+            </p>
+
+            <button
+              type="button"
+              onClick={() =>
+                triggerLineageBasicUpgrade(
+                  `مواصلة البحث على مطابقة عائلة «${result.familyName}»`
+                )
+              }
+              className="w-full py-3.5 px-5 rounded-xl text-sm font-display font-extrabold bg-[#D97757] hover:bg-[#C46546] text-[#F5F1E8] transition-colors cursor-pointer shadow-xs"
+            >
+              مواصلة البحث
+            </button>
+          </div>
+        );
+      }
+
       return (
         <div
           data-testid="unmatched-special-research-paywall-card"
-          className="max-w-[480px] w-full mx-auto rounded-2xl p-5 sm:p-6 bg-[#FAF7F2] border border-[#D8C7B2] shadow-[0_6px_22px_-10px_rgba(31,31,28,0.12)] relative z-20 text-right space-y-4"
+          className="max-w-[480px] w-full mx-auto rounded-2xl p-6 sm:p-7 bg-[#FAF7F2] border border-[#D8C7B2] shadow-[0_6px_22px_-10px_rgba(31,31,28,0.12)] relative z-20 text-center space-y-4"
         >
-          <div className="flex items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-display font-bold bg-[#F5F1E8] border border-[#D8C7B2] text-[#D97757]">
-              {freeLeadRadarSignal?.active ? (
-                <span>✦ اتصال موثوق جاهز للاكتشاف</span>
-              ) : isPotentialOutcome ? (
-                <span>✦ مؤشرات واعدة للبحث</span>
-              ) : (
-                <>
-                  <Sparkles className="w-3.5 h-3.5 text-[#D97757]" />
-                  <span>مراجعة إضافية لحالتك</span>
-                </>
-              )}
-            </span>
-            <span className="text-[11px] font-display font-bold text-[#1F1F1C]/65">
-              متاح في الباقة الأساسية والمميزة
-            </span>
-          </div>
-
-          <div className="space-y-1.5">
-            <h3 className="text-sm sm:text-base font-display font-extrabold leading-snug text-[#1F1F1C]">
-              {freeLeadRadarSignal?.active
-                ? 'وجدنا اتصالًا موثوقًا.'
-                : isPotentialOutcome
-                ? 'وجدنا مؤشرات تستحق مزيدًا من البحث.'
-                : 'لم نتمكن من إثبات اتصال موثوق حتى الآن.'}
+          <div className="space-y-2">
+            <h3 className="text-lg sm:text-xl font-display font-extrabold leading-snug text-[#1F1F1C]">
+              لم نتمكن من إثبات اتصال موثوق حتى الآن
             </h3>
-            <p className="text-xs font-medium leading-relaxed text-[#1F1F1C]/80">
-              {freeLeadRadarSignal?.active
-                ? freeLeadRadarSignal.teaserNoteAr ||
-                  'أصبحت نتيجتك جاهزة للاكتشاف. قم بترقية حسابك للوصول إلى اتصالك النسبي ومعرفة أين يلتقي نسب عائلتك بما هو موثق في جذوري.'
-                : isPotentialOutcome
-                ? 'المعلومات المتاحة تشير إلى احتمال وجود اتصال، لكنها لا تكفي لتأكيده. ترقَّ لمواصلة العمل على مطابقة حالتك والبحث عن معلومات قد تساعد في الوصول إلى اتصال موثوق.'
-                : 'المعلومات المتاحة لم تكن كافية لإثبات اتصال في هذه المرحلة. يمكنك الترقية لإتاحة مراجعة إضافية لحالتك، وإدراجها ضمن الحالات التي يمكن لفريق البحث العمل عليها عند توفر معلومات أو مصادر مناسبة.'}
+            <p className="text-xs sm:text-sm font-medium leading-relaxed text-[#1F1F1C]/80">
+              المعلومات المتاحة لم تكن كافية لإثبات اتصال في هذه المرحلة. يمكنك
+              الترقية لإتاحة مراجعة إضافية لحالتك، وإدراجها ضمن الحالات التي
+              يمكن لفريق البحث العمل عليها عند توفر معلومات أو مصادر مناسبة.
             </p>
           </div>
 
-          <button
-            type="button"
-            onClick={() =>
-              triggerLineageBasicUpgrade(
-                freeLeadRadarSignal?.active
-                  ? `اكتشف اتصال عائلة «${result.familyName}» بجذورها الموثّقة`
-                  : isPotentialOutcome
-                  ? `مواصلة البحث على مطابقة عائلة «${result.familyName}»`
-                  : `إتاحة مراجعة إضافية لحالة عائلة «${result.familyName}»`
-              )
-            }
-            className="w-full py-3 px-4 rounded-xl text-xs sm:text-sm font-display font-extrabold bg-[#D97757] hover:bg-[#C46546] text-[#F5F1E8] transition-colors cursor-pointer shadow-xs"
-          >
-            {freeLeadRadarSignal?.active
-              ? 'اكتشف اتصالك'
-              : isPotentialOutcome
-              ? 'مواصلة البحث'
-              : 'إتاحة مراجعة إضافية'}
-          </button>
+          <div className="space-y-2.5 pt-1">
+            <button
+              type="button"
+              onClick={() =>
+                triggerLineageBasicUpgrade(
+                  `إتاحة مراجعة إضافية لحالة عائلة «${result.familyName}»`
+                )
+              }
+              className="w-full py-3.5 px-5 rounded-xl text-sm font-display font-extrabold bg-[#D97757] hover:bg-[#C46546] text-[#F5F1E8] transition-colors cursor-pointer shadow-xs"
+            >
+              إتاحة مراجعة إضافية
+            </button>
 
-          {!freeLeadRadarSignal?.active && !isPotentialOutcome && (
             <p className="text-[11px] text-[#1F1F1C]/65 leading-relaxed">
-              الترقية لا تضمن العثور على اتصال، وإنما تتيح مستوى أوسع من العمل على الحالة وفق المعلومات والمصادر المتاحة.
+              الترقية لا تضمن العثور على اتصال، وإنما تتيح مستوى أوسع من العمل
+              على الحالة وفق المعلومات والمصادر المتاحة.
             </p>
-          )}
+          </div>
         </div>
       );
     }
@@ -1813,7 +1831,7 @@ export const LineageSpineColumn: React.FC<LineageSpineColumnProps> = ({
             {isDisputedConnection
               ? 'سنراجع اتصال عائلتك'
               : needsRound2Questions
-              ? 'لنضيّق نطاق البحث'
+              ? 'لتضييق نطاق البحث'
               : 'مراجعة اتصال عائلتك'}
           </h3>
           <p className="text-xs sm:text-sm leading-relaxed text-[#1F1F1C]/80">
@@ -1821,7 +1839,7 @@ export const LineageSpineColumn: React.FC<LineageSpineColumnProps> = ({
               ? 'لم نتمكن من تأكيد أن هذا الاتصال يخص عائلتك. سنراجع المعلومات والمصادر المتاحة للبحث عن معطيات قد تساعد على الوصول إلى اتصال موثوق.'
               : needsRound2Questions
               ? 'وجدنا مؤشرات قد تقود إلى اتصال موثوق، لكننا نحتاج إلى بعض المعلومات الإضافية للتمييز بين الاحتمالات المتاحة.'
-              : 'لم نتمكن من إثبات اتصال موثوق بالمعلومات المتاحة حتى الآن. سنراجع المعلومات والمصادر المتاحة للبحث عن أي معطيات قد تساعد في الوصول إلى اتصال موثوق، ويمكنك في الأثناء الاستمتاع بتوثيق شجرة عائلتك وحفظ صورها وذكرياتها.'}
+              : 'لم نتمكن من إثبات اتصال موثوق بالمعلومات المتاحة حتى الآن. تمت إتاحة مراجعة إضافية لحالتك، وسنراجع المعلومات والمصادر المتاحة للبحث عن أي معطيات قد تساعد في الوصول إلى اتصال موثوق.'}
           </p>
         </div>
 
@@ -1832,7 +1850,7 @@ export const LineageSpineColumn: React.FC<LineageSpineColumnProps> = ({
               onClick={onOpenRound2Narrowing}
               className="flex-1 py-2.5 px-4 rounded-xl text-xs sm:text-sm font-display font-extrabold bg-[#D97757] hover:bg-[#C46546] text-[#F5F1E8] transition-colors cursor-pointer shadow-2xs"
             >
-              لنبدأ تضييق النطاق
+              لنبدأ
             </button>
           ) : onOpenMySpaceTab ? (
             <button
@@ -1840,19 +1858,9 @@ export const LineageSpineColumn: React.FC<LineageSpineColumnProps> = ({
               onClick={onOpenMySpaceTab}
               className="flex-1 py-2.5 px-4 rounded-xl text-xs sm:text-sm font-display font-extrabold bg-[#D97757] hover:bg-[#C46546] text-[#F5F1E8] transition-colors cursor-pointer shadow-2xs"
             >
-              متابعة إلى مساحتي
+              متابعة إلى عالمي
             </button>
           ) : null}
-
-          {onOpenMyTreeTab && (
-            <button
-              type="button"
-              onClick={onOpenMyTreeTab}
-              className="flex-1 py-2.5 px-4 rounded-xl text-xs sm:text-sm font-display font-bold bg-[#F5F1E8] hover:bg-[#E8DED2] text-[#1F1F1C] border border-[#D8C7B2] transition-colors cursor-pointer"
-            >
-              بناء شجرة العائلة في «شجرتي»
-            </button>
-          )}
         </div>
 
         {!isDisputedConnection && !needsRound2Questions && (
@@ -2196,7 +2204,7 @@ export const LineageSpineColumn: React.FC<LineageSpineColumnProps> = ({
       return (
         <UnifiedLineageNameplate
           variant="summit"
-          tierLabel="قمة شجرة آدم الموثقة"
+          tierLabel="الأصل الأعلى الموثق"
           title={node.name}
           badgeText="منتهى العمود"
           widthClass={widthClass}
@@ -3378,7 +3386,6 @@ export const LineageSpineColumn: React.FC<LineageSpineColumnProps> = ({
             !isUnmatchedCase &&
             !isVerificationPending &&
             !isResearcherDirectPreview &&
-            !isSimulatorPreview &&
             effectiveResult.matched &&
             (justConfirmedConnection ? (
               <div
@@ -3399,7 +3406,7 @@ export const LineageSpineColumn: React.FC<LineageSpineColumnProps> = ({
                     onClick={onOpenMySpaceTab}
                     className="px-4 py-2 rounded-xl bg-[#D97757] hover:bg-[#C46546] text-[#F5F1E8] text-xs font-display font-bold transition-colors cursor-pointer shrink-0"
                   >
-                    الانتقال إلى مساحتي
+                    متابعة إلى عالمي
                   </button>
                 )}
               </div>

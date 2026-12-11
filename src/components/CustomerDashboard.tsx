@@ -100,6 +100,7 @@ import {
   SilentInternalResearchTicketDossier,
   SilentInternalTicketCaseType,
   StorytellingChoiceHistoryEntry,
+  StorytellingDisambiguationModal,
   StorytellingDisambiguationOption,
   VerifiedAddonSourceItem,
 } from '../types/juthori';
@@ -117,6 +118,7 @@ import {
   PostUpgradeNarrativeFlow,
   PostUpgradeNarrativeMode,
 } from './PostUpgradeNarrativeFlow';
+import { applyStorytellingCustomAnswerToForm } from './StorytellingDiscoveryCard';
 import { PremiumTabViews } from './PremiumTabViews';
 import { WalletView } from './WalletView';
 import { JuthoriLogo } from './JuthoriLogo';
@@ -3553,6 +3555,122 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({
     }
   };
 
+  const handleSubmitStorytellingCustomAnswer = async (
+    customText: string,
+    modal: StorytellingDisambiguationModal
+  ) => {
+    const trimmed = customText.trim();
+    if (!trimmed) return;
+
+    const currentStepNum =
+      modal?.step_number || storyChoiceHistory.length + 1;
+    const currentStage =
+      activeResult.disambiguation_stage || modal?.stage || undefined;
+    const baseSearchForm = buildFullClientLineageFormForStory();
+    const { nextForm, matchedOption } = applyStorytellingCustomAnswerToForm(
+      baseSearchForm,
+      trimmed,
+      modal
+    );
+
+    const customChoiceId =
+      matchedOption?.choice_id || `CUSTOM_USER_CLUE::${trimmed}`;
+    const nextEntry: StorytellingChoiceHistoryEntry = {
+      step_number: currentStepNum,
+      stage: currentStage,
+      chapter_badge: modal?.chapter_badge,
+      choice_id: customChoiceId,
+      choice_title: trimmed,
+      chosen_at: new Date().toISOString(),
+    };
+    const nextHistory = [...storyChoiceHistory, nextEntry];
+
+    setIsAdvancingStoryStage(true);
+    setLoadingStoryChoiceId(customChoiceId);
+    setStoryResolvedBanner(null);
+
+    try {
+      const liveRes = await searchJuthoriLineage(
+        nextForm,
+        {
+          ip_country: silentGeo.ip_country,
+          ip_city: silentGeo.ip_city,
+        },
+        matchedOption?.choice_id,
+        undefined,
+        currentStage,
+        {
+          subscriptionTier:
+            stateMode === DashboardStateMode.AnnualVip ? 'premium' : 'basic',
+          unlockAllCapsules: stateMode === DashboardStateMode.AnnualVip,
+          customHintText: trimmed,
+        }
+      );
+
+      setStoryChoiceHistory(nextHistory);
+
+      if (!liveRes.requiresBlindDisambiguation && !liveRes.matched) {
+        handleEscalateVerificationToTicket(nextHistory, liveRes);
+        return;
+      }
+
+      if (liveRes.requiresBlindDisambiguation && liveRes.disambiguation_modal) {
+        const nextStageResult: LineageSearchResult = {
+          ...liveRes,
+          clientName: nextForm.firstName || liveRes.clientName,
+          fatherName: nextForm.fatherName || liveRes.fatherName,
+          grandfatherName: nextForm.grandfatherName || liveRes.grandfatherName,
+          originRegion: nextForm.originRegion || liveRes.originRegion,
+          storytellingChoiceHistory: nextHistory,
+        };
+        setVerifiedResultOverride(nextStageResult);
+        if (onUpdateLineageResult) {
+          onUpdateLineageResult(nextStageResult);
+        }
+        return;
+      }
+
+      const resolvedFinal: LineageSearchResult = {
+        ...liveRes,
+        clientName: nextForm.firstName || liveRes.clientName,
+        fatherName: nextForm.fatherName || liveRes.fatherName,
+        grandfatherName: nextForm.grandfatherName || liveRes.grandfatherName,
+        originRegion: nextForm.originRegion || liveRes.originRegion,
+        matched: true,
+        requiresBlindDisambiguation: false,
+        disambiguation_modal: undefined,
+        round1Outcome: 'verified_match',
+        lineageConfirmationStatus: 'pending',
+        storytellingChoiceHistory: nextHistory,
+      };
+      setVerifiedResultOverride(resolvedFinal);
+      if (onUpdateLineageResult) {
+        onUpdateLineageResult(resolvedFinal);
+      }
+      const activeUid =
+        userId ||
+        auth.currentUser?.uid ||
+        `usr_${userEmail.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+      const resolvedSnap = buildVerifiedLineageSnapshot(
+        resolvedFinal,
+        matchedOption?.choice_id
+      );
+      updateUserProfile(activeUid, {
+        tribeName: resolvedFinal.rootTribeName,
+        familyBranch: resolvedFinal.rootBranchName,
+        originCountry: resolvedFinal.originCountry,
+        originRegion: resolvedFinal.originRegion || editOriginRegion,
+        verifiedLineageSnapshot: resolvedSnap,
+        lineageSnapshot: resolvedSnap,
+      }).catch(() => {});
+    } catch {
+      // Keep current stage if network call fails
+    } finally {
+      setIsAdvancingStoryStage(false);
+      setLoadingStoryChoiceId(null);
+    }
+  };
+
   const handleResetStorytellingJourney = async () => {
     setIsAdvancingStoryStage(true);
     setLoadingStoryChoiceId(null);
@@ -5336,6 +5454,9 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({
               onSelectVerificationPath={handleSelectVerificationPath}
               onEscalateVerificationToTicket={handleEscalateVerificationToTicket}
               onSelectStorytellingOption={handleSelectStorytellingOption}
+              onSubmitStorytellingCustomAnswer={
+                handleSubmitStorytellingCustomAnswer
+              }
               onResetStorytellingJourney={handleResetStorytellingJourney}
               isAdvancingStoryStage={isAdvancingStoryStage}
               loadingStoryChoiceId={loadingStoryChoiceId}
@@ -5872,6 +5993,14 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({
             setActivePostUpgradeFlow(null);
             setActiveTab(DashboardTab.Home);
           }}
+          onSelectStorytellingOption={handleSelectStorytellingOption}
+          onSubmitStorytellingCustomAnswer={
+            handleSubmitStorytellingCustomAnswer
+          }
+          onResetStorytellingJourney={handleResetStorytellingJourney}
+          isAdvancingStoryStage={isAdvancingStoryStage}
+          loadingStoryChoiceId={loadingStoryChoiceId}
+          storyChoiceHistory={storyChoiceHistory}
         />
       )}
 

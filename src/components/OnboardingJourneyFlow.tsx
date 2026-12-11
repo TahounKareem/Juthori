@@ -1159,19 +1159,19 @@ export const OnboardingJourneyFlow: React.FC<OnboardingJourneyFlowProps> = ({
                   <>
                     <div className="space-y-2.5 max-w-lg mx-auto">
                       <h1 className="text-2xl sm:text-3xl font-display font-extrabold text-[#1F1F1C] leading-snug">
-                        وجدنا اتصالًا موثوقًا.
+                        وجدنا اتصالاً موثوقاً
                       </h1>
                       <p className="text-sm sm:text-base text-[#1F1F1C]/75 leading-relaxed">
-                        يبدو أن عائلتك ترتبط ببيانات موجودة في جذوري.
+                        يبدو أن عائلتك ترتبط ببيانات موجودة في جذوري
                       </p>
                     </div>
 
-                    {/* Small Locked 3-Tier Preview (Zero Upper Station Name Spoilers) */}
+                    {/* Small Locked 3-Tier Vertical Preview (Zero Upper Station Name Spoilers) */}
                     <div className="max-w-sm mx-auto py-2 flex flex-col items-center">
                       {/* Tier 1: User's Family */}
                       <div className="w-full rounded-2xl bg-[#FDFBF7] border border-[#D97757]/60 px-5 py-3.5 text-center shadow-[0_6px_18px_-12px_rgba(31,31,28,0.16)]">
                         <span className="text-sm sm:text-base font-display font-extrabold text-[#1F1F1C]">
-                          عائلتك ({matchedFamilyDisplay || form.familyName})
+                          {matchedFamilyDisplay || form.familyName}
                         </span>
                       </div>
 
@@ -1187,7 +1187,7 @@ export const OnboardingJourneyFlow: React.FC<OnboardingJourneyFlowProps> = ({
                       <div className="w-full rounded-2xl bg-[#F5F1E8] border border-[#D8C7B2] px-5 py-3.5 flex items-center justify-between gap-3">
                         <div className="text-right space-y-1">
                           <div className="text-xs sm:text-sm font-display font-extrabold text-[#D97757]">
-                            🔒 مقفل [الطبقة المتصلة]
+                            [الطبقة المتصلة] مقفل
                           </div>
                           <div
                             aria-hidden="true"
@@ -1214,7 +1214,7 @@ export const OnboardingJourneyFlow: React.FC<OnboardingJourneyFlowProps> = ({
                       <div className="w-full rounded-2xl bg-[#F5F1E8]/80 border border-[#D8C7B2]/85 px-5 py-3.5 flex items-center justify-between gap-3">
                         <div className="text-right space-y-1">
                           <div className="text-xs sm:text-sm font-display font-bold text-[#1F1F1C]/75">
-                            🔒 مقفل [طبقة أعلى]
+                            [طبقة أعلى] مقفل
                           </div>
                           <div
                             aria-hidden="true"
@@ -1233,7 +1233,7 @@ export const OnboardingJourneyFlow: React.FC<OnboardingJourneyFlowProps> = ({
                     <p className="text-sm sm:text-base text-[#1F1F1C]/78 leading-relaxed max-w-lg mx-auto text-balance">
                       أصبحت نتيجتك جاهزة للاكتشاف. قم بترقية حسابك للوصول إلى
                       اتصالك النسبي ومعرفة أين يلتقي نسب عائلتك بما هو موثق في
-                      جذوري.
+                      جذوري
                     </p>
 
                     <div className="pt-1 max-w-sm mx-auto">
@@ -1256,13 +1256,11 @@ export const OnboardingJourneyFlow: React.FC<OnboardingJourneyFlowProps> = ({
                     </div>
 
                     <div className="space-y-3 max-w-lg mx-auto">
-                      <h1 className="text-2xl sm:text-3xl font-display font-extrabold text-[#1F1F1C] leading-snug">
-                        وجدنا مؤشرات تستحق مزيدًا من البحث.
-                      </h1>
-                      <p className="text-sm sm:text-base text-[#1F1F1C]/78 leading-relaxed text-balance">
-                        المعلومات المتاحة تشير إلى احتمال وجود اتصال، لكنها لا
-                        تكفي لتأكيده. ترقَّ لمواصلة العمل على مطابقة حالتك
-                        والبحث عن معلومات قد تساعد في الوصول إلى اتصال موثوق.
+                      <p className="text-base sm:text-lg font-display font-bold text-[#1F1F1C] leading-relaxed text-balance">
+                        وجدنا مؤشرات تستحق مزيداً من البحث. المعلومات المتاحة
+                        تشير إلى احتمال وجود اتصال، لكنها لا تكفي لتأكيده. ترقَّ
+                        لمواصلة العمل على مطابقة حالتك والبحث عن معلومات قد
+                        تساعد في الوصول إلى اتصال موثوق.
                       </p>
                     </div>
 
@@ -1283,7 +1281,7 @@ export const OnboardingJourneyFlow: React.FC<OnboardingJourneyFlowProps> = ({
                   <>
                     <div className="space-y-3 max-w-lg mx-auto pt-2">
                       <h1 className="text-2xl sm:text-3xl font-display font-extrabold text-[#1F1F1C] leading-snug">
-                        لم نتمكن من إثبات اتصال موثوق حتى الآن.
+                        لم نتمكن من إثبات اتصال موثوق حتى الآن
                       </h1>
                       <p className="text-sm sm:text-base text-[#1F1F1C]/78 leading-relaxed text-balance">
                         المعلومات المتاحة لم تكن كافية لإثبات اتصال في هذه

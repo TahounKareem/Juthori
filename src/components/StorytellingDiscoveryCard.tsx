@@ -1,13 +1,13 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
-  ChevronLeft,
+  ArrowLeft,
   Compass,
   Loader2,
   RotateCcw,
-  Sparkles,
 } from 'lucide-react';
 import {
   LineageSearchResult,
+  RegistrationFormState,
   StorytellingChoiceHistoryEntry,
   StorytellingDisambiguationModal,
   StorytellingDisambiguationOption,
@@ -20,9 +20,110 @@ interface StorytellingDiscoveryCardProps {
   loadingChoiceId?: string | null;
   choiceHistory?: StorytellingChoiceHistoryEntry[];
   onSelectOption: (option: StorytellingDisambiguationOption) => void;
+  onSubmitCustomAnswer?: (
+    customText: string,
+    modal: StorytellingDisambiguationModal
+  ) => void | Promise<void>;
   onResetJourney?: () => void;
   showChoiceIdForResearcher?: boolean;
+  /** When true, renders seamlessly inside an existing outer card without duplicate border/shadow */
+  frameless?: boolean;
   className?: string;
+}
+
+/**
+ * Strips parenthetical technical annotations or brackets so candidate choice chips
+ * stay crisp and effortless to scan (e.g. `نجران`, `صعدة — باقم`, `همدان`, `مذحج`).
+ */
+export function cleanSmartChoiceChipLabel(raw?: string): string {
+  if (!raw) return '';
+  const stripped = raw
+    .replace(/\s*\([^)]*\)\s*/g, ' ')
+    .replace(/\s*\[[^\]]*\]\s*/g, ' ')
+    .replace(/\s*\{[^}]*\}\s*/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return stripped || raw.trim();
+}
+
+function normalizeQuickArabic(input: string): string {
+  return input
+    .trim()
+    .replace(/[\u064B-\u065F\u0670]/g, '')
+    .replace(/[أإآ]/g, 'ا')
+    .replace(/ة/g, 'ه')
+    .replace(/ى/g, 'ي')
+    .replace(/^ال/, '')
+    .replace(/\s+/g, ' ')
+    .toLowerCase();
+}
+
+/**
+ * Maps a user's free-text clue from the smart question card onto the right
+ * structured field of `/api/v1/juthori/lineage-search` based on the active stage/question.
+ */
+export function applyStorytellingCustomAnswerToForm(
+  form: RegistrationFormState,
+  customText: string,
+  modal?: StorytellingDisambiguationModal | null
+): {
+  nextForm: RegistrationFormState;
+  matchedOption?: StorytellingDisambiguationOption;
+} {
+  const trimmed = customText.trim();
+  if (!trimmed) return { nextForm: form };
+
+  const primaryOpts = (modal?.options || []).filter(
+    (o) => !o.is_story_continue && !o.is_escalate
+  );
+  const normInput = normalizeQuickArabic(trimmed);
+  const matchedOption = primaryOpts.find((opt) => {
+    const cleanTitle = cleanSmartChoiceChipLabel(opt.title);
+    const normTitle = normalizeQuickArabic(cleanTitle);
+    return (
+      normTitle === normInput ||
+      (normInput.length >= 3 &&
+        (normTitle.includes(normInput) || normInput.includes(normTitle)))
+    );
+  });
+
+  const stageUpper = String(modal?.stage || '').toUpperCase();
+  const textContext = `${modal?.title || ''} ${modal?.question_ar || ''} ${
+    modal?.chapter_badge || ''
+  }`;
+
+  const isGeoStage =
+    /GEO|LOC|REGION|ORIGIN|PLACE|CITY|VILLAGE/.test(stageUpper) ||
+    /(منطقة|بلدة|قرية|وادي|موطن|محافظة|ديرة|مدينة|موضع)/.test(textContext);
+  const isAncestorStage =
+    /ANCEST|GRANDFATHER|FATHER|PATRONYM|LINEAGE_TOP/.test(stageUpper) ||
+    /(جد|أجداد|الأجداد|سلف|الأب)/.test(textContext);
+  const isBranchStage =
+    /SUBTRIBE|BRANCH|FAKHDH|CLAN|BATN/.test(stageUpper) ||
+    /(فرع|فخذ|بطن|عشيرة|حلف)/.test(textContext);
+  const isTribeStage =
+    /TRIBE|ROOT/.test(stageUpper) || /(قبيلة|قبائل)/.test(textContext);
+
+  const nextForm: RegistrationFormState = { ...form };
+  if (isGeoStage) {
+    nextForm.originRegion = trimmed;
+  } else if (isAncestorStage) {
+    nextForm.grandfatherName = trimmed;
+  } else if (isBranchStage) {
+    nextForm.branchName = trimmed;
+  } else if (isTribeStage) {
+    nextForm.tribeName = trimmed;
+  } else if (!nextForm.originRegion?.trim()) {
+    nextForm.originRegion = trimmed;
+  } else if (!nextForm.branchName?.trim()) {
+    nextForm.branchName = trimmed;
+  } else if (!nextForm.tribeName?.trim()) {
+    nextForm.tribeName = trimmed;
+  } else {
+    nextForm.grandfatherName = trimmed;
+  }
+
+  return { nextForm, matchedOption };
 }
 
 /**
@@ -66,23 +167,19 @@ export function resolveEffectiveStorytellingModal(
 
   mapped.push({
     choice_id: 'DONT_KNOW_ESCALATE',
-    title: 'لا أعرف تحديداً — أَحِل الملف لمرصد البحوث للتحقيق المرجعي',
+    title: 'لا أعرف — الانتقال للخطوة التالية',
     is_escalate: true,
   });
 
   return {
     stage: result.disambiguation_stage || 'STAGE_1_TRIBE_ROOT',
-    chapter_badge: isGeoStage
-      ? 'المحطة الثانية · بوصلة الديار والمنشأ'
-      : 'المحطة الأولى · ملامح الأصل والقبيلة',
+    chapter_badge: isGeoStage ? 'الموطن والمنطقة' : 'لتضييق نطاق البحث',
     step_number: isGeoStage ? 2 : 1,
     total_steps: 4,
-    candidates_count:
-      result.consensusClusterGroups?.length || legacyOpts.length,
-    title: `رحلة ترجيح جذر عائلة (${result.familyName})`,
+    title: 'لتضييق نطاق البحث',
     question_ar: isGeoStage
-      ? 'أيٌّ من هذه الحواضر أو الديار التاريخية يرتبط بذاكرة عائلتكم وموطنها القديم؟'
-      : 'رصدت بوصلة جذوري أكثر من مسار تاريخي يحمل اسم عائلتكم؛ أيٌّ من هذه الأصول الأقرب لرواية العائلة؟',
+      ? 'ما المنطقة أو البلدة التي تعرف أن عائلتك ترجع إليها؟'
+      : 'وجدنا مؤشرات قد تقود إلى اتصال موثوق، لكننا نحتاج إلى بعض المعلومات الإضافية للتمييز بين الاحتمالات المتاحة.',
     options: mapped,
   };
 }
@@ -96,59 +193,116 @@ export const StorytellingDiscoveryCard: React.FC<
   loadingChoiceId = null,
   choiceHistory = [],
   onSelectOption,
+  onSubmitCustomAnswer,
   onResetJourney,
   showChoiceIdForResearcher = false,
+  frameless = false,
   className = '',
 }) => {
+  const [customInputText, setCustomInputText] = useState('');
+
   const totalSteps = Math.max(4, modal.total_steps || 4);
   const currentStep = Math.max(
     1,
     Math.min(totalSteps, modal.step_number || choiceHistory.length + 1)
   );
-  const chapterBadge =
-    modal.chapter_badge || `المحطة ${currentStep} · استكشاف جذور (${familyName})`;
-  const candidatesCount =
-    typeof modal.candidates_count === 'number' && modal.candidates_count > 0
-      ? modal.candidates_count
-      : null;
-
-  const primaryOptions = (modal.options || []).filter(
-    (opt) => !opt.is_story_continue && !opt.is_escalate
+  const chapterBadge = cleanSmartChoiceChipLabel(
+    modal.chapter_badge || `لتضييق نطاق البحث`
   );
+
+  // Max 3 clean candidate choices from the server, rendered as effortless pill chips
+  const primaryOptions = (modal.options || [])
+    .filter((opt) => !opt.is_story_continue && !opt.is_escalate)
+    .slice(0, 3);
   const continueOptions = (modal.options || []).filter(
     (opt) => opt.is_story_continue && !opt.is_escalate
   );
   const escalateOptions = (modal.options || []).filter((opt) => opt.is_escalate);
 
+  // Single quiet skip / next-question text link (prioritize `is_story_continue`, else `is_escalate`)
+  const singleSkipOption: StorytellingDisambiguationOption | null =
+    continueOptions[0] || escalateOptions[0] || null;
+
   const stageKey = `${modal.stage || 'stage'}-${currentStep}-${primaryOptions.length}`;
+
+  // Clear custom text input smoothly whenever the stage advances
+  useEffect(() => {
+    setCustomInputText('');
+  }, [stageKey]);
+
+  const handleCustomSubmit = (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    const trimmed = customInputText.trim();
+    if (!trimmed || isLoading) return;
+
+    if (onSubmitCustomAnswer) {
+      void onSubmitCustomAnswer(trimmed, modal);
+      setCustomInputText('');
+      return;
+    }
+
+    // Graceful fallback if parent only supplied `onSelectOption`
+    const matched = primaryOptions.find(
+      (opt) =>
+        normalizeQuickArabic(cleanSmartChoiceChipLabel(opt.title)) ===
+        normalizeQuickArabic(trimmed)
+    );
+    if (matched) {
+      onSelectOption(matched);
+    } else {
+      onSelectOption({
+        choice_id: `CUSTOM_USER_CLUE::${trimmed}`,
+        title: trimmed,
+      });
+    }
+    setCustomInputText('');
+  };
+
+  const skipLabel = singleSkipOption
+    ? cleanSmartChoiceChipLabel(singleSkipOption.title) ||
+      (singleSkipOption.is_story_continue
+        ? 'لا أعرف — الانتقال للسؤال التالي'
+        : 'لا أعرف تحديداً — تخطي')
+    : '';
+
+  const isSkipLoading =
+    Boolean(singleSkipOption) &&
+    isLoading &&
+    loadingChoiceId === singleSkipOption?.choice_id;
+  const isCustomSubmitting =
+    isLoading &&
+    Boolean(loadingChoiceId && loadingChoiceId.startsWith('CUSTOM_USER_CLUE'));
 
   return (
     <div
       dir="rtl"
       data-testid="storytelling-discovery-card"
-      className={`w-full rounded-3xl bg-[#FCF9F4] border border-[#E2D5C3] shadow-sm overflow-hidden text-right transition-all duration-300 ${className}`}
+      className={
+        frameless
+          ? `w-full text-right space-y-5 transition-all duration-300 ${className}`
+          : `w-full rounded-3xl bg-[#FCF9F4] border border-[#E2D5C3] shadow-sm overflow-hidden text-right transition-all duration-300 ${className}`
+      }
     >
-      {/* Top Chapter & Progress Strip */}
-      <div className="px-5 py-3.5 bg-[#FAF6EE] border-b border-[#E8DEC8] flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2.5 min-w-0">
-          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-[#F4E6DC] border border-[#E5C9B6] text-[#9E4F2F] text-[11px] sm:text-xs font-display font-bold">
+      {/* Top Chapter & Progress Strip (Zero Technical Counts or Path Numbers) */}
+      <div
+        className={
+          frameless
+            ? 'pb-3.5 border-b border-[#EFE6D8] flex flex-wrap items-center justify-between gap-3'
+            : 'px-5 py-3.5 bg-[#FAF6EE] border-b border-[#E8DEC8] flex flex-wrap items-center justify-between gap-3'
+        }
+      >
+        <div className="flex flex-wrap items-center gap-2 min-w-0">
+          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#F4E6DC] border border-[#E5C9B6] text-[#9E4F2F] text-[11px] sm:text-xs font-display font-bold">
             <Compass className="w-3.5 h-3.5 text-[#C26D4A] shrink-0" />
-            <span>{chapterBadge}</span>
+            <span>{chapterBadge || `جذور ${familyName}`}</span>
           </span>
-
-          {candidatesCount !== null && (
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-[#EFE6D8] border border-[#DFD1BE] text-[#5C4736] text-[11px] font-semibold tabular-nums">
-              <Sparkles className="w-3 h-3 text-[#C26D4A] shrink-0" />
-              <span>{candidatesCount} مسارات تاريخية قيد الترجيح</span>
-            </span>
-          )}
         </div>
 
         {/* 4-Dot Illuminated Progress Indicator */}
         <div
           className="flex items-center gap-1.5 shrink-0"
-          aria-label={`المحطة ${currentStep} من ${totalSteps}`}
-          title={`المحطة ${currentStep} من ${totalSteps}`}
+          aria-label={`الخطوة ${currentStep} من ${totalSteps}`}
+          title={`الخطوة ${currentStep} من ${totalSteps}`}
         >
           {Array.from({ length: totalSteps }).map((_, idx) => {
             const dotStep = idx + 1;
@@ -157,12 +311,12 @@ export const StorytellingDiscoveryCard: React.FC<
             return (
               <span
                 key={dotStep}
-                className={`h-2 rounded-full transition-all duration-300 ${
+                className={`h-1.5 rounded-full transition-all duration-300 ${
                   isCurrent
-                    ? 'w-6 bg-[#C26D4A] shadow-2xs'
+                    ? 'w-5 bg-[#C26D4A]'
                     : isCompleted
-                    ? 'w-2 bg-[#C26D4A]/60'
-                    : 'w-2 bg-[#DFD1BE]'
+                    ? 'w-1.5 bg-[#C26D4A]/55'
+                    : 'w-1.5 bg-[#DFD1BE]'
                 }`}
               />
             );
@@ -173,20 +327,23 @@ export const StorytellingDiscoveryCard: React.FC<
         </div>
       </div>
 
-      {/* Main Storytelling Stage Content with Smooth Transition */}
+      {/* Main Smart Question Content */}
       <div
         key={stageKey}
-        className="p-5 sm:p-6 space-y-4 relative transition-opacity duration-300"
+        className={
+          frameless
+            ? 'space-y-5 relative transition-opacity duration-300'
+            : 'p-5 sm:p-6 space-y-5 relative transition-opacity duration-300'
+        }
       >
         {/* Previous Choices Breadcrumb (when traversing multiple stages) */}
         {choiceHistory.length > 0 && (
-          <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-[#EFE6D8]">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#EFE6D8]">
             <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[#6E5A48]">
-              <span className="font-bold text-[#5C4736]">مسار الرحلة:</span>
               {choiceHistory.map((entry, idx) => (
                 <React.Fragment key={`${entry.choice_id}-${idx}`}>
-                  <span className="px-2 py-0.5 rounded-lg bg-[#F5EFE6] border border-[#E4D7C5] text-[#2C221E] font-medium">
-                    {entry.choice_title}
+                  <span className="px-2.5 py-0.5 rounded-full bg-[#F5EFE6] border border-[#E4D7C5] text-[#2C221E] font-medium">
+                    {cleanSmartChoiceChipLabel(entry.choice_title)}
                   </span>
                   {idx < choiceHistory.length - 1 && (
                     <span className="text-[#C26D4A]">←</span>
@@ -202,166 +359,133 @@ export const StorytellingDiscoveryCard: React.FC<
                 className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#9E4F2F] hover:text-[#2C221E] transition-colors cursor-pointer disabled:opacity-50"
               >
                 <RotateCcw className="w-3 h-3" />
-                <span>إعادة من البداية</span>
+                <span>البدء من جديد</span>
               </button>
             )}
           </div>
         )}
 
-        {/* Station Title & Warm Narrative Question */}
+        {/* Calm Question Copy */}
         <div className="space-y-1.5">
-          {modal.title && (
-            <h3 className="text-base sm:text-lg font-display font-bold text-[#2C221E] leading-snug">
+          {modal.question_ar ? (
+            <h3 className="text-lg sm:text-xl font-display font-extrabold text-[#2C221E] leading-snug">
+              {modal.question_ar}
+            </h3>
+          ) : modal.title ? (
+            <h3 className="text-lg sm:text-xl font-display font-extrabold text-[#2C221E] leading-snug">
               {modal.title}
             </h3>
-          )}
-          {modal.question_ar && (
-            <p className="text-xs sm:text-sm text-[#5C4736] leading-relaxed font-normal">
-              {modal.question_ar}
-            </p>
-          )}
+          ) : null}
+          {modal.question_ar &&
+            modal.title &&
+            cleanSmartChoiceChipLabel(modal.title) !==
+              cleanSmartChoiceChipLabel(modal.question_ar) &&
+            modal.title.trim() !== 'لتضييق نطاق البحث' && (
+              <p className="text-xs sm:text-sm text-[#6E5A48] leading-relaxed">
+                {cleanSmartChoiceChipLabel(modal.title)}
+              </p>
+            )}
         </div>
 
         {/* Loading indicator during stage transition */}
         {isLoading && (
           <div className="flex items-center justify-center gap-2 py-2 px-3 rounded-xl bg-[#F4E6DC]/60 border border-[#E5C9B6] text-xs font-semibold text-[#9E4F2F]">
-            <Loader2 className="w-4 h-4 animate-spin shrink-0" />
-            <span>جاري قراءة المحطة التالية في بوصلة الأنساب...</span>
+            <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+            <span>جارٍ مواصلة المطابقة والتحقق من المعلومات...</span>
           </div>
         )}
 
-        {/* Primary Interactive Option Cards (Unlimited count) */}
-        <div className="space-y-2.5">
-          {primaryOptions.map((option, idx) => {
-            const isOptionLoading =
-              isLoading && loadingChoiceId === option.choice_id;
-            const subtitleText =
-              option.subtitle_ar || option.geographic_scope || '';
-            const consensusBadge = option.consensus_badge || option.badge || '';
-
-            return (
-              <button
-                key={`${option.choice_id}-${idx}`}
-                type="button"
-                disabled={isLoading}
-                onClick={() => onSelectOption(option)}
-                data-testid={`storytelling-option-${idx}`}
-                className={`w-full text-right rounded-2xl p-3.5 sm:p-4 border transition-all duration-200 cursor-pointer group disabled:opacity-65 disabled:cursor-wait ${
-                  isOptionLoading
-                    ? 'bg-[#F4E6DC]/80 border-[#C26D4A] shadow-xs'
-                    : 'bg-white hover:bg-[#FAF6EE] border-[#DFD1BE] hover:border-[#C26D4A] hover:shadow-xs'
-                }`}
-              >
-                <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0 flex-1 space-y-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-sm sm:text-[15px] font-display font-bold text-[#2C221E] group-hover:text-[#9E4F2F] transition-colors leading-snug">
-                        {option.title}
-                      </span>
-                      {consensusBadge && (
-                        <span className="inline-flex items-center px-2 py-0.5 rounded-lg bg-[#F4E6DC]/80 border border-[#E5C9B6] text-[#9E4F2F] text-[10px] sm:text-[11px] font-semibold whitespace-nowrap">
-                          {consensusBadge}
-                        </span>
-                      )}
-                    </div>
-
-                    {subtitleText && (
-                      <p className="text-xs text-[#6E5A48] leading-relaxed">
-                        {subtitleText}
-                      </p>
-                    )}
-
-                    {showChoiceIdForResearcher && (
-                      <div
-                        dir="ltr"
-                        className="text-[10px] font-mono text-[#7A6857] pt-0.5 truncate text-right"
-                      >
-                        choice_id: {option.choice_id}
-                      </div>
-                    )}
-                  </div>
-
-                  <span className="w-8 h-8 rounded-xl bg-[#FAF6EE] group-hover:bg-[#C26D4A] border border-[#E2D5C3] group-hover:border-[#C26D4A] text-[#6E5A48] group-hover:text-[#FAF6EE] flex items-center justify-center shrink-0 transition-colors mt-0.5">
-                    {isOptionLoading ? (
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                    ) : (
-                      <ChevronLeft className="w-4 h-4" />
-                    )}
-                  </span>
-                </div>
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Calm Sandy Continue-to-Next-Stage Buttons (`is_story_continue`) */}
-        {continueOptions.length > 0 && (
-          <div className="space-y-2 pt-1">
-            {continueOptions.map((option, idx) => {
+        {/* 1. Clean Candidate Pill / Choice Chips (Max 3, zero technical badges or parentheses) */}
+        {primaryOptions.length > 0 && (
+          <div
+            data-testid="storytelling-choice-chips"
+            className="flex flex-wrap items-center gap-2.5"
+          >
+            {primaryOptions.map((option, idx) => {
               const isOptionLoading =
                 isLoading && loadingChoiceId === option.choice_id;
+              const chipLabel = cleanSmartChoiceChipLabel(option.title);
+
               return (
                 <button
-                  key={`${option.choice_id}-continue-${idx}`}
+                  key={`${option.choice_id}-${idx}`}
                   type="button"
                   disabled={isLoading}
                   onClick={() => onSelectOption(option)}
-                  data-testid={`storytelling-continue-${idx}`}
-                  className="w-full text-right rounded-xl px-4 py-3 bg-[#EFE6D8]/85 hover:bg-[#E7DAC6] border border-[#D8C7B2] text-[#2C221E] transition-colors cursor-pointer flex items-center justify-between gap-3 disabled:opacity-65 disabled:cursor-wait"
-                >
-                  <div className="min-w-0 space-y-0.5">
-                    <div className="text-xs sm:text-sm font-display font-bold text-[#2C221E]">
-                      {option.title}
-                    </div>
-                    {option.subtitle_ar && (
-                      <div className="text-[11px] text-[#6E5A48]">
-                        {option.subtitle_ar}
-                      </div>
-                    )}
-                    {showChoiceIdForResearcher && (
-                      <div
-                        dir="ltr"
-                        className="text-[10px] font-mono text-[#7A6857] text-right"
-                      >
-                        choice_id: {option.choice_id}
-                      </div>
-                    )}
-                  </div>
-                  <span className="w-7 h-7 rounded-lg bg-[#FCF9F4] border border-[#D8C7B2] text-[#9E4F2F] flex items-center justify-center shrink-0">
-                    {isOptionLoading ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    ) : (
-                      <ChevronLeft className="w-3.5 h-3.5" />
-                    )}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        )}
-
-        {/* Quiet Unobtrusive Bottom Link for Research Observatory Escalation (`is_escalate`) */}
-        {escalateOptions.length > 0 && (
-          <div className="pt-2 border-t border-[#EFE6D8] flex flex-col items-center justify-center gap-1 text-center">
-            {escalateOptions.map((option, idx) => {
-              const isOptionLoading =
-                isLoading && loadingChoiceId === option.choice_id;
-              return (
-                <button
-                  key={`${option.choice_id}-escalate-${idx}`}
-                  type="button"
-                  disabled={isLoading}
-                  onClick={() => onSelectOption(option)}
-                  data-testid={`storytelling-escalate-${idx}`}
-                  className="inline-flex items-center gap-1.5 py-1 px-2 text-xs font-medium text-[#7A6857] hover:text-[#9E4F2F] underline-offset-4 hover:underline transition-colors cursor-pointer disabled:opacity-50"
+                  data-testid={`storytelling-option-${idx}`}
+                  className={`inline-flex items-center justify-center gap-2 rounded-full px-5 py-2.5 text-sm font-display font-bold border transition-all duration-150 cursor-pointer disabled:opacity-60 disabled:cursor-wait ${
+                    isOptionLoading
+                      ? 'bg-[#F4E6DC] border-[#C26D4A] text-[#9E4F2F] shadow-2xs'
+                      : 'bg-white hover:bg-[#FAF6EE] border-[#D8C7B2] hover:border-[#C26D4A] text-[#2C221E] hover:text-[#9E4F2F] shadow-[0_2px_8px_-5px_rgba(44,34,30,0.18)]'
+                  }`}
                 >
                   {isOptionLoading && (
-                    <Loader2 className="w-3 h-3 animate-spin" />
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-[#C26D4A] shrink-0" />
                   )}
-                  <span>{option.title}</span>
+                  <span>{chipLabel}</span>
+                  {showChoiceIdForResearcher && (
+                    <span
+                      dir="ltr"
+                      className="text-[10px] font-mono text-[#7A6857]/80"
+                    >
+                      {option.choice_id}
+                    </span>
+                  )}
                 </button>
               );
             })}
+          </div>
+        )}
+
+        {/* 2. Lightweight Optional Free-Text Input directly below the chips */}
+        <form
+          onSubmit={handleCustomSubmit}
+          data-testid="storytelling-custom-input-form"
+          className="flex items-center gap-2 pt-0.5"
+        >
+          <input
+            type="text"
+            value={customInputText}
+            onChange={(e) => setCustomInputText(e.target.value)}
+            disabled={isLoading}
+            placeholder="أو اكتب ما تعرفه هنا..."
+            aria-label="أو اكتب ما تعرفه هنا"
+            className="flex-1 min-w-0 rounded-2xl bg-[#FDFBF7] border border-[#DFD1BE] focus:border-[#C26D4A] focus:bg-white focus:outline-none px-4 py-2.5 text-sm text-[#2C221E] placeholder:text-[#7A6857]/65 transition-colors disabled:opacity-60"
+          />
+          <button
+            type="submit"
+            disabled={isLoading || !customInputText.trim()}
+            data-testid="storytelling-custom-submit-btn"
+            className="inline-flex items-center justify-center gap-1.5 shrink-0 rounded-2xl px-4 py-2.5 text-xs sm:text-sm font-display font-bold bg-[#C26D4A] hover:bg-[#A85838] text-[#FAF6EE] transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shadow-2xs"
+          >
+            {isCustomSubmitting ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <>
+                <span>تأكيد</span>
+                <ArrowLeft className="w-3.5 h-3.5" />
+              </>
+            )}
+          </button>
+        </form>
+
+        {/* 3. Single Quiet Skip / Next-Question Text Link (`is_story_continue` or `is_escalate`) */}
+        {singleSkipOption && (
+          <div className="pt-1 flex justify-center text-center">
+            <button
+              type="button"
+              disabled={isLoading}
+              onClick={() => onSelectOption(singleSkipOption)}
+              data-testid={
+                singleSkipOption.is_story_continue
+                  ? 'storytelling-continue-0'
+                  : 'storytelling-escalate-0'
+              }
+              className="inline-flex items-center gap-1.5 py-1 px-2 text-xs font-medium text-[#7A6857] hover:text-[#9E4F2F] underline-offset-4 hover:underline transition-colors cursor-pointer disabled:opacity-50"
+            >
+              {isSkipLoading && <Loader2 className="w-3 h-3 animate-spin" />}
+              <span>{skipLabel}</span>
+            </button>
           </div>
         )}
       </div>
