@@ -8610,55 +8610,117 @@ export function parsePort8090UniversalResponse(
     }
   }
 
-  // Case B: Priority 1 — ADAM_MASTER_TREE from Port 8090
-  if (
-    (apiData.primary_source_of_truth === 'ADAM_MASTER_TREE' ||
-      apiData.primary_source_of_truth === 'TIER_1_ADAM_MASTER_TREE' ||
-      (extractedApiEvidence.length === 0 &&
-        Array.isArray(apiData.chain_nodes) &&
-        apiData.chain_nodes.length > 0)) &&
-    Array.isArray(apiData.chain_nodes) &&
-    apiData.chain_nodes.length > 0
-  ) {
-    const totalNodes = apiData.chain_nodes.length;
-    const rawChain: UpperAncestorNode[] = apiData.chain_nodes.map(
+  // Helper: map server's verbatim single-path `client_full_available_lineage` / `chain_nodes`
+  // into UpperAncestorNode[] without any multi-source stitching or Adam-tree welding.
+  const rawServerClientNodes: unknown[] =
+    Array.isArray(apiData.client_full_available_lineage) &&
+    apiData.client_full_available_lineage.length > 0
+      ? apiData.client_full_available_lineage
+      : Array.isArray(apiData.chain_nodes) && apiData.chain_nodes.length > 0
+      ? apiData.chain_nodes
+      : [];
+
+  const explicitAdamLinkStatus = String(apiData.adam_link_status || '')
+    .trim()
+    .toUpperCase();
+  const isServerPendingAdamBridge =
+    explicitAdamLinkStatus === 'PENDING_ADAM_BRIDGE';
+  const isServerConnectedToAdam =
+    explicitAdamLinkStatus === 'CONNECTED_TO_ADAM' ||
+    (!isServerPendingAdamBridge &&
+      (apiData.primary_source_of_truth === 'ADAM_MASTER_TREE' ||
+        apiData.primary_source_of_truth === 'TIER_1_ADAM_MASTER_TREE'));
+
+  const mapServerSinglePathNodes = (
+    nodes: unknown[],
+    isAdamConnected: boolean,
+    regionLabel: string
+  ): UpperAncestorNode[] => {
+    const totalNodes = nodes.length;
+    return nodes
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      (cn: any, idx: number) => {
+      .map((cn: any, idx: number): UpperAncestorNode => {
         const orderNumber = idx + 1;
-        const arcCode: string | undefined = cn.arc_code || undefined;
-        const isLastAdam = idx === totalNodes - 1;
+        const rawName =
+          typeof cn === 'string'
+            ? cn.trim()
+            : String(cn?.name || cn?.label || cn?.title || '').trim();
+        const arcCode: string | undefined =
+          typeof cn === 'object' && cn?.arc_code ? String(cn.arc_code) : undefined;
+        const isLastAdam =
+          isAdamConnected &&
+          idx === totalNodes - 1 &&
+          (rawName === 'آدم' || rawName.includes('آدم') || arcCode === 'AD0');
         const isFirstFam = idx === 0;
-        const isCoded = Boolean(arcCode) || isFirstFam || isLastAdam;
         const nodeName =
-          isLastAdam && cn.name === 'آدم' ? 'آدم عليه السلام' : String(cn.name || '');
+          isLastAdam && rawName === 'آدم' ? 'آدم عليه السلام' : rawName;
 
         return {
-          id: String(cn.node_id || `adam-live-${orderNumber}`),
+          id: String(
+            (typeof cn === 'object' && (cn?.node_id || cn?.id)) ||
+              `${isAdamConnected ? 'adam' : 'client-path'}-live-${orderNumber}`
+          ),
           orderNumber,
           name: nodeName,
-          code: isLastAdam ? 'AD0' : isFirstFam ? 'FE0' : arcCode,
+          code: isLastAdam
+            ? 'AD0'
+            : isFirstFam
+            ? 'FE0'
+            : arcCode || (idx === 1 ? 'B2' : idx === totalNodes - 1 ? 'B0' : undefined),
           rankLabel: isLastAdam
             ? 'أبو البشر نبي الله آدم عليه السلام'
             : isFirstFam
-            ? `عقدة العائلة الموثقة — بيت النسب (ID: ${cn.node_id || 'FE0'})`
+            ? 'عقدة العائلة الموثقة — بيت النسب'
             : arcCode === 'B0'
             ? 'القبيلة الأم الموثقة (الجذر)'
             : arcCode === 'B2' || arcCode === 'B1' || arcCode === 'B3'
             ? 'الفرع الجامع الموثق (الجذر)'
-            : isCoded
-            ? 'محطة رئيسية مكوّدة في شجرة آدم'
-            : 'جد وسيط موثق في شجرة آدم',
-          isCodedStation: isCoded,
-          region: form.originRegion || form.originCountry || 'شجرة آدم الموثقة',
-          eraNote: `عقدة موثقة في شجرة آدم (معرّف السجل: ${cn.node_id || orderNumber}).`,
-          dataLakeSource: 'adam_tree',
-          representation: cn.representation as NodeRepresentation | undefined,
+            : isAdamConnected
+            ? 'محطة موثقة في شجرة آدم'
+            : 'محطة موثقة في عمود النسب المتاح',
+          // Every node in the server's single path is rendered open (no locked intermediate capsules)
+          isCodedStation: true,
+          region: regionLabel,
+          eraNote: isAdamConnected
+            ? `عقدة موثقة في شجرة آدم (${nodeName}).`
+            : `محطة موثقة في السجلات المرجعية (${nodeName}).`,
+          dataLakeSource: isAdamConnected ? 'adam_tree' : 'alpha_projects',
+          representation:
+            typeof cn === 'object'
+              ? (cn?.representation as NodeRepresentation | undefined)
+              : undefined,
         };
-      }
+      })
+      .filter((n) => Boolean(n.name));
+  };
+
+  // Case B: Priority 1 — ADAM_MASTER_TREE (or direct server `chain_nodes` / `client_full_available_lineage` with no separate Alpha list)
+  if (
+    (isServerConnectedToAdam ||
+      (extractedApiEvidence.length === 0 && rawServerClientNodes.length > 0)) &&
+    rawServerClientNodes.length > 0
+  ) {
+    const chainReachesAdam =
+      isServerConnectedToAdam ||
+      (!isServerPendingAdamBridge &&
+        rawServerClientNodes.some(
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          (cn: any) => {
+            const nm = typeof cn === 'string' ? cn : String(cn?.name || '');
+            const ac = typeof cn === 'object' ? String(cn?.arc_code || '') : '';
+            return nm.includes('آدم') || ac.toUpperCase() === 'AD0';
+          }
+        ));
+
+    const rawChain = mapServerSinglePathNodes(
+      rawServerClientNodes,
+      chainReachesAdam,
+      form.originRegion ||
+        form.originCountry ||
+        (chainReachesAdam ? 'شجرة آدم الموثقة' : 'السجلات الموثقة')
     );
 
     const enrichedChain = enrichSpineNodesWithNeo4jRelations(rawChain);
-    const rings = buildIntermediateRingsForSpine([...enrichedChain], 'live-adam-ring');
 
     const nonMacroAdamChain = enrichedChain
       .slice(1, Math.max(2, enrichedChain.length - 1))
@@ -8701,7 +8763,9 @@ export function parsePort8090UniversalResponse(
       nonMacroAdamChain[Math.min(2, Math.max(0, nonMacroAdamChain.length - 1))]?.name ||
       rootB2;
 
-    const adamNodeId = String(apiData.chain_nodes[0]?.node_id || '272887');
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const firstRawNode = rawServerClientNodes[0] as any;
+    const adamNodeId = String(firstRawNode?.node_id || '272887');
     const resolvedFamName = enrichedChain[0]?.name || displayFamilyName;
 
     const apiParallelEvidence: CorroboratingAlphaEvidence[] =
@@ -8722,10 +8786,8 @@ export function parsePort8090UniversalResponse(
       adamNodeId
     );
 
-    const nodeEnrichedSrcs = Array.isArray(
-      apiData.chain_nodes?.[0]?.enriched_sources
-    )
-      ? apiData.chain_nodes[0].enriched_sources.map(String)
+    const nodeEnrichedSrcs = Array.isArray(firstRawNode?.enriched_sources)
+      ? firstRawNode.enriched_sources.map(String)
       : MASTER_ADAM_NODES_MAP[adamNodeId]?.enriched_sources || [];
 
     const mergedVerifiedSources = extractUnifiedVerifiedSourcesList({
@@ -8744,12 +8806,20 @@ export function parsePort8090UniversalResponse(
       new Set([...(parallelAgg.notables_in_record || [])])
     );
 
+    const resolvedAdamStatus: 'CONNECTED_TO_ADAM' | 'PENDING_ADAM_BRIDGE' =
+      chainReachesAdam ? 'CONNECTED_TO_ADAM' : 'PENDING_ADAM_BRIDGE';
+
     return {
       ...localFallback,
       matched: true,
       engineSource: 'live_german_engine',
-      primary_source_of_truth: 'ADAM_MASTER_TREE',
-      priorityTierMatched: 'TIER_1_ADAM_MASTER_TREE',
+      primary_source_of_truth: chainReachesAdam
+        ? 'ADAM_MASTER_TREE'
+        : 'ALPHA_PROJECTS_MULTI_SOURCE_AGGREGATED',
+      priorityTierMatched: chainReachesAdam
+        ? 'TIER_1_ADAM_MASTER_TREE'
+        : 'TIER_2_PRIORITY_1_COUNTRY_BOOK',
+      adam_link_status: resolvedAdamStatus,
       clientName,
       fatherName,
       grandfatherName,
@@ -8762,12 +8832,16 @@ export function parsePort8090UniversalResponse(
       rootTribeCode: 'B0',
       rootSummaryLabel: `الجذر: ${rootB2} — ${rootB0}`,
       adamSpineNodes: enrichedChain,
-      full_stitched_lineage_for_researcher: enrichedChain,
-      upperAncestors: enrichedChain.filter((n) => n.orderNumber > 6),
-      capsules: rings,
+      client_full_available_lineage: enrichedChain,
+      full_stitched_lineage_for_researcher:
+        rawApiFullStitchedLineage && rawApiFullStitchedLineage.length > 0
+          ? rawApiFullStitchedLineage
+          : enrichedChain,
+      upperAncestors: enrichedChain.filter((n) => n.orderNumber > 1),
+      capsules: [],
       requiresBlindDisambiguation: false,
       disambiguationOptions: [],
-      isAlphaOnlyBeforeMerge: false,
+      isAlphaOnlyBeforeMerge: !chainReachesAdam,
       isAlphaMergedIntoAdam: false,
       enrichedLocations: parallelAgg.locations_in_record,
       sibling_branches_in_record: mergedSiblings,
@@ -8781,7 +8855,9 @@ export function parsePort8090UniversalResponse(
       verifiedAddonSources: getVerifiedAddonSourcesForEvidence(parallelAlphaEvidence),
       background_researcher_ticket: parallelAgg.background_researcher_ticket,
       alphaBackgroundTicketCode: parallelAgg.background_researcher_ticket.ticket_id,
-      confidenceLabel: `تطابق محقق في شجرة آدم (${enrichedChain.length} عقدة حتى آدم عليه السلام — الأولوية 1 + ${parallelAlphaEvidence.length} شواهد موازية من ألفا)`,
+      confidenceLabel: chainReachesAdam
+        ? `تطابق محقق في شجرة آدم (${enrichedChain.length} عقدة حتى آدم عليه السلام — الأولوية 1 + ${parallelAlphaEvidence.length} شواهد موازية من ألفا)`
+        : `عمود النسب المتاح من السجلات الموثقة (${enrichedChain.length} محطة — قيد الربط بشجرة آدم)`,
       recommendedInitialState: DashboardStateMode.State2MatchedUnpaid,
     };
   }
@@ -8940,14 +9016,41 @@ export function parsePort8090UniversalResponse(
         ? String(rawAlphaB0Source)
         : '';
 
-    const dynamicSpine = buildDynamicAlphaSpineFromAncestors(
-      displayFamilyName,
-      bestLineageChainText || rawB0 || rawB2,
-      rawB2 || primaryEvidenceWithLineage?.record_name || displayFamilyName,
-      rawB0 || bestLineageChainText || 'القبيلة الأم الموثقة',
-      String(matchedLocation),
-      { corroboratingRecords: primaryWinningCluster?.records || combinedEvidence }
-    );
+    // STRICT SINGLE-PATH FOR CUSTOMER UI:
+    // Build the customer's displayed lineage EXCLUSIVELY from the server's `client_full_available_lineage` / `chain_nodes`
+    // (or, if absent, the single best individual evidence record — NEVER cross-source cluster stitching!).
+    // Researcher Observatory tools (`consensusClusters`, `apiFullStitched`) stay intact for researchers only.
+    const strictServerClientNodes: UpperAncestorNode[] =
+      rawServerClientNodes.length > 0
+        ? enrichSpineNodesWithNeo4jRelations(
+            mapServerSinglePathNodes(
+              rawServerClientNodes,
+              isServerConnectedToAdam,
+              String(matchedLocation)
+            )
+          )
+        : [];
+
+    const singleRecordLineageText =
+      primaryEvidenceWithLineage?.lineage_ancestors ||
+      rawCleanedApiChain ||
+      '';
+
+    const dynamicSpine =
+      strictServerClientNodes.length > 0
+        ? strictServerClientNodes
+        : buildDynamicAlphaSpineFromAncestors(
+            displayFamilyName,
+            singleRecordLineageText || rawB0 || rawB2,
+            rawB2 || primaryEvidenceWithLineage?.record_name || displayFamilyName,
+            rawB0 || singleRecordLineageText || 'القبيلة الأم الموثقة',
+            String(matchedLocation),
+            {
+              corroboratingRecords: primaryEvidenceWithLineage
+                ? [primaryEvidenceWithLineage]
+                : combinedEvidence.slice(0, 1),
+            }
+          ).map((n) => ({ ...n, isCodedStation: true }));
 
     const rootB2Name =
       dynamicSpine.find((n) => n.code === 'B2')?.name ||
@@ -8963,10 +9066,7 @@ export function parsePort8090UniversalResponse(
       rawB0 ||
       rootB2Name;
 
-    const dynamicCapsules = buildIntermediateRingsForSpine(
-      [...dynamicSpine],
-      'alpha-live-cap'
-    );
+    const dynamicCapsules: AncestorCapsule[] = [];
 
     // Rule 3: If 4+ completely different paths of equal weight exist with NO consensus winner uniting them,
     // do NOT show 4 or 5+ options to the customer — convert automatically to a Researcher Ticket!
@@ -9257,6 +9357,10 @@ export function parsePort8090UniversalResponse(
       rootSummaryLabel: `الجذر: ${rootB2Name} ⬅️ ${rootB0Name}`,
       upperAncestors: dynamicSpine.filter((n) => n.orderNumber > 1),
       adamSpineNodes: dynamicSpine,
+      client_full_available_lineage: dynamicSpine,
+      adam_link_status: isServerConnectedToAdam
+        ? 'CONNECTED_TO_ADAM'
+        : 'PENDING_ADAM_BRIDGE',
       full_stitched_lineage_for_researcher: apiFullStitched,
       suggested_adam_bridge_for_researcher: apiSuggestedBridge,
       lake3_unlinked_projects_for_researcher: apiLake3Records,
@@ -9269,7 +9373,7 @@ export function parsePort8090UniversalResponse(
       optionBResultOverride: undefined,
       optionCResultOverride: undefined,
       disambiguationPathsSummaryForTicket: undefined,
-      isAlphaOnlyBeforeMerge: true,
+      isAlphaOnlyBeforeMerge: !isServerConnectedToAdam,
       isAlphaMergedIntoAdam: false,
       alphaParallelSource: finalVerifiedSources.slice(0, 3).join(' | '),
       alphaBackgroundTicketCode: bgTicket.ticket_id,
@@ -9893,6 +9997,13 @@ export async function searchJuthoriLineage(
           verified_sources_list:
             basePayload.verified_sources_list ||
             primaryResolved.verified_sources_list,
+          chain_nodes:
+            basePayload.chain_nodes || primaryResolved.chain_nodes,
+          client_full_available_lineage:
+            basePayload.client_full_available_lineage ||
+            primaryResolved.client_full_available_lineage,
+          adam_link_status:
+            basePayload.adam_link_status || primaryResolved.adam_link_status,
           full_stitched_lineage_for_researcher:
             basePayload.full_stitched_lineage_for_researcher ||
             primaryResolved.full_stitched_lineage_for_researcher,

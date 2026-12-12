@@ -942,6 +942,8 @@ export interface VerifiedLineageSnapshotData {
   rootTribeCode: string;
   rootSummaryLabel: string;
   adamSpineNodes?: LineageSearchResult['adamSpineNodes'];
+  client_full_available_lineage?: LineageSearchResult['client_full_available_lineage'];
+  adam_link_status?: LineageSearchResult['adam_link_status'];
   capsules: LineageSearchResult['capsules'];
   requiresBlindDisambiguation?: boolean;
   disambiguation_stage?: LineageSearchResult['disambiguation_stage'];
@@ -1019,8 +1021,14 @@ export function buildVerifiedLineageSnapshot(
     rootTribeCode: result.rootTribeCode || '',
     rootSummaryLabel: result.rootSummaryLabel || '',
     adamSpineNodes: Array.isArray(result.adamSpineNodes)
-      ? result.adamSpineNodes.slice(0, 45)
+      ? result.adamSpineNodes.slice(0, 60)
       : undefined,
+    client_full_available_lineage: Array.isArray(
+      result.client_full_available_lineage
+    )
+      ? result.client_full_available_lineage.slice(0, 60)
+      : undefined,
+    adam_link_status: result.adam_link_status,
     capsules: Array.isArray(result.capsules) ? result.capsules.slice(0, 35) : [],
     requiresBlindDisambiguation: Boolean(result.requiresBlindDisambiguation),
     disambiguation_stage: result.disambiguation_stage,
@@ -1144,6 +1152,12 @@ export function hydrateLineageResultFromSnapshot(
     rootSummaryLabel: snapshot.rootSummaryLabel || '',
     upperAncestors: spineNodes,
     adamSpineNodes: spineNodes,
+    client_full_available_lineage: Array.isArray(
+      snapshot.client_full_available_lineage
+    )
+      ? snapshot.client_full_available_lineage
+      : spineNodes,
+    adam_link_status: snapshot.adam_link_status,
     capsules: Array.isArray(snapshot.capsules) ? snapshot.capsules : [],
     requiresBlindDisambiguation: Boolean(snapshot.requiresBlindDisambiguation),
     disambiguation_stage: snapshot.disambiguation_stage,

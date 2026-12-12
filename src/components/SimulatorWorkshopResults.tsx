@@ -77,28 +77,27 @@ interface SimulatorWorkshopResultsProps {
   onOpenCreatedTicketInObservatory: () => void;
 }
 
-const TIER_OPTIONS: Array<{
-  key: SimulatorTierKey;
+const SIM_TWO_STATE_OPTIONS: Array<{
+  id: 'free' | 'subscribed';
+  targetTier: SimulatorTierKey;
   label: string;
   shortDesc: string;
-  icon: 'lock' | 'shield' | 'crown';
+  icon: 'lock' | 'crown';
 }> = [
   {
-    key: 'free',
-    label: 'الباقة المجانية',
-    shortDesc: 'مخارج البحث الأول قبل الاشتراك بدون أي أسئلة ترجيحية',
+    id: 'free',
+    targetTier: 'free',
+    label: 'الباقة المجانية (قبل الاشتراك)',
+    shortDesc:
+      'عرض شاشات المخارج الثلاثة المعتمدة قبل الاشتراك (أ / ب / ج) بدون فتح الأسئلة الترجيحية',
     icon: 'lock',
   },
   {
-    key: 'basic',
-    label: 'الباقة الأساسية',
-    shortDesc: 'تجربة ما بعد الاشتراك بالباقة الأساسية (طبقتا الاتصال أو مسار التضييق/المراجعة)',
-    icon: 'shield',
-  },
-  {
-    key: 'premium',
-    label: 'الباقة المميزة',
-    shortDesc: 'تجربة ما بعد الاشتراك بالباقة المميزة (السلسلة الكاملة والمصادر أو مسار التضييق/المراجعة)',
+    id: 'subscribed',
+    targetTier: 'premium',
+    label: 'الباقة الأساسية / المميزة (بعد الاشتراك)',
+    shortDesc:
+      'تجربة المشترك الكاملة: كامل عمود النسب المتاح أو جولة أسئلة تضييق النطاق وملاحظة الربط بشجرة آدم عند الحاجة',
     icon: 'crown',
   },
 ];
@@ -273,8 +272,10 @@ export const SimulatorWorkshopResults: React.FC<
       ? (customerPreviewResult.capsules || []).map((c) => c.id)
       : [];
 
-  const activeTierMeta =
-    TIER_OPTIONS.find((t) => t.key === simSubscriptionTier) || TIER_OPTIONS[0];
+  const isSubscribedPreview = simSubscriptionTier !== 'free';
+  const activeTierMeta = isSubscribedPreview
+    ? SIM_TWO_STATE_OPTIONS[1]
+    : SIM_TWO_STATE_OPTIONS[0];
 
   const queryTimeMs =
     directSearchResult.query_time_ms ??
@@ -364,7 +365,7 @@ export const SimulatorWorkshopResults: React.FC<
             <div className="max-w-sm mx-auto">
               <button
                 type="button"
-                onClick={() => onTierSwitch('basic')}
+                onClick={() => onTierSwitch('premium')}
                 className="w-full py-3.5 px-6 rounded-2xl bg-[#D97757] hover:bg-[#C46546] text-[#F5F1E8] text-sm sm:text-base font-display font-extrabold transition-colors cursor-pointer shadow-xs"
               >
                 اكتشف اتصالك
@@ -393,7 +394,7 @@ export const SimulatorWorkshopResults: React.FC<
             <div className="max-w-sm mx-auto">
               <button
                 type="button"
-                onClick={() => onTierSwitch('basic')}
+                onClick={() => onTierSwitch('premium')}
                 className="w-full py-3.5 px-6 rounded-2xl bg-[#D97757] hover:bg-[#C46546] text-[#F5F1E8] text-sm sm:text-base font-display font-extrabold transition-colors cursor-pointer shadow-xs"
               >
                 مواصلة البحث
@@ -423,7 +424,7 @@ export const SimulatorWorkshopResults: React.FC<
           <div className="max-w-sm mx-auto space-y-3">
             <button
               type="button"
-              onClick={() => onTierSwitch('basic')}
+              onClick={() => onTierSwitch('premium')}
               className="w-full py-3.5 px-6 rounded-2xl bg-[#D97757] hover:bg-[#C46546] text-[#F5F1E8] text-sm sm:text-base font-display font-extrabold transition-colors cursor-pointer shadow-xs"
             >
               إتاحة مراجعة إضافية
@@ -438,7 +439,7 @@ export const SimulatorWorkshopResults: React.FC<
     }
 
     // -----------------------------------------------------------------------
-    // 2) POST-SUBSCRIPTION (الباقة الأساسية / الباقة المميزة)
+    // 2) POST-SUBSCRIPTION (الباقة الأساسية / المميزة)
     // -----------------------------------------------------------------------
 
     // 2A. Landed in «عالمي — مساحتي» after confirming or completing flow
@@ -473,9 +474,7 @@ export const SimulatorWorkshopResults: React.FC<
               <p className="text-sm text-[#1F1F1C]/75 leading-relaxed">
                 وصل العميل الآن إلى مساحته الخاصة في «عالمي» بتجربة{' '}
                 <strong className="text-[#1F1F1C]">
-                  {simSubscriptionTier === 'premium'
-                    ? 'الباقة المميزة'
-                    : 'الباقة الأساسية'}
+                  الباقة الأساسية / المميزة
                 </strong>{' '}
                 لعائلة «{familyLabel}».
               </p>
@@ -690,35 +689,38 @@ export const SimulatorWorkshopResults: React.FC<
               </button>
             )}
 
-            {/* 3-Tier Segmented Toggle */}
+            {/* 2-State Segmented Toggle (Free Pre-Subscription vs Basic/Premium Post-Subscription) */}
             <div
               role="tablist"
-              aria-label="تبديل باقة معاينة العميل"
+              aria-label="تبديل حالة اشتراك معاينة العميل"
               data-testid="sim-tier-segmented-toggle"
               className="inline-flex flex-wrap sm:flex-nowrap items-center p-1 rounded-2xl bg-[#EFE6D8] border border-[#E2D5C3] gap-1"
             >
-              {TIER_OPTIONS.map((tier) => {
-                const isActive = simSubscriptionTier === tier.key;
+              {SIM_TWO_STATE_OPTIONS.map((opt) => {
+                const isActive =
+                  opt.id === 'free'
+                    ? !isSubscribedPreview
+                    : isSubscribedPreview;
                 return (
                   <button
-                    key={tier.key}
+                    key={opt.id}
                     type="button"
                     role="tab"
                     aria-selected={isActive}
-                    data-testid={`sim-tier-btn-${tier.key}`}
-                    onClick={() => onTierSwitch(tier.key)}
+                    data-testid={`sim-tier-btn-${opt.id}`}
+                    onClick={() => onTierSwitch(opt.targetTier)}
                     className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-extrabold transition-all duration-150 cursor-pointer whitespace-nowrap ${
                       isActive
                         ? 'bg-[#C26D4A] text-[#FAF6EE] shadow-xs'
                         : 'text-[#2C221E]/75 hover:text-[#2C221E] hover:bg-[#FAF6EE]/70'
                     }`}
                   >
-                    {tier.icon === 'lock' && <Lock className="w-3.5 h-3.5 shrink-0" />}
-                    {tier.icon === 'shield' && (
-                      <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                    {opt.icon === 'lock' ? (
+                      <Lock className="w-3.5 h-3.5 shrink-0" />
+                    ) : (
+                      <Crown className="w-3.5 h-3.5 shrink-0" />
                     )}
-                    {tier.icon === 'crown' && <Crown className="w-3.5 h-3.5 shrink-0" />}
-                    <span>{tier.label}</span>
+                    <span>{opt.label}</span>
                   </button>
                 );
               })}

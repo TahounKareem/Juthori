@@ -347,6 +347,10 @@ export interface LineageSearchResult {
   rootSummaryLabel: string;
   upperAncestors: UpperAncestorNode[];
   adamSpineNodes: UpperAncestorNode[];
+  /** Strict single-path available lineage from server (`chain_nodes` / `client_full_available_lineage`) for customer UI — never stitched */
+  client_full_available_lineage?: UpperAncestorNode[];
+  /** Explicit Adam Tree connection status from server (`CONNECTED_TO_ADAM` vs `PENDING_ADAM_BRIDGE`) */
+  adam_link_status?: 'CONNECTED_TO_ADAM' | 'PENDING_ADAM_BRIDGE' | string;
   full_stitched_lineage_for_researcher?: UpperAncestorNode[];
   suggested_adam_bridge_for_researcher?: SuggestedAdamBridgeForResearcher;
   lake3_unlinked_projects_for_researcher?: Lake3UnlinkedProjectRecord[];

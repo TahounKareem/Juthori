@@ -732,15 +732,27 @@ export const LineageSpineColumn: React.FC<LineageSpineColumnProps> = ({
     isDisputedConnection;
 
   const spineNodes: UpperAncestorNode[] = useMemo(() => {
-    const rawNodes =
-      isResearcherDirectPreview &&
-      effectiveResult.full_stitched_lineage_for_researcher &&
-      effectiveResult.full_stitched_lineage_for_researcher.length > 0
+    // STRICT SINGLE-PATH RULE FOR CUSTOMERS:
+    // Customer UI NEVER reads `full_stitched_lineage_for_researcher`.
+    // It renders strictly from `client_full_available_lineage` / `adamSpineNodes` (`chain_nodes`) verbatim.
+    const rawNodes = isResearcherDirectPreview
+      ? effectiveResult.full_stitched_lineage_for_researcher &&
+        effectiveResult.full_stitched_lineage_for_researcher.length > 0
         ? effectiveResult.full_stitched_lineage_for_researcher
+        : effectiveResult.client_full_available_lineage &&
+          effectiveResult.client_full_available_lineage.length > 0
+        ? effectiveResult.client_full_available_lineage
         : effectiveResult.adamSpineNodes &&
           effectiveResult.adamSpineNodes.length > 0
         ? effectiveResult.adamSpineNodes
-        : effectiveResult.upperAncestors || [];
+        : effectiveResult.upperAncestors || []
+      : effectiveResult.client_full_available_lineage &&
+        effectiveResult.client_full_available_lineage.length > 0
+      ? effectiveResult.client_full_available_lineage
+      : effectiveResult.adamSpineNodes &&
+        effectiveResult.adamSpineNodes.length > 0
+      ? effectiveResult.adamSpineNodes
+      : effectiveResult.upperAncestors || [];
 
     if (isUnmatchedCase) {
       return rawNodes;
@@ -819,13 +831,17 @@ export const LineageSpineColumn: React.FC<LineageSpineColumnProps> = ({
 
   const visibleAdamNodesCount = Math.min(
     totalFamilySpineNodesCount,
-    isResearcherDirectPreview || effectiveResult.isAlphaMergedIntoAdam
+    isResearcherDirectPreview ||
+      effectiveResult.isAlphaMergedIntoAdam ||
+      caps.isRootUnlocked
       ? totalFamilySpineNodesCount
       : codedStationsCount + unlockedIntermediateNodesCount
   );
 
   const remainingLockedCapsules =
-    effectiveResult.isAlphaMergedIntoAdam || isUnmatchedCase
+    caps.isRootUnlocked ||
+    effectiveResult.isAlphaMergedIntoAdam ||
+    isUnmatchedCase
       ? []
       : capsulesList.filter(
           (c: AncestorCapsule) => !unlockedCapsules.includes(c.id)
@@ -1177,195 +1193,18 @@ export const LineageSpineColumn: React.FC<LineageSpineColumnProps> = ({
     const upperTopDown: UnifiedSpineItem[] = [];
 
     if (!hasSpecialUpperPaywallOrVerification) {
-      if (isBasicTierOnly) {
-        // Basic Tier (الباقة الأساسية):
-        // Reveal ONLY the 2 root nodes (subtribe B2 + mother tribe B0)
-        // while keeping intermediate ancestors inside locked capsule (`🔒 +X في السلسلة`)
-        // and higher upper layers locked for upgrade to Premium (الباقة المميزة).
-        const { subRootStation, motherTribeStation, capsuleBetweenB2AndB0 } =
-          resolveStrictTwoRootStationsForBasicTier();
-
-        const hasUpperLayersAboveB0 =
-          Boolean(motherTribeStation) &&
-          spineNodes.some(
-            (n) => n.orderNumber > (motherTribeStation?.orderNumber || 0)
-          );
-        if (hasUpperLayersAboveB0 || effectiveResult.isAlphaOnlyBeforeMerge) {
-          const upperCountAboveB0 = motherTribeStation
-            ? spineNodes.filter(
-                (n) => n.orderNumber > motherTribeStation.orderNumber
-              ).length
-            : 0;
-          upperTopDown.push({
-            id: 'basic-locked-upper-layers',
-            kind: 'locked_layer',
-            layerId: 'basic-locked-upper-layers',
-            label:
-              upperCountAboveB0 > 0
-                ? `الطبقات العليا المتصلة (+${upperCountAboveB0} حلقة في السلسلة)`
-                : 'امتداد السلسلة التاريخية والمصادر الكاملة',
-            marketingSubtitle:
-              'يُفتح كامل عمود النسب المتصل وفك جميع الكبسولات والمصادر الموثقة في الباقة المميزة.',
-            era: 'tribes_alliances',
-            entityKind: 'locked',
-          });
-        }
-
-        if (motherTribeStation) {
-          upperTopDown.push(toAncestorItem(motherTribeStation, false));
-        }
-
-        const fallbackIntermediateNodes =
-          subRootStation && motherTribeStation
-            ? spineNodes.filter(
-                (n) =>
-                  n.orderNumber > 1 &&
-                  n.id !== subRootStation.id &&
-                  n.id !== motherTribeStation.id &&
-                  n.orderNumber < motherTribeStation.orderNumber
-              )
-            : [];
-
-        const effectiveBasicCapsule: AncestorCapsule | undefined =
-          capsuleBetweenB2AndB0 ||
-          capsulesList[0] ||
-          (fallbackIntermediateNodes.length > 0 && subRootStation && motherTribeStation
-            ? {
-                id: `basic-locked-cap-${subRootStation.id}`,
-                number: 1,
-                title: `الأجداد الوسيطون في السلسلة`,
-                betweenFromOrder: subRootStation.orderNumber,
-                betweenToOrder: motherTribeStation.orderNumber,
-                betweenLabel: `بين ${subRootStation.name} و${motherTribeStation.name}`,
-                priceUsd: 0,
-                ancestors: fallbackIntermediateNodes,
-              }
-            : undefined);
-
-        if (effectiveBasicCapsule) {
-          if (unlockedCapsules.includes(effectiveBasicCapsule.id)) {
-            [...effectiveBasicCapsule.ancestors]
-              .reverse()
-              .forEach((anc) => upperTopDown.push(toAncestorItem(anc, true)));
-          } else {
-            upperTopDown.push({
-              id: effectiveBasicCapsule.id,
-              kind: 'capsule_pill',
-              ringGroup: effectiveBasicCapsule,
-              entityKind: 'capsule',
-            });
-          }
-        }
-
-        if (
-          subRootStation &&
-          (!motherTribeStation || subRootStation.id !== motherTribeStation.id)
-        ) {
-          upperTopDown.push(toAncestorItem(subRootStation, false));
-        }
-      } else if (effectiveResult.isAlphaOnlyBeforeMerge) {
-        // Premium / Researcher Direct Preview (Alpha)
+      if (hasLineageConnectionAccess) {
+        // Both Basic & Premium subscribers receive the FULL available single-path
+        // lineage column verbatim from `chain_nodes` / `client_full_available_lineage`
+        // with ZERO locked ancestor capsules or hidden upper layers in the middle.
         const ascending: UnifiedSpineItem[] = [];
-        const handledRings = new Set<string>();
         for (const node of spineNodes) {
           if (node.orderNumber === 1) continue;
-          if (node.isCodedStation) {
-            ascending.push(toAncestorItem(node, false));
-          } else if (node.capsuleId) {
-            const ringObj = capsulesList.find((c) => c.id === node.capsuleId);
-            const isUnlockedForCustomer =
-              hasLineageConnectionAccess &&
-              unlockedCapsules.includes(node.capsuleId);
-              const isUnlockedForResearcher =
-                isResearcherDirectPreview &&
-                (researcherExpandedCapsules.length === 0 ||
-                  researcherExpandedCapsules.includes(node.capsuleId));
-              if (isUnlockedForCustomer || isUnlockedForResearcher) {
-                if (!foldUnlockedIntermediates) {
-                  ascending.push(toAncestorItem(node, true));
-                }
-              } else if (!handledRings.has(node.capsuleId) && ringObj) {
-                handledRings.add(node.capsuleId);
-                ascending.push({
-                  id: ringObj.id,
-                  kind: 'capsule_pill',
-                  ringGroup: ringObj,
-                  entityKind: 'capsule',
-                });
-              }
-            } else if (isResearcherDirectPreview) {
-              ascending.push(toAncestorItem(node, false));
-            }
-          }
-          const reversed = [...ascending].reverse();
-          while (reversed.length > 0 && reversed[0].kind === 'capsule_pill') {
-            reversed.shift();
-          }
-          upperTopDown.push(...reversed);
-      } else if (hasLineageConnectionAccess) {
-        // Basic & Premium Full Adam Spine
-        const ascending: UnifiedSpineItem[] = [];
-        const handledRings = new Set<string>();
-        for (const node of spineNodes) {
-          if (node.orderNumber === 1) continue;
-          if (effectiveResult.isAlphaMergedIntoAdam || node.isCodedStation) {
-            ascending.push(toAncestorItem(node, false));
-          } else if (node.capsuleId) {
-            if (
-              unlockedCapsules.includes(node.capsuleId) ||
-              (isResearcherDirectPreview &&
-                researcherExpandedCapsules.includes(node.capsuleId))
-            ) {
-              if (!foldUnlockedIntermediates) {
-                ascending.push(toAncestorItem(node, true));
-              }
-            } else if (!handledRings.has(node.capsuleId)) {
-              handledRings.add(node.capsuleId);
-              const ringObj = capsulesList.find((c) => c.id === node.capsuleId);
-              if (ringObj) {
-                ascending.push({
-                  id: ringObj.id,
-                  kind: 'capsule_pill',
-                  ringGroup: ringObj,
-                  entityKind: 'capsule',
-                });
-              }
-            }
-          } else {
-            ascending.push(toAncestorItem(node, false));
-          }
+          ascending.push(toAncestorItem(node, false));
         }
-        const reversed = [...ascending].reverse();
-        const midIdx = Math.max(1, Math.floor(reversed.length / 2));
-
-        // Insert elegant inline intermediate toggle/unlock node inside the chain
-        if (
-          !effectiveResult.isAlphaMergedIntoAdam &&
-          remainingLockedCapsules.length > 0 &&
-          onRequestUnlockAllCapsulesBundle &&
-          hasLineageConnectionAccess &&
-          !isResearcherDirectPreview
-        ) {
-          reversed.splice(midIdx, 0, {
-            id: 'inline-unlock-all-intermediates',
-            kind: 'intermediate_toggle',
-            mode: 'unlock_bundle',
-            count:
-              remainingLockedAncestorsCount || totalIntermediateAncestorsCount,
-            entityKind: 'capsule',
-          });
-        } else if (unlockedIntermediateNodesCount > 0) {
-          reversed.splice(midIdx, 0, {
-            id: 'inline-fold-intermediates',
-            kind: 'intermediate_toggle',
-            mode: 'fold_toggle',
-            count: unlockedIntermediateNodesCount,
-            entityKind: 'capsule',
-          });
-        }
-        upperTopDown.push(...reversed);
+        upperTopDown.push(...[...ascending].reverse());
       } else {
-        // Locked fallback
+        // Locked fallback for Free tier before subscription
         LOCKED_UPPER_LINEAGE_LAYERS.forEach((layer) => {
           upperTopDown.push({
             id: layer.id,
@@ -3167,14 +3006,22 @@ export const LineageSpineColumn: React.FC<LineageSpineColumnProps> = ({
 
   const handleToggleFullscreen = () => setIsFullscreen((prev) => !prev);
 
+  const isConnectedToAdamTree =
+    effectiveResult.adam_link_status === 'CONNECTED_TO_ADAM' ||
+    (effectiveResult.adam_link_status !== 'PENDING_ADAM_BRIDGE' &&
+      (effectiveResult.primary_source_of_truth === 'ADAM_MASTER_TREE' ||
+        Boolean(effectiveResult.isAlphaMergedIntoAdam)));
+
   const showAlphaPendingSideNote =
     !isUnmatchedCase &&
     !isVerificationPending &&
-    Boolean(
-      effectiveResult.isAlphaOnlyBeforeMerge &&
-        !effectiveResult.isAlphaMergedIntoAdam &&
-        hasLineageConnectionAccess
-    );
+    !isResearcherDirectPreview &&
+    hasLineageConnectionAccess &&
+    (effectiveResult.adam_link_status === 'PENDING_ADAM_BRIDGE' ||
+      (!isConnectedToAdamTree &&
+        (Boolean(effectiveResult.isAlphaOnlyBeforeMerge) ||
+          effectiveResult.primary_source_of_truth ===
+            'ALPHA_PROJECTS_MULTI_SOURCE_AGGREGATED')));
 
   const effectiveWalletBalance = Math.max(
     0,
@@ -3531,6 +3378,26 @@ export const LineageSpineColumn: React.FC<LineageSpineColumnProps> = ({
             )}
 
           {/* ================================================================ */}
+          {/* 5B. WARM NOTICE CARD FOR NON-ADAM RECORDS (`PENDING_ADAM_BRIDGE`) */}
+          {/* ================================================================ */}
+          {showAlphaPendingSideNote && !isFullscreen && (
+            <aside
+              data-testid="alpha-vip-researcher-followup-card"
+              aria-label="ملاحظة استكمال الربط بشجرة آدم"
+              className="relative z-20 max-w-4xl mx-auto w-full rounded-2xl bg-[#FAF6EE] border border-[#D8C7B2] px-4 py-3.5 sm:px-5 sm:py-4 shadow-[0_6px_22px_-14px_rgba(44,34,30,0.16)] flex items-start gap-3 text-right"
+            >
+              <div className="w-9 h-9 rounded-xl bg-[#F4E6DC] border border-[#E5C9B6] text-[#C26D4A] flex items-center justify-center shrink-0 mt-0.5">
+                <Sparkles className="w-4 h-4" aria-hidden="true" />
+              </div>
+              <p className="text-xs sm:text-sm text-[#2C221E]/90 leading-relaxed font-medium">
+                هذا هو عمود النسب المتاح حالياً وفق السجلات الموثقة لدينا، ويجري
+                العمل على مراجعة وربط امتداده مع الشجرة الرئيسية (شجرة آدم)؛
+                وسيصلك إشعار عبر المنصة فور اكتمال الربط ليظهر عمود نسبك كاملاً.
+              </p>
+            </aside>
+          )}
+
+          {/* ================================================================ */}
           {/* 6. LUXURY REFERENCE LIBRARY (خزانة الشواهد والمصادر التاريخية)   */}
           {/* ================================================================ */}
           {!isUnmatchedCase &&
@@ -3570,69 +3437,6 @@ export const LineageSpineColumn: React.FC<LineageSpineColumnProps> = ({
             >
               {officialMatchingDisclaimer}
             </p>
-          )}
-
-          {/* ================================================================ */}
-          {/* 7. SLIM VERIFICATION FOLLOW-UP FOOTER RIBBON (Below Library)     */}
-          {/* ================================================================ */}
-          {showAlphaPendingSideNote && !isFullscreen && (
-            <aside
-              data-testid="alpha-vip-researcher-followup-card"
-              aria-label="ملاحظة متابعة التوثيق"
-              className="relative z-20 max-w-4xl mx-auto w-full rounded-xl px-4 py-2.5 transition-colors"
-              style={{
-                backgroundColor: theme.surfaceAltBg,
-                border: `1px solid ${theme.goldBorderHex}50`,
-              }}
-            >
-              <button
-                type="button"
-                onClick={() => setIsFollowUpNoteOpen((prev) => !prev)}
-                aria-expanded={isFollowUpNoteOpen}
-                data-testid="alpha-vip-followup-toggle-btn"
-                className="w-full flex items-center justify-between gap-3 text-right cursor-pointer"
-              >
-                <div className="flex items-center gap-2 min-w-0">
-                  <Sparkles
-                    className="w-3.5 h-3.5 shrink-0"
-                    style={{ color: theme.goldHex }}
-                  />
-                  <span
-                    className="text-[11.5px] font-display font-bold truncate"
-                    style={{ color: theme.textSecondaryHex }}
-                  >
-                    متابعة التوثيق — جاري استكمال ربط الطبقات العليا حتى آدم عليه السلام
-                  </span>
-                </div>
-                <span
-                  className="inline-flex items-center gap-1 text-[11px] font-display font-bold shrink-0"
-                  style={{ color: theme.accentTextHex }}
-                >
-                  <span>{isFollowUpNoteOpen ? 'إخفاء' : 'التفاصيل'}</span>
-                  {isFollowUpNoteOpen ? (
-                    <ChevronUp className="w-3.5 h-3.5" />
-                  ) : (
-                    <ChevronDown className="w-3.5 h-3.5" />
-                  )}
-                </span>
-              </button>
-
-              {isFollowUpNoteOpen && (
-                <p
-                  className="mt-2 pt-2 text-[11.5px] leading-relaxed"
-                  style={{
-                    borderTop: `1px solid ${theme.surfaceBorder}`,
-                    color: theme.textSecondaryHex,
-                  }}
-                >
-                  باقتك السنوية مفعّلة — يعمل فريق النسابين حالياً على المراجعة النهائية لوصل (
-                  {result.rootTribeName?.startsWith('قبيلة')
-                    ? result.rootTribeName
-                    : `قبيلة ${getCleanSpineNodeName(result.rootTribeName || 'العقيدات')}`}
-                  ) بعمودها التاريخي الأعلى، وستظهر العُقد المفتوحة تلقائياً فور اعتمادها.
-                </p>
-              )}
-            </aside>
           )}
         </div>
       </div>
